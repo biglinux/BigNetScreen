@@ -81,33 +81,7 @@ impl CastChannel {
         start: Option<nd_core::media::PlaybackStart>,
         subtitles: Option<&TextTrack<'_>>,
     ) -> Result<Option<Value>> {
-        let mut load = json!({
-            "type": "LOAD",
-            "sessionId": app.session_id,
-            "autoplay": start.is_none(),
-            "currentTime": start.map(|s| s.seconds).unwrap_or(0.0),
-            "media": {
-                "contentId": url,
-                "contentType": file.content_type(),
-                "streamType": "BUFFERED",
-                "metadata": {
-                    "metadataType": 0,
-                    "title": file.title(),
-                    "subtitle": sender_name,
-                },
-            },
-        });
-        if let Some(track) = subtitles {
-            load["media"]["tracks"] = json!([{
-                "trackId": SUBTITLE_TRACK_ID,
-                "type": "TEXT",
-                "subtype": "SUBTITLES",
-                "trackContentId": track.url,
-                "trackContentType": "text/vtt",
-            }]);
-            load["media"]["textTrackStyle"] = text_track_style(track.style);
-            load["activeTrackIds"] = json!([SUBTITLE_TRACK_ID]);
-        }
+        let load = item_request(app, url, file, sender_name, start, subtitles);
         let response = self.request(NS_MEDIA, &app.transport_id, load).await?;
 
         // A refusal comes back as a message, not as a transport error: without
@@ -202,6 +176,45 @@ impl CastChannel {
         }
         Ok(response)
     }
+}
+
+/// The LOAD of [`CastChannel::load_item`].
+fn item_request(
+    app: &LaunchedApp,
+    url: &str,
+    file: &crate::media::MediaItem,
+    sender_name: &str,
+    start: Option<nd_core::media::PlaybackStart>,
+    subtitles: Option<&TextTrack<'_>>,
+) -> Value {
+    let mut load = json!({
+        "type": "LOAD",
+        "sessionId": app.session_id,
+        "autoplay": start.is_none(),
+        "currentTime": start.map(|s| s.seconds).unwrap_or(0.0),
+        "media": {
+            "contentId": url,
+            "contentType": file.content_type(),
+            "streamType": "BUFFERED",
+            "metadata": {
+                "metadataType": 0,
+                "title": file.title(),
+                "subtitle": sender_name,
+            },
+        },
+    });
+    if let Some(track) = subtitles {
+        load["media"]["tracks"] = json!([{
+            "trackId": SUBTITLE_TRACK_ID,
+            "type": "TEXT",
+            "subtype": "SUBTITLES",
+            "trackContentId": track.url,
+            "trackContentType": "text/vtt",
+        }]);
+        load["media"]["textTrackStyle"] = text_track_style(track.style);
+        load["activeTrackIds"] = json!([SUBTITLE_TRACK_ID]);
+    }
+    load
 }
 
 /// The answer to a LOAD that a later one, from any sender, replaced before it
