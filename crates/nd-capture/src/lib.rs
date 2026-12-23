@@ -602,18 +602,6 @@ pub(crate) fn is_valid_pipewire_target(node_id: u32, serial: Option<u64>) -> boo
     }
 }
 
-/// The GStreamer source fragment for a PipeWire node in the session's own
-/// daemon (no descriptor to pass).
-pub(crate) fn pipeline_source(node_id: u32) -> String {
-    nd_core::pipeline::VideoSource::PipeWire {
-        fd: None,
-        node_id,
-        serial: None,
-        min_buffers: None,
-    }
-    .description()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
