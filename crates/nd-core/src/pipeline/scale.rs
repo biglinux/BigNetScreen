@@ -7,6 +7,8 @@
 //! receiver the capsfilter takes a range and the true size is only known once
 //! caps are negotiated ([`negotiated_video_size`]).
 
+use std::time::Duration;
+
 use gst::prelude::*;
 use gstreamer as gst;
 
@@ -71,6 +73,9 @@ pub fn gpu_path_requested() -> bool {
 /// full-size scale and colour conversion to show nothing new.
 const MAX_DUPLICATION_NS: u64 = 500_000_000;
 
+/// How often a pipeline is asked for its picture size until it has one.
+const SIZE_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
 /// The size the encoder will really be fed, once the pipeline has negotiated.
 ///
 /// The Cast OFFER carries this size, and nothing earlier knows it: the portal
@@ -83,6 +88,17 @@ pub fn negotiated_video_size(pipeline: &gst::Pipeline) -> Option<(u32, u32)> {
         .current_caps()
         .as_deref()
         .and_then(caps_size)
+}
+
+/// Waits for [`negotiated_video_size`], however long the capture takes to show
+/// its first picture.
+pub async fn measured_video_size(pipeline: &gst::Pipeline) -> (u32, u32) {
+    loop {
+        if let Some(size) = negotiated_video_size(pipeline) {
+            return size;
+        }
+        tokio::time::sleep(SIZE_POLL_INTERVAL).await;
+    }
 }
 
 /// Narrows the mirroring capsfilter to one exact size and frame rate, and

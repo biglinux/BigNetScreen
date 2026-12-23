@@ -72,8 +72,6 @@ pub fn runtime_check() -> RuntimeCheck {
 
 /// How often the sink is asked how many receivers are connected.
 const RECEIVERS_POLL: std::time::Duration = std::time::Duration::from_secs(1);
-/// How often the pipeline is asked for its picture size until it has one.
-const SIZE_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 
 pub struct NdiPublisher {
     name: String,
@@ -148,17 +146,12 @@ impl NdiPublisher {
         // what the interface shows.
         let sink = guard.pipeline().by_name("ndi-output");
         let mut poll = tokio::time::interval(RECEIVERS_POLL);
-        let mut measure = tokio::time::interval(SIZE_POLL_INTERVAL);
-        let mut measured = false;
+        let mut announced = false;
         let outcome = loop {
             tokio::select! {
                 _ = cancelled.changed() => break Ok(()),
-                _ = measure.tick(), if !measured => {
-                    let Some((width, height)) = pipeline::negotiated_video_size(guard.pipeline())
-                    else {
-                        continue;
-                    };
-                    measured = true;
+                (width, height) = pipeline::measured_video_size(guard.pipeline()), if !announced => {
+                    announced = true;
                     self.status.set_link(StreamLink {
                         width,
                         height,

@@ -17,7 +17,6 @@ mod page;
 mod server;
 
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::StreamExt;
@@ -36,9 +35,6 @@ pub use page::PageText;
 
 /// The publisher's stable identifier in the receiver list.
 pub const ID: &str = "local:webrtc-publisher";
-
-/// How often the pipeline is asked for its picture size until it has one.
-const SIZE_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// The name the element carries in every description.
 const SINK_NAME: &str = "web-output";
@@ -170,16 +166,12 @@ impl WebRtcPublisher {
         mut cancelled: watch::Receiver<bool>,
     ) -> Result<()> {
         let mut receivers = session.receivers_watch();
-        let mut measure = tokio::time::interval(SIZE_POLL_INTERVAL);
-        let mut measured = false;
+        let mut announced = false;
         loop {
             tokio::select! {
                 _ = cancelled.changed() => return Ok(()),
-                _ = measure.tick(), if !measured => {
-                    let Some(size) = session.picture_size() else {
-                        continue;
-                    };
-                    measured = true;
+                size = pipeline::measured_video_size(session.guard.pipeline()), if !announced => {
+                    announced = true;
                     session.rate_for(size, fps);
                     self.status.set_link(StreamLink {
                         width: size.0,
@@ -264,11 +256,6 @@ impl Session {
     /// Where receivers come to, and the PIN that lets them in.
     pub fn access(&self) -> &SinkAccess {
         &self.access
-    }
-
-    /// The size of the picture sent, once the capture has shown its own.
-    fn picture_size(&self) -> Option<(u32, u32)> {
-        pipeline::negotiated_video_size(self.guard.pipeline())
     }
 
     /// Rates the encoders of the receivers still to come for `size`.
@@ -453,7 +440,7 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn the_publishing_elements_are_installed() {
@@ -520,14 +507,7 @@ mod tests {
     }
 
     async fn measured_picture(session: &Session) -> (u32, u32) {
-        let picture = async {
-            loop {
-                if let Some(size) = session.picture_size() {
-                    return size;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        };
+        let picture = pipeline::measured_video_size(session.guard.pipeline());
         tokio::time::timeout(Duration::from_secs(30), picture)
             .await
             .expect("the capture has a picture size")

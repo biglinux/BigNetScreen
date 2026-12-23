@@ -47,8 +47,8 @@ pub use encoder_selection::{
 };
 pub use mirror::{MIRROR_AUDIO_SINK, MIRROR_VIDEO_SINK, mirror_pipeline_description};
 pub use scale::{
-    SCALE_CAPS, VideoTarget, delivered_capture_size, gpu_path_requested, negotiated_video_size,
-    pin_video_size,
+    SCALE_CAPS, VideoTarget, delivered_capture_size, gpu_path_requested, measured_video_size,
+    negotiated_video_size, pin_video_size,
 };
 pub use source::{
     AudioSource, CAPTURE_SOURCE_NAME, FILE_AUDIO_QUEUE_NAME, FILE_DECODER_NAME, FILE_MIXER_NAME,
