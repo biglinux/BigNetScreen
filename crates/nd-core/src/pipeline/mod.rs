@@ -558,13 +558,17 @@ mod tests {
         );
         let (pipeline, mut events) = build_pipeline(&description, 0).unwrap();
         let guard = PipelineGuard::new(pipeline.clone());
+        let control = crate::media::FilePlaybackControl::default();
+        control.attach(&pipeline);
         pipeline.set_state(gst::State::Playing).unwrap();
+        assert!(!control.played_to_end());
         let event = tokio::time::timeout(std::time::Duration::from_secs(4), events.next())
             .await
             .expect("finite media must finish")
             .unwrap();
         assert!(matches!(event, PipelineEvent::Eos), "{event:?}");
-        drop(guard);
+        drop((guard, pipeline));
+        assert!(control.played_to_end(), "known once the pipeline is gone");
         std::fs::remove_file(path).unwrap();
     }
 

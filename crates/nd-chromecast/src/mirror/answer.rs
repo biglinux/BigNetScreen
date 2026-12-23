@@ -117,7 +117,7 @@ impl VideoLimits {
 impl AudioLimits {
     /// Whether the receiver takes the one Opus mode the pipeline produces
     /// (48 kHz, stereo, [`OPUS_BITRATE`]) at this playout delay.
-    fn accept(&self, delay_ms: u32) -> bool {
+    pub(super) fn accept(&self, delay_ms: u32) -> bool {
         self.max_sample_rate >= AUDIO_TIME_BASE
             && self.max_channels >= OPUS_CHANNELS
             && (self.min_bitrate..=self.max_bitrate).contains(&OPUS_BITRATE)
@@ -181,12 +181,11 @@ impl Answer {
     /// # Errors
     ///
     /// [`NdError::Unsupported`] when no picture size or bitrate fits the limits
-    /// the receiver declared, or it cannot take the offered sound.
+    /// the receiver declared.
     pub fn constrain(
         &self,
         cfg: &mut nd_core::pipeline::StreamConfig,
         delay_ms: u32,
-        with_audio: bool,
     ) -> Result<()> {
         use nd_core::pipeline::StreamConfig;
         if let Some(limits) = &self.video_limits {
@@ -220,6 +219,8 @@ impl Answer {
                     "receiver limits cannot accommodate this mirroring mode".into(),
                 ));
             }
+            // What the mode asks for, not the larger one that was offered.
+            cfg.bitrate_kbps = 0;
             cfg.bitrate_kbps = cast_bitrate_kbps(cfg).min(ceiling).max(floor);
         } else {
             // No limits means the receiver accepted the video stream of the
@@ -227,16 +228,6 @@ impl Answer {
             // On default settings the OFFER is already 1080p30; a ceiling here
             // could only overrule a user who asked for more.
             cfg.bitrate_kbps = cast_bitrate_kbps(cfg);
-        }
-        if with_audio
-            && self
-                .audio_limits
-                .as_ref()
-                .is_some_and(|limits| !limits.accept(delay_ms))
-        {
-            return Err(NdError::Unsupported(
-                "receiver cannot accept the offered Opus audio mode".into(),
-            ));
         }
         Ok(())
     }
@@ -280,7 +271,7 @@ pub(crate) fn parse_answer(payload: &Value, seq_num: i64) -> Result<Answer> {
 
     let send_indexes = parse_u32_array(answer, "sendIndexes")?;
     if send_indexes.is_empty() {
-        return Err(NdError::Protocol(
+        return Err(NdError::Unsupported(
             "the receiver accepted none of the offered streams".into(),
         ));
     }
@@ -407,11 +398,11 @@ mod tests {
             "type": "ANSWER", "seqNum": 1, "result": "ok",
             "answer": {"udpPort": 51810, "sendIndexes": []}
         });
-        let err = parse_answer(&payload, 1).unwrap_err();
-        assert!(
-            err.to_string().contains("none of the offered streams"),
-            "{err}"
-        );
+        // The receiver mirrors nothing we send: the HTTP path is worth a try.
+        assert!(matches!(
+            parse_answer(&payload, 1),
+            Err(NdError::Unsupported(_))
+        ));
     }
 
     #[test]
@@ -420,6 +411,7 @@ mod tests {
             ("sendIndexes", json!([0, "1"])),
             ("sendIndexes", json!([0, 4294967296u64])),
             ("sendIndexes", json!([0, 0])),
+            ("sendIndexes", json!([0, 1, 2])),
             ("ssrcs", json!([1])),
             ("ssrcs", json!([1, 1])),
             ("ssrcs", json!([0, 2])),
@@ -431,6 +423,15 @@ mod tests {
         let mut value = answer_json(1);
         value.as_object_mut().unwrap().remove("seqNum");
         assert!(parse_answer(&value, 1).is_err());
+        for (field, bad) in [
+            ("type", json!("OFFER")),
+            ("result", json!("maybe")),
+            ("answer", json!(null)),
+        ] {
+            let mut value = answer_json(1);
+            value[field] = bad;
+            assert!(parse_answer(&value, 1).is_err(), "{field}");
+        }
     }
 
     #[test]
@@ -509,7 +510,7 @@ mod tests {
             bitrate_kbps: 10_000,
             ..Default::default()
         };
-        answer.constrain(&mut cfg, 150, false).unwrap();
+        answer.constrain(&mut cfg, 150).unwrap();
         assert_eq!(
             (cfg.width, cfg.height, cfg.fps, cfg.bitrate_kbps),
             (1920, 1080, 30, 6000)
@@ -517,7 +518,7 @@ mod tests {
         cfg.width = 1280;
         cfg.height = 720;
         cfg.fps = 60;
-        answer.constrain(&mut cfg, 150, false).unwrap();
+        answer.constrain(&mut cfg, 150).unwrap();
         assert_eq!(cfg.fps, 60);
     }
 
@@ -530,7 +531,7 @@ mod tests {
             fps: 60,
             ..Default::default()
         };
-        answer.constrain(&mut cfg, 150, false).unwrap();
+        answer.constrain(&mut cfg, 150).unwrap();
         assert_eq!((cfg.width, cfg.height, cfg.fps), (2560, 1440, 60));
         // And the bitrate the mode needs, not 1080p30's.
         assert_eq!(cfg.bitrate_kbps, 21_000);
@@ -555,14 +556,13 @@ mod tests {
             fps: 60,
             ..Default::default()
         };
-        answer.constrain(&mut cfg, 150, false).unwrap();
+        answer.constrain(&mut cfg, 150).unwrap();
         assert_eq!((cfg.width, cfg.height, cfg.fps), (2560, 1440, 60));
         assert_eq!(cfg.bitrate_kbps, 12_000);
     }
 
     #[test]
-    fn audio_limits_apply_only_with_audio() {
-        let mut answer = parse_answer(&answer_json(1), 1).unwrap();
+    fn sound_kept_to_audio_limits() {
         let fits = AudioLimits {
             max_sample_rate: 48_000,
             max_channels: 2,
@@ -570,10 +570,12 @@ mod tests {
             max_bitrate: 256_000,
             max_delay_ms: Some(400),
         };
-        let mut cfg = nd_core::pipeline::StreamConfig::default();
-        answer.audio_limits = Some(fits.clone());
-        answer.constrain(&mut cfg, 150, true).unwrap();
+        assert!(fits.accept(150));
         for refused in [
+            AudioLimits {
+                max_sample_rate: 44_100,
+                ..fits.clone()
+            },
             AudioLimits {
                 max_channels: 1,
                 ..fits.clone()
@@ -591,9 +593,123 @@ mod tests {
                 ..fits
             },
         ] {
-            answer.audio_limits = Some(refused);
-            assert!(answer.constrain(&mut cfg, 150, true).is_err());
-            answer.constrain(&mut cfg, 150, false).unwrap();
+            assert!(!refused.accept(150), "{refused:?}");
+        }
+    }
+
+    /// A shrunk picture takes its own bitrate, not that of the one offered.
+    #[test]
+    fn smaller_mode_asks_for_fewer_bits() {
+        let mut answer = parse_answer(&answer_json(1), 1).unwrap();
+        answer.video_limits = Some(limits());
+        let mut cfg = nd_core::pipeline::StreamConfig {
+            width: 3840,
+            height: 2160,
+            fps: 60,
+            bitrate_kbps: 22_000,
+            ..Default::default()
+        };
+        answer.constrain(&mut cfg, 150).unwrap();
+        assert_eq!((cfg.width, cfg.height, cfg.fps), (1920, 1080, 60));
+        assert_eq!(cfg.bitrate_kbps, 15_000);
+    }
+
+    #[test]
+    fn unusable_video_limits_are_unsupported() {
+        for limits in [
+            VideoLimits {
+                max_width: 1,
+                ..limits()
+            },
+            VideoLimits {
+                max_bitrate: 999,
+                ..limits()
+            },
+            VideoLimits {
+                min_bitrate: 40_000_001,
+                ..limits()
+            },
+            VideoLimits {
+                max_fps: 0.5,
+                ..limits()
+            },
+            VideoLimits {
+                min_size: Some((1920, 1080)),
+                ..limits()
+            },
+            VideoLimits {
+                max_delay_ms: Some(100),
+                ..limits()
+            },
+        ] {
+            let mut answer = parse_answer(&answer_json(1), 1).unwrap();
+            let shown = format!("{limits:?}");
+            answer.video_limits = Some(limits);
+            let mut cfg = nd_core::pipeline::StreamConfig {
+                width: 1280,
+                height: 720,
+                ..Default::default()
+            };
+            assert!(
+                matches!(
+                    answer.constrain(&mut cfg, 150),
+                    Err(NdError::Unsupported(_))
+                ),
+                "{shown}"
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_constraints_are_refused() {
+        let video = json!({
+            "maxDimensions": {"width": 1920, "height": 1080, "frameRate": 60},
+            "minBitRate": 300_000,
+            "maxBitRate": 10_000_000,
+        });
+        let audio = json!({"maxSampleRate": 48_000, "maxChannels": 2, "maxBitRate": 256_000});
+        let parsed = |video: &Value, audio: &Value| {
+            let mut message = answer_json(1);
+            message["answer"]["constraints"] = json!({"video": video, "audio": audio});
+            parse_answer(&message, 1)
+        };
+        assert!(parsed(&video, &audio).is_ok());
+        for (field, bad) in [
+            ("minBitRate", json!(10_000_001)),
+            ("maxBitRate", json!(0)),
+            ("maxPixelsPerSecond", json!(0)),
+            ("maxPixelsPerSecond", json!("fast")),
+            ("maxDelay", json!(-1)),
+            (
+                "maxDimensions",
+                json!({"width": 0, "height": 1080, "frameRate": 60}),
+            ),
+        ] {
+            let mut video = video.clone();
+            video[field] = bad.clone();
+            assert!(parsed(&video, &audio).is_err(), "video {field} {bad}");
+        }
+        for (field, bad) in [
+            ("minBitRate", json!(256_001)),
+            ("maxSampleRate", json!(0)),
+            ("maxChannels", json!(null)),
+        ] {
+            let mut audio = audio.clone();
+            audio[field] = bad.clone();
+            assert!(parsed(&video, &audio).is_err(), "audio {field} {bad}");
+        }
+    }
+
+    fn limits() -> VideoLimits {
+        VideoLimits {
+            max_width: 1920,
+            max_height: 1080,
+            max_fps: 60.0,
+            max_pixels_per_second: None,
+            min_bitrate: 300_000,
+            max_bitrate: 40_000_000,
+            min_size: None,
+            max_delay_ms: None,
         }
     }
 }

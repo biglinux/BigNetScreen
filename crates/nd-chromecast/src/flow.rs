@@ -13,6 +13,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 pub(crate) const MAX_UNACKED_FRAMES: u32 = 120;
+const _: () = assert!(MAX_UNACKED_FRAMES < 128, "half the wire's id range");
 
 #[derive(Debug)]
 pub(crate) struct AckWindow {

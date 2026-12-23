@@ -33,6 +33,10 @@ const FLOOR_KBPS: u32 = 300;
 /// picture down for nothing.
 const LOSS_LIMIT: f64 = 0.02;
 
+/// Nor do fewer than this many: a still screen sends some fifteen packets a
+/// window, of which a single one is past the share.
+const MIN_LOST_PACKETS: u64 = 3;
+
 /// Windows of health before the rate is allowed back up, so one quiet moment
 /// in a bad patch does not undo the retreat.
 const HEALTHY_WINDOWS_BEFORE_RAISING: u32 = 4;
@@ -53,6 +57,7 @@ impl Window {
             return true;
         }
         self.packets_sent > 0
+            && self.packets_resent >= MIN_LOST_PACKETS
             && (self.packets_resent as f64 / self.packets_sent as f64) > LOSS_LIMIT
     }
 }
@@ -183,6 +188,22 @@ mod tests {
             assert_eq!(rate.observe(scratchy), None);
         }
         assert_eq!(rate.current_kbps, 20_000);
+    }
+
+    #[test]
+    fn loss_on_a_still_screen_keeps_the_rate() {
+        let mut rate = RateControl::new(20_000);
+        let still = Window {
+            packets_sent: 15,
+            packets_resent: 1,
+            frames_dropped: 0,
+        };
+        assert_eq!(rate.observe(still), None);
+        let lossy = Window {
+            packets_resent: 5,
+            ..still
+        };
+        assert_eq!(rate.observe(lossy), Some(16_000));
     }
 
     #[test]

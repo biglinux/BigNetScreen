@@ -204,7 +204,7 @@ msgid "Connecting to the sharing service…"
 msgstr "Подключение к службе трансляции…"
 
 #: crates/nd-gui/src/app/mod.rs:338 crates/nd-gui/src/app/session.rs:125
-#: crates/nd-gui/src/app/wording.rs:28 crates/nd-gui/src/app/wording.rs:156
+#: crates/nd-gui/src/app/wording.rs:28 crates/nd-gui/src/app/wording.rs:171
 #: crates/nd-gui/src/pages/mod.rs:169
 msgid "Connecting…"
 msgstr "Подключение…"
@@ -217,7 +217,7 @@ msgstr "Копировать подробности"
 msgid "Copy the address"
 msgstr "Копировать адрес"
 
-#: crates/nd-gui/src/app/wording.rs:159
+#: crates/nd-gui/src/app/wording.rs:174
 msgid "Could not connect. Make sure both devices are on the same network."
 msgstr ""
 "Не удалось подключиться. Убедитесь, что оба устройства находятся в одной "
@@ -251,7 +251,7 @@ msgstr "Задержка"
 msgid "Details"
 msgstr "Подробности"
 
-#: crates/nd-gui/src/app/wording.rs:137
+#: crates/nd-gui/src/app/wording.rs:141
 #, fuzzy
 msgid "Device discovery is unavailable. Open Discovery details to see why."
 msgstr ""
@@ -292,7 +292,7 @@ msgstr ""
 "процессор. Отключите его, если изображение приходит искажённым, повреждённым "
 "или не приходит вовсе."
 
-#: crates/nd-gui/src/app/wording.rs:145
+#: crates/nd-gui/src/app/wording.rs:160
 msgid "Enter the PIN shown on the computer that is sharing."
 msgstr "Введите PIN-код, показанный на компьютере, который ведёт трансляцию."
 
@@ -411,7 +411,7 @@ msgstr "Оставить открытым"
 msgid "Keep sharing"
 msgstr "Продолжить трансляцию"
 
-#: crates/nd-gui/src/app/wording.rs:135
+#: crates/nd-gui/src/app/wording.rs:139
 msgid "Local network discovery is unavailable. Check your network connection."
 msgstr ""
 "Обнаружение в локальной сети недоступно. Проверьте сетевое подключение."
@@ -470,14 +470,14 @@ msgstr "Громкость микрофона"
 msgid "Miracast"
 msgstr "Miracast"
 
-#: crates/nd-gui/src/app/wording.rs:115
+#: crates/nd-gui/src/app/wording.rs:119
 msgid ""
 "Miracast does not work in the Flatpak build (it needs the system "
 "NetworkManager)"
 msgstr ""
 "Miracast не работает в сборке Flatpak (требуется системный NetworkManager)"
 
-#: crates/nd-gui/src/app/wording.rs:130
+#: crates/nd-gui/src/app/wording.rs:134
 msgid ""
 "Miracast is unavailable. Check that Wi-Fi is enabled, or share with a web "
 "browser."
@@ -485,7 +485,7 @@ msgstr ""
 "Miracast недоступен. Проверьте, включён ли Wi-Fi, или транслируйте в веб-"
 "браузер."
 
-#: crates/nd-gui/src/app/wording.rs:122
+#: crates/nd-gui/src/app/wording.rs:126
 msgid ""
 "Miracast needs a Wi-Fi adapter, and this computer has none. Casting over the "
 "network still works."
@@ -497,7 +497,7 @@ msgstr ""
 msgid "Miracast only"
 msgstr "Только Miracast"
 
-#: crates/nd-gui/src/app/wording.rs:128
+#: crates/nd-gui/src/app/wording.rs:132
 msgid "Miracast unavailable: this Wi-Fi card does not support Wi-Fi Direct"
 msgstr "Miracast недоступен: этот Wi-Fi адаптер не поддерживает Wi-Fi Direct"
 
@@ -585,7 +585,7 @@ msgstr ""
 "В папке {} нет фотографий. Нажмите «Выбрать файлы», чтобы выбрать их в "
 "другом месте."
 
-#: crates/nd-gui/src/app/wording.rs:26 crates/nd-gui/src/app/wording.rs:222
+#: crates/nd-gui/src/app/wording.rs:26 crates/nd-gui/src/app/wording.rs:237
 #: crates/nd-gui/src/pages/mod.rs:331
 msgid "No receivers found"
 msgstr "Приёмники не найдены"
@@ -785,7 +785,7 @@ msgstr "Транслируйте экран на телевизоры, прое�
 msgid "Sharing could not be completed"
 msgstr "Не удалось завершить трансляцию"
 
-#: crates/nd-gui/src/app/wording.rs:60 crates/nd-gui/src/app/wording.rs:253
+#: crates/nd-gui/src/app/wording.rs:60 crates/nd-gui/src/app/wording.rs:268
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr ""
 "Не удалось завершить трансляцию. Откройте «Подробности», чтобы узнать "
@@ -858,7 +858,7 @@ msgstr "Остановка…"
 msgid "Streaming"
 msgstr "Трансляция"
 
-#: crates/nd-gui/src/app/wording.rs:164
+#: crates/nd-gui/src/app/wording.rs:179
 msgid "Tap or click the picture for full screen."
 msgstr ""
 "Коснитесь изображения или щёлкните по нему, чтобы развернуть на весь экран."
@@ -867,7 +867,7 @@ msgstr ""
 msgid "Test"
 msgstr "Тест"
 
-#: crates/nd-gui/src/app/wording.rs:150
+#: crates/nd-gui/src/app/wording.rs:165
 msgid "That PIN is not right. Check the computer's screen."
 msgstr "Неверный PIN-код. Проверьте экран компьютера."
 
@@ -940,11 +940,17 @@ msgstr ""
 msgid "The receiver did not accept that."
 msgstr "Приёмник не ответил на проверку подключения"
 
+#: crates/nd-gui/src/app/wording.rs:108
+#, fuzzy
+msgid ""
+"The receiver did not answer in time, so the screen was not sent. Try again."
+msgstr "Приёмник не ответил на проверку подключения"
+
 #: crates/nd-gui/src/pages/mod.rs:248
 msgid "The receiver did not answer the connection check"
 msgstr "Приёмник не ответил на проверку подключения"
 
-#: crates/nd-gui/src/app/wording.rs:161
+#: crates/nd-gui/src/app/wording.rs:176
 msgid "The sharing has ended."
 msgstr "Трансляция завершена."
 
@@ -972,10 +978,12 @@ msgstr ""
 "Это устройство видно в сети, но BigNetScreen не может транслировать на него."
 
 #: crates/nd-gui/src/app/wording.rs:101
+#, fuzzy
 msgid ""
 "This receiver did not prove it is the same device used before, so the screen "
 "was not sent. Someone on the network may be impersonating it. If you "
-"replaced or reset the device, choose Trust again on its row."
+"replaced or reset the device, choose Trust again on its row. A speaker group "
+"can also cause this, when another of its speakers answers."
 msgstr ""
 "Этот приёмник не подтвердил, что это то же устройство, что и раньше, поэтому "
 "экран не был отправлен. Возможно, кто-то в сети выдаёт себя за него. Если вы "
@@ -985,7 +993,7 @@ msgstr ""
 msgid "This receiver may not be the device used before. Open Details."
 msgstr ""
 
-#: crates/nd-gui/src/app/wording.rs:154
+#: crates/nd-gui/src/app/wording.rs:169
 #, fuzzy
 msgid "Too many attempts. Wait a while and try again."
 msgstr "Слишком много попыток. Подождите полминуты и попробуйте ещё раз."
@@ -1027,7 +1035,7 @@ msgstr "Посмотреть ndi-sdk в AUR"
 msgid "Waiting for the receiver…"
 msgstr "Ожидание приёмника…"
 
-#: crates/nd-gui/src/app/wording.rs:147
+#: crates/nd-gui/src/app/wording.rs:162
 msgid "Watch"
 msgstr "Смотреть"
 

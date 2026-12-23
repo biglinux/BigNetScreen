@@ -162,17 +162,9 @@ impl Provider for MdnsProvider {
                     while let Ok(event) = events.recv() {
                         let msg = match event {
                             ServiceEvent::ServiceResolved(info) => {
-                                let sink = MdnsSink::from_service(&info, kind);
-                                // Each device announces itself several times,
-                                // and an announcement with no usable address
-                                // must not replace a working one in the list.
-                                if sink.address.is_none() {
-                                    tracing::debug!(
-                                        name = %sink.info.display_name,
-                                        "announcement with no usable address; ignored"
-                                    );
+                                let Some(sink) = MdnsSink::from_service(&info, kind) else {
                                     continue;
-                                }
+                                };
                                 tracing::debug!(
                                     name = %sink.info.display_name,
                                     address = ?sink.info.address,
@@ -182,7 +174,7 @@ impl Provider for MdnsProvider {
                                 Some(DiscoveryEvent::Added(Arc::new(sink) as Arc<dyn Sink>))
                             }
                             ServiceEvent::ServiceRemoved(_ty, fullname) => {
-                                tracing::info!(%fullname, "receiver removed");
+                                tracing::info!(?fullname, "receiver removed");
                                 Some(DiscoveryEvent::Removed(fullname))
                             }
                             _ => None,
@@ -207,16 +199,28 @@ impl Provider for MdnsProvider {
 /// IPv4 first, since most receivers announce nothing else, then routable
 /// IPv6, so a receiver on an IPv6-only network still appears.
 ///
-/// Link-local addresses are excluded. An `fe80::…` is only usable together
-/// with the interface index, which does not survive the conversion to
-/// `IpAddr`, and connecting without it fails with `EINVAL`; IPv4's
-/// `169.254.0.0/16` likewise. A device announces itself several times with
-/// different address sets, so taking one would make a working receiver fail
-/// after its next announcement.
+/// The lowest address of a family is taken, so that a receiver with several
+/// keeps its address from one announcement to the next.
+///
+/// Unspecified, multicast and broadcast addresses name no one device, and
+/// `0.0.0.0` connects to this computer. Link-local addresses are excluded: an
+/// `fe80::…` is only usable together with the interface index, which does not
+/// survive the conversion to `IpAddr`, and connecting without it fails with
+/// `EINVAL`; IPv4's `169.254.0.0/16` likewise. A device announces itself
+/// several times with different address sets, so taking one would make a
+/// working receiver fail after its next announcement.
 fn best_address(addresses: impl Iterator<Item = IpAddr>) -> Option<IpAddr> {
+    // `IpAddr` orders every IPv4 address before IPv6.
     addresses
-        .filter(|ip| !ip.is_loopback() && !is_link_local(ip))
-        .min_by_key(|ip| if ip.is_ipv4() { 0 } else { 1 })
+        .map(|ip| ip.to_canonical())
+        .filter(|ip| {
+            !ip.is_loopback()
+                && !ip.is_unspecified()
+                && !ip.is_multicast()
+                && *ip != IpAddr::V4(std::net::Ipv4Addr::BROADCAST)
+                && !is_link_local(ip)
+        })
+        .min()
 }
 
 /// Is the address only valid within a link (and does it need the interface index)?
@@ -267,8 +271,17 @@ impl Drop for SessionReservation<'_> {
 }
 
 impl MdnsSink {
-    fn from_service(service: &ResolvedService, kind: SinkKind) -> Self {
+    /// `None` for an announcement to ignore: one with no usable address, which
+    /// must not replace a working one of the same device in the list, or one
+    /// whose name holds a control character. The name is the receiver's id, and
+    /// an id D-Bus cannot carry would take the whole receiver list with it; any
+    /// other character is kept, as remembered identities are keyed by the id.
+    fn from_service(service: &ResolvedService, kind: SinkKind) -> Option<Self> {
         let fullname = service.get_fullname().to_string();
+        if fullname.chars().any(char::is_control) {
+            tracing::debug!(name = ?fullname, "announcement under an unusable name; ignored");
+            return None;
+        }
 
         // The friendly name from the `fn` TXT record (Chromecast); failing
         // that, the instance part of the fullname (the AirPlay case).
@@ -281,8 +294,12 @@ impl MdnsSink {
         let display_name = sanitize_name(&raw_name);
 
         let address = best_address(service.get_addresses().iter().map(|s| s.to_ip_addr()));
+        if address.is_none() {
+            tracing::debug!(name = %display_name, "announcement with no usable address; ignored");
+            return None;
+        }
 
-        Self {
+        Some(Self {
             info: SinkInfo {
                 id: fullname,
                 display_name,
@@ -293,7 +310,7 @@ impl MdnsSink {
             port: service.get_port(),
             status: SinkStatus::new(),
             session: Mutex::new(None),
-        }
+        })
     }
 }
 
@@ -446,6 +463,77 @@ mod tests {
         assert_eq!(best_address([v6, v4].into_iter()), Some(v4));
         // On an IPv6-only network the receiver must not vanish from the list.
         assert_eq!(best_address([v6].into_iter()), Some(v6));
+    }
+
+    #[test]
+    fn addresses_of_no_one_device_refused() {
+        let ip = |text: &str| text.parse::<IpAddr>().unwrap();
+        for nobody in [
+            "0.0.0.0",
+            "::",
+            "224.0.0.251",
+            "ff02::fb",
+            "255.255.255.255",
+            "127.0.0.1",
+            "::1",
+            "::ffff:127.0.0.1",
+            "::ffff:169.254.1.2",
+        ] {
+            assert_eq!(best_address([ip(nobody)].into_iter()), None, "{nobody}");
+        }
+        // The same one whatever order an announcement lists them in.
+        let (a, b) = (ip("192.168.1.9"), ip("192.168.1.20"));
+        assert_eq!(best_address([a, b].into_iter()), Some(a));
+        assert_eq!(best_address([b, a].into_iter()), Some(a));
+    }
+
+    fn announced(name: &str, address: &str, kind: SinkKind) -> Option<MdnsSink> {
+        let service = mdns_sd::ServiceInfo::new(
+            CHROMECAST_SERVICE,
+            name,
+            "host.local.",
+            address,
+            8009,
+            &[("fn", "TV")][..],
+        )
+        .unwrap()
+        .as_resolved_service();
+        MdnsSink::from_service(&service, kind)
+    }
+
+    #[test]
+    fn unusable_announcements_are_ignored() {
+        let kind = SinkKind::Chromecast;
+        for good in ["Living Room", "S\u{e3}o Jos\u{e9} \u{1f4fa}"] {
+            let sink = announced(good, "192.168.1.9", kind).unwrap();
+            assert_eq!(sink.info().id, format!("{good}.{CHROMECAST_SERVICE}"));
+        }
+        for name in ["a\0b", "a\nb", "a\u{7f}b", "a\u{85}b"] {
+            assert!(announced(name, "192.168.1.9", kind).is_none(), "{name:?}");
+        }
+        assert!(announced("TV", "169.254.1.2", kind).is_none());
+    }
+
+    #[tokio::test]
+    async fn airplay_is_listed_only() {
+        let sink = announced("TV", "192.0.2.1", SinkKind::AirPlay).unwrap();
+        let source = CaptureSource::media_file(
+            nd_core::capture::MediaPlayback {
+                control: None,
+                start: None,
+                source: nd_core::media::MediaSource::File("film.mp4".into()),
+                kind: nd_core::media::MediaKind::Video,
+                title: String::new(),
+                tracks: nd_core::media::TrackChoice::default(),
+            },
+            (320, 240),
+        );
+        let refused = sink.start_stream(source).await;
+        assert!(
+            matches!(refused, Err(NdError::Unsupported(_))),
+            "{refused:?}"
+        );
+        assert_eq!(sink.state(), SinkState::Error);
     }
 
     use super::*;

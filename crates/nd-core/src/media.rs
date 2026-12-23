@@ -7,6 +7,7 @@
 //! A photo has no sound, a song has no picture, and a film may lack either,
 //! each of which stalls a pipeline built for the other.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -456,6 +457,9 @@ fn played_position(pipeline: &gst::Pipeline) -> Option<gst::ClockTime> {
 #[derive(Clone, Debug, Default)]
 pub struct FilePlaybackControl {
     pipeline: Arc<Mutex<gst::glib::WeakRef<gst::Pipeline>>>,
+    /// Whether the end of stream reached each of the pipeline's sinks, by name.
+    ended: Arc<Mutex<BTreeMap<String, bool>>>,
+    keeps_timeline: Arc<AtomicBool>,
     subtitle_style: Arc<crate::subtitles::SubtitleStyle>,
 }
 
@@ -470,10 +474,87 @@ impl FilePlaybackControl {
 
     pub fn attach(&self, pipeline: &gst::Pipeline) {
         style_subtitle_text(pipeline, &self.subtitle_style);
+        self.watch_end(pipeline);
+        self.keeps_timeline.store(false, Ordering::Relaxed);
         self.pipeline
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .set(Some(pipeline));
+    }
+
+    /// Whether the file played out, as opposed to a session ended by its
+    /// receiver. The answer outlives the pipeline.
+    pub fn played_to_end(&self) -> bool {
+        let ended = self.ended.lock().unwrap_or_else(PoisonError::into_inner);
+        !ended.is_empty() && ended.values().all(|ended| *ended)
+    }
+
+    /// Leaves `sink`, whose track nobody receives, out of [`Self::played_to_end`].
+    pub fn ignore_end_of(&self, sink: &str) {
+        self.ended
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(sink);
+    }
+
+    /// Says that the receiver let go of the file before it had shown all that
+    /// was sent, so it did not play out.
+    pub fn cut_short(&self) {
+        self.ended
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    /// Says that the stream's timestamps run on across a seek. Holds until the
+    /// next [`Self::attach`].
+    pub fn keep_timeline(&self) {
+        self.keeps_timeline.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the file can be sought while it is sent. Otherwise the receiver
+    /// would see the timestamps jump, and the file is started again instead.
+    pub fn keeps_timeline(&self) -> bool {
+        self.keeps_timeline.load(Ordering::Relaxed)
+    }
+
+    fn watch_end(&self, pipeline: &gst::Pipeline) {
+        let inputs: Vec<(String, gst::Pad)> = pipeline
+            .iterate_sinks()
+            .into_iter()
+            .flatten()
+            .filter_map(|sink| Some((sink.name().to_string(), sink.static_pad("sink")?)))
+            .collect();
+        *self.ended.lock().unwrap_or_else(PoisonError::into_inner) = inputs
+            .iter()
+            .map(|(sink, _)| (sink.clone(), false))
+            .collect();
+        for (sink, input) in inputs {
+            let shared = self.ended.clone();
+            let mark = move |ended| {
+                let mut marks = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(mark) = marks.get_mut(&sink) {
+                    *mark = ended;
+                }
+            };
+            let on_event = mark.clone();
+            input.add_probe(
+                gst::PadProbeType::EVENT_DOWNSTREAM | gst::PadProbeType::EVENT_FLUSH,
+                move |_, info| {
+                    match info.event().map(|event| event.type_()) {
+                        Some(gst::EventType::Eos) => on_event(true),
+                        // A seek back from the end.
+                        Some(gst::EventType::FlushStop) => on_event(false),
+                        _ => {}
+                    }
+                    gst::PadProbeReturn::Ok
+                },
+            );
+            // Miracast attaches to a pipeline that already plays.
+            if input.sticky_event::<gst::event::Eos>(0).is_some() {
+                mark(true);
+            }
+        }
     }
 
     /// Attaches to `pipeline` and, given a start, applies it on a worker

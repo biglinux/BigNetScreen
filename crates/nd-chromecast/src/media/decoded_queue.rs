@@ -15,7 +15,7 @@ use nd_core::capture::{CaptureSource, MediaPlayback};
 use nd_core::media::{
     FilePlaybackControl, MediaCommand, PlaybackStart, PlaybackState, seek_target,
 };
-use nd_core::sink::{Sink, SinkKind};
+use nd_core::sink::Sink;
 use nd_dlna::renderer::Renderer;
 
 use super::{MediaItem, PHOTO_SECONDS, Queue, Shared, next_command};
@@ -41,6 +41,10 @@ pub(super) struct DecodedQueue<'a> {
     cancelled: watch::Receiver<bool>,
     commands: mpsc::Receiver<MediaCommand>,
     start: Option<PlaybackStart>,
+    /// The length of an item sought while it played, for the position bar
+    /// while it is held paused. The outer `None` is an item that has not
+    /// played yet, which cannot be sought.
+    sought: Option<Option<f64>>,
 }
 
 impl<'a> DecodedQueue<'a> {
@@ -59,6 +63,7 @@ impl<'a> DecodedQueue<'a> {
             cancelled,
             commands,
             start,
+            sought: None,
         }
     }
 
@@ -74,7 +79,10 @@ impl<'a> DecodedQueue<'a> {
                 None => self.play_item(&file, &mut queue).await?,
             };
             match end {
-                ItemEnd::Next => self.shared.next_start(&mut self.start),
+                ItemEnd::Next => {
+                    self.shared.next_start(&mut self.start);
+                    self.sought = None;
+                }
                 ItemEnd::Restart => {}
                 ItemEnd::Stop => return Ok(()),
             }
@@ -90,17 +98,25 @@ impl<'a> DecodedQueue<'a> {
     /// before accepting Pause, so the handshake waits for Play instead of
     /// briefly playing a paused item.
     async fn hold_while_paused(&mut self, queue: &mut Queue) -> Option<ItemEnd> {
+        if !self.start.is_some_and(|initial| initial.paused) {
+            return None;
+        }
+        let mut tv_volume = match self.tv {
+            Some(tv) => tv.volume().await,
+            None => None,
+        };
         while let Some(mut initial) = self.start.filter(|initial| initial.paused) {
-            self.shared.update(|status| {
-                status.playback = PlaybackState {
-                    paused: true,
-                    seconds: initial.seconds,
-                    can_pause: true,
-                    volume: Some(initial.volume),
-                    muted: Some(initial.muted),
-                    ..Default::default()
-                }
-            });
+            let (volume, muted) = tv_volume.unwrap_or((initial.volume, initial.muted));
+            let held = PlaybackState {
+                paused: true,
+                seconds: initial.seconds,
+                duration: self.sought.flatten(),
+                can_pause: true,
+                can_seek: self.sought.is_some(),
+                volume: Some(volume),
+                muted: Some(muted),
+            };
+            self.shared.update(|status| status.playback = held.clone());
             let command = tokio::select! {
                 _ = self.cancelled.changed() => return Some(ItemEnd::Stop),
                 command = next_command(&mut self.commands, self.shared) => command,
@@ -111,7 +127,23 @@ impl<'a> DecodedQueue<'a> {
             if queue.edit(&command, self.shared) {
                 return Some(ItemEnd::Next);
             }
+            if let Some(tv) = self.tv
+                && tv_volume.is_some()
+                && let Some(changed) = set_tv_volume(tv, &mut tv_volume, &command).await
+            {
+                self.shared.update(|status| {
+                    status.control_error = changed.err().map(|err| err.to_string());
+                });
+                continue;
+            }
             let supported = match command {
+                MediaCommand::SeekTo(_) | MediaCommand::SeekRelative(_) => {
+                    let target = seek_restart(&command, &held, self.start);
+                    if let Some(target) = target {
+                        initial.seconds = target.seconds;
+                    }
+                    target.is_some()
+                }
                 MediaCommand::TogglePause => {
                     initial.paused = false;
                     true
@@ -181,11 +213,17 @@ impl<'a> DecodedQueue<'a> {
             polls: 0,
         };
         let mut poll = tokio::time::interval(Duration::from_millis(250));
+        poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let end = loop {
             tokio::select! {
                 biased;
                 result = &mut playing => {
                     result?;
+                    // The viewer pressed Stop, or another sender took the
+                    // screen: the next item must not take it back.
+                    if !item.control.played_to_end() {
+                        return Ok(ItemEnd::Stop);
+                    }
                     queue.advance();
                     return Ok(ItemEnd::Next);
                 }
@@ -197,6 +235,7 @@ impl<'a> DecodedQueue<'a> {
                     }
                     if let Some(restart) = self.command(&command, &mut item).await {
                         self.start = Some(restart);
+                        self.sought = Some(item.control.state().duration);
                         break ItemEnd::Restart;
                     }
                 }
@@ -224,7 +263,7 @@ impl<'a> DecodedQueue<'a> {
             return None;
         }
         if let Some(tv) = self.tv
-            && let Some(changed) = item.tv_volume_command(tv, command).await
+            && let Some(changed) = set_tv_volume(tv, &mut item.tv_volume, command).await
         {
             self.shared
                 .update(|status| status.control_error = changed.err().map(|err| err.to_string()));
@@ -233,9 +272,8 @@ impl<'a> DecodedQueue<'a> {
         // A jump inside a stream that is already live sends the receiver
         // timestamps that run backwards or leap, and some receivers then
         // drop the stream. Starting the item again from there works as any
-        // start does. Cast mirroring keeps its own timeline across a jump,
-        // and starting again would close the receiver's app.
-        if self.sink.info().kind != SinkKind::Chromecast
+        // start does.
+        if !item.control.keeps_timeline()
             && let Some(restart) = seek_restart(command, &item.control.state(), self.start)
         {
             return Some(restart);
@@ -266,25 +304,6 @@ struct ItemPlayback {
 }
 
 impl ItemPlayback {
-    /// Sets the television's volume or mute. `None` when the command is not
-    /// one of those.
-    async fn tv_volume_command(
-        &mut self,
-        tv: &Renderer,
-        command: &MediaCommand,
-    ) -> Option<Result<()>> {
-        let muted = self.tv_volume.is_some_and(|(_, muted)| muted);
-        let level = self.tv_volume.map_or(1.0, |(level, _)| level);
-        let changed = match *command {
-            MediaCommand::SetVolume(level) if level.is_finite() && (0.0..=1.0).contains(&level) => {
-                tv.set_volume(level).await.map(|()| (level, muted))
-            }
-            MediaCommand::SetMute(muted) => tv.set_mute(muted).await.map(|()| (level, muted)),
-            _ => return None,
-        };
-        Some(changed.map(|volume| self.tv_volume = Some(volume)))
-    }
-
     /// Publishes the playback state. True when a photo has been shown long
     /// enough to move on.
     async fn poll(&mut self, tv: Option<&Renderer>, shared: &Shared) -> bool {
@@ -315,6 +334,24 @@ impl ItemPlayback {
         shared.update(|status| status.playback = playback);
         false
     }
+}
+
+/// Sets the television's volume or mute, keeping what it took in `known`.
+/// `None` when the command is not one of those.
+async fn set_tv_volume(
+    tv: &Renderer,
+    known: &mut Option<(f64, bool)>,
+    command: &MediaCommand,
+) -> Option<Result<()>> {
+    let (level, muted) = known.unwrap_or((1.0, false));
+    let changed = match *command {
+        MediaCommand::SetVolume(level) if level.is_finite() && (0.0..=1.0).contains(&level) => {
+            tv.set_volume(level).await.map(|()| (level, muted))
+        }
+        MediaCommand::SetMute(muted) => tv.set_mute(muted).await.map(|()| (level, muted)),
+        _ => return None,
+    };
+    Some(changed.map(|volume| *known = Some(volume)))
 }
 
 /// The start the stream itself plays from. A television with a volume of
@@ -369,7 +406,8 @@ fn seek_restart(
 mod tests {
     use super::super::MediaSession;
     use super::super::recording_sink::RecordingSink;
-    use super::super::tests::fixture;
+    use super::super::television::{Answer, Television};
+    use super::super::tests::{finished, fixture, published};
     use super::*;
     use std::path::PathBuf;
 
@@ -471,6 +509,148 @@ mod tests {
         .await
         .unwrap();
         assert!(session.status().error.is_none());
+    }
+
+    #[tokio::test]
+    async fn only_played_out_file_advances() {
+        // A cold plugin registry is scanned here, outside the deadlines below.
+        nd_core::pipeline::init().unwrap();
+        let sink = RecordingSink::new();
+        let session = MediaSession::start_mirroring(
+            sink.clone(),
+            vec![fixture("a.mp4"), fixture("b.mp4"), fixture("c.mp4")],
+            None,
+        )
+        .unwrap();
+        sink.ready.notified().await;
+        sink.play_out.notify_one();
+        tokio::time::timeout(Duration::from_secs(5), sink.ready.notified())
+            .await
+            .expect("the next file follows one that played out");
+        // Stop on the television's remote: the next film must not take it back.
+        sink.stop_on_receiver.notify_one();
+        let status = finished(&session).await;
+        assert_eq!(status.error, None);
+        assert_eq!(
+            *sink.started.lock().unwrap(),
+            [PathBuf::from("a.mp4"), PathBuf::from("b.mp4")]
+        );
+    }
+
+    #[tokio::test]
+    async fn held_item_moves_the_sets_volume() {
+        nd_core::pipeline::init().unwrap();
+        let tv = Television::start(|action, _| {
+            Answer::Of(match action {
+                "GetVolume" => "<CurrentVolume>40</CurrentVolume>".into(),
+                "GetMute" => "<CurrentMute>0</CurrentMute>".into(),
+                _ => String::new(),
+            })
+        })
+        .await;
+        let sink = RecordingSink::new();
+        let start = PlaybackStart {
+            seconds: 0.0,
+            paused: true,
+            volume: 1.0,
+            muted: false,
+            height: 0,
+        };
+        let session = MediaSession::start_upnp(
+            sink,
+            tv.renderer.clone(),
+            vec![fixture("a.mkv")],
+            0,
+            Some(start),
+        )
+        .unwrap();
+        let held = published(&session, |status| status.playback.can_pause).await;
+        assert_eq!(held.playback.volume, Some(0.4), "the set's level, not ours");
+        session.command(MediaCommand::SetVolume(0.25)).unwrap();
+        published(&session, |status| status.playback.volume == Some(0.25)).await;
+        let asked = tv.asked("SetVolume");
+        assert_eq!(asked.len(), 1);
+        assert!(asked[0].contains("<DesiredVolume>25<"), "{asked:?}");
+        session.stop();
+        finished(&session).await;
+    }
+
+    #[tokio::test]
+    async fn seek_restarts_unless_timeline_runs_on() {
+        use gstreamer::{self as gst, prelude::*};
+        nd_core::pipeline::init().unwrap();
+        let film = gst::parse::launch(&format!(
+            "videotestsrc name={} num-buffers=600 ! fakesink sync=true",
+            nd_core::pipeline::FILE_DECODER_NAME
+        ))
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let _guard = nd_core::pipeline::PipelineGuard::new(film.clone());
+        let control = FilePlaybackControl::default();
+        control.attach(&film);
+        film.set_state(gst::State::Playing).unwrap();
+        film.state(gst::ClockTime::from_seconds(5)).0.unwrap();
+        let mut item = ItemPlayback {
+            control: control.clone(),
+            photo: false,
+            photo_started: None,
+            tv_volume: None,
+            polls: 0,
+        };
+        let shared = Shared::default();
+        let (_commands, incoming) = mpsc::channel(1);
+        let (_cancel, cancelled) = watch::channel(false);
+        let queue = DecodedQueue::new(
+            RecordingSink::new(),
+            None,
+            &shared,
+            cancelled,
+            incoming,
+            None,
+        );
+        let seek = MediaCommand::SeekTo(12.0);
+        let restart = queue.command(&seek, &mut item).await;
+        assert_eq!(restart.map(|start| start.seconds), Some(12.0));
+        control.keep_timeline();
+        assert!(queue.command(&seek, &mut item).await.is_none());
+        assert_eq!(shared.status.lock().unwrap().control_error, None);
+        assert!(control.state().seconds >= 12.0, "sought where it plays");
+    }
+
+    #[tokio::test]
+    async fn sought_item_held_paused_seeks_again() {
+        let shared = Shared::default();
+        let (commands, incoming) = mpsc::channel(8);
+        let (_cancel, cancelled) = watch::channel(false);
+        let start = PlaybackStart {
+            seconds: 30.0,
+            paused: true,
+            volume: 1.0,
+            muted: false,
+            height: 0,
+        };
+        let sink = RecordingSink::new();
+        let mut decoded = DecodedQueue::new(sink, None, &shared, cancelled, incoming, Some(start));
+        // What a seek of a paused film leaves behind.
+        decoded.sought = Some(Some(100.0));
+        let mut queue = Queue::new(vec![fixture("a.mp4")]);
+        let play = async {
+            commands
+                .send(MediaCommand::SeekRelative(20.0))
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let held = shared.status.lock().unwrap().playback.clone();
+            commands.send(MediaCommand::SetPaused(false)).await.unwrap();
+            held
+        };
+        let (end, held) = tokio::join!(decoded.hold_while_paused(&mut queue), play);
+        assert!(end.is_none(), "played once asked to");
+        assert_eq!((held.seconds, held.duration), (50.0, Some(100.0)));
+        assert!(held.can_seek);
+        assert_eq!(decoded.start.unwrap().seconds, 50.0);
+        assert_eq!(shared.status.lock().unwrap().control_error, None);
     }
 
     #[tokio::test]

@@ -1,5 +1,6 @@
 //! A sink standing in for a receiver in the queue tests: it records what it
-//! was asked to play and plays until told to stop.
+//! was asked to play and plays until told to stop, by the queue or by the
+//! test.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -17,6 +18,10 @@ pub(super) struct RecordingSink {
     pub(super) initial: Mutex<Vec<Option<PlaybackStart>>>,
     cancel: watch::Sender<bool>,
     pub(super) ready: tokio::sync::Notify,
+    /// The viewer stops the item on the receiver.
+    pub(super) stop_on_receiver: tokio::sync::Notify,
+    /// The item reaches its end.
+    pub(super) play_out: tokio::sync::Notify,
 }
 
 #[async_trait::async_trait]
@@ -42,8 +47,17 @@ impl Sink for RecordingSink {
         };
         self.started.lock().unwrap().push(path);
         self.ready.notify_one();
-        cancelled.changed().await.unwrap();
-        tokio::time::sleep(Duration::from_millis(10)).await;
+        tokio::select! {
+            changed = cancelled.changed() => {
+                changed.unwrap();
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            () = self.stop_on_receiver.notified() => {}
+            () = self.play_out.notified() => {
+                let control = media.control.unwrap();
+                tokio::task::spawn_blocking(move || run_to_end(&control)).await.unwrap();
+            }
+        }
         Ok(())
     }
     async fn stop_stream(&self) -> Result<()> {
@@ -59,8 +73,29 @@ impl RecordingSink {
             initial: Mutex::new(Vec::new()),
             cancel: watch::channel(false).0,
             ready: tokio::sync::Notify::new(),
+            stop_on_receiver: tokio::sync::Notify::new(),
+            play_out: tokio::sync::Notify::new(),
         })
     }
+}
+
+/// Runs a pipeline under `control` until its end of stream, as a protocol
+/// does with a file.
+fn run_to_end(control: &nd_core::media::FilePlaybackControl) {
+    use gstreamer::{self as gst, prelude::*};
+    let pipeline = gst::parse::launch("fakesrc num-buffers=1 ! fakesink")
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+    let guard = nd_core::pipeline::PipelineGuard::new(pipeline.clone());
+    control.attach(&pipeline);
+    pipeline.set_state(gst::State::Playing).unwrap();
+    pipeline
+        .bus()
+        .unwrap()
+        .timed_pop_filtered(gst::ClockTime::from_seconds(5), &[gst::MessageType::Eos])
+        .unwrap();
+    drop(guard);
 }
 
 /// Reads one HTTP request: its head and its body.
