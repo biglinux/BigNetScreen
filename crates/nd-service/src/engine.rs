@@ -37,6 +37,9 @@ pub use snapshot::{MediaOwner, Snapshot};
 
 /// After this long with no receiver, the service stops saying "searching".
 const EMPTY_HINT_AFTER: Duration = Duration::from_secs(12);
+/// How long a search lasts with automatic discovery off. Long enough to
+/// choose a receiver: the Wi-Fi Direct ones are forgotten soon after it.
+const SEARCH_ONCE_FOR: Duration = Duration::from_secs(120);
 /// The prefix of every failure to change the virtual sound card, so a later
 /// settings change knows to try again.
 const SOUND_CARD_FAILED: &str = "could not change the virtual sound card";
@@ -77,7 +80,7 @@ pub enum Command {
         files: Vec<MediaFile>,
         reply: oneshot::Sender<Result<(), String>>,
     },
-    ControlMedia(MediaCommand),
+    ControlMedia(MediaCommand, oneshot::Sender<Result<(), String>>),
     StartPlayer {
         sender: String,
         target: String,
@@ -101,6 +104,7 @@ pub enum Command {
 enum Event {
     Discovery(DiscoveryEvent, u64),
     SearchTimedOut(u64),
+    SearchEnded(u64),
     VirtualSupported(bool),
     LinkMeasured(u64, Option<Duration>),
     CastFinished {
@@ -287,6 +291,8 @@ impl Engine {
             tokio::select! {
                 command = commands.recv() => match command {
                     Some(Command::Shutdown) | None => break,
+                    // Every client that leaves the bus is reported.
+                    Some(Command::PlayerGone(sender)) if !self.owns_player(&sender) => continue,
                     Some(command) => self.command(command).await,
                 },
                 Some(event) = event_rx.recv() => self.event(event),
@@ -305,6 +311,10 @@ impl Engine {
             }
             self.publish();
         }
+        // Refuse what arrives from here on, instead of leaving it unanswered
+        // until the cleanup ends.
+        commands.close();
+        while commands.try_recv().is_ok() {}
         self.finish_shutdown(&mut event_rx).await;
     }
 
@@ -341,6 +351,9 @@ impl Engine {
     }
 
     async fn command(&mut self, command: Command) {
+        if !matches!(command, Command::PlayerGone(_)) {
+            self.last_client_activity = Some(tokio::time::Instant::now());
+        }
         match command {
             Command::Cast {
                 id,
@@ -354,7 +367,6 @@ impl Engine {
             }
             Command::Stop => self.stop_everything(),
             Command::Rescan => self.rescan(),
-            Command::KeepAlive => self.last_client_activity = Some(tokio::time::Instant::now()),
             Command::RestartWhenIdle => self.restart_requested = true,
             Command::SetAutoDiscovery(on, reply) => {
                 let _ = reply.send(self.set_auto_discovery(on).await);
@@ -373,12 +385,12 @@ impl Engine {
                     None,
                 ));
             }
-            Command::ControlMedia(command) => {
-                if let Some(session) = &self.media_session
-                    && let Err(err) = session.command(command)
-                {
-                    self.status = Status::error(err.to_string());
-                }
+            Command::ControlMedia(command, reply) => {
+                let result = match &self.media_session {
+                    Some(session) => session.command(command).map_err(|err| err.to_string()),
+                    None => Ok(()),
+                };
+                let _ = reply.send(result);
             }
             Command::StartPlayer {
                 sender,
@@ -399,16 +411,18 @@ impl Engine {
                 let _ = reply.send(result);
             }
             Command::PlayerGone(sender) => {
-                if self
-                    .media_owner
-                    .as_ref()
-                    .is_some_and(|owner| owner.sender == sender)
-                {
+                if self.owns_player(&sender) {
                     self.stop_everything();
                 }
             }
-            Command::Shutdown => {}
+            Command::KeepAlive | Command::Shutdown => {}
         }
+    }
+
+    fn owns_player(&self, sender: &str) -> bool {
+        self.media_owner
+            .as_ref()
+            .is_some_and(|owner| owner.sender == sender)
     }
 
     async fn set_auto_discovery(&mut self, on: bool) -> Result<(), String> {
@@ -448,12 +462,8 @@ impl Engine {
         self.audio_pending |= card_changed || retry_audio;
         // The receiver list a client is showing is the result of the old
         // protocol choice, so discovery restarts now.
-        if discovery_changed {
+        if discovery_changed || protocol_changed {
             self.apply_discovery_preference();
-        } else if protocol_changed && self.settings.auto_discovery {
-            self.rescan();
-        } else if protocol_changed {
-            self.abort_discovery();
         }
         let result = self.reconcile_audio().await;
         if let Err(err) = &result {
@@ -508,6 +518,12 @@ impl Engine {
             Event::SearchTimedOut(generation) => {
                 if generation == self.generation && self.registry.is_empty() {
                     self.searching = false;
+                    self.refresh_status();
+                }
+            }
+            Event::SearchEnded(generation) => {
+                if generation == self.generation && !self.settings.auto_discovery {
+                    self.abort_discovery();
                     self.refresh_status();
                 }
             }
@@ -598,7 +614,11 @@ impl Engine {
             self.status = Status::of(StatusKind::Sending);
             return;
         }
-        if !self.settings.auto_discovery && self.registry.is_empty() {
+        if !self.settings.auto_discovery
+            && !self.searching
+            && self.discovery.is_none()
+            && self.registry.is_empty()
+        {
             self.status = Status::of(StatusKind::DiscoveryOff);
             return;
         }
@@ -670,7 +690,7 @@ mod tests {
 
     /// The smallest thing that satisfies `Sink`. `nd_core::dummy` keeps its own
     /// private, and the tests here ask it its name and what it is doing.
-    struct TestSink(String, SinkState);
+    struct TestSink(String, SinkState, SinkKind);
 
     #[async_trait::async_trait]
     impl Sink for TestSink {
@@ -678,7 +698,7 @@ mod tests {
             SinkInfo {
                 id: self.0.clone(),
                 display_name: self.0.clone(),
-                kind: SinkKind::Dummy,
+                kind: self.2,
                 address: None,
             }
         }
@@ -694,11 +714,19 @@ mod tests {
     }
 
     pub(super) fn sink(id: &str) -> Arc<dyn Sink> {
-        Arc::new(TestSink(id.to_string(), SinkState::Disconnected))
+        sink_of(id, SinkKind::Dummy)
+    }
+
+    pub(super) fn sink_of(id: &str, kind: SinkKind) -> Arc<dyn Sink> {
+        Arc::new(TestSink(id.to_string(), SinkState::Disconnected, kind))
     }
 
     pub(super) fn streaming_sink(id: &str) -> Arc<dyn Sink> {
-        Arc::new(TestSink(id.to_string(), SinkState::Streaming))
+        Arc::new(TestSink(
+            id.to_string(),
+            SinkState::Streaming,
+            SinkKind::Dummy,
+        ))
     }
 
     pub(super) fn engine() -> Engine {
@@ -772,6 +800,41 @@ mod tests {
         });
         assert_eq!(engine.status, Status::found(1));
         assert!(engine.active_cast.is_none());
+    }
+
+    #[tokio::test]
+    async fn only_the_owner_ends_a_player() {
+        let mut engine = engine();
+        engine.active_sink = Some(streaming_sink("a"));
+        engine.media_owner = Some(MediaOwner {
+            id: "session".into(),
+            sender: ":1.10".into(),
+            receiver: "a".into(),
+        });
+        engine.command(Command::PlayerGone(":1.11".into())).await;
+        assert!(!engine.status.is(StatusKind::Stopping));
+        assert!(engine.last_client_activity.is_none());
+        engine.command(Command::PlayerGone(":1.10".into())).await;
+        assert!(engine.status.is(StatusKind::Stopping));
+    }
+
+    #[tokio::test]
+    async fn calls_extend_the_service() {
+        let mut engine = engine();
+        engine.command(Command::Stop).await;
+        assert!(engine.last_client_activity.is_some());
+    }
+
+    #[test]
+    fn an_older_session_measures_nothing() {
+        let mut engine = engine();
+        engine.active_sink = Some(streaming_sink("a"));
+        engine.operation_generation = 2;
+        engine.probing = true;
+        engine.event(Event::LinkMeasured(1, None));
+        assert!(engine.probing && engine.measured.is_none());
+        engine.event(Event::LinkMeasured(2, None));
+        assert!(!engine.probing && engine.measured == Some(None));
     }
 
     #[tokio::test(start_paused = true)]

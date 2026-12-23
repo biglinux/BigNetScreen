@@ -11,40 +11,24 @@ use nd_core::capture::SourceType;
 use nd_core::meta::MetaProvider;
 use nd_core::provider::{DiscoveryEvent, Provider};
 use nd_core::settings::Protocol;
+use nd_core::sink::Sink;
 use nd_wfd::WfdP2pProvider;
 
-use super::{EMPTY_HINT_AFTER, Engine, Event};
+use super::{EMPTY_HINT_AFTER, Engine, Event, SEARCH_ONCE_FOR};
 use crate::wire::{Issue, Status, StatusKind};
 
 impl Engine {
     pub(super) fn discovery_event(&mut self, event: DiscoveryEvent) {
         match event {
-            DiscoveryEvent::Added(sink) | DiscoveryEvent::Updated(sink) => {
-                let id = sink.info().id;
-                if !self.registry.contains_key(&id)
-                    && self.registry.len() >= nd_core::provider::MAX_RECEIVERS
-                {
-                    return;
-                }
-                if !self.order.contains(&id) {
-                    self.order.push(id.clone());
-                }
-                // An existing receiver is updated, never replaced: swapping the
-                // `Arc` mid-session would lose the connection running on it.
-                if self.active_cast.as_ref() != Some(&id) {
-                    self.registry.insert(id, sink);
-                }
-                self.searching = false;
-                self.refresh_status();
-            }
+            DiscoveryEvent::Added(sink) => self.listed(sink, false),
+            DiscoveryEvent::Updated(sink) => self.listed(sink, true),
             DiscoveryEvent::Removed(id) => {
-                // Never remove the receiver that is streaming: a momentary mDNS
-                // dropout would take the running session's row away.
-                if self.active_cast.as_deref() == Some(id.as_str()) {
-                    return;
-                }
                 self.registry.remove(&id);
-                self.order.retain(|listed| listed != &id);
+                // The row of a running session stays until it ends: it may
+                // have missed one announcement only.
+                if self.active_cast.as_ref() != Some(&id) {
+                    self.order.retain(|listed| listed != &id);
+                }
                 self.refresh_status();
             }
             DiscoveryEvent::ProviderUnavailable { provider, reason } => {
@@ -70,10 +54,37 @@ impl Engine {
         }
     }
 
+    /// Lists a receiver, or takes what changed about one already listed.
+    fn listed(&mut self, sink: Arc<dyn Sink>, updated: bool) {
+        let id = sink.info().id;
+        if !self.registry.contains_key(&id)
+            && self.registry.len() >= nd_core::provider::MAX_RECEIVERS
+        {
+            return;
+        }
+        if !self.order.contains(&id) {
+            self.order.push(id.clone());
+        }
+        // A receiver announces itself again while it plays. The entry of the
+        // running session stays, to carry the failure it may end with, unless
+        // the receiver now answers elsewhere.
+        let same_session = self.active_cast.as_ref() == Some(&id)
+            && self
+                .registry
+                .get(&id)
+                .is_some_and(|listed| listed.info() == sink.info());
+        if updated || !same_session {
+            self.registry.insert(id, sink);
+        }
+        self.searching = false;
+        self.refresh_status();
+    }
+
     pub(super) fn abort_discovery(&mut self) {
         if let Some(task) = self.discovery.take() {
             task.abort();
         }
+        self.searching = false;
         self.generation += 1;
     }
 
@@ -82,7 +93,6 @@ impl Engine {
             self.rescan();
         } else {
             self.abort_discovery();
-            self.searching = false;
             self.refresh_status();
         }
     }
@@ -122,6 +132,13 @@ impl Engine {
             tokio::time::sleep(EMPTY_HINT_AFTER).await;
             let _ = events.send(Event::SearchTimedOut(generation)).await;
         });
+        if !self.settings.auto_discovery {
+            let events = self.events.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(SEARCH_ONCE_FOR).await;
+                let _ = events.send(Event::SearchEnded(generation)).await;
+            });
+        }
         self.discovery = Some(handle);
     }
 
@@ -223,12 +240,68 @@ mod tests {
     #[test]
     fn streaming_receiver_survives_dropout() {
         let mut engine = engine();
+        engine.searching = false;
         engine.order.push("a".into());
         engine.registry.insert("a".into(), sink("a"));
         engine.active_cast = Some("a".into());
         engine.active_sink = Some(sink("a"));
         engine.discovery_event(DiscoveryEvent::Removed("a".into()));
-        assert!(engine.order.contains(&"a".to_string()));
+        engine.publish();
+        assert_eq!(engine.snapshots.borrow().receivers.len(), 1);
+        // Gone for good, it leaves the list with its session.
+        engine.event(Event::CastFinished {
+            id: "a".into(),
+            error: None,
+            ndi_runtime_unavailable: false,
+        });
+        engine.publish();
+        assert!(engine.snapshots.borrow().receivers.is_empty());
+        assert_eq!(engine.status, Status::of(StatusKind::Empty));
+    }
+
+    #[tokio::test]
+    async fn one_search_ends_with_discovery_off() {
+        let mut engine = engine();
+        engine.settings.auto_discovery = false;
+        engine.settings.protocol = Protocol::Cast;
+        engine.rescan();
+        assert_eq!(engine.status, Status::of(StatusKind::Searching));
+        let generation = engine.generation;
+        engine.discovery_event(DiscoveryEvent::Added(sink("a")));
+        engine.event(Event::SearchEnded(generation - 1));
+        assert!(engine.discovery.is_some());
+        assert_eq!(engine.status, Status::found(1));
+        engine.event(Event::SearchEnded(generation));
+        assert!(engine.discovery.is_none());
+        // What the ended search still had to say is not heard.
+        engine.event(Event::Discovery(
+            DiscoveryEvent::Removed("a".into()),
+            generation,
+        ));
+        assert_eq!(engine.status, Status::found(1));
+
+        // Nothing found is said until the search ends.
+        engine.rescan();
+        engine.event(Event::SearchTimedOut(engine.generation));
+        assert_eq!(engine.status, Status::of(StatusKind::Empty));
+        engine.event(Event::SearchEnded(engine.generation));
+        assert_eq!(engine.status, Status::of(StatusKind::DiscoveryOff));
+    }
+
+    #[test]
+    fn announcements_keep_a_running_session() {
+        let mut engine = engine();
+        let playing = sink("a");
+        engine.order.push("a".into());
+        engine.registry.insert("a".into(), playing.clone());
+        engine.active_cast = Some("a".into());
+        engine.active_sink = Some(playing.clone());
+        engine.discovery_event(DiscoveryEvent::Added(sink("a")));
+        assert!(Arc::ptr_eq(&engine.registry["a"], &playing));
+        let moved = sink("a");
+        engine.discovery_event(DiscoveryEvent::Updated(moved.clone()));
+        assert!(Arc::ptr_eq(&engine.registry["a"], &moved));
+        assert!(Arc::ptr_eq(engine.active_sink.as_ref().unwrap(), &playing));
     }
 
     #[test]
