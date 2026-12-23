@@ -96,39 +96,33 @@ fn newer_versions_keys_survive_a_save() {
 }
 
 #[test]
-fn misworded_sound_choice_is_unknown() {
-    for (text, understood) in [
-        ("system_audio = off", false),
-        ("virtual_audio = yes", false),
-        ("# system_audio = off", true),
-        ("microphone = no", true),
+fn unclear_sound_choice_sends_less() {
+    for (text, sound) in [
+        ("system_audio = off", (false, false)),
+        ("virtual_audio = yes", (true, true)),
+        ("# system_audio = off", (true, false)),
     ] {
-        let (settings, not_understood) = Settings::from_file(text);
-        let loaded = Loaded {
-            settings: settings.clone(),
-            not_understood,
-            ..Default::default()
-        };
-        assert_eq!(loaded.chosen().is_ok(), understood, "{text}");
-        let other_change = Settings {
-            fps: 24,
-            ..settings.clone()
-        };
-        let sound_change = Settings {
-            system_audio: !settings.system_audio,
-            virtual_audio: !settings.virtual_audio,
-            ..settings.clone()
-        };
-        for (change, settled) in [
-            (other_change, understood),
-            (sound_change, true),
-            (settings, true),
-        ] {
-            let mut changed = loaded.clone();
-            changed.choose(&change);
-            assert_eq!(changed.chosen().is_ok(), settled, "{text}: {change:?}");
-        }
+        let settings = read(text);
+        let read = (settings.system_audio, settings.virtual_audio);
+        assert_eq!(read, sound, "{text}");
     }
+}
+
+#[test]
+fn changed_setting_replaces_its_line() {
+    let (settings, not_understood) = Settings::from_file("quality = 8k");
+    let mut loaded = Loaded {
+        settings: settings.clone(),
+        not_understood,
+        ..Default::default()
+    };
+    loaded.choose(&settings);
+    assert_eq!(loaded.not_understood, "quality = 8k\n");
+    loaded.choose(&Settings {
+        quality: Quality::Low,
+        ..settings
+    });
+    assert!(loaded.not_understood.is_empty());
 }
 
 #[test]
@@ -299,9 +293,8 @@ fn every_quality_survives_the_file() {
 
 #[test]
 fn unreadable_switch_keeps_default() {
-    let settings = read(
-        "system_audio = yes\nhardware_encoding = on\nauto_discovery = TRUE\nmicrophone = 1\nvirtual_audio = true",
-    );
+    let settings =
+        read("hardware_encoding = on\nauto_discovery = TRUE\nmicrophone = 1\nvirtual_audio = true");
     assert_eq!(
         settings,
         Settings {

@@ -295,8 +295,9 @@ impl Settings {
             "custom_height" => self.custom_height = valid_dimension(value.parse().ok()?),
             "fps" => self.fps = value.parse::<u32>().ok()?.clamp(1, 60),
             "hardware_encoding" => self.hardware_encoding = value.parse().ok()?,
-            "system_audio" => self.system_audio = value.parse().ok()?,
-            "virtual_audio" => self.virtual_audio = value.parse().ok()?,
+            // What is not understood sends less sound, never more.
+            "system_audio" => self.system_audio = value.parse().unwrap_or(false),
+            "virtual_audio" => self.virtual_audio = value.parse().unwrap_or(true),
             "microphone" => self.microphone = value.parse().ok()?,
             "mic_volume" => self.mic_volume = value.parse::<u32>().ok()?.min(100) as u8,
             "auto_discovery" => self.auto_discovery = value.parse().ok()?,
@@ -377,17 +378,8 @@ struct Loaded {
 }
 
 impl Loaded {
-    /// The settings in force, unless they only stand in for an unread file, or
-    /// for a choice of sound it words in a way not understood.
+    /// The settings in force, unless they only stand in for an unread file.
     fn chosen(&self) -> std::io::Result<Settings> {
-        for key in ["system_audio", "virtual_audio"] {
-            if value_of(&self.not_understood, key).is_some() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    format!("{key} is neither true nor false in the settings file"),
-                ));
-            }
-        }
         match self.read_error {
             Some(kind) if self.never_read => Err(std::io::Error::new(
                 kind,
@@ -398,16 +390,12 @@ impl Loaded {
     }
 
     /// Puts `settings` in force. A line not understood goes once its setting is
-    /// chosen here, by a change or by restoring the settings already in force.
+    /// changed here.
     fn choose(&mut self, settings: &Settings) {
         let (before, after) = (self.settings.to_file(), settings.to_file());
-        let restored = before == after;
         let kept = |line: &&str| {
-            let Some((key, _)) = key_and_value(line) else {
-                return true;
-            };
-            let chosen = value_of(&after, key);
-            chosen.is_none() || (!restored && chosen == value_of(&before, key))
+            key_and_value(line)
+                .is_none_or(|(key, _)| value_of(&before, key) == value_of(&after, key))
         };
         self.not_understood = self
             .not_understood
