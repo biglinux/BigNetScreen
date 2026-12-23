@@ -139,8 +139,8 @@ pub(super) async fn read_raw_message<R: AsyncRead + Unpin>(reader: &mut R) -> Re
         .map_err(NdError::network)?;
 
     let msg = CastMessage::decode(&buf[..]).map_err(NdError::protocol)?;
-    // The raw dialogue is what interoperability with a real receiver is
-    // debugged from: `RUST_LOG=nd_chromecast=trace`.
+    // Which namespaces a receiver speaks, and how much: a payload can hold
+    // the address of the person's media (`RUST_LOG=nd_chromecast=trace`).
     tracing::trace!(
         namespace = %msg.namespace,
         bytes = msg.payload_utf8.as_ref().map_or(0, String::len),
