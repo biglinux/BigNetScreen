@@ -138,7 +138,7 @@ impl Engine {
             )
             .map_err(|err| err.to_string())?;
             self.media_session = Some(session);
-            self.media_target = Some(target);
+            self.media_target = Some(sink);
             self.status = Status::of(StatusKind::Sending);
             self.refresh_status();
             return Ok(());
@@ -155,7 +155,7 @@ impl Engine {
             None => MediaSession::start_mirroring(sink.clone(), files, start),
         }
         .map_err(|err| err.to_string())?;
-        self.media_target = Some(target.clone());
+        self.media_target = Some(sink.clone());
         self.active_cast = Some(target);
         self.active_sink = Some(sink);
         self.media_session = Some(session);
@@ -186,7 +186,7 @@ impl Engine {
                 if nd_chromecast::identity::refused_for_identity(&error)
                     && let Some(target) = target
                 {
-                    self.refused = Some((target, error.clone()));
+                    self.refused = Some((target.info().id, error.clone()));
                 }
                 self.status = Status::error(error);
             }

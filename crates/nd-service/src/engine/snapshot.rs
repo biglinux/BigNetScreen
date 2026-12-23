@@ -19,6 +19,8 @@ pub struct Snapshot {
     pub media_owner: Option<MediaOwner>,
     pub media_volume: Option<f64>,
     pub media_muted: Option<bool>,
+    /// How many calls are still reading the files they were given.
+    pub reading: u32,
     pub virtual_available: bool,
     pub settings: Settings,
     pub last_client_activity: Option<tokio::time::Instant>,
@@ -45,6 +47,7 @@ impl Snapshot {
             media_owner: None,
             media_volume: None,
             media_muted: None,
+            reading: 0,
             virtual_available: false,
             settings,
             last_client_activity: None,
@@ -79,11 +82,7 @@ impl Engine {
             .order
             .iter()
             .filter_map(|id| {
-                let sink = if self.active_cast.as_ref() == Some(id) {
-                    self.active_sink.as_ref()
-                } else {
-                    self.registry.get(id)
-                }?;
+                let sink = self.running_sink(id).or_else(|| self.registry.get(id))?;
                 let mut receiver = Receiver::of(sink.as_ref());
                 if let Some((refused, why)) = &self.refused
                     && refused == id
@@ -133,6 +132,7 @@ impl Engine {
             media_owner: self.media_owner.clone(),
             media_volume,
             media_muted,
+            reading: self.reading,
             virtual_available: self.virtual_available,
             settings: self.settings.clone(),
             last_client_activity: self.last_client_activity,

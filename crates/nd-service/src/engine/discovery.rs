@@ -26,7 +26,7 @@ impl Engine {
                 self.registry.remove(&id);
                 // The row of a running session stays until it ends: it may
                 // have missed one announcement only.
-                if self.active_cast.as_ref() != Some(&id) {
+                if self.running_sink(&id).is_none() {
                     self.order.retain(|listed| listed != &id);
                 }
                 self.refresh_status();
@@ -68,7 +68,7 @@ impl Engine {
         // A receiver announces itself again while it plays. The entry of the
         // running session stays, to carry the failure it may end with, unless
         // the receiver now answers elsewhere.
-        let same_session = self.active_cast.as_ref() == Some(&id)
+        let same_session = self.running_sink(&id).is_some()
             && self
                 .registry
                 .get(&id)
@@ -107,10 +107,13 @@ impl Engine {
         self.abort_discovery();
         self.issues.clear();
         self.searching = true;
-        self.registry
-            .retain(|id, _| self.active_cast.as_ref() == Some(id));
-        self.order
-            .retain(|id| self.active_cast.as_ref() == Some(id));
+        let running = self
+            .order
+            .iter()
+            .find(|id| self.running_sink(id).is_some())
+            .cloned();
+        self.registry.retain(|id, _| Some(id) == running.as_ref());
+        self.order.retain(|id| Some(id) == running.as_ref());
         self.refresh_status();
         self.start_discovery();
     }
@@ -257,6 +260,28 @@ mod tests {
         engine.publish();
         assert!(engine.snapshots.borrow().receivers.is_empty());
         assert_eq!(engine.status, Status::of(StatusKind::Empty));
+    }
+
+    #[tokio::test]
+    async fn receiver_playing_files_stays_listed() {
+        let mut engine = engine();
+        engine.settings.auto_discovery = false;
+        engine.settings.protocol = Protocol::Cast;
+        for id in ["a", "b"] {
+            engine.discovery_event(DiscoveryEvent::Added(sink(id)));
+        }
+        engine.media_target = Some(sink("a"));
+        let listed = |engine: &mut Engine| {
+            engine.publish();
+            let receivers = &engine.snapshots.borrow().receivers;
+            receivers.iter().map(|r| r.id.clone()).collect::<Vec<_>>()
+        };
+        engine.rescan();
+        assert_eq!(listed(&mut engine), ["a"]);
+        engine.discovery_event(DiscoveryEvent::Removed("a".into()));
+        assert_eq!(listed(&mut engine), ["a"]);
+        engine.media_target = None;
+        assert!(listed(&mut engine).is_empty());
     }
 
     #[tokio::test]

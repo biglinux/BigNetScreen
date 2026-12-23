@@ -70,6 +70,9 @@ pub enum Command {
     Stop,
     Rescan,
     KeepAlive,
+    /// A call starts, or ends, reading the files it was given: the service
+    /// stays while one is open.
+    Reading(bool),
     /// Exit once nothing is being shared, so the next call starts a process
     /// that loads runtimes installed since this one started.
     RestartWhenIdle,
@@ -215,7 +218,8 @@ struct Engine {
     media_session: Option<MediaSession>,
     media_owner: Option<MediaOwner>,
     /// The receiver files are being sent to.
-    media_target: Option<String>,
+    media_target: Option<Arc<dyn Sink>>,
+    reading: u32,
     /// A receiver refused for proving another identity while files were sent
     /// to it, and why. Its row says so, like a refused screen does, until the
     /// next attempt to it: that is where the person can trust it again.
@@ -251,6 +255,7 @@ impl Engine {
             generation: 0,
             media_session: None,
             media_target: None,
+            reading: 0,
             refused: None,
             media_owner: None,
             measured: None,
@@ -316,6 +321,15 @@ impl Engine {
         commands.close();
         while commands.try_recv().is_ok() {}
         self.finish_shutdown(&mut event_rx).await;
+        // The card goes with the service: left behind, a sink that discards
+        // everything stays on the output list, and whoever picked it, or a
+        // session manager that fell back to it, has a computer with no sound.
+        // The next start puts it back (`reconcile_audio`, and every cast that
+        // needs it), and the session manager remembers by name what was routed
+        // to it, so the routing survives the gap.
+        if let Err(err) = nd_core::virtual_sink::remove().await {
+            tracing::warn!(%err, "could not remove the virtual sound card on the way out");
+        }
     }
 
     async fn finish_shutdown(&mut self, events: &mut mpsc::Receiver<Event>) {
@@ -338,15 +352,6 @@ impl Engine {
             .is_err()
         {
             tracing::warn!("session cleanup did not finish before service shutdown");
-        }
-        // The card goes with the service: left behind, a sink that discards
-        // everything stays on the output list, and whoever picked it, or a
-        // session manager that fell back to it, has a computer with no sound.
-        // The next start puts it back (`reconcile_audio`, and every cast that
-        // needs it), and the session manager remembers by name what was routed
-        // to it, so the routing survives the gap.
-        if let Err(err) = nd_core::virtual_sink::remove().await {
-            tracing::warn!(%err, "could not remove the virtual sound card on the way out");
         }
     }
 
@@ -415,8 +420,20 @@ impl Engine {
                     self.stop_everything();
                 }
             }
+            Command::Reading(true) => self.reading += 1,
+            Command::Reading(false) => self.reading -= 1,
             Command::KeepAlive | Command::Shutdown => {}
         }
+    }
+
+    /// The receiver `id` as the running session holds it, if it is in one.
+    fn running_sink(&self, id: &str) -> Option<&Arc<dyn Sink>> {
+        if self.active_cast.as_deref() == Some(id) {
+            return self.active_sink.as_ref();
+        }
+        self.media_target
+            .as_ref()
+            .filter(|sink| sink.info().id == id)
     }
 
     fn owns_player(&self, sender: &str) -> bool {
