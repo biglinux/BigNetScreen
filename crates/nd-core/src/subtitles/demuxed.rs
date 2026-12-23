@@ -96,14 +96,8 @@ pub(super) fn demuxed_cues(
             "try-pull-sample",
             &[&gst::ClockTime::from_mseconds(500)],
         );
-        if let Some(message) = bus.pop_filtered(&[gst::MessageType::Error])
-            && let gst::MessageView::Error(error) = message.view()
-        {
-            return Err(crate::NdError::Gst(format!(
-                "{}: {}",
-                path.display(),
-                error.error()
-            )));
+        if let Some((error, _)) = crate::pipeline::file_error(&bus, path) {
+            return Err(error);
         }
         let Some(sample) = sample else {
             if lines.property::<bool>("eos") {
@@ -117,12 +111,12 @@ pub(super) fn demuxed_cues(
         let (Some(pts), Ok(map)) = (buffer.pts(), buffer.map_readable()) else {
             continue;
         };
-        // An MP4 edit list moves a track's lines through its segments.
-        let start = sample
+        let segment = sample
             .segment()
-            .and_then(|segment| segment.downcast_ref::<gst::ClockTime>())
-            .and_then(|segment| segment.to_stream_time(pts))
-            .unwrap_or(pts);
+            .and_then(|segment| segment.downcast_ref::<gst::ClockTime>());
+        let Some((start, end)) = shown(segment, pts, buffer.duration()) else {
+            continue;
+        };
         let text = String::from_utf8_lossy(&map);
         let caps = caps.structure(0);
         let text = match caps.map(|s| s.name().as_str()) {
@@ -134,9 +128,7 @@ pub(super) fn demuxed_cues(
         };
         let taken = cues.push(Cue {
             start: start.nseconds(),
-            end: buffer
-                .duration()
-                .map(|duration| start.nseconds().saturating_add(duration.nseconds())),
+            end: end.map(gst::ClockTime::nseconds),
             text,
         });
         if taken.is_none() {
@@ -149,6 +141,24 @@ pub(super) fn demuxed_cues(
     Ok(cues.into_cues())
 }
 
+/// When a line at `pts` shows, or `None` when its `segment` leaves it out: an
+/// MP4 edit list moves and cuts a track's lines through its segments.
+fn shown(
+    segment: Option<&gst::FormattedSegment<gst::ClockTime>>,
+    pts: gst::ClockTime,
+    duration: Option<gst::ClockTime>,
+) -> Option<(gst::ClockTime, Option<gst::ClockTime>)> {
+    let end = duration.map(|duration| pts.saturating_add(duration));
+    let Some(segment) = segment else {
+        return Some((pts, end));
+    };
+    let (start, cut) = segment.clip(pts, end)?;
+    Some((
+        segment.to_stream_time(start?)?,
+        end.and(cut).and_then(|end| segment.to_stream_time(end)),
+    ))
+}
+
 /// Pango markup's text with its entities read back; the tags stay for
 /// [`plain_text`] to keep or drop.
 fn unescape_markup(text: &str) -> String {
@@ -157,4 +167,28 @@ fn unescape_markup(text: &str) -> String {
         .replace("&quot;", "\"")
         .replace("&apos;", "'")
         .replace("&amp;", "&")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ISO/IEC 14496-12, 8.6.6: an edit with a media time of 1.5 s plays the
+    /// track from there.
+    #[test]
+    fn edited_line_is_moved_and_cut() {
+        gst::init().unwrap();
+        let time = gst::ClockTime::from_mseconds;
+        let mut segment = gst::FormattedSegment::<gst::ClockTime>::new();
+        segment.set_start(time(1500));
+        segment.set_time(time(0));
+        let line = |pts, duration: Option<u64>| {
+            shown(Some(&segment), time(pts), duration.map(time))
+                .map(|(start, end)| (start.mseconds(), end.map(gst::ClockTime::mseconds)))
+        };
+        assert_eq!(line(0, Some(1000)), None);
+        assert_eq!(line(1000, Some(1500)), Some((0, Some(1000))));
+        assert_eq!(line(4000, Some(1000)), Some((2500, Some(3500))));
+        assert_eq!(line(4000, None), Some((2500, None)));
+    }
 }
