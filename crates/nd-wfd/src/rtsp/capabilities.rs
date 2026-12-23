@@ -282,7 +282,7 @@ pub fn parse_video_formats(value: &str) -> SinkCaps {
 
     let fields: Vec<&str> = value.split_whitespace().collect();
     if fields.len() < 7 {
-        tracing::warn!(%value, "wfd_video_formats with too few fields");
+        tracing::warn!(?value, "wfd_video_formats with too few fields");
         return caps;
     }
 
