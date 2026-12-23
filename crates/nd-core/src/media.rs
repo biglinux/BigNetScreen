@@ -531,13 +531,12 @@ impl FilePlaybackControl {
             .collect();
         for (sink, input) in inputs {
             let shared = self.ended.clone();
-            let mark = move |ended| {
+            let on_event = move |ended| {
                 let mut marks = shared.lock().unwrap_or_else(PoisonError::into_inner);
                 if let Some(mark) = marks.get_mut(&sink) {
                     *mark = ended;
                 }
             };
-            let on_event = mark.clone();
             input.add_probe(
                 gst::PadProbeType::EVENT_DOWNSTREAM | gst::PadProbeType::EVENT_FLUSH,
                 move |_, info| {
@@ -550,10 +549,6 @@ impl FilePlaybackControl {
                     gst::PadProbeReturn::Ok
                 },
             );
-            // Miracast attaches to a pipeline that already plays.
-            if input.sticky_event::<gst::event::Eos>(0).is_some() {
-                mark(true);
-            }
         }
     }
 
@@ -597,12 +592,18 @@ impl FilePlaybackControl {
     /// not preroll in time.
     pub fn prepare(&self, start: PlaybackStart) -> crate::Result<()> {
         let start = start.validate()?;
-        self.command(&MediaCommand::SetVolume(start.volume))?;
-        self.command(&MediaCommand::SetMute(start.muted))?;
+        let pipeline = self
+            .pipeline()
+            .ok_or_else(|| crate::NdError::Gst("media pipeline is not ready".into()))?;
+        // A Miracast screen without speakers gets the picture alone.
+        if pipeline
+            .by_name(crate::pipeline::FILE_VOLUME_NAME)
+            .is_some()
+        {
+            self.command(&MediaCommand::SetVolume(start.volume))?;
+            self.command(&MediaCommand::SetMute(start.muted))?;
+        }
         if start.seconds > 0.0 {
-            let pipeline = self
-                .pipeline()
-                .ok_or_else(|| crate::NdError::Gst("media pipeline is not ready".into()))?;
             pipeline
                 .set_state(gst::State::Paused)
                 .map_err(|e| crate::NdError::Gst(e.to_string()))?;

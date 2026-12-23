@@ -11,7 +11,7 @@ use tokio::sync::mpsc;
 use nd_core::media::{MediaCommand, PlaybackStart, PlaybackState, seek_target};
 use nd_core::{NdError, Result};
 
-use super::{MediaItem, PHOTO_SECONDS, Queue, Shared, next_command, rewind};
+use super::{MediaItem, PHOTO_SECONDS, Queue, Shared, next_command};
 use crate::cast::{CastChannel, Held, LaunchedApp, NS_MEDIA, TextTrack};
 use crate::file_server::{FileServer, MediaKind};
 
@@ -67,7 +67,7 @@ pub(super) async fn play_queue(
             .as_ref()
             .filter(|_| subtitles_ready)
             .and_then(|pending| pending.track(subtitles_url.as_deref()));
-        let (mut item, loaded) = match load(
+        let mut loading = load(
             channel,
             app,
             &url,
@@ -76,13 +76,21 @@ pub(super) async fn play_queue(
             start,
             ready_track.as_ref(),
         )
-        .await
+        .await;
+        if ready_track.is_some()
+            && let Err(NdError::Unsupported(reason)) = &loading
         {
-            Ok(loaded) => loaded,
+            let reason = format!("the subtitles could not be added: {reason}");
+            shared.update(|status| status.control_error = Some(reason));
+            loading = load(channel, app, &url, &file, sender_name, start, None).await;
+        }
+        let (mut item, loaded) = match loading {
+            Ok(Some(loaded)) => loaded,
+            Ok(None) => return Ok(Held::Another),
             // Its answer is about this item; silence is about the receiver.
             Err(NdError::Unsupported(reason)) => {
                 queue.fail(reason);
-                rewind(&mut start);
+                shared.start_after_failure(&mut start);
                 continue;
             }
             Err(err) => return Err(err),
@@ -123,10 +131,11 @@ pub(super) async fn play_queue(
                     )
                     .await
                     {
-                        Ok((reloaded, payload)) => {
+                        Ok(Some((reloaded, payload))) => {
                             item = reloaded;
                             payload
                         }
+                        Ok(None) => return Ok(Held::Another),
                         // The film plays on without them.
                         Err(err) => {
                             let reason = format!("the subtitles could not be added: {err}");
@@ -186,7 +195,8 @@ pub(super) async fn play_queue(
                     };
                     let again = load(channel, app, &url, &file, sender_name, Some(resume), None);
                     match again.await {
-                        Ok((reloaded, payload)) => {
+                        Ok(None) => return Ok(Held::Another),
+                        Ok(Some((reloaded, payload))) => {
                             item = reloaded;
                             item.report(&payload, &mut position, shared);
                             continue;
@@ -199,7 +209,7 @@ pub(super) async fn play_queue(
                 Some(_) => continue,
             };
             queue.fail(failure);
-            rewind(&mut start);
+            shared.start_after_failure(&mut start);
             continue 'items;
         }
         shared.next_start(&mut start);
@@ -314,7 +324,8 @@ fn resume_point(shared: &Shared, start: Option<PlaybackStart>) -> PlaybackStart 
     }
 }
 
-/// LOADs `file` and names the media session the receiver gives it.
+/// LOADs `file` and names the media session the receiver gives it. `None`
+/// when another sender's LOAD took the place of this one.
 async fn load<'a>(
     channel: &'a CastChannel,
     app: &'a LaunchedApp,
@@ -323,8 +334,8 @@ async fn load<'a>(
     sender_name: &str,
     start: Option<PlaybackStart>,
     subtitles: Option<&TextTrack<'_>>,
-) -> Result<(PlayingItem<'a>, Value)> {
-    let loaded = channel
+) -> Result<Option<(PlayingItem<'a>, Value)>> {
+    let Some(loaded) = channel
         .load_item(app, url, file, sender_name, start, subtitles)
         .await
         .map_err(|err| match err {
@@ -332,7 +343,10 @@ async fn load<'a>(
                 NdError::Unsupported(format!("the receiver refused {}: {reason}", file.title()))
             }
             err => NdError::Protocol(format!("the receiver refused {}: {err}", file.title())),
-        })?;
+        })?
+    else {
+        return Ok(None);
+    };
     let item = PlayingItem {
         channel,
         app,
@@ -343,7 +357,7 @@ async fn load<'a>(
         url: url.to_owned(),
         photo: file.kind() == MediaKind::Photo,
     };
-    Ok((item, loaded))
+    Ok(Some((item, loaded)))
 }
 
 /// The item the receiver is playing: where its commands go, and which status
@@ -662,19 +676,86 @@ mod tests {
         }
     }
 
-    /// Plays a film whose subtitles come late and are refused; the receiver
-    /// drops the film `later` than that. How the queue ended, the LOADs asked
-    /// and the error shown.
+    /// The next film must not go over what another person put on.
+    #[tokio::test]
+    async fn load_replaced_by_a_sender_ends_the_queue() {
+        let mut loads = 0;
+        let receiver = TestReceiver::start("replaced-load", move |asked| {
+            loads += i64::from(asked["type"] == "LOAD");
+            Some(match (asked["type"].as_str()?, loads) {
+                ("LOAD", 2) => json!({"type": "LOAD_CANCELLED"}),
+                ("LOAD", _) => status(loads, "PLAYING", None),
+                _ => status(loads, "IDLE", Some("FINISHED")),
+            })
+        })
+        .await;
+        let session = start(&receiver, "replaced-load", films(&["a", "b", "c"]));
+        assert_eq!(finished(&session).await.error, None);
+        let heard = receiver.heard();
+        let asked = |kind: &str| heard.iter().filter(|m| m["type"] == kind).count();
+        assert_eq!((asked("LOAD"), asked("STOP")), (2, 0), "{heard:?}");
+    }
+
+    #[tokio::test]
+    async fn volume_outlives_a_failed_film() {
+        let (mut loads, mut level) = (0, json!(null));
+        let receiver = TestReceiver::start("failed-volume", move |asked| {
+            loads += i64::from(asked["type"] == "LOAD");
+            if asked["type"] == "SET_VOLUME" {
+                level = asked["volume"]["level"].clone();
+            }
+            let failed = level == 0.2 && loads == 1 && asked["type"] == "GET_STATUS";
+            let mut now = if failed {
+                status(1, "IDLE", Some("ERROR"))
+            } else {
+                status(loads, "PLAYING", None)
+            };
+            now["status"][0]["volume"]["level"] = level.clone();
+            Some(now)
+        })
+        .await;
+        let session = MediaSession::start(
+            receiver.address,
+            "failed-volume".into(),
+            films(&["a", "b"]),
+            0,
+            "test".into(),
+            Some(PlaybackStart {
+                seconds: 0.0,
+                paused: false,
+                volume: 1.0,
+                muted: false,
+                height: 0,
+            }),
+        )
+        .unwrap();
+        receiver.asked("PLAY", 1).await;
+        session.command(MediaCommand::SetVolume(0.2)).unwrap();
+        receiver.asked("PLAY", 2).await;
+        session.stop();
+        finished(&session).await;
+        let heard = receiver.heard();
+        let levels: Vec<_> = heard
+            .iter()
+            .filter_map(|asked| asked["volume"]["level"].as_f64())
+            .collect();
+        assert_eq!(levels, [1.0, 0.2, 0.2]);
+    }
+
+    /// Plays a film whose subtitles take `reading` and are refused; the
+    /// receiver drops the film `later` than that. How the queue ended, the
+    /// LOADs asked and the error shown.
     async fn refused_subtitles(
         identity: &'static str,
+        reading: Duration,
         later: Duration,
     ) -> (Held, Vec<Value>, String) {
         let mut loads = 0;
         let receiver = TestReceiver::start(identity, move |asked| {
             loads += i64::from(asked["type"] == "LOAD");
-            Some(match (asked["type"].as_str()?, loads) {
-                ("LOAD", 2) => json!({"type": "LOAD_FAILED"}),
-                (_, 1 | 2) => status(1, "PLAYING", None),
+            Some(match loads {
+                _ if asked.get("activeTrackIds").is_some() => json!({"type": "LOAD_FAILED"}),
+                1 | 2 => status(1, "PLAYING", None),
                 _ => status(3, "PLAYING", None),
             })
         })
@@ -698,9 +779,8 @@ mod tests {
         let shared = Shared::default();
         let subtitles = PendingSubtitles {
             style: nd_core::subtitles::SubtitleStyle::default(),
-            // Later than the first LOAD waits for them.
-            reading: tokio::spawn(async {
-                tokio::time::sleep(SUBTITLES_GRACE + Duration::from_millis(200)).await;
+            reading: tokio::spawn(async move {
+                tokio::time::sleep(reading).await;
                 Ok("WEBVTT".to_string())
             }),
         };
@@ -736,10 +816,23 @@ mod tests {
         (held.unwrap(), heard, error.unwrap())
     }
 
+    /// Later than the first LOAD waits for them.
+    const LATE: Duration = Duration::from_millis(1200);
+
+    #[tokio::test]
+    async fn refused_subtitles_leave_the_film() {
+        let (_, loads, error) =
+            refused_subtitles("subtitles-early", Duration::ZERO, Duration::ZERO).await;
+        assert_eq!(loads.len(), 2);
+        assert!(loads[1].get("activeTrackIds").is_none(), "{}", loads[1]);
+        assert!(error.contains("subtitles"));
+    }
+
     #[tokio::test]
     async fn failed_subtitle_reload_keeps_the_film() {
         // Some receivers drop what they played for the load they refuse.
-        let (_, loads, error) = refused_subtitles("subtitles", Duration::from_millis(200)).await;
+        let (_, loads, error) =
+            refused_subtitles("subtitles", LATE, Duration::from_millis(200)).await;
         assert_eq!(loads.len(), 3);
         assert_eq!(loads[2]["currentTime"], 5.0);
         assert!(loads[2].get("activeTrackIds").is_none(), "{}", loads[2]);
@@ -749,7 +842,7 @@ mod tests {
     #[tokio::test]
     async fn sender_long_after_a_refusal_ends_the_queue() {
         let later = REFUSED_RELOAD_LIMIT + Duration::from_millis(500);
-        let (held, loads, _) = refused_subtitles("subtitles-later", later).await;
+        let (held, loads, _) = refused_subtitles("subtitles-later", LATE, later).await;
         assert!(matches!(held, Held::Another));
         assert_eq!(loads.len(), 2);
     }

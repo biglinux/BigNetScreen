@@ -14,7 +14,7 @@ use nd_core::{NdError, Result};
 use nd_dlna::avtransport::{self, TransportState};
 use nd_dlna::renderer::Renderer;
 
-use super::{MediaItem, Queue, Shared, next_command, rewind};
+use super::{MediaItem, Queue, Shared, next_command};
 use crate::cast::Held;
 use crate::file_server::{FileServer, MediaFile, MediaKind};
 
@@ -69,7 +69,7 @@ pub(super) async fn play_upnp_queue(
             // Its answer is about this item; silence is about the television.
             Err(NdError::Protocol(reason)) => {
                 queue.fail(reason);
-                rewind(&mut start);
+                shared.start_after_failure(&mut start);
                 continue;
             }
             Err(err) => return Err(err),
@@ -108,7 +108,7 @@ pub(super) async fn play_upnp_queue(
             ItemEnd::Next => shared.next_start(&mut start),
             ItemEnd::Failed(reason) => {
                 queue.fail(reason);
-                rewind(&mut start);
+                shared.start_after_failure(&mut start);
             }
             ItemEnd::Stop => return Ok(Held::Ours),
             ItemEnd::Replaced => return Ok(Held::Another),

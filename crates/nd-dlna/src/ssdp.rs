@@ -127,11 +127,12 @@ async fn search_announcements(
     deliver: Option<mpsc::Sender<Announcement>>,
     lan: &mut LanAddresses,
 ) -> Result<Vec<Announcement>> {
-    let mut addresses = tokio::time::timeout(Duration::from_secs(2), lan.read())
+    let listed = tokio::time::timeout(Duration::from_secs(2), lan.read())
         .await
         .ok()
         .and_then(std::result::Result::ok)
         .unwrap_or_default();
+    let mut addresses: Vec<Ipv4Addr> = listed.iter().map(|address| address.ip).collect();
     // NetworkManager is optional for LAN sharing, including under Flatpak.
     if addresses.is_empty() {
         addresses.push(Ipv4Addr::UNSPECIFIED);

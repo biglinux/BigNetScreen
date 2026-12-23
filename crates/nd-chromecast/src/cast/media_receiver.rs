@@ -9,7 +9,8 @@ use nd_core::{NdError, Result};
 use super::{CastChannel, LaunchedApp, NS_MEDIA};
 
 impl CastChannel {
-    /// Tells the receiver app to load a media URL (our HTTP stream).
+    /// Tells the receiver app to load a media URL (our HTTP stream). `None`
+    /// when another sender's LOAD took its place.
     ///
     /// # Errors
     ///
@@ -20,7 +21,7 @@ impl CastChannel {
         app: &LaunchedApp,
         url: &str,
         content_type: &str,
-    ) -> Result<Value> {
+    ) -> Result<Option<Value>> {
         let response = self
             .request(
                 NS_MEDIA,
@@ -40,12 +41,13 @@ impl CastChannel {
                 }),
             )
             .await?;
-        if response.get("type").and_then(Value::as_str) != Some("MEDIA_STATUS") {
-            return Err(NdError::Protocol(
+        match response.get("type").and_then(Value::as_str) {
+            Some("MEDIA_STATUS") => Ok(Some(response)),
+            Some(LOAD_CANCELLED) => Ok(None),
+            _ => Err(NdError::Protocol(
                 "receiver did not acknowledge the live media LOAD".into(),
-            ));
+            )),
         }
-        Ok(response)
     }
 
     /// Tells the receiver app to play a file from this computer.
@@ -63,6 +65,8 @@ impl CastChannel {
     /// `subtitles` names the text track sent beside the file, shown at once:
     /// where the receiver fetches it and how it looks.
     ///
+    /// `None` when another sender's LOAD took the place of this one.
+    ///
     /// # Errors
     ///
     /// Those of [`CastChannel::request`], [`NdError::Unsupported`] when the
@@ -76,7 +80,7 @@ impl CastChannel {
         sender_name: &str,
         start: Option<nd_core::media::PlaybackStart>,
         subtitles: Option<&TextTrack<'_>>,
-    ) -> Result<Value> {
+    ) -> Result<Option<Value>> {
         let mut load = json!({
             "type": "LOAD",
             "sessionId": app.session_id,
@@ -108,24 +112,29 @@ impl CastChannel {
 
         // A refusal comes back as a message, not as a transport error: without
         // this check the queue would move on believing the item was playing.
-        if response.get("type").and_then(Value::as_str) == Some("LOAD_FAILED") {
-            let reason = response
-                .get("detailedErrorCode")
-                .map(|c| c.to_string())
-                .unwrap_or_else(|| "no reason given".to_string());
-            return Err(NdError::Unsupported(format!(
-                "the receiver could not play this file (error {reason})"
-            )));
-        }
-        if response.get("type").and_then(Value::as_str) != Some("MEDIA_STATUS") {
-            return Err(NdError::Protocol(
-                "receiver did not acknowledge the media LOAD".into(),
-            ));
+        match response.get("type").and_then(Value::as_str) {
+            Some("MEDIA_STATUS") => {}
+            Some(LOAD_CANCELLED) => return Ok(None),
+            Some("LOAD_FAILED") => {
+                let reason = response
+                    .get("detailedErrorCode")
+                    .map(|c| c.to_string())
+                    .unwrap_or_else(|| "no reason given".to_string());
+                return Err(NdError::Unsupported(format!(
+                    "the receiver could not play this file (error {reason})"
+                )));
+            }
+            _ => {
+                return Err(NdError::Protocol(
+                    "receiver did not acknowledge the media LOAD".into(),
+                ));
+            }
         }
         match start {
             Some(start) => self.apply_start(app, url, file, &response, start).await,
             None => Ok(response),
         }
+        .map(Some)
     }
 
     /// Applies the requested start to an item loaded paused: volume and mute
@@ -186,6 +195,10 @@ impl CastChannel {
         Ok(response)
     }
 }
+
+/// The answer to a LOAD that a later one, from any sender, replaced before it
+/// was done.
+const LOAD_CANCELLED: &str = "LOAD_CANCELLED";
 
 /// The id of the one text track an item is loaded with.
 const SUBTITLE_TRACK_ID: u32 = 1;

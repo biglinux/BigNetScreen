@@ -284,8 +284,8 @@ impl StreamServer {
     ///
     /// # Errors
     ///
-    /// [`NdError::Network`] when the receiver reads too slowly for the sink's
-    /// queue limit, and whatever `on_first_client` returns.
+    /// [`NdError::Network`] when the receiver reads its only connection too
+    /// slowly for the sink's queue limit, and whatever `on_first_client` returns.
     pub async fn serve<F>(
         &self,
         sink: gst::Element,
@@ -588,8 +588,8 @@ fn request_key_frame(sink: &gst::Element) {
 }
 
 /// Wires the sink's client signals: a removed client's socket is closed, and
-/// the returned receiver changes when a client is dropped for reading too
-/// slowly.
+/// the returned receiver changes when the last client is dropped for reading
+/// too slowly.
 fn watch_clients(
     sink: &gst::Element,
     attendance: Arc<Mutex<Attendance>>,
@@ -602,9 +602,6 @@ fn watch_clients(
             .get(2)
             .and_then(gst::glib::EnumValue::from_value)
             .map(|(_, status)| status.nick());
-        if status == Some("slow") {
-            slow_client.send_replace(true);
-        }
         // Still answerable here, before the client is gone: whether a receiver
         // that left got any of the stream tells a refused stream from a starved one.
         if let (Some(Ok(sink)), Some(Ok(socket))) = (
@@ -616,6 +613,10 @@ fn watch_clients(
                 attendance.longest = attendance.longest.max(connection.since.elapsed());
             }
             attendance.last_left = Some(Instant::now());
+            // A receiver may leave one connection unread and play another.
+            if status == Some("slow") && attendance.open.is_empty() {
+                slow_client.send_replace(true);
+            }
             drop(attendance);
             let stats = sink.emit_by_name::<gst::Structure>("get-stats", &[&socket]);
             tracing::info!(
@@ -947,6 +948,79 @@ mod tests {
             .expect("the stream ends");
         served.unwrap();
         assert_eq!(received, SENT);
+    }
+
+    /// A receiver that leaves a connection unread and plays another keeps the
+    /// session; one that reads none ends it.
+    #[tokio::test]
+    async fn only_the_last_unread_connection_ends_the_stream() {
+        use crate::pipeline::PipelineGuard;
+
+        gst::init().unwrap();
+        let built = gst::parse::launch(
+            "fakesrc sizetype=fixed sizemax=65536 filltype=zero ! identity sleep-time=1000 ! \
+             multisocketsink name=out sync=false unit-format=bytes units-max=4194304",
+        )
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let guard = PipelineGuard::new(built);
+        let sink = guard.pipeline().by_name("out").unwrap();
+        guard.pipeline().set_state(gst::State::Ready).unwrap();
+        let server = StreamServer {
+            listener: TcpListener::bind("127.0.0.1:0").await.unwrap(),
+            path: "/test".into(),
+            allowed: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            local_addr: "127.0.0.1:0".parse().unwrap(),
+            media: CAST_MEDIA,
+            attendance: Arc::default(),
+        };
+        let address = server.listener.local_addr().unwrap();
+        let (_cancel, cancelled) = tokio::sync::watch::channel(false);
+        let serving = server.serve(
+            sink,
+            || {
+                let started = guard.pipeline().set_state(gst::State::Playing);
+                started.map(|_| ()).map_err(NdError::network)
+            },
+            cancelled,
+        );
+        let connections = || lock(&server.attendance).open.len();
+        let watching = async {
+            let mut clients = Vec::new();
+            for _ in 0..2 {
+                let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+                client
+                    .write_all(b"GET /test HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                    .await
+                    .unwrap();
+                clients.push(client);
+                while connections() < clients.len() {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            }
+            let mut chunk = vec![0; 1024 * 1024];
+            while connections() == 2 {
+                assert!(clients[0].read(&mut chunk).await.unwrap() > 0);
+            }
+            for _ in 0..50 {
+                assert!(clients[0].read(&mut chunk).await.unwrap() > 0);
+            }
+            assert_eq!(connections(), 1, "the one being read goes on");
+            // Read no more, but open.
+            std::future::pending::<()>().await;
+            drop(clients);
+        };
+        let ended = tokio::time::timeout(Duration::from_secs(30), async {
+            tokio::select! {
+                biased;
+                () = watching => unreachable!("it waits for the end"),
+                ended = serving => (ended, connections()),
+            }
+        });
+        let (ended, open) = ended.await.expect("no connection is read");
+        assert!(matches!(ended, Err(NdError::Network(_))), "{ended:?}");
+        assert_eq!(open, 0);
     }
 
     /// The video elementary stream inside a transport stream: the payloads of

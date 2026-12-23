@@ -480,8 +480,9 @@ mod tests {
     }
 
     /// `gone` was deleted, `locked` refuses to open a port, and closing a
-    /// `stuck` port is refused.
+    /// `stuck` port is refused; while `sealed`, so is every query.
     struct Zones {
+        sealed: bool,
         open: Vec<(String, String)>,
         interface_zone: &'static str,
         stuck: Vec<String>,
@@ -508,6 +509,9 @@ mod tests {
             port: String,
             _protocol: &str,
         ) -> std::result::Result<bool, Refusal> {
+            if self.sealed {
+                return Err(Refusal::Exception("NOT_AUTHORIZED: refused".into()));
+            }
             if zone == "gone" {
                 return Err(Refusal::Exception("INVALID_ZONE: gone".into()));
             }
@@ -551,6 +555,7 @@ mod tests {
         let own = ("trusted".to_string(), rtsp.clone());
         let (client, service) = crate::tests::stand_in_bus(|bus| {
             let zones = Zones {
+                sealed: false,
                 open: vec![own.clone()],
                 interface_zone: "trusted",
                 stuck: vec![rtp.clone()],
@@ -582,7 +587,23 @@ mod tests {
         assert!(left.rules.iter().all(|rule| rule.port == rtp));
         assert_eq!(recorded(), Some(left.clone()));
 
+        // A dismissed password dialog says nothing about the port.
+        zones.get_mut().await.sealed = true;
+        assert_eq!(close(&client, left.clone()).await, left);
+        assert_eq!(recorded(), Some(left.clone()));
+        zones.get_mut().await.sealed = false;
+
+        // A reload of firewalld closed it: opened again, it is listed once.
+        zones.get_mut().await.open = vec![own.clone()];
+        let again = cast(left.clone()).await.unwrap();
+        assert_eq!(again.rules.len(), 3);
+        assert_eq!(recorded(), Some(again.clone()));
+
         zones.get_mut().await.stuck.clear();
+        // The record of another cast is not this one's to change.
+        assert!(close(&client, left).await.is_noop());
+        assert_eq!(recorded(), Some(again.clone()));
+        let left = again;
         assert!(close(&client, left).await.is_noop());
         assert_eq!(zones.get().await.open, [own], "the person's own rule");
         assert_eq!(recorded(), None);

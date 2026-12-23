@@ -111,7 +111,7 @@ pub async fn play(pipeline: &gst::Pipeline) -> Result<()> {
 const STOP_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Takes `pipeline` to `Null`. `pipewiresrc` holds that for half a minute
-/// when its node was gone at the start: past [`STOP_LIMIT`] the rest happens
+/// when its node was gone at the start: past `STOP_LIMIT` the rest happens
 /// on a thread of its own.
 pub fn stop(pipeline: &gst::Pipeline) {
     let owned = pipeline.clone();

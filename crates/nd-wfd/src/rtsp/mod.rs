@@ -377,7 +377,8 @@ fn set_parameter(cseq: u32, body: &str) -> String {
 
 /// Parameters of the WFD cast session.
 pub struct WfdCastConfig {
-    pub media_control: Option<nd_core::media::FilePlaybackControl>,
+    /// The file being played, whose control and start the pipeline takes.
+    pub media: Option<nd_core::capture::MediaPlayback>,
     /// Our IP on the P2P link (goes into `wfd_presentation_URL`).
     pub our_ip: IpAddr,
     /// The sink's IP (RTP destination).
@@ -404,7 +405,7 @@ impl WfdCastConfig {
     /// (see `start_pipeline`).
     pub fn new(our_ip: IpAddr, sink_ip: IpAddr, video: VideoSource) -> Self {
         Self {
-            media_control: None,
+            media: None,
             our_ip,
             sink_ip,
             video,
@@ -532,9 +533,6 @@ pub async fn cast_to_sink(
                     Ok(monitored) => monitored,
                     Err(err) => break Err(err),
                 };
-                if let Some(control) = &cfg.media_control {
-                    control.attach(&monitored.pipeline);
-                }
                 playing = Some(pipeline::PipelineGuard::new(monitored.pipeline));
                 pipeline_events = Some(monitored.events);
                 status.set(SinkState::Streaming);
@@ -616,7 +614,7 @@ async fn start_pipeline(
             ..Default::default()
         };
         let desc = pipeline::wfd_pipeline_description(&stream_cfg, &cfg.video, &transport);
-        match probe_encoder(&desc, &stream_cfg).await {
+        match probe_encoder(&desc, &stream_cfg, cfg.media.as_ref()).await {
             Ok(monitored) => return Ok(monitored),
             Err(err) => {
                 tracing::warn!(?encoder, %err, "encoder unusable; trying the next one");
@@ -632,11 +630,22 @@ async fn start_pipeline(
 async fn probe_encoder(
     desc: &str,
     stream_cfg: &StreamConfig,
+    media: Option<&nd_core::capture::MediaPlayback>,
 ) -> Result<pipeline::MonitoredPipeline> {
     let encoder = stream_cfg.encoder;
     let monitored = pipeline::build_monitored(desc, stream_cfg.latency_ms(), encoder)?;
     let startup_guard = pipeline::PipelineGuard::new(monitored.pipeline.clone());
     pipeline::pace_rtp(&monitored.pipeline)?;
+    if let Some(media) = media
+        && let Some(control) = media.control.clone()
+    {
+        control.attach(&monitored.pipeline);
+        if let Some(start) = media.start {
+            tokio::task::spawn_blocking(move || control.prepare(start))
+                .await
+                .map_err(|err| NdError::Gst(err.to_string()))??;
+        }
+    }
     if let Err(err) = pipeline::play(&monitored.pipeline).await {
         return Err(NdError::Gst(format!(
             "the {encoder:?} encoder refused to start: {err}"
@@ -734,7 +743,7 @@ mod tests {
         let (mut sink, (source, _)) = (sink.unwrap(), source.unwrap());
         let status = SinkStatus::new();
         let cfg = WfdCastConfig {
-            media_control: None,
+            media: None,
             our_ip: address.ip(),
             sink_ip: address.ip(),
             video: VideoSource::Test,
@@ -799,6 +808,78 @@ mod tests {
             .await
             .expect("the negotiation ends")
             .unwrap();
+    }
+
+    /// A seek on a receiver that only shows frames starts the film again from
+    /// there, with the volume the person had set.
+    #[tokio::test]
+    async fn film_starts_where_asked() {
+        use nd_core::capture::MediaPlayback;
+        use nd_core::media::{
+            FilePlaybackControl, MediaKind, MediaSource, PlaybackStart, TrackChoice,
+        };
+
+        pipeline::init().unwrap();
+        let path = std::env::temp_dir().join(format!("nd-wfd-start-{}.webm", std::process::id()));
+        let film = gst::parse::launch(&format!(
+            "webmmux name=mux ! filesink location=\"{}\" \
+             videotestsrc num-buffers=900 ! video/x-raw,width=160,height=90,framerate=30/1 \
+             ! vp8enc deadline=1 ! mux. \
+             audiotestsrc num-buffers=1407 ! audio/x-raw,rate=48000 ! vorbisenc ! mux.",
+            path.display()
+        ))
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let writing = pipeline::PipelineGuard::new(film.clone());
+        film.set_state(gst::State::Playing).unwrap();
+        let end = film.bus().unwrap().timed_pop_filtered(
+            gst::ClockTime::from_seconds(20),
+            &[gst::MessageType::Eos, gst::MessageType::Error],
+        );
+        assert_eq!(end.unwrap().type_(), gst::MessageType::Eos);
+        drop(writing);
+
+        let rtp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        for sound in [true, false] {
+            let control = FilePlaybackControl::default();
+            let source = MediaSource::File(path.clone());
+            let mut cfg = WfdCastConfig::new(
+                [127, 0, 0, 1].into(),
+                [127, 0, 0, 1].into(),
+                VideoSource::Media {
+                    source: source.clone(),
+                    kind: MediaKind::Video,
+                    title: "test".into(),
+                    subtitle: None,
+                },
+            )
+            .with_audio(pipeline::AudioSource::MediaFile { track: Some(0) });
+            cfg.media = Some(MediaPlayback {
+                control: Some(control.clone()),
+                start: Some(PlaybackStart {
+                    seconds: 15.0,
+                    paused: false,
+                    volume: 0.5,
+                    muted: false,
+                    height: 0,
+                }),
+                source,
+                kind: MediaKind::Video,
+                title: "test".into(),
+                tracks: TrackChoice::default(),
+            });
+            let format = Format { mode: MODE, sound };
+            let port = rtp.local_addr().unwrap().port();
+            let playing = start_pipeline(&cfg, format, port, &SinkStatus::new())
+                .await
+                .unwrap();
+            let _playing = pipeline::PipelineGuard::new(playing.pipeline);
+            let state = control.state();
+            assert!(state.seconds >= 15.0, "sound {sound}: {state:?}");
+            assert_eq!(state.volume, sound.then_some(0.5));
+        }
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

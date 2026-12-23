@@ -229,6 +229,17 @@ impl Shared {
             start.muted = status.playback.muted.unwrap_or(start.muted);
         }
     }
+
+    /// The start of the item after one that failed. It keeps the pause that
+    /// item was to have: a receiver that fails says nothing of one.
+    fn start_after_failure(&self, start: &mut Option<PlaybackStart>) {
+        let paused = start.map(|start| start.paused);
+        self.next_start(start);
+        if let (Some(start), Some(paused)) = (start, paused) {
+            start.paused = paused;
+        }
+    }
+
     fn update(&self, update: impl FnOnce(&mut MediaStatus)) {
         update(&mut self.status.lock().unwrap_or_else(|e| e.into_inner()));
     }
@@ -344,14 +355,6 @@ impl Queue {
         };
         self.publish(shared, false);
         advance
-    }
-}
-
-/// The start of the item after one that failed: its beginning, with the pause
-/// and volume that item was to have.
-fn rewind(start: &mut Option<PlaybackStart>) {
-    if let Some(start) = start {
-        start.seconds = 0.0;
     }
 }
 

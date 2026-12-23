@@ -209,6 +209,7 @@ impl Answer {
             let floor = limits.min_bitrate.div_ceil(1000);
             if ceiling == 0
                 || floor > ceiling
+                || floor > crate::mirror_session::MAX_VIDEO_BITRATE_KBPS
                 || cfg.fps == 0
                 || limits
                     .min_size
@@ -627,6 +628,12 @@ mod tests {
             },
             VideoLimits {
                 min_bitrate: 40_000_001,
+                ..limits()
+            },
+            // More than the sender paces out.
+            VideoLimits {
+                min_bitrate: 3_000_000_000,
+                max_bitrate: 4_000_000_000,
                 ..limits()
             },
             VideoLimits {

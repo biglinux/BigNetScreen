@@ -240,7 +240,11 @@ impl<'a> DecodedQueue<'a> {
                     }
                 }
                 _ = poll.tick() => {
-                    if item.poll(self.tv, self.shared).await {
+                    let shown = tokio::select! {
+                        shown = item.poll(self.tv, self.shared) => shown,
+                        _ = self.cancelled.changed() => break ItemEnd::Stop,
+                    };
+                    if shown {
                         queue.advance();
                         break ItemEnd::Next;
                     }

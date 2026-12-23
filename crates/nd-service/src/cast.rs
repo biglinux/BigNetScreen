@@ -25,7 +25,7 @@ impl Outcome {
         }
     }
 
-    fn failed(error: String) -> Self {
+    pub fn failed(error: String) -> Self {
         Self {
             error: Some(error),
             ndi_runtime_unavailable: false,

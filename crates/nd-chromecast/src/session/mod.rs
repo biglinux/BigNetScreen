@@ -282,9 +282,12 @@ async fn serve_receiver(
     status: &SinkStatus,
     mut cancel: tokio::sync::watch::Receiver<bool>,
 ) -> Result<Held> {
-    let loaded = channel
+    let Some(loaded) = channel
         .load_media(app, &server.url(), CAST_MEDIA.content_type)
-        .await?;
+        .await?
+    else {
+        return Ok(Held::Another);
+    };
     let mut media = LoadedStream {
         url: server.url(),
         session_id: loaded
@@ -376,9 +379,13 @@ async fn serve_receiver(
                 }
             }
 
-            _ = probe.tick(), if drain.is_some() && started_at.get().is_some() => {
+            _ = probe.tick(), if drain.is_some() => {
                 if let (Some(drain), Some(started)) = (drain.as_deref_mut(), started_at.get()) {
-                    drain.probe(channel, app, *started).await;
+                    // A receiver that went silent must not hold up a Stop.
+                    tokio::select! {
+                        () = drain.probe(channel, app, *started) => {}
+                        _ = cancel.changed() => break Ok(Held::Ours),
+                    }
                 }
             }
 
@@ -575,6 +582,79 @@ pub(crate) mod tests {
         path
     }
 
+    /// Opens the stream the receiver was told to LOAD.
+    async fn open_stream(receiver: &TestReceiver) -> tokio::net::TcpStream {
+        use tokio::io::AsyncWriteExt;
+        receiver.asked("LOAD", 1).await;
+        let url = receiver.heard()[0]["media"]["contentId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let (authority, path) = url
+            .strip_prefix("http://")
+            .unwrap()
+            .split_once('/')
+            .unwrap();
+        let mut stream = tokio::net::TcpStream::connect(authority).await.unwrap();
+        stream
+            .write_all(format!("GET /{path} HTTP/1.1\r\nHost: {authority}\r\n\r\n").as_bytes())
+            .await
+            .unwrap();
+        stream
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn stop_does_not_wait_for_a_silent_receiver() {
+        use tokio::io::AsyncReadExt;
+        pipeline::init().unwrap();
+        let receiver = TestReceiver::start("http-silent", |asked| {
+            (asked["type"] == "LOAD").then(|| json!({"type": "MEDIA_STATUS", "status": []}))
+        })
+        .await;
+        let channel = CastChannel::connect_to(
+            receiver.address.ip(),
+            receiver.address.port(),
+            "http-silent",
+        )
+        .await
+        .unwrap();
+        let app = channel.launch(DEFAULT_MEDIA_RECEIVER).await.unwrap();
+        let server = StreamServer::bind(receiver.address.ip(), CAST_MEDIA)
+            .await
+            .unwrap();
+        let cfg = stream_config((320, 240), pipeline::AudioSource::Silence)
+            .await
+            .unwrap();
+        let mut stream = TsPipeline::build(&cfg, &pipeline::VideoSource::Test).unwrap();
+        let mut drain = BufferDrain::new();
+        let status = SinkStatus::new();
+        let (handle, cancelled) = cancellation();
+        let session = serve_receiver(
+            &channel,
+            &app,
+            &server,
+            &mut stream,
+            Some(&mut drain),
+            &status,
+            cancelled,
+        );
+        let viewer = async {
+            let mut watching = open_stream(&receiver).await;
+            let mut chunk = vec![0; 64 * 1024];
+            let reading = async { while watching.read(&mut chunk).await.unwrap() > 0 {} };
+            tokio::select! {
+                () = reading => panic!("the stream ended"),
+                () = receiver.asked("GET_STATUS", 1) => {}
+            }
+            handle.stop();
+        };
+        let ended = tokio::time::timeout(Duration::from_secs(8), async {
+            tokio::join!(session, viewer).0
+        })
+        .await;
+        assert!(matches!(ended, Ok(Ok(Held::Ours))), "{ended:?}");
+    }
+
     /// The whole fallback with a file, up to what the receiver says while it
     /// plays out the end: the control, its state along the way, whether the
     /// receiver was stopped before that, and how many times in all.
@@ -588,7 +668,7 @@ pub(crate) mod tests {
         usize,
     ) {
         use nd_core::media::{MediaKind, MediaSource, TrackChoice};
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::io::AsyncReadExt;
         let film = test_film(&format!("{identity}-film"), 3, 3);
         let receiver = TestReceiver::start(identity, |_| {
             Some(json!({"type": "MEDIA_STATUS", "status": [{
@@ -619,21 +699,7 @@ pub(crate) mod tests {
             cancelled,
         );
         let television = async {
-            receiver.asked("LOAD", 1).await;
-            let url = receiver.heard()[0]["media"]["contentId"]
-                .as_str()
-                .unwrap()
-                .to_string();
-            let (authority, path) = url
-                .strip_prefix("http://")
-                .unwrap()
-                .split_once('/')
-                .unwrap();
-            let mut stream = tokio::net::TcpStream::connect(authority).await.unwrap();
-            stream
-                .write_all(format!("GET /{path} HTTP/1.1\r\nHost: {authority}\r\n\r\n").as_bytes())
-                .await
-                .unwrap();
+            let mut stream = open_stream(&receiver).await;
             let mut chunk = vec![0; 64 * 1024];
             let mut controls = nd_core::media::PlaybackState::default();
             while stream.read(&mut chunk).await.unwrap() > 0 {

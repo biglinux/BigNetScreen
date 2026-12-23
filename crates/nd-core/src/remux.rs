@@ -28,10 +28,12 @@ const MAX_SEGMENT_BYTES: usize = 256 << 20;
 /// fill a queue bounded in time before the muxer had both.
 const QUEUE: &str = "max-size-buffers=0 max-size-time=0 max-size-bytes=268435456";
 /// Silence where a track starts late, pauses or ends early: a receiver waits
-/// for sound it does not get. Past its rounding of times to the millisecond,
-/// Matroska's are kept: the default tolerance would move each segment's sound
-/// by up to 40 ms.
-const FILL_GAPS: &str = "audiorate tolerance=2000000";
+/// for sound it does not get. Until [`settle_gap_filler`], only Matroska's
+/// rounding of times to the millisecond is tolerated.
+const FILL_GAPS: &str = "audiorate name=gaps tolerance=2000000";
+/// How far a track's times may stray before samples are added or dropped:
+/// recorders stamp sound some milliseconds off, and each correction clicks.
+const SOUND_JITTER: u64 = 40_000_000;
 /// The samples of one AAC frame.
 const AAC_FRAME: u128 = 1024;
 /// What every cut runs, sound parsers included: a machine without one keeps
@@ -386,7 +388,6 @@ fn cut_segment(
     element("source")?.set_property("location", path);
     // Before the other probes, which must count only what follows the seek.
     let (opening, film_start) = mpsc::sync_channel(1);
-    let mut sound_arrived = None;
     for name in ["picture", "sound"] {
         let Some(queue) = pipeline.by_name(name) else {
             continue;
@@ -396,12 +397,12 @@ fn cut_segment(
         }
         if let Some(pad) = queue.static_pad("sink") {
             let decoded = matches!(sound, Some(CutSound::Track(RemuxSound::Encoded { .. })));
-            let arrived = drop_until_flushed(&pad, &opening, name == "sound" && decoded);
-            if name == "sound" {
-                sound_arrived = Some(arrived);
-            }
+            drop_until_flushed(&pad, &opening, name == "sound" && decoded);
         }
     }
+    let decoded = pipeline
+        .by_name("gaps")
+        .map(|gaps| settle_gap_filler(&gaps));
     // The tracks left out stay unlinked: the demuxer goes on with the linked
     // ones, where a sink for each would hold it while the pipeline pauses.
     end_at_next_segment(&element("picture")?, start, end);
@@ -446,7 +447,7 @@ fn cut_segment(
         ))
     ) && gst::ElementFactory::find("avenc_aac").is_some();
     // Ends the cut on an error; `false` when what failed is a sound decoder
-    // that was given nothing.
+    // that had nothing to give: the first packet of a track may only prime it.
     let running = || -> crate::Result<bool> {
         if let Some((error, source)) = crate::pipeline::file_error(&bus, path) {
             let in_decoder =
@@ -456,9 +457,9 @@ fn cut_segment(
                     .is_some_and(|(decoder, source)| {
                         source == decoder || source.has_as_ancestor(&decoder)
                     });
-            let starved = sound_arrived
+            let starved = decoded
                 .as_ref()
-                .is_some_and(|arrived| !arrived.load(Ordering::Relaxed));
+                .is_some_and(|decoded| !decoded.load(Ordering::Relaxed));
             return if in_decoder && starved {
                 Ok(false)
             } else {
@@ -542,9 +543,28 @@ fn cut_segment(
     Ok(Some(bytes))
 }
 
-/// Drops what a track sends before the cut's flushing seek, and tells whether
-/// anything came after it. `opening` gets the film's first timestamp, known
-/// once the demuxer has read the header and sent a track's first buffer.
+/// Widens the gap filler's tolerance to [`SOUND_JITTER`] once its first sound
+/// has set where the segment's sound starts, which must be exact. Tells
+/// whether there was any.
+fn settle_gap_filler(gaps: &gst::Element) -> Arc<AtomicBool> {
+    let started = Arc::new(AtomicBool::new(false));
+    if let Some(pad) = gaps.static_pad("src") {
+        let started = started.clone();
+        let gaps = gaps.downgrade();
+        pad.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+            started.store(true, Ordering::Relaxed);
+            if let Some(gaps) = gaps.upgrade() {
+                gaps.set_property("tolerance", SOUND_JITTER);
+            }
+            gst::PadProbeReturn::Remove
+        });
+    }
+    started
+}
+
+/// Drops what a track sends before the cut's flushing seek. `opening` gets the
+/// film's first timestamp, known once the demuxer has read the header and sent
+/// a track's first buffer.
 ///
 /// The demuxer is let read the header first because a seek it gets before
 /// lands wrong in films whose clusters have size fields of different lengths.
@@ -554,15 +574,9 @@ fn cut_segment(
 /// `drop_gaps` keeps the demuxer's gap events from a decoder: `vorbisdec`
 /// fails on one that comes before its first sound, and [`FILL_GAPS`] puts
 /// silence there anyway.
-fn drop_until_flushed(
-    pad: &gst::Pad,
-    opening: &mpsc::SyncSender<gst::ClockTime>,
-    drop_gaps: bool,
-) -> Arc<AtomicBool> {
+fn drop_until_flushed(pad: &gst::Pad, opening: &mpsc::SyncSender<gst::ClockTime>, drop_gaps: bool) {
     let opening = opening.clone();
     let flushed = AtomicBool::new(false);
-    let arrived = Arc::new(AtomicBool::new(false));
-    let seen = arrived.clone();
     pad.add_probe(
         gst::PadProbeType::BUFFER
             | gst::PadProbeType::EVENT_DOWNSTREAM
@@ -577,10 +591,7 @@ fn drop_until_flushed(
                     gst::EventType::Gap if drop_gaps => return gst::PadProbeReturn::Drop,
                     _ => {}
                 },
-                Some(gst::PadProbeData::Buffer(_)) if flushed.load(Ordering::Relaxed) => {
-                    seen.store(true, Ordering::Relaxed);
-                }
-                Some(gst::PadProbeData::Buffer(_)) => {
+                Some(gst::PadProbeData::Buffer(_)) if !flushed.load(Ordering::Relaxed) => {
                     let film_start = pad
                         .sticky_event::<gst::event::Segment>(0)
                         .and_then(|event| {
@@ -596,7 +607,6 @@ fn drop_until_flushed(
             gst::PadProbeReturn::Ok
         },
     );
-    arrived
 }
 
 /// Starts the AAC encoder on a 1024-sample frame boundary of the film, so
@@ -737,7 +747,11 @@ fn start_at_segment(
                     return true;
                 };
                 if sound {
-                    let middle = shown + buffer.duration().unwrap_or(gst::ClockTime::ZERO) / 2;
+                    // The microsecond settles a middle right on a bound, which
+                    // rounding puts on either side of it in two cuts.
+                    let middle = shown
+                        + buffer.duration().unwrap_or(gst::ClockTime::ZERO) / 2
+                        + gst::ClockTime::from_useconds(1);
                     let plays = middle >= start && middle < end;
                     if plays {
                         started.store(true, Ordering::Relaxed);
