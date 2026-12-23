@@ -77,15 +77,7 @@ type Found<T> = Option<T>;
 /// text, or the Cues do not lead to its blocks.
 pub(crate) fn subtitle_cues(file: &File, place: u32) -> Found<Vec<Cue>> {
     let reader = Reader { file };
-    let (first, header) = reader.element(0)?;
-    if first != EBML {
-        return None;
-    }
-    let (id, segment) = reader.element(header.end)?;
-    if id != SEGMENT {
-        return None;
-    }
-    let leading = reader.leading_elements(segment.start)?;
+    let (segment, leading) = reader.segment()?;
     let tracks = reader.whole(leading.get(&TRACKS)?, MAX_HEADER_BYTES)?;
     let track = subtitle_track(&tracks, place)?;
     let scale = match leading.get(&INFO) {
@@ -137,15 +129,7 @@ pub(crate) fn subtitle_cues(file: &File, place: u32) -> Found<Vec<Cue>> {
 /// list them out of order.
 pub(crate) fn video_keyframes(file: &File, min_gap: u64) -> Found<(Vec<u64>, u64)> {
     let reader = Reader { file };
-    let (first, header) = reader.element(0)?;
-    if first != EBML {
-        return None;
-    }
-    let (id, segment) = reader.element(header.end)?;
-    if id != SEGMENT {
-        return None;
-    }
-    let leading = reader.leading_elements(segment.start)?;
+    let (_, leading) = reader.segment()?;
     let tracks = reader.whole(leading.get(&TRACKS)?, MAX_HEADER_BYTES)?;
     let video = children(&tracks)
         .filter(|(id, _)| *id == TRACK_ENTRY)
@@ -264,6 +248,19 @@ impl Reader<'_> {
         }
         let data = self.bytes(span.start, length)?;
         (data.len() as u64 == length).then_some(data)
+    }
+
+    /// Where the data of the file's segment lies, and its leading elements.
+    fn segment(&self) -> Found<(Span, BTreeMap<u32, Span>)> {
+        let (id, header) = self.element(0)?;
+        if id != EBML {
+            return None;
+        }
+        let (id, segment) = self.element(header.end)?;
+        if id != SEGMENT {
+            return None;
+        }
+        Some((segment, self.leading_elements(segment.start)?))
     }
 
     /// The segment's elements that come before its clusters, by id, with the
