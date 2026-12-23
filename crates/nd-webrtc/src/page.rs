@@ -147,8 +147,9 @@ const TEMPLATE: &str = r#"<!DOCTYPE html>
   var resource = null;
   var token = null;
 
-  // A lost connection is a TypeError in the browser's own words.
-  function reason(e) { return e instanceof TypeError || !e.message ? {{js:failed}} : e.message; }
+  // Only an error thrown here speaks the page's language; the browser's own
+  // are a TypeError or a DOMException.
+  function reason(e) { return e.name === 'Error' && e.message ? e.message : {{js:failed}}; }
   function showStatus(text) { status.textContent = text; status.style.display = text ? 'block' : 'none'; }
 
   form.addEventListener('submit', function (ev) {

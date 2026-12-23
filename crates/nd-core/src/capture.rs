@@ -225,6 +225,34 @@ mod tests {
     }
 
     #[test]
+    fn file_keeps_its_frame_within_ceiling() {
+        let mut source = CaptureSource {
+            pipewire_fd: None,
+            node_id: 42,
+            pipewire_serial: None,
+            source_type: SourceType::Monitor,
+            min_buffers: None,
+            size: Some((1280, 720)),
+            media: None,
+        };
+        let ceiling = (1920, 1080);
+        // The size a screen is announced with is not the one in its pixels.
+        assert_eq!(source.target_within(ceiling), VideoTarget::UpTo(ceiling));
+        source.media = Some(MediaPlayback {
+            control: None,
+            start: None,
+            source: crate::media::MediaSource::File("/nonexistent.mp4".into()),
+            kind: crate::media::MediaKind::Video,
+            title: String::new(),
+            tracks: Default::default(),
+        });
+        for (frame, sent) in [((1280, 720), (1280, 720)), ((3840, 2160), (1920, 1080))] {
+            source.size = Some(frame);
+            assert_eq!(source.target_within(ceiling), VideoTarget::Exact(sent));
+        }
+    }
+
+    #[test]
     fn declared_size_beats_caller_guess() {
         let source = CaptureSource::media_file(
             MediaPlayback {

@@ -107,6 +107,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             nd_chromecast::cast::PORT,
             &ip.to_string(),
             VideoSource::Test,
+            None,
             (1280, 720),
             &status,
             cancel,

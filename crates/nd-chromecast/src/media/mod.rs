@@ -11,6 +11,8 @@ mod upnp_queue;
 
 #[cfg(test)]
 mod recording_sink;
+#[cfg(test)]
+mod television;
 
 pub(crate) use cast_queue::active_status;
 
@@ -31,6 +33,7 @@ use nd_dlna::renderer::{Accepted, Renderer, accepts, accepts_film};
 use crate::cast::{CastChannel, DEFAULT_MEDIA_RECEIVER};
 use crate::file_server::{FileServer, MediaFile, MediaKind};
 use decoded_queue::DecodedQueue;
+use upnp_queue::Held;
 
 /// How long a photo stays on screen before the queue moves on.
 const PHOTO_SECONDS: u64 = 8;
@@ -161,6 +164,7 @@ pub struct MediaStatus {
     pub control_error: Option<String>,
 }
 
+#[derive(Default)]
 struct Shared {
     status: Mutex<MediaStatus>,
     stopping: AtomicBool,
@@ -246,6 +250,10 @@ impl Shared {
 struct Queue {
     pending: VecDeque<(usize, MediaItem)>,
     completed: usize,
+    /// Whether an item ended other than by failing.
+    played: bool,
+    /// Why the item before the current one was skipped, until it is published.
+    failure: Option<String>,
 }
 
 impl Queue {
@@ -261,10 +269,13 @@ impl Queue {
                 })
                 .collect(),
             completed: 0,
+            played: false,
+            failure: None,
         }
     }
 
-    fn publish(&self, shared: &Shared, new_item: bool) {
+    fn publish(&mut self, shared: &Shared, new_item: bool) {
+        let failure = self.failure.take_if(|_| new_item);
         shared.update(|status| {
             status.queue = self
                 .pending
@@ -280,7 +291,7 @@ impl Queue {
                     .map(|(_, file)| file.title())
                     .unwrap_or_default();
                 status.playback = PlaybackState::default();
-                status.control_error = None;
+                status.control_error = failure;
             }
         });
     }
@@ -288,6 +299,29 @@ impl Queue {
     fn advance(&mut self) {
         if self.pending.pop_front().is_some() {
             self.completed += 1;
+            self.played = true;
+        }
+    }
+
+    /// Skips the current item, which the receiver cannot play for `reason`.
+    fn fail(&mut self, reason: String) {
+        tracing::warn!("the receiver cannot play an item; skipping it");
+        if self.pending.pop_front().is_some() {
+            self.completed += 1;
+        }
+        self.failure = Some(reason);
+    }
+
+    /// The end of a queue that ran out: an error only when nothing in it
+    /// played, otherwise the reason the last item was skipped is published.
+    fn outcome(self, shared: &Shared) -> Result<()> {
+        match self.failure {
+            Some(reason) if !self.played => Err(NdError::Protocol(reason)),
+            Some(reason) => {
+                shared.update(|status| status.control_error = Some(reason));
+                Ok(())
+            }
+            None => Ok(()),
         }
     }
 
@@ -311,6 +345,14 @@ impl Queue {
         };
         self.publish(shared, false);
         advance
+    }
+}
+
+/// The start of the item after one that failed: its beginning, with the pause
+/// and volume that item was to have.
+fn rewind(start: &mut Option<PlaybackStart>) {
+    if let Some(start) = start {
+        start.seconds = 0.0;
     }
 }
 
@@ -349,6 +391,8 @@ impl MediaSession {
         Self::spawn(
             files,
             move |files, shared, mut cancelled, commands| async move {
+                // The receiver fetches over the air a Wi-Fi Direct scan leaves.
+                let _radio = nd_core::radio::quiet();
                 let outcome = async {
                 let local_files: Vec<_> =
                     files.iter().filter_map(|item| item.file().cloned()).collect();
@@ -445,33 +489,27 @@ impl MediaSession {
             move |files, shared, mut cancelled, commands| async move {
                 let outcome = async {
                     let tv = Renderer::new(&renderer)?;
-                    let accepted = tv.accepted_formats().await.unwrap_or_default();
-                    let mut native = Some(Vec::with_capacity(files.len()));
-                    for item in &files {
-                        match item {
-                            MediaItem::File(file) if tv_plays_as_is(file, &accepted).await => {
-                                native.get_or_insert_default().push(file.clone());
-                            }
-                            _ => {
-                                native = None;
-                                break;
-                            }
-                        }
-                    }
+                    let native = tokio::select! {
+                        native = files_tv_plays(&tv, &files) => native,
+                        _ = cancelled.changed() => return Ok(()),
+                    };
                     let Some(native) = native else {
                         return DecodedQueue::new(sink, Some(&tv), &shared, cancelled, commands, start)
                             .play(files)
                             .await;
                     };
+                    let _radio = nd_core::radio::quiet();
                     let server = FileServer::start(renderer.address, port, native).await?;
                     shared.receiver_fetches.store(true, Ordering::Relaxed);
                     let result = tokio::select! {
                         result = upnp_queue::play_upnp_queue(&tv, &server, &shared, files, commands, start) => result,
-                        _ = cancelled.changed() => Ok(()),
+                        _ = cancelled.changed() => Ok(Held::Ours),
                     };
                     // Told even on the way out of an error, as the stream is.
-                    let _ = avtransport::stop(&tv.av_transport).await;
-                    result
+                    if !matches!(result, Ok(Held::Another)) {
+                        let _ = avtransport::stop(&tv.av_transport).await;
+                    }
+                    result.map(|_| ())
                 }
                 .await;
                 shared.finish(outcome);
@@ -504,9 +542,7 @@ impl MediaSession {
                     .collect(),
                 ..Default::default()
             }),
-            stopping: AtomicBool::new(false),
-            receiver_fetches: AtomicBool::new(false),
-            latest: Mutex::default(),
+            ..Shared::default()
         });
         let (cancel, cancelled) = watch::channel(false);
         let (commands, incoming) = mpsc::channel(32);
@@ -577,6 +613,21 @@ fn read_subtitles(file: &MediaFile) -> Option<cast_queue::PendingSubtitles> {
         style: file.tracks.subtitle_style.clone(),
         reading,
     })
+}
+
+/// Every file of the queue, when the television plays each as it is. `None`
+/// sends them all decoded.
+async fn files_tv_plays(tv: &Renderer, items: &[MediaItem]) -> Option<Vec<MediaFile>> {
+    let accepted = tv.accepted_formats().await.unwrap_or_default();
+    let mut native = Vec::with_capacity(items.len());
+    for item in items {
+        let file = item.file()?;
+        if !tv_plays_as_is(file, &accepted).await {
+            return None;
+        }
+        native.push(file.clone());
+    }
+    Some(native)
 }
 
 /// Whether a DLNA television that lists `accepted` plays `file` as it is,
@@ -653,6 +704,33 @@ mod tests {
         );
     }
 
+    /// Waits until the session is over, and returns how it ended.
+    pub(super) async fn finished(session: &MediaSession) -> MediaStatus {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while !session.is_finished() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the session must end");
+        session.status()
+    }
+
+    /// Waits until the published status satisfies `wanted`.
+    pub(super) async fn published(
+        session: &MediaSession,
+        wanted: impl Fn(&MediaStatus) -> bool,
+    ) -> MediaStatus {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !wanted(&session.status()) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("never published: {:?}", session.status()));
+        session.status()
+    }
+
     pub(super) fn fixture(name: &str) -> MediaItem {
         MediaItem::File(MediaFile {
             path: name.into(),
@@ -669,15 +747,52 @@ mod tests {
     #[test]
     fn cancelled_stop_failure_is_reported() {
         let shared = Shared {
-            status: Mutex::new(MediaStatus::default()),
             stopping: AtomicBool::new(true),
-            receiver_fetches: AtomicBool::new(false),
-            latest: Mutex::default(),
+            ..Shared::default()
         };
         shared.finish(Err(NdError::Protocol("STOP unconfirmed".into())));
         let status = shared.status.lock().unwrap();
         assert!(status.finished);
         assert!(status.error.as_ref().unwrap().contains("STOP unconfirmed"));
+    }
+
+    #[test]
+    fn handed_over_urls_are_checked() {
+        let item = |uri: &str, content_type: &str, title: &str| {
+            MediaItem::url(uri.into(), content_type.into(), title.into(), false)
+        };
+        let good = "https://example.invalid/film";
+        for uri in [good, "http://192.0.2.1:8080/a?b=c"] {
+            assert!(item(uri, "video/mp4", "Film").is_ok(), "{uri}");
+        }
+        let long = |length| "a".repeat(length);
+        for (uri, content_type, title) in [
+            ("file:///etc/passwd", "video/mp4", "Film"),
+            ("rtsp://example.invalid/film", "video/mp4", "Film"),
+            ("https:///film", "video/mp4", "Film"),
+            ("film.mp4", "video/mp4", "Film"),
+            ("https://example.invalid/a\nb", "video/mp4", "Film"),
+            (&format!("{good}{}", long(8192)), "video/mp4", "Film"),
+            (good, "video", "Film"),
+            (good, "video/mp4\"", "Film"),
+            (good, "video/mp\u{e9}", "Film"),
+            (good, &format!("video/{}", long(128)), "Film"),
+            (good, "video/mp4", "Fi\nlm"),
+            (good, "video/mp4", &long(1025)),
+        ] {
+            let refused = item(uri, content_type, title);
+            assert!(refused.is_err(), "{uri:.60} {content_type:.60} {title:.60}");
+        }
+    }
+
+    #[tokio::test]
+    async fn queue_size_is_bounded() {
+        let start = |count| {
+            MediaSession::spawn(vec![fixture("a.mp4"); count], |_, _, _, _| async {}).is_ok()
+        };
+        assert!(!start(0));
+        assert!(start(nd_core::media::MAX_FILES));
+        assert!(!start(nd_core::media::MAX_FILES + 1));
     }
 
     #[test]
@@ -692,12 +807,7 @@ mod tests {
         assert!(!format!("{remote:?}").contains("private"));
         assert!(!format!("{:?}", remote.source()).contains("private"));
         let mut queue = Queue::new(vec![fixture("a.mp4"), remote, fixture("b.mp4")]);
-        let shared = Shared {
-            status: Mutex::new(MediaStatus::default()),
-            stopping: AtomicBool::new(false),
-            receiver_fetches: AtomicBool::new(false),
-            latest: Mutex::default(),
-        };
+        let shared = Shared::default();
         assert_eq!(queue.pending.back().unwrap().0, 1);
         queue.advance();
         queue.publish(&shared, true);
@@ -795,12 +905,7 @@ mod tests {
 
     #[test]
     fn removal_keeps_http_indexes_consistent() {
-        let shared = Shared {
-            status: Mutex::new(MediaStatus::default()),
-            stopping: AtomicBool::new(false),
-            receiver_fetches: AtomicBool::new(false),
-            latest: Mutex::default(),
-        };
+        let shared = Shared::default();
         let mut queue = Queue::new(vec![fixture("a.mp4"), fixture("b.mp4"), fixture("c.mp4")]);
         assert!(!queue.edit(&MediaCommand::Remove("b.mp4".into()), &shared));
         assert_eq!(

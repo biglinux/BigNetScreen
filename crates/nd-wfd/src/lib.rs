@@ -164,50 +164,60 @@ async fn run_discovery(
             ));
         };
 
-        let message = match event {
-            PeerEvent::Added(peer) => {
-                // Only peers advertising Wi-Fi Display are Miracast receivers.
-                if !peer.is_wfd {
-                    // Logged rather than dropped in silence. A receiver that is
-                    // switched on but not in mirroring mode shows up here, and
-                    // this line is the only way to tell "the TV was never seen"
-                    // from "the TV was seen and is not offering itself". Amazon
-                    // Fire TV only advertises WFD while its Display Mirroring
-                    // screen is open, and that had people concluding the app
-                    // could not see their device at all.
-                    if seen_without_wfd.len() < nd_core::provider::MAX_RECEIVERS
-                        && seen_without_wfd.insert(peer.path.clone())
-                    {
-                        tracing::info!(
-                            name = %peer.name,
-                            mac = %peer.hw_address,
-                            "Wi-Fi Direct peer found without Wi-Fi Display: it is not \
-                             offering itself as a receiver. On a TV or projector, open the \
-                             screen mirroring mode (on Fire TV: Settings › Display & Sounds \
-                             › Display Mirroring)"
-                        );
-                    }
-                    continue;
-                }
-                if known.len() >= nd_core::provider::MAX_RECEIVERS
-                    || !known.insert(peer.path.clone())
-                {
-                    continue;
-                }
-                tracing::info!(name = %peer.name, mac = %peer.hw_address, "Miracast sink found");
-                DiscoveryEvent::Added(Arc::new(WfdSink::new(&peer)) as Arc<dyn Sink>)
-            }
-            PeerEvent::Removed { path } => {
-                seen_without_wfd.remove(&path);
-                if !known.remove(&path) {
-                    continue;
-                }
-                DiscoveryEvent::Removed(path)
-            }
+        let Some(message) = announcement(event, known, &mut seen_without_wfd) else {
+            continue;
         };
-
         if tx.send(message).await.is_err() {
             return Ok(());
+        }
+    }
+}
+
+/// What `event` means for the list of receivers, if anything. `known` holds the
+/// peers listed, `seen_without_wfd` those reported as not offering themselves.
+fn announcement(
+    event: PeerEvent,
+    known: &mut HashSet<String>,
+    seen_without_wfd: &mut HashSet<String>,
+) -> Option<DiscoveryEvent> {
+    match event {
+        // Only peers advertising Wi-Fi Display are Miracast receivers.
+        PeerEvent::Added(peer) if !peer.is_wfd => {
+            // Logged rather than dropped in silence. A receiver that is
+            // switched on but not in mirroring mode shows up here, and this
+            // line is the only way to tell "the TV was never seen" from "the
+            // TV was seen and is not offering itself". Amazon Fire TV only
+            // advertises WFD while its Display Mirroring screen is open, and
+            // that had people concluding the app could not see their device at
+            // all.
+            if seen_without_wfd.len() < nd_core::provider::MAX_RECEIVERS
+                && seen_without_wfd.insert(peer.path.clone())
+            {
+                tracing::info!(
+                    name = %sanitize_name(&peer.name),
+                    mac = %peer.hw_address,
+                    "Wi-Fi Direct peer found without Wi-Fi Display: it is not \
+                     offering itself as a receiver. On a TV or projector, open the \
+                     screen mirroring mode (on Fire TV: Settings › Display & Sounds \
+                     › Display Mirroring)"
+                );
+            }
+            // One that was listed has left its mirroring screen.
+            known
+                .remove(&peer.path)
+                .then_some(DiscoveryEvent::Removed(peer.path))
+        }
+        PeerEvent::Added(peer) => {
+            if known.len() >= nd_core::provider::MAX_RECEIVERS || !known.insert(peer.path.clone()) {
+                return None;
+            }
+            let sink = WfdSink::new(&peer);
+            tracing::info!(name = %sink.info.display_name, mac = %peer.hw_address, "Miracast sink found");
+            Some(DiscoveryEvent::Added(Arc::new(sink) as Arc<dyn Sink>))
+        }
+        PeerEvent::Removed { path } => {
+            seen_without_wfd.remove(&path);
+            known.remove(&path).then_some(DiscoveryEvent::Removed(path))
         }
     }
 }
@@ -641,9 +651,11 @@ pub mod cast {
                     .await
                     .unwrap();
                 sink.read_to_end(&mut sent).await.unwrap();
+                Ok(())
             };
-            let (result, ()) = tokio::join!(served, sinks);
-            result.unwrap();
+            // Another program holding the port ends the test instead of leaving
+            // the sinks knocking.
+            tokio::try_join!(served, sinks).unwrap();
         }
 
         #[test]
@@ -662,6 +674,53 @@ pub mod cast {
             // The machine's LAN reaches the link address too (weak host model).
             assert!(!is_link_peer(ip("192.168.1.66"), link, &neighbours));
             assert!(!is_link_peer(ip("192.168.1.66"), link, &[]));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn withdrawn_offer_leaves_the_list() {
+        let peer = |is_wfd| {
+            PeerEvent::Added(P2pPeer {
+                path: "/peer/1".into(),
+                name: "TV".into(),
+                hw_address: "02:00:00:00:00:01".into(),
+                is_wfd,
+            })
+        };
+        let (mut known, mut seen) = (HashSet::new(), HashSet::new());
+        let mut told = |event| match announcement(event, &mut known, &mut seen) {
+            Some(DiscoveryEvent::Added(sink)) => format!("added {}", sink.info().id),
+            Some(DiscoveryEvent::Removed(id)) => format!("removed {id}"),
+            Some(_) => "other".into(),
+            None => "nothing".into(),
+        };
+        for (event, expected) in [
+            (peer(false), "nothing"),
+            (peer(true), "added /peer/1"),
+            (peer(true), "nothing"),
+            (peer(false), "removed /peer/1"),
+            (peer(false), "nothing"),
+            (peer(true), "added /peer/1"),
+            (
+                PeerEvent::Removed {
+                    path: "/peer/1".into(),
+                },
+                "removed /peer/1",
+            ),
+            (
+                PeerEvent::Removed {
+                    path: "/peer/1".into(),
+                },
+                "nothing",
+            ),
+        ] {
+            let shown = format!("{event:?}");
+            assert_eq!(told(event), expected, "{shown}");
         }
     }
 }

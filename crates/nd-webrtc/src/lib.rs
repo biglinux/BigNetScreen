@@ -513,7 +513,7 @@ mod tests {
         let session = Session::start(
             &pipeline::VideoSource::Test,
             None,
-            VideoTarget::Exact((640, 360)),
+            VideoTarget::UpTo((3840, 2160)),
             30,
             GpuDriver::Unknown,
             &text(),
@@ -521,6 +521,17 @@ mod tests {
         .await
         .expect("the publication starts");
         let url = session.access.url.clone();
+        let encoders = Arc::new(Mutex::new(Vec::new()));
+        let set_up = encoders.clone();
+        session.sink.connect("encoder-setup", false, move |values| {
+            let encoder = values[3].get::<gst::Element>().unwrap();
+            set_up.lock().unwrap().push(encoder);
+            Some(false.into())
+        });
+        while session.picture_size().is_none() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        session.rate_for(session.picture_size().unwrap(), 30);
 
         // The PIN buys the token, like the page does.
         let (mut sender, connection) = {
@@ -587,11 +598,54 @@ mod tests {
         }
         let received = frames.load(Ordering::Relaxed);
         let receivers = session.receivers();
+        let rates: Vec<_> = encoders
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|encoder| encoder.find_property("bitrate").is_some())
+            .map(|encoder| encoder.property::<u32>("bitrate"))
+            .collect();
         eprintln!("WebRTC loopback: {received} frames, {receivers} receiver(s)");
         let _ = tokio::task::spawn_blocking(move || drop(_receiver_guard)).await;
         session.close().await;
         assert!(received >= 10, "decoded frames received: {received}");
         assert_eq!(receivers, 1, "the publisher counts its receiver");
+        // The rate of a 320x240 picture, in kbit/s or bit/s as the element
+        // counts; a 4K ceiling would start at 20 Mbit/s.
+        assert!(!rates.is_empty());
+        assert!(
+            rates
+                .iter()
+                .all(|rate| *rate <= 2_000 || (100_000..=2_000_000).contains(rate)),
+            "{rates:?}"
+        );
+    }
+
+    #[test]
+    fn picture_keeps_its_size_and_shape() {
+        assert!(available());
+        // The test source draws 320x240 in square pixels.
+        for (target, sent) in [
+            (VideoTarget::UpTo((1280, 720)), (320, 240)),
+            (VideoTarget::Exact((640, 360)), (640, 360)),
+        ] {
+            let desc = description(&pipeline::VideoSource::Test, None, target, 30)
+                .replace("whepserversink", "fakesink");
+            let built = gst::parse::launch(&desc).expect(&desc);
+            let guard = PipelineGuard::new(built.downcast().unwrap());
+            let running = guard.pipeline();
+            running.set_state(gst::State::Playing).unwrap();
+            let (started, ..) = running.state(gst::ClockTime::from_seconds(10));
+            started.expect("the picture flows");
+            assert_eq!(pipeline::negotiated_video_size(running), Some(sent));
+            let scaled = running.by_name(SCALE_CAPS).unwrap().static_pad("src");
+            let caps = scaled.unwrap().current_caps().unwrap();
+            assert_eq!(
+                caps.structure(0).unwrap().get("pixel-aspect-ratio"),
+                Ok(gst::Fraction::new(1, 1)),
+                "a stretched picture: {caps}"
+            );
+        }
     }
 
     #[test]

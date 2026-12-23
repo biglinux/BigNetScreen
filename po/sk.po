@@ -199,7 +199,7 @@ msgid "Connecting to the sharing service…"
 msgstr "Pripája sa k službe zdieľania…"
 
 #: crates/nd-gui/src/app/mod.rs:338 crates/nd-gui/src/app/session.rs:125
-#: crates/nd-gui/src/app/wording.rs:28 crates/nd-gui/src/app/wording.rs:156
+#: crates/nd-gui/src/app/wording.rs:28 crates/nd-gui/src/app/wording.rs:171
 #: crates/nd-gui/src/pages/mod.rs:169
 msgid "Connecting…"
 msgstr "Pripájanie…"
@@ -212,7 +212,7 @@ msgstr "Kopírovať podrobnosti"
 msgid "Copy the address"
 msgstr "Kopírovať adresu"
 
-#: crates/nd-gui/src/app/wording.rs:159
+#: crates/nd-gui/src/app/wording.rs:174
 msgid "Could not connect. Make sure both devices are on the same network."
 msgstr ""
 "Nepodarilo sa pripojiť. Skontrolujte, či sú obe zariadenia v rovnakej sieti."
@@ -245,7 +245,7 @@ msgstr "Oneskorenie"
 msgid "Details"
 msgstr "Podrobnosti"
 
-#: crates/nd-gui/src/app/wording.rs:137
+#: crates/nd-gui/src/app/wording.rs:141
 #, fuzzy
 msgid "Device discovery is unavailable. Open Discovery details to see why."
 msgstr "Zisťovanie zariadení nie je dostupné. Dôvod zistíte v Podrobnostiach."
@@ -283,7 +283,7 @@ msgstr ""
 "Kódovanie na grafickej karte je rýchlejšie a oveľa menej zaťažuje procesor. "
 "Vypnite ho, ak obraz príde chybný, poškodený alebo nepríde vôbec."
 
-#: crates/nd-gui/src/app/wording.rs:145
+#: crates/nd-gui/src/app/wording.rs:160
 msgid "Enter the PIN shown on the computer that is sharing."
 msgstr "Zadajte PIN zobrazený na počítači, ktorý zdieľa obraz."
 
@@ -402,7 +402,7 @@ msgstr "Nechať otvorené"
 msgid "Keep sharing"
 msgstr "Pokračovať v zdieľaní"
 
-#: crates/nd-gui/src/app/wording.rs:135
+#: crates/nd-gui/src/app/wording.rs:139
 msgid "Local network discovery is unavailable. Check your network connection."
 msgstr ""
 "Zisťovanie v miestnej sieti nie je dostupné. Skontrolujte pripojenie k sieti."
@@ -461,14 +461,14 @@ msgstr "Hlasitosť mikrofónu"
 msgid "Miracast"
 msgstr "Miracast"
 
-#: crates/nd-gui/src/app/wording.rs:115
+#: crates/nd-gui/src/app/wording.rs:119
 msgid ""
 "Miracast does not work in the Flatpak build (it needs the system "
 "NetworkManager)"
 msgstr ""
 "Miracast nefunguje v zostave Flatpak (vyžaduje systémový NetworkManager)"
 
-#: crates/nd-gui/src/app/wording.rs:130
+#: crates/nd-gui/src/app/wording.rs:134
 msgid ""
 "Miracast is unavailable. Check that Wi-Fi is enabled, or share with a web "
 "browser."
@@ -476,7 +476,7 @@ msgstr ""
 "Miracast nie je dostupný. Skontrolujte, či je zapnutá Wi-Fi, alebo zdieľajte "
 "do webového prehliadača."
 
-#: crates/nd-gui/src/app/wording.rs:122
+#: crates/nd-gui/src/app/wording.rs:126
 msgid ""
 "Miracast needs a Wi-Fi adapter, and this computer has none. Casting over the "
 "network still works."
@@ -488,7 +488,7 @@ msgstr ""
 msgid "Miracast only"
 msgstr "Iba Miracast"
 
-#: crates/nd-gui/src/app/wording.rs:128
+#: crates/nd-gui/src/app/wording.rs:132
 msgid "Miracast unavailable: this Wi-Fi card does not support Wi-Fi Direct"
 msgstr "Miracast nie je dostupný: táto Wi-Fi karta nepodporuje Wi-Fi Direct"
 
@@ -574,7 +574,7 @@ msgstr ""
 "V priečinku {} nie sú žiadne fotky. Pomocou „Vybrať súbory“ ich vyberiete "
 "inde."
 
-#: crates/nd-gui/src/app/wording.rs:26 crates/nd-gui/src/app/wording.rs:222
+#: crates/nd-gui/src/app/wording.rs:26 crates/nd-gui/src/app/wording.rs:237
 #: crates/nd-gui/src/pages/mod.rs:331
 msgid "No receivers found"
 msgstr "Nenašli sa žiadne prijímače"
@@ -775,7 +775,7 @@ msgstr ""
 msgid "Sharing could not be completed"
 msgstr "Zdieľanie sa nepodarilo dokončiť"
 
-#: crates/nd-gui/src/app/wording.rs:60 crates/nd-gui/src/app/wording.rs:253
+#: crates/nd-gui/src/app/wording.rs:60 crates/nd-gui/src/app/wording.rs:268
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr "Zdieľanie sa nepodarilo dokončiť. Dôvod zistíte v Podrobnostiach."
 
@@ -846,7 +846,7 @@ msgstr "Zastavovanie…"
 msgid "Streaming"
 msgstr "Streamovanie"
 
-#: crates/nd-gui/src/app/wording.rs:164
+#: crates/nd-gui/src/app/wording.rs:179
 msgid "Tap or click the picture for full screen."
 msgstr "Ťuknutím alebo kliknutím na obraz prepnete na celú obrazovku."
 
@@ -854,7 +854,7 @@ msgstr "Ťuknutím alebo kliknutím na obraz prepnete na celú obrazovku."
 msgid "Test"
 msgstr "Test"
 
-#: crates/nd-gui/src/app/wording.rs:150
+#: crates/nd-gui/src/app/wording.rs:165
 msgid "That PIN is not right. Check the computer's screen."
 msgstr "Nesprávny PIN. Skontrolujte obrazovku počítača."
 
@@ -926,11 +926,17 @@ msgstr ""
 msgid "The receiver did not accept that."
 msgstr "Prijímač neodpovedal na kontrolu pripojenia"
 
+#: crates/nd-gui/src/app/wording.rs:108
+#, fuzzy
+msgid ""
+"The receiver did not answer in time, so the screen was not sent. Try again."
+msgstr "Prijímač neodpovedal na kontrolu pripojenia"
+
 #: crates/nd-gui/src/pages/mod.rs:248
 msgid "The receiver did not answer the connection check"
 msgstr "Prijímač neodpovedal na kontrolu pripojenia"
 
-#: crates/nd-gui/src/app/wording.rs:161
+#: crates/nd-gui/src/app/wording.rs:176
 msgid "The sharing has ended."
 msgstr "Zdieľanie sa skončilo."
 
@@ -958,10 +964,12 @@ msgstr ""
 "Toto zariadenie je v sieti viditeľné, ale BigNetScreen doň nemôže zdieľať."
 
 #: crates/nd-gui/src/app/wording.rs:101
+#, fuzzy
 msgid ""
 "This receiver did not prove it is the same device used before, so the screen "
 "was not sent. Someone on the network may be impersonating it. If you "
-"replaced or reset the device, choose Trust again on its row."
+"replaced or reset the device, choose Trust again on its row. A speaker group "
+"can also cause this, when another of its speakers answers."
 msgstr ""
 "Tento prijímač nepreukázal, že ide o rovnaké zariadenie ako predtým, preto "
 "obrazovka nebola odoslaná. Niekto v sieti sa zaň môže vydávať. Ak ste "
@@ -971,7 +979,7 @@ msgstr ""
 msgid "This receiver may not be the device used before. Open Details."
 msgstr ""
 
-#: crates/nd-gui/src/app/wording.rs:154
+#: crates/nd-gui/src/app/wording.rs:169
 #, fuzzy
 msgid "Too many attempts. Wait a while and try again."
 msgstr "Príliš veľa pokusov. Počkajte pol minúty a skúste to znova."
@@ -1013,7 +1021,7 @@ msgstr "Zobraziť ndi-sdk v AUR"
 msgid "Waiting for the receiver…"
 msgstr "Čakám na prijímač…"
 
-#: crates/nd-gui/src/app/wording.rs:147
+#: crates/nd-gui/src/app/wording.rs:162
 msgid "Watch"
 msgstr "Sledovať"
 

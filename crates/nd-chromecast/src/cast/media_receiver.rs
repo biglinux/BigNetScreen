@@ -66,8 +66,8 @@ impl CastChannel {
     /// # Errors
     ///
     /// Those of [`CastChannel::request`], [`NdError::Unsupported`] when the
-    /// receiver cannot play the item, and [`NdError::Protocol`] when it refuses
-    /// the load for another reason.
+    /// receiver cannot play this item, and [`NdError::Protocol`] when it refuses
+    /// the load or its start for another reason.
     pub async fn load_item(
         &self,
         app: &LaunchedApp,
@@ -164,7 +164,7 @@ impl CastChannel {
                     .and_then(Value::as_f64)
                     .is_some_and(|level| (level - start.volume).abs() < 0.001)
             {
-                return Err(NdError::Unsupported(
+                return Err(NdError::Protocol(
                     "receiver did not apply initial volume and mute".into(),
                 ));
             }

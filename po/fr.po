@@ -202,7 +202,7 @@ msgid "Connecting to the sharing service…"
 msgstr "Connexion au service de partage…"
 
 #: crates/nd-gui/src/app/mod.rs:338 crates/nd-gui/src/app/session.rs:125
-#: crates/nd-gui/src/app/wording.rs:28 crates/nd-gui/src/app/wording.rs:156
+#: crates/nd-gui/src/app/wording.rs:28 crates/nd-gui/src/app/wording.rs:171
 #: crates/nd-gui/src/pages/mod.rs:169
 msgid "Connecting…"
 msgstr "Connexion…"
@@ -215,7 +215,7 @@ msgstr "Copier les détails"
 msgid "Copy the address"
 msgstr "Copier l’adresse"
 
-#: crates/nd-gui/src/app/wording.rs:159
+#: crates/nd-gui/src/app/wording.rs:174
 msgid "Could not connect. Make sure both devices are on the same network."
 msgstr ""
 "Connexion impossible. Assurez-vous que les deux appareils sont sur le même "
@@ -249,7 +249,7 @@ msgstr "Latence"
 msgid "Details"
 msgstr "Détails"
 
-#: crates/nd-gui/src/app/wording.rs:137
+#: crates/nd-gui/src/app/wording.rs:141
 #, fuzzy
 msgid "Device discovery is unavailable. Open Discovery details to see why."
 msgstr ""
@@ -290,7 +290,7 @@ msgstr ""
 "beaucoup moins le processeur. Désactivez cette option si l’image arrive "
 "incorrecte, corrompue ou n’arrive pas du tout."
 
-#: crates/nd-gui/src/app/wording.rs:145
+#: crates/nd-gui/src/app/wording.rs:160
 msgid "Enter the PIN shown on the computer that is sharing."
 msgstr "Saisissez le code PIN affiché sur l’ordinateur qui partage."
 
@@ -409,7 +409,7 @@ msgstr "Garder ouverte"
 msgid "Keep sharing"
 msgstr "Continuer le partage"
 
-#: crates/nd-gui/src/app/wording.rs:135
+#: crates/nd-gui/src/app/wording.rs:139
 msgid "Local network discovery is unavailable. Check your network connection."
 msgstr ""
 "La découverte sur le réseau local n’est pas disponible. Vérifiez votre "
@@ -469,7 +469,7 @@ msgstr "Volume du micro"
 msgid "Miracast"
 msgstr "Miracast"
 
-#: crates/nd-gui/src/app/wording.rs:115
+#: crates/nd-gui/src/app/wording.rs:119
 msgid ""
 "Miracast does not work in the Flatpak build (it needs the system "
 "NetworkManager)"
@@ -477,7 +477,7 @@ msgstr ""
 "Miracast ne fonctionne pas dans la version Flatpak (elle nécessite le "
 "NetworkManager système)"
 
-#: crates/nd-gui/src/app/wording.rs:130
+#: crates/nd-gui/src/app/wording.rs:134
 msgid ""
 "Miracast is unavailable. Check that Wi-Fi is enabled, or share with a web "
 "browser."
@@ -485,7 +485,7 @@ msgstr ""
 "Miracast n’est pas disponible. Vérifiez que le Wi-Fi est activé ou partagez "
 "avec un navigateur web."
 
-#: crates/nd-gui/src/app/wording.rs:122
+#: crates/nd-gui/src/app/wording.rs:126
 msgid ""
 "Miracast needs a Wi-Fi adapter, and this computer has none. Casting over the "
 "network still works."
@@ -497,7 +497,7 @@ msgstr ""
 msgid "Miracast only"
 msgstr "Miracast uniquement"
 
-#: crates/nd-gui/src/app/wording.rs:128
+#: crates/nd-gui/src/app/wording.rs:132
 msgid "Miracast unavailable: this Wi-Fi card does not support Wi-Fi Direct"
 msgstr ""
 "Miracast indisponible : cette carte Wi-Fi ne prend pas en charge Wi-Fi Direct"
@@ -588,7 +588,7 @@ msgstr ""
 "Aucune photo dans {}. Utilisez « Sélectionner des fichiers » pour en choisir "
 "ailleurs."
 
-#: crates/nd-gui/src/app/wording.rs:26 crates/nd-gui/src/app/wording.rs:222
+#: crates/nd-gui/src/app/wording.rs:26 crates/nd-gui/src/app/wording.rs:237
 #: crates/nd-gui/src/pages/mod.rs:331
 msgid "No receivers found"
 msgstr "Aucun récepteur trouvé"
@@ -792,7 +792,7 @@ msgstr ""
 msgid "Sharing could not be completed"
 msgstr "Le partage n’a pas pu aboutir"
 
-#: crates/nd-gui/src/app/wording.rs:60 crates/nd-gui/src/app/wording.rs:253
+#: crates/nd-gui/src/app/wording.rs:60 crates/nd-gui/src/app/wording.rs:268
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr ""
 "Le partage n’a pas pu aboutir. Ouvrez Détails pour en connaître la raison."
@@ -864,7 +864,7 @@ msgstr "Arrêt…"
 msgid "Streaming"
 msgstr "Streaming"
 
-#: crates/nd-gui/src/app/wording.rs:164
+#: crates/nd-gui/src/app/wording.rs:179
 msgid "Tap or click the picture for full screen."
 msgstr "Touchez ou cliquez sur l’image pour passer en plein écran."
 
@@ -872,7 +872,7 @@ msgstr "Touchez ou cliquez sur l’image pour passer en plein écran."
 msgid "Test"
 msgstr "Test"
 
-#: crates/nd-gui/src/app/wording.rs:150
+#: crates/nd-gui/src/app/wording.rs:165
 msgid "That PIN is not right. Check the computer's screen."
 msgstr "Ce code PIN est incorrect. Vérifiez l’écran de l’ordinateur."
 
@@ -945,11 +945,17 @@ msgstr ""
 msgid "The receiver did not accept that."
 msgstr "Le récepteur n’a pas répondu à la vérification de la connexion"
 
+#: crates/nd-gui/src/app/wording.rs:108
+#, fuzzy
+msgid ""
+"The receiver did not answer in time, so the screen was not sent. Try again."
+msgstr "Le récepteur n’a pas répondu à la vérification de la connexion"
+
 #: crates/nd-gui/src/pages/mod.rs:248
 msgid "The receiver did not answer the connection check"
 msgstr "Le récepteur n’a pas répondu à la vérification de la connexion"
 
-#: crates/nd-gui/src/app/wording.rs:161
+#: crates/nd-gui/src/app/wording.rs:176
 msgid "The sharing has ended."
 msgstr "Le partage est terminé."
 
@@ -978,10 +984,12 @@ msgstr ""
 "partager avec lui."
 
 #: crates/nd-gui/src/app/wording.rs:101
+#, fuzzy
 msgid ""
 "This receiver did not prove it is the same device used before, so the screen "
 "was not sent. Someone on the network may be impersonating it. If you "
-"replaced or reset the device, choose Trust again on its row."
+"replaced or reset the device, choose Trust again on its row. A speaker group "
+"can also cause this, when another of its speakers answers."
 msgstr ""
 "Ce récepteur n’a pas prouvé qu’il s’agit du même appareil qu’auparavant, "
 "l’écran n’a donc pas été envoyé. Quelqu’un sur le réseau tente peut-être de "
@@ -992,7 +1000,7 @@ msgstr ""
 msgid "This receiver may not be the device used before. Open Details."
 msgstr ""
 
-#: crates/nd-gui/src/app/wording.rs:154
+#: crates/nd-gui/src/app/wording.rs:169
 #, fuzzy
 msgid "Too many attempts. Wait a while and try again."
 msgstr "Trop de tentatives. Patientez trente secondes et réessayez."
@@ -1034,7 +1042,7 @@ msgstr "Voir ndi-sdk dans l’AUR"
 msgid "Waiting for the receiver…"
 msgstr "En attente du récepteur…"
 
-#: crates/nd-gui/src/app/wording.rs:147
+#: crates/nd-gui/src/app/wording.rs:162
 msgid "Watch"
 msgstr "Regarder"
 

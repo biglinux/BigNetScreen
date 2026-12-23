@@ -37,7 +37,8 @@ use tokio_rustls::client::TlsStream;
 
 use nd_core::{NdError, Result};
 
-use device_auth::{CastCertVerifier, authenticate_device};
+use crate::identity;
+use device_auth::{CastCertVerifier, Proof, authenticate_device};
 use wire::read_message;
 use writer::ControlWriter;
 
@@ -182,14 +183,16 @@ impl CastChannel {
     ///
     /// [`NdError::Network`] when the receiver is not reached in time, and
     /// [`NdError::Protocol`] when it does not prove the key remembered for
-    /// `receiver`.
+    /// `receiver`, or does not answer the question in time.
     pub async fn connect_to(ip: IpAddr, port: u16, receiver: &str) -> Result<Self> {
         let mut stream = open_tls(ip, port).await?;
-        let device_key = authenticate_device(&mut stream).await?;
+        let proof = authenticate_device(&mut stream).await?;
         // Remembering a key writes the store: blocking file I/O.
         let receiver = receiver.to_owned();
-        tokio::task::spawn_blocking(move || {
-            crate::identity::check_and_remember(&receiver, device_key.as_deref())
+        tokio::task::spawn_blocking(move || match proof {
+            Proof::Key(key) => identity::check_and_remember(&receiver, Some(&key)),
+            Proof::Declined => identity::check_and_remember(&receiver, None),
+            Proof::Silent => identity::check_silent(&receiver),
         })
         .await
         .map_err(|err| NdError::Protocol(format!("receiver identity check failed: {err}")))??;
@@ -691,6 +694,47 @@ mod tests {
     }
 
     #[test]
+    fn reply_must_come_from_the_asked() {
+        let pending = Pending::default();
+        let (sender, mut answered) = oneshot::channel();
+        pending.lock().unwrap().insert(
+            7,
+            PendingReply {
+                namespace: NS_RECEIVER.into(),
+                source_id: PLATFORM_DEST.into(),
+                sender,
+            },
+        );
+        let reply = |source: &str, namespace: &str, id: i32| CastEvent {
+            source_id: source.into(),
+            namespace: namespace.into(),
+            payload: json!({"requestId": id}),
+        };
+        for stranger in [
+            reply("another-app", NS_RECEIVER, 7),
+            reply(PLATFORM_DEST, NS_MEDIA, 7),
+            reply(PLATFORM_DEST, NS_RECEIVER, 8),
+        ] {
+            assert!(deliver_reply(&pending, stranger).is_some());
+            assert!(answered.try_recv().is_err());
+        }
+        assert!(deliver_reply(&pending, reply(PLATFORM_DEST, NS_RECEIVER, 7)).is_none());
+        assert!(answered.try_recv().is_ok());
+    }
+
+    #[test]
+    fn launched_app_needs_both_ids() {
+        for (transport, session, accepted) in [("t", "s", true), ("", "s", false), ("t", "", false)]
+        {
+            let reply = json!({"status": {"applications": [
+                {"appId": "app", "transportId": transport, "sessionId": session},
+            ]}});
+            let app = LaunchedApp::from_launch_reply(&reply, "app");
+            assert_eq!(app.is_ok(), accepted, "{transport:?} {session:?}");
+        }
+    }
+
+    #[test]
     fn stop_confirmation_is_scoped() {
         let stopped = json!({"type":"RECEIVER_STATUS", "status":{"applications":[]}});
         assert!(session_absent(&stopped, "ours"));
@@ -709,3 +753,5 @@ mod tests {
 
 #[cfg(test)]
 mod lifecycle_tests;
+#[cfg(test)]
+pub(crate) mod test_receiver;
