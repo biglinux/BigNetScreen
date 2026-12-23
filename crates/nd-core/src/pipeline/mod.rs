@@ -173,6 +173,8 @@ fn drop_unfed_sound(pipeline: &gst::Pipeline, queue: &gst::Element) {
     }
     mixer.release_request_pad(&input);
     for element in branch {
+        // Or the pipeline's own change of state could set it running again.
+        element.set_locked_state(true);
         if let Err(err) = element.set_state(gst::State::Null) {
             tracing::warn!(%err, element = %element.name(), "an unfed sound element did not stop");
         }
@@ -533,6 +535,46 @@ mod tests {
         let start = std::time::Instant::now();
         drop(guard);
         assert!(start.elapsed() < STOP_LIMIT * 3 / 2);
+    }
+
+    /// Freed while its queue still runs, a branch takes the process with it.
+    #[test]
+    fn unfed_sound_stays_stopped_while_pipeline_starts() {
+        init().unwrap();
+        let pipeline = gst::parse::launch(&format!(
+            "audiotestsrc is-live=true ! audiomixer name={FILE_MIXER_NAME} ! fakesink \
+             queue name={FILE_AUDIO_QUEUE_NAME} ! audioconvert ! {FILE_MIXER_NAME}."
+        ))
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let queue = pipeline.by_name(FILE_AUDIO_QUEUE_NAME).unwrap();
+        let stopping = queue.clone();
+        let (stops, stopped) = std::sync::mpsc::channel();
+        pipeline.bus().unwrap().set_sync_handler(move |_, message| {
+            // The queue holds its state lock here: the pipeline's own change
+            // reaches it meanwhile.
+            if let gst::MessageView::StateChanged(change) = message.view()
+                && message.src() == Some(stopping.upcast_ref())
+                && change.current() < change.old()
+            {
+                let _ = stops.send(());
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            gst::BusSyncReply::Drop
+        });
+        pipeline.set_state(gst::State::Paused).unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| drop_unfed_sound(&pipeline, &queue));
+            stopped.recv().unwrap();
+            pipeline.set_state(gst::State::Playing).unwrap();
+        });
+        let (_, state, _) = queue.state(gst::ClockTime::from_seconds(5));
+        // Before the check: a queue freed running ends the test run.
+        let _ = queue.set_state(gst::State::Null);
+        stop(&pipeline);
+        assert_eq!(state, gst::State::Null);
+        assert!(queue.parent().is_none());
     }
 
     #[tokio::test]
