@@ -407,21 +407,40 @@ async fn play_out(
     control: &Service,
     told_to_play: impl Future<Output = Result<()>>,
 ) {
+    let flushed = std::sync::atomic::AtomicBool::new(false);
+    let flush = async {
+        server.finish(sink).await;
+        flushed.store(true, std::sync::atomic::Ordering::SeqCst);
+        std::future::pending().await
+    };
     let stopped = async {
-        // Together: a renderer may answer only once it has the whole clip.
-        let ((), told) = tokio::join!(server.finish(sink), told_to_play);
-        if let Err(err) = told {
+        if let Err(err) = told_to_play.await {
             tracing::warn!(%err, "the renderer refused a file that had already ended");
             return;
         }
+        let mut idle_polls = 0;
         loop {
             tokio::time::sleep(PLAY_OUT_POLL_INTERVAL).await;
-            if let Ok(TransportState::Idle) = avtransport::transport_state(control).await {
+            // A connection the renderer keeps and never reads is never
+            // flushed; its state then has to say the end twice.
+            let whole = flushed.load(std::sync::atomic::Ordering::SeqCst);
+            match avtransport::transport_state(control).await {
+                Ok(TransportState::Idle) => idle_polls += 1,
+                _ => idle_polls = 0,
+            }
+            if idle_polls >= IDLE_POLLS_BEFORE_ENDING || (whole && idle_polls > 0) {
                 return;
             }
         }
     };
-    if tokio::time::timeout(PLAY_OUT_LIMIT, stopped).await.is_err() {
+    // Together: a renderer may answer only once it has the whole clip.
+    let ended = async {
+        tokio::select! {
+            () = stopped => {}
+            () = flush => {}
+        }
+    };
+    if tokio::time::timeout(PLAY_OUT_LIMIT, ended).await.is_err() {
         tracing::debug!("the renderer did not say it had finished the file");
     }
 }
