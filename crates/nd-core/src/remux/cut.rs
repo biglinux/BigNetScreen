@@ -21,12 +21,14 @@ const MAX_SEGMENT_BYTES: usize = 256 << 20;
 const QUEUE: &str = "max-size-buffers=0 max-size-time=0 max-size-bytes=268435456";
 /// Silence where a track starts late, pauses or ends early: a receiver waits
 /// for sound it does not get. Until [`settle_gap_filler`], only Matroska's
-/// rounding of times to the millisecond is tolerated.
-pub(super) const FILL_GAPS: &str = "audiorate name=gaps tolerance=2000000";
+/// rounding of times to the millisecond is tolerated. Before `audioresample`,
+/// which hides holes of up to 31 ms.
+pub(super) const FILL_GAPS: &str = "audiorate name=gaps tolerance=2000000 ! audioresample";
 /// From an audio track of any format to raw sound.
-pub(super) const DECODE_SOUND: &str = "decodebin name=decoder ! audioconvert ! audioresample";
+pub(super) const DECODE_SOUND: &str = "decodebin name=decoder ! audioconvert";
 /// How far a track's times may stray before samples are added or dropped:
 /// recorders stamp sound some milliseconds off, and each correction clicks.
+/// EBU R37 lets sound be 40 ms early, and ITU-R BT.1359 finds 45 ms noticeable.
 const SOUND_JITTER: u64 = 40_000_000;
 /// How much of the film past a cut's end is read, in nanoseconds: the encoder
 /// gives a frame only once it has the next.

@@ -5,8 +5,10 @@
 //! work; `--foreground` only changes whether it exits when idle.
 
 use futures::StreamExt;
+use nd_service::dbus::{Calls, idle_after};
 use std::process::ExitCode;
 use std::time::Duration;
+use tokio::signal::unix::{SignalKind, signal};
 
 const USAGE: &str = "\
 Usage: bignetscreend [--foreground]
@@ -104,50 +106,68 @@ async fn serve(foreground: bool) -> Result<(), Box<dyn std::error::Error>> {
     let connection = nd_service::dbus::serve(engine.clone()).await?;
     tracing::info!(name = nd_service::BUS_NAME, "session service ready");
 
-    let mut messages = zbus::MessageStream::from(&connection);
-    // A service started later takes the name over; this one would otherwise
-    // keep its sessions and devices with no client able to reach it.
-    let mut name_lost = zbus::fdo::DBusProxy::new(&connection)
-        .await?
-        .receive_name_lost()
-        .await?;
-    // Being asked to stop (the session ending, the service manager, Ctrl+C) goes
-    // through the same shutdown as going idle; SIGTERM's default action would
-    // skip it, and with it the removal of the virtual sound card.
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    tokio::select! {
-        _ = async { while let Some(Ok(_)) = messages.next().await {} } => {
-            tracing::info!("session bus disconnected; stopping the service");
-        }
-        _ = async {
-            while let Some(lost) = name_lost.next().await {
-                if lost.args().is_ok_and(|args| args.name() == nd_service::BUS_NAME) {
-                    break;
-                }
-            }
-        } => {
-            tracing::info!("another service took the bus name over; stopping this one");
-        }
-        _ = terminate.recv() => {
-            tracing::info!("asked to stop; stopping the service");
-        }
-        _ = tokio::signal::ctrl_c() => {
-            tracing::info!("interrupted; stopping the service");
-        }
-        _ = nd_service::dbus::idle_after(engine.subscribe(), IDLE_GRACE), if !foreground => {
-            tracing::info!("idle; exiting until something asks again");
-            // Without the name, a call starts another service rather than wait
-            // on one that is leaving.
-            if let Err(err) = connection.release_name(nd_service::BUS_NAME).await {
-                tracing::warn!(%err, "could not release the bus name");
-            }
-        }
-    }
+    serve_until_over(&engine, &connection, foreground).await?;
     let mut snapshots = engine.subscribe();
     let _ = engine.send(nd_service::engine::Command::Shutdown).await;
     // Keep Tokio alive until the engine's session owners finish STOP/CLOSE.
     while snapshots.changed().await.is_ok() {}
     Ok(())
+}
+
+/// Returns once the service is to end: idle, asked to stop, or replaced.
+async fn serve_until_over(
+    engine: &nd_service::engine::Handle,
+    connection: &zbus::Connection,
+    foreground: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut calls = Calls::on(connection);
+    let bus = zbus::fdo::DBusProxy::new(connection).await?;
+    let mut name_lost = bus.receive_name_lost().await?;
+    // Being asked to stop (the session ending, the service manager, Ctrl+C) goes
+    // through the same shutdown as going idle; SIGTERM's default action would
+    // skip it, and with it the removal of the virtual sound card.
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    loop {
+        tokio::select! {
+            () = calls.follow() => {
+                tracing::info!("session bus disconnected; stopping the service");
+                return Ok(());
+            }
+            // A service started later takes the name over; this one would
+            // otherwise keep its sessions with no client able to reach it.
+            Some(_) = name_lost.next() => {
+                let owner = bus.get_name_owner(nd_service::BUS_NAME.try_into()?);
+                let owner = calls.during(owner).await;
+                // It is also told of the name this service gave up and took back.
+                if owner.ok().as_ref() != connection.unique_name() {
+                    tracing::info!("another service took the bus name over; stopping this one");
+                    return Ok(());
+                }
+            }
+            _ = terminate.recv() => {
+                tracing::info!("asked to stop; stopping the service");
+                return Ok(());
+            }
+            _ = interrupt.recv() => {
+                tracing::info!("interrupted; stopping the service");
+                return Ok(());
+            }
+            () = idle_after(engine.subscribe(), IDLE_GRACE), if !foreground => {
+                match calls.release_name(connection).await {
+                    Ok(false) => tracing::info!("called while leaving; staying"),
+                    Ok(true) => {
+                        tracing::info!("idle; exiting until something asks again");
+                        return Ok(());
+                    }
+                    Err(err) => {
+                        tracing::warn!(%err, "could not release the bus name");
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

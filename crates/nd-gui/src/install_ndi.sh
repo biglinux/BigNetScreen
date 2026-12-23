@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
 # Build the external AUR recipe as the user; elevate only pacman transactions.
 set -euo pipefail
-if ((EUID == 0)); then
-	echo 'Do not run the NDI build as root.' >&2
-	exit 1
-fi
 
 # The build runs what it unpacks: honor a TMPDIR set because /tmp is noexec.
 bns_install_dir=$(mktemp -d -t bignetscreen-ndi.XXXXXXXX)
