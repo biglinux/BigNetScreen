@@ -40,6 +40,8 @@ impl FactoryComponent for MediaTile {
             #[block_signal(toggle_handler)]
             set_active: self.selected,
             set_tooltip_text: Some(&self.file.path.to_string_lossy()),
+            // Without a name of its own it takes the tooltip's whole path.
+            update_property: &[gtk::accessible::Property::Label(&self.file.title())],
             connect_toggled[sender] => move |button| {
                 sender.input(TileMsg::Toggled(button.is_active()));
             } @toggle_handler,

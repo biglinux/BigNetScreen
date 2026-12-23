@@ -53,9 +53,20 @@ impl Thumbnail {
         }
     }
 
+    /// Turned as the picture's EXIF orientation says: a phone saves a portrait
+    /// photo lying down.
+    fn upright(pixbuf: &Pixbuf) -> Self {
+        Self::from_pixbuf(
+            pixbuf
+                .apply_embedded_orientation()
+                .as_ref()
+                .unwrap_or(pixbuf),
+        )
+    }
+
     fn decode(path: &Path) -> Result<Self, String> {
         Pixbuf::from_file_at_scale(path, SIZE, SIZE, true)
-            .map(|image| Self::from_pixbuf(&image))
+            .map(|image| Self::upright(&image))
             .map_err(|err| err.to_string())
     }
 
@@ -73,7 +84,7 @@ impl Thumbnail {
         let closed = loader.close();
         written.ok()?;
         closed.ok()?;
-        loader.pixbuf().map(|image| Self::from_pixbuf(&image))
+        loader.pixbuf().map(|image| Self::upright(&image))
     }
 
     pub fn texture(&self, size: i32) -> gdk::Texture {
@@ -341,6 +352,22 @@ pub(super) mod tests {
         assert!(preview.duration.is_some_and(|duration| duration > 1.0));
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires an image loader with a working sandbox (bwrap or Flatpak)"]
+    fn sideways_photo_is_turned_upright() {
+        let path = std::env::temp_dir().join(format!("bns-exif-{}.jpg", std::process::id()));
+        let lying = Pixbuf::new(relm4::gtk::gdk_pixbuf::Colorspace::Rgb, false, 8, 80, 40).unwrap();
+        lying.fill(0x238adfff);
+        let jpeg = lying.save_to_bufferv("jpeg", &[]).unwrap();
+        // A TIFF header with one tag, Orientation (0x0112) = 6: turn right.
+        let exif = b"\xff\xe1\x00\x22Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+        std::fs::write(&path, [&jpeg[..2], exif, &jpeg[2..]].concat()).unwrap();
+        let preview = decode(&path, MediaKind::Photo).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let image = preview.image.expect("a photo has a preview");
+        assert_eq!((image.width, image.height), (180, 360));
     }
 
     #[test]
