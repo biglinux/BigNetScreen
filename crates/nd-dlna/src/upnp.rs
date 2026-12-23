@@ -188,7 +188,7 @@ async fn read_response<R: AsyncRead + Unpin>(stream: &mut R) -> Result<String> {
         }
         let read = stream.read(&mut chunk).await.map_err(NdError::network)?;
         if read == 0 {
-            return Err(NdError::Protocol(
+            return Err(NdError::Network(
                 "the device closed the connection mid-header".into(),
             ));
         }
@@ -228,7 +228,7 @@ async fn read_response<R: AsyncRead + Unpin>(stream: &mut R) -> Result<String> {
         let read = stream.read(&mut chunk).await.map_err(NdError::network)?;
         if read == 0 {
             if chunked || want.is_some() {
-                return Err(NdError::Protocol(
+                return Err(NdError::Network(
                     "the device closed the connection mid-reply".into(),
                 ));
             }
@@ -281,8 +281,8 @@ fn joined_chunks(mut chunks: &[u8]) -> Result<Option<Vec<u8>>> {
 ///
 /// # Errors
 ///
-/// [`NdError::Network`] when the device is not reached in time, and
-/// [`NdError::Protocol`] when its answer is not a complete HTTP success.
+/// [`NdError::Network`] when the device does not answer whole and in time, and
+/// [`NdError::Protocol`] when its answer is not an HTTP success.
 pub async fn describe(location: &Endpoint) -> Result<String> {
     request(location, "", "").await
 }
@@ -555,17 +555,25 @@ mod tests {
 
     #[tokio::test]
     async fn cut_reply_is_refused() {
-        for reply in [
-            "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n<ok/>",
-            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n<ok/>\r\n",
-            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nwat\r\n<ok/>",
-            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\n<",
-            "HTTP/1.1 200 OK\r\nContent-Length: 5",
+        // A lost connection is not the device refusing what it was asked.
+        for (reply, lost) in [
+            ("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n<ok/>", true),
+            (
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n<ok/>\r\n",
+                true,
+            ),
+            (
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nwat\r\n<ok/>",
+                false,
+            ),
+            (
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\n<",
+                false,
+            ),
+            ("HTTP/1.1 200 OK\r\nContent-Length: 5", true),
         ] {
-            assert!(
-                read_response(&mut reply.as_bytes()).await.is_err(),
-                "{reply:?}"
-            );
+            let err = read_response(&mut reply.as_bytes()).await.unwrap_err();
+            assert_eq!(matches!(err, NdError::Network(_)), lost, "{reply:?}: {err}");
         }
         let endless = "x".repeat(MAX_RESPONSE_BYTES + 1);
         assert!(read_response(&mut endless.as_bytes()).await.is_err());
