@@ -134,7 +134,7 @@ pub enum AppMsg {
     ShowIssues,
     ShowFailure,
     SettingsChanged(Settings),
-    SettingsRefreshed(Settings),
+    SettingsRefreshed(Settings, bool),
     SettingsSaved(Result<(), String>),
     /// Send these files to the receiver with this id.
     SendMedia(Vec<MediaFile>, String),
@@ -317,7 +317,9 @@ impl Component for AppModel {
             sender.input_sender(),
             |output| match output {
                 SettingsOutput::Changed(settings) => AppMsg::SettingsChanged(settings),
-                SettingsOutput::Refreshed(settings) => AppMsg::SettingsRefreshed(settings),
+                SettingsOutput::Refreshed(settings, saved) => {
+                    AppMsg::SettingsRefreshed(settings, saved)
+                }
                 SettingsOutput::Saved(result) => AppMsg::SettingsSaved(result),
             },
         );
@@ -482,7 +484,13 @@ impl Component for AppModel {
                 self.failure = None;
                 self.options.emit(OptionsMsg::Settings(new));
             }
-            AppMsg::SettingsRefreshed(new) => self.options.emit(OptionsMsg::Settings(new)),
+            AppMsg::SettingsRefreshed(new, saved) => {
+                self.options.emit(OptionsMsg::Settings(new));
+                if saved && self.settings_unsaved() {
+                    self.failure = None;
+                    sender.input(AppMsg::SettingsSaved(Ok(())));
+                }
+            }
             AppMsg::SettingsSaved(result) => match result {
                 Ok(()) => self.call(
                     &sender,

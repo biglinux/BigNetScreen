@@ -19,7 +19,9 @@ not parse keeps the default, so a typo never stops the application; `system_audi
 becomes `false` and `virtual_audio` `true` instead, which send less sound. The window
 keeps such a line, and your comments, until you change that setting. A file that
 exists but cannot be read is left untouched: the settings read before stay in force,
-or the defaults when there were none, and the window saves nothing until it comes to the front with the file readable again.
+or the defaults when there were none, and the window saves nothing until it comes to
+the front with the file readable again. With no settings read before, sharing is
+refused until the file can be read: the defaults may send sound you turned off.
 
 | Key | Values | Default | Meaning |
 | --- | --- | --- | --- |
