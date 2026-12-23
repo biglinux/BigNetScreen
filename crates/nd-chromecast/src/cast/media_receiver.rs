@@ -10,6 +10,11 @@ use super::{CastChannel, LaunchedApp, NS_MEDIA};
 
 impl CastChannel {
     /// Tells the receiver app to load a media URL (our HTTP stream).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`CastChannel::request`], and [`NdError::Protocol`] when the
+    /// receiver does not load the stream.
     pub async fn load_media(
         &self,
         app: &LaunchedApp,
@@ -57,6 +62,12 @@ impl CastChannel {
     ///
     /// `subtitles` names the text track sent beside the file, shown at once:
     /// where the receiver fetches it and how it looks.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`CastChannel::request`], [`NdError::Unsupported`] when the
+    /// receiver cannot play the item, and [`NdError::Protocol`] when it refuses
+    /// the load for another reason.
     pub async fn load_item(
         &self,
         app: &LaunchedApp,

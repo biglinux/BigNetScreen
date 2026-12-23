@@ -609,6 +609,10 @@ pub trait Service {
 ///
 /// Claiming the name is what makes D-Bus activation work: a client calls the
 /// name, the bus starts this, and the call lands on the object below.
+///
+/// # Errors
+///
+/// The session bus is unreachable or another process keeps the name.
 pub async fn serve(engine: engine::Handle) -> zbus::Result<zbus::Connection> {
     let connection = zbus::connection::Builder::session()
         .name(BUS_NAME)

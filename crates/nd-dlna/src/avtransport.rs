@@ -54,6 +54,10 @@ impl TransportState {
 /// playing something may refuse a new URI, and this is cheaper than finding
 /// out from a SOAP fault. A failure here does not abort: there may have been
 /// nothing to stop.
+///
+/// # Errors
+///
+/// The renderer was not reached, answered late or refused.
 pub async fn stop(control: &Service) -> Result<()> {
     upnp::soap(control, "Stop", "<InstanceID>0</InstanceID>").await?;
     Ok(())
@@ -65,6 +69,10 @@ pub async fn stop(control: &Service) -> Result<()> {
 /// the body, so the DLNA flags of the HTTP response go here too: one says what
 /// the response is, the other what the item is, and a renderer that sees them
 /// disagree believes the metadata.
+///
+/// # Errors
+///
+/// The renderer was not reached, answered late or refused.
 pub async fn set_uri(control: &Service, url: &str, title: &str, media: MediaType) -> Result<()> {
     set_av_transport_uri(control, url, &stream_didl(url, title, media)).await
 }
@@ -87,6 +95,10 @@ async fn set_av_transport_uri(control: &Service, url: &str, metadata: &str) -> R
 }
 
 /// Starts playback of the URI already set.
+///
+/// # Errors
+///
+/// The renderer was not reached, answered late or refused.
 pub async fn play(control: &Service) -> Result<()> {
     upnp::soap(
         control,
@@ -101,6 +113,10 @@ pub async fn play(control: &Service) -> Result<()> {
 ///
 /// A paused file pipeline sends nothing, and a renderer left waiting on a
 /// silent stream gives up on it within seconds; one told to pause keeps it.
+///
+/// # Errors
+///
+/// The renderer was not reached, answered late or refused.
 pub async fn pause(control: &Service) -> Result<()> {
     upnp::soap(control, "Pause", "<InstanceID>0</InstanceID>").await?;
     Ok(())
@@ -119,6 +135,10 @@ pub const FILE_FEATURES: &str =
 /// `class` is the UPnP class (`object.item.audioItem.musicTrack`), and
 /// `content_type` must be one the renderer's `GetProtocolInfo` lists: it
 /// decides from the metadata whether it can play the item at all.
+///
+/// # Errors
+///
+/// The renderer was not reached, answered late or refused.
 pub async fn set_file(
     control: &Service,
     url: &str,
@@ -167,6 +187,10 @@ fn file_didl(
 }
 
 /// Moves the renderer's own playback to `seconds` into the item.
+///
+/// # Errors
+///
+/// The renderer was not reached, answered late or refused.
 pub async fn seek(control: &Service, seconds: f64) -> Result<()> {
     let arguments = format!(
         "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>{}</Target>",
@@ -178,6 +202,10 @@ pub async fn seek(control: &Service, seconds: f64) -> Result<()> {
 
 /// Where the renderer is in the item, and how long the item is when it
 /// knows.
+///
+/// # Errors
+///
+/// The renderer was not reached, answered late or refused.
 pub async fn position(control: &Service) -> Result<(f64, Option<f64>)> {
     let response = upnp::soap(control, "GetPositionInfo", "<InstanceID>0</InstanceID>").await?;
     let seconds = upnp::tag_text(&response, "RelTime")
@@ -209,6 +237,10 @@ fn parse_clock(text: &str) -> Option<f64> {
 }
 
 /// Asks the renderer where it is.
+///
+/// # Errors
+///
+/// The renderer was not reached, answered late or refused.
 pub async fn transport_state(control: &Service) -> Result<TransportState> {
     let response = upnp::soap(control, "GetTransportInfo", "<InstanceID>0</InstanceID>").await?;
     Ok(upnp::tag_text(&response, "CurrentTransportState")

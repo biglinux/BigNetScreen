@@ -391,13 +391,13 @@ impl Component for SharePage {
                     .set_placeholder(Some(&crate::pages::discovery_placeholder(discovery)));
             }
             ShareMsg::Cast(id) => {
-                sender.output(ShareOutput::Cast(id)).ok();
+                let _ = sender.output(ShareOutput::Cast(id));
             }
             ShareMsg::Web => {
-                sender.output(ShareOutput::Web).ok();
+                let _ = sender.output(ShareOutput::Web);
             }
             ShareMsg::Ndi => {
-                sender.output(ShareOutput::Ndi).ok();
+                let _ = sender.output(ShareOutput::Ndi);
             }
             ShareMsg::CopyUrl => {
                 if let Some(access) = self.access() {
@@ -405,7 +405,7 @@ impl Component for SharePage {
                 }
             }
             ShareMsg::Stop => {
-                sender.output(ShareOutput::Stop).ok();
+                let _ = sender.output(ShareOutput::Stop);
             }
             ShareMsg::TrustAgain(id) => {
                 let dialog = big_gtk_kit::alert::Alert::new(
@@ -452,7 +452,7 @@ impl Component for SharePage {
     ) {
         match outcome {
             Ok(()) => {
-                self.retrusted.push(id.clone());
+                self.retrusted.push(id);
                 self.show_devices(widgets, &sender);
                 root.announce(
                     &tr!("The device that answers on the next connection will be trusted"),
@@ -499,9 +499,7 @@ impl SharePage {
             })
             .collect();
         sync_rows(&mut self.devices, entries);
-        sender
-            .output(ShareOutput::Listed(!self.devices.is_empty()))
-            .ok();
+        let _ = sender.output(ShareOutput::Listed(!self.devices.is_empty()));
         self.show_airplay(&widgets.airplay_group);
     }
 

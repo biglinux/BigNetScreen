@@ -1139,7 +1139,11 @@ mod tests {
         peer.set_nonblocking(true).unwrap();
         push(&frames, 0, true);
         pump_frame(&mut sender);
-        sender.first_frame_sent = Some(Instant::now() - TIMESTAMP_SLIP_START * 2);
+        sender.first_frame_sent = Some(
+            Instant::now()
+                .checked_sub(TIMESTAMP_SLIP_START * 2)
+                .unwrap(),
+        );
         for index in 1..30 {
             push(&frames, index, false);
             pump_frame(&mut sender);
@@ -1184,7 +1188,11 @@ mod tests {
         peer.set_nonblocking(true).unwrap();
         push_at(&frames, 0, true);
         pump_frame(&mut sender);
-        sender.first_frame_sent = Some(Instant::now() - TIMESTAMP_SLIP_START * 2);
+        sender.first_frame_sent = Some(
+            Instant::now()
+                .checked_sub(TIMESTAMP_SLIP_START * 2)
+                .unwrap(),
+        );
         // Frames 5 ms apart, far under the 33 ms interval.
         for ms in [33, 38, 43, 48, 53] {
             push_at(&frames, ms, false);
@@ -1234,7 +1242,7 @@ mod tests {
         };
         let sent = sender.history[0].packet_sent[0];
         let early = NackBatch {
-            arrival: sent - Duration::from_millis(1),
+            arrival: sent.checked_sub(Duration::from_millis(1)).unwrap(),
             nacks: vec![nack],
         };
         let outcome = sender.retransmit(&[early]);

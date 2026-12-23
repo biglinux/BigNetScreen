@@ -72,6 +72,10 @@ pub use wfd::{
 static GST_INIT: OnceLock<std::result::Result<(), String>> = OnceLock::new();
 
 /// Initialises GStreamer exactly once per process.
+///
+/// # Errors
+///
+/// [`NdError::Gst`] when GStreamer cannot start, the same one on every call.
 pub fn init() -> Result<()> {
     GST_INIT
         .get_or_init(|| gst::init().map_err(|e| e.to_string()))
@@ -231,6 +235,10 @@ fn start_mux_with_every_track(pipeline: &gst::Pipeline) {
 /// `latency_ms` of [`PIPELINE_LATENCY_AUTO`] lets GStreamer use the minimum
 /// the pipeline reports. Errors and end of stream arrive on the returned
 /// channel.
+///
+/// # Errors
+///
+/// Those of [`build_configured_pipeline`].
 pub fn build_pipeline(
     description: &str,
     latency_ms: u64,
@@ -240,6 +248,11 @@ pub fn build_pipeline(
 
 /// [`build_pipeline`], with `configure` run on the parsed pipeline before
 /// READY, when elements may open devices or sockets.
+///
+/// # Errors
+///
+/// [`NdError::Gst`] when the description does not parse or the pipeline does
+/// not reach READY, and whatever `configure` returns.
 pub fn build_configured_pipeline(
     description: &str,
     latency_ms: u64,
@@ -314,11 +327,11 @@ fn forward_bus_message(
     recalculating: &Arc<AtomicBool>,
 ) {
     let send = |event| {
-        if let Err(err) = events
+        let sent = events
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .try_send(event)
-        {
+            .try_send(event);
+        if let Err(err) = sent {
             tracing::debug!(event = ?err.into_inner(), "pipeline event dropped");
         }
     };

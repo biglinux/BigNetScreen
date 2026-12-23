@@ -177,6 +177,11 @@ impl Answer {
 
     /// Apply independent decoder dimension, pixel-rate and bandwidth limits.
     /// Preserve aspect ratio and never raise a user's requested resolution/FPS.
+    ///
+    /// # Errors
+    ///
+    /// [`NdError::Unsupported`] when no picture size or bitrate fits the limits
+    /// the receiver declared, or it cannot take the offered sound.
     pub fn constrain(
         &self,
         cfg: &mut nd_core::pipeline::StreamConfig,
@@ -583,7 +588,7 @@ mod tests {
             },
             AudioLimits {
                 max_delay_ms: Some(100),
-                ..fits.clone()
+                ..fits
             },
         ] {
             answer.audio_limits = Some(refused);

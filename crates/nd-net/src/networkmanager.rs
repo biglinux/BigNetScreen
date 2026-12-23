@@ -128,6 +128,10 @@ pub struct LanAddresses {
 }
 
 impl LanAddresses {
+    /// # Errors
+    ///
+    /// NetworkManager is not on the system bus or does not list its
+    /// connections.
     pub async fn read(&mut self) -> zbus::Result<Vec<std::net::Ipv4Addr>> {
         let nm = match self
             .nm

@@ -65,6 +65,11 @@ impl MediaFile {
     /// the Default Media Receiver fetches are marked native, and the rest
     /// (`.mkv`, `.avi`…) go through the decoding path DLNA and screen
     /// mirroring use. [`Self::check_streams`] reads the codecs.
+    ///
+    /// # Errors
+    ///
+    /// The message for the person when the extension is of no format this
+    /// computer plays.
     pub fn inspect(path: &Path) -> std::result::Result<Self, String> {
         let extension = extension(path);
         let (format, native) = match native_format(&extension) {
@@ -240,6 +245,11 @@ impl FileServer {
     ///
     /// `port` of `0` lets the system choose. A fixed port exists for people who
     /// open one by hand on a firewall the application cannot manage.
+    ///
+    /// # Errors
+    ///
+    /// [`NdError::Network`] when no route leads to `receiver`, the port cannot
+    /// be bound or no token can be made.
     pub async fn start(receiver: IpAddr, port: u16, files: Vec<MediaFile>) -> Result<Self> {
         let local = local_ip_towards(receiver)?;
         let listener = TcpListener::bind(SocketAddr::new(local, port))

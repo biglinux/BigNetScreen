@@ -108,6 +108,10 @@ pub const DLNA_FILE_MEDIA: MediaType = MediaType {
 /// route and with it the source address. The first interface is not enough:
 /// on a machine with a VPN (Tailscale, say) the wrong IP leaves the Chromecast
 /// unable to connect back.
+///
+/// # Errors
+///
+/// [`NdError::Network`] when no route leads to `peer`.
 pub fn local_ip_towards(peer: IpAddr) -> Result<IpAddr> {
     let bind = if peer.is_ipv4() {
         SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0))
@@ -151,6 +155,11 @@ fn lock(attendance: &Mutex<Attendance>) -> MutexGuard<'_, Attendance> {
 impl StreamServer {
     /// Brings the server up on the address that reaches `receiver`, at the
     /// port set in the preferences or, when that is `0`, one the kernel picks.
+    ///
+    /// # Errors
+    ///
+    /// [`NdError::Network`] when no route leads to `receiver`, the port cannot
+    /// be bound or no token can be made.
     pub async fn bind(receiver: IpAddr, media: MediaType) -> Result<Self> {
         let local_ip = local_ip_towards(receiver)?;
         // Listening on this address alone keeps the stream off the other
@@ -225,6 +234,11 @@ impl StreamServer {
     /// `on_first_client` is called when the first client is accepted: the
     /// hook for putting the pipeline into `Playing` (before that there is
     /// nowhere to write).
+    ///
+    /// # Errors
+    ///
+    /// [`NdError::Network`] when no client connects in time, and whatever
+    /// `on_first_client` returns.
     pub async fn serve<F>(
         &self,
         sink: gst::Element,

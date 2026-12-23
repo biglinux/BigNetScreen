@@ -357,7 +357,7 @@ impl AudioSource {
             tracing::info!("no `pulsesrc`; the cast will go without audio");
             return AudioSource::Silence;
         }
-        let volume = settings.mic_volume as f64 / 100.0;
+        let volume = f64::from(settings.mic_volume) / 100.0;
         // A minimal image can lack `audiomixer`; sending the system audio
         // alone beats a pipeline that fails to build.
         let can_mix = gst::ElementFactory::find("audiomixer").is_some();

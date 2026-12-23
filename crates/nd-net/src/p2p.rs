@@ -201,6 +201,12 @@ pub struct P2pDevice {
 
 impl P2pDevice {
     /// Opens the system bus and finds the Wi-Fi P2P device.
+    ///
+    /// # Errors
+    ///
+    /// [`NdError::Unsupported`] without a system bus or a Wi-Fi card that has
+    /// Wi-Fi Direct, and [`NdError::Network`] when NetworkManager fails to
+    /// answer.
     pub async fn open() -> Result<Self> {
         let conn = Connection::system().await.map_err(|e| {
             NdError::Unsupported(format!(
@@ -388,6 +394,10 @@ impl P2pDevice {
     ///
     /// The `timeout` is explicit: without it NetworkManager uses 30 s and then
     /// stops scanning silently, leaving the peer list frozen.
+    ///
+    /// # Errors
+    ///
+    /// NetworkManager refuses the scan.
     pub async fn start_find(&self) -> Result<()> {
         let timeout = FIND_TIMEOUT.as_secs().clamp(1, 600) as i32;
         let mut options: HashMap<&str, Variant<'_>> = HashMap::new();
@@ -399,6 +409,10 @@ impl P2pDevice {
     }
 
     /// Stops the scan.
+    ///
+    /// # Errors
+    ///
+    /// NetworkManager refuses to stop the scan.
     pub async fn stop_find(&self) -> Result<()> {
         self.p2p
             .stop_find()
@@ -468,6 +482,10 @@ impl P2pDevice {
     ///
     /// Peers that vanish mid-read are skipped rather than aborting the whole
     /// scan.
+    ///
+    /// # Errors
+    ///
+    /// NetworkManager does not return the list.
     pub async fn peers(&self) -> Result<Vec<P2pPeer>> {
         let paths = self
             .p2p
@@ -492,6 +510,10 @@ impl P2pDevice {
     ///
     /// It emits the already known peers first, then the changes. The stream
     /// lives for as long as it is consumed.
+    ///
+    /// # Errors
+    ///
+    /// NetworkManager's signals cannot be followed or its peers listed.
     pub async fn peer_events(&self) -> Result<impl Stream<Item = PeerEvent> + '_> {
         let added = self
             .p2p

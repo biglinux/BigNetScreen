@@ -60,6 +60,11 @@ fn store_path(_receiver: &str) -> Option<PathBuf> {
 
 /// Accepts the receiver when it proves the key it proved before, and
 /// remembers the key of one seen for the first time.
+///
+/// # Errors
+///
+/// The receiver proved another key or none ([`IDENTITY_CHANGED`]), or the store
+/// cannot be read or written.
 pub fn check_and_remember(receiver: &str, device_key: Option<&[u8]>) -> Result<()> {
     let Some(path) = store_path(receiver) else {
         tracing::warn!("no data directory; the receiver's identity cannot be remembered");
@@ -71,6 +76,10 @@ pub fn check_and_remember(receiver: &str, device_key: Option<&[u8]>) -> Result<(
 /// Forgets the key remembered for `receiver`, so that whichever device
 /// answers next is remembered in its place. The person's decision, after the
 /// receiver was refused for [`IDENTITY_CHANGED`].
+///
+/// # Errors
+///
+/// The store cannot be read or written.
 pub fn forget(receiver: &str) -> Result<()> {
     match store_path(receiver) {
         Some(path) => forget_in(&path, receiver),

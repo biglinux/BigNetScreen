@@ -127,6 +127,9 @@ impl Handle {
         self.snapshots.clone()
     }
 
+    /// # Errors
+    ///
+    /// The engine has stopped.
     pub async fn send(&self, command: Command) -> Result<(), String> {
         self.commands
             .send(command)
@@ -134,6 +137,9 @@ impl Handle {
             .map_err(|_| "the session service is not running".to_string())
     }
 
+    /// # Errors
+    ///
+    /// The reason the engine refused the session, or that it has stopped.
     pub async fn cast(
         &self,
         id: String,
@@ -157,6 +163,9 @@ impl Handle {
             .map_err(|_| "the session service stopped answering".to_string())?
     }
 
+    /// # Errors
+    ///
+    /// The reason the engine refused the files, or that it has stopped.
     pub async fn send_media(&self, target: String, files: Vec<MediaFile>) -> Result<(), String> {
         let (reply, answer) = oneshot::channel();
         self.send(Command::SendMedia {

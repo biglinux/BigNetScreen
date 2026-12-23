@@ -66,7 +66,7 @@ impl Engine {
             ?requester,
             "starting the stream"
         );
-        self.status = Status::about(StatusKind::Connecting, sink_info.display_name.clone());
+        self.status = Status::about(StatusKind::Connecting, sink_info.display_name);
         self.operation_generation += 1;
         self.probing = false;
         self.measured = None;
@@ -131,7 +131,7 @@ impl Engine {
             let endpoint = sink.control_endpoint().ok_or(refusal::UNKNOWN_RECEIVER)?;
             let session = MediaSession::start(
                 endpoint,
-                sink_info.id.clone(),
+                sink_info.id,
                 files,
                 self.settings.port,
                 self.settings.display_name(),

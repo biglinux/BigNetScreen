@@ -236,6 +236,11 @@ fn content_length(head: &str) -> Option<usize> {
 }
 
 /// Fetches a device description.
+///
+/// # Errors
+///
+/// [`NdError::Network`] when the device is not reached in time, and
+/// [`NdError::Protocol`] when its answer is not a complete HTTP success.
 pub async fn describe(location: &Endpoint) -> Result<String> {
     request(location, "", "").await
 }

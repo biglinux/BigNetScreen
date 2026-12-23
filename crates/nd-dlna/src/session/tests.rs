@@ -178,13 +178,13 @@ async fn abandoned_start_is_handed_over_again() {
     };
     let result = tokio::time::timeout(Duration::from_secs(40), async {
         tokio::join!(
-            stream(
+            Box::pin(stream(
                 control.endpoint.addr.ip(),
                 &control,
                 &source,
                 &status,
                 cancelled
-            ),
+            )),
             renderer
         )
     })
@@ -440,13 +440,13 @@ async fn delayed_get_reports_actual_pixels() {
     };
     let result = tokio::time::timeout(Duration::from_secs(20), async {
         tokio::join!(
-            stream(
+            Box::pin(stream(
                 control.endpoint.addr.ip(),
                 &control,
                 &source,
                 &status,
                 cancelled
-            ),
+            )),
             renderer
         )
     })

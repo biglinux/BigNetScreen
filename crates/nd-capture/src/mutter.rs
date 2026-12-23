@@ -329,7 +329,8 @@ impl MutterBackend {
             return self.open_virtual(conn).await;
         }
 
-        let connector = match self.monitor_connector.lock().await.clone() {
+        let chosen = self.monitor_connector.lock().await.clone();
+        let connector = match chosen {
             Some(chosen) => chosen,
             None => crate::display_config::primary_connector(&conn)
                 .await
@@ -587,7 +588,8 @@ impl CaptureBackend for MutterBackend {
         // Removing the monitor changes the set again, so Mutter regenerates a
         // default layout a second time. Restoring puts the user's own screen
         // back exactly as they had it.
-        if let Some(layout) = self.layout.lock().await.take() {
+        let layout = self.layout.lock().await.take();
+        if let Some(layout) = layout {
             if let Err(err) = layout.restore(&active.conn).await {
                 tracing::warn!(%err, "could not restore the previous desktop layout");
             } else {

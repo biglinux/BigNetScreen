@@ -27,6 +27,11 @@ pub fn app_dir(base: BaseDir) -> Option<PathBuf> {
 /// Everything written here is program state (settings, a portal token,
 /// remembered receivers, firewall leases): the rename keeps the file whole,
 /// and a power cut costs at most the last change, so nothing is synced.
+///
+/// # Errors
+///
+/// `InvalidInput` when `path` has no parent, otherwise the failure to create
+/// the directory, write the new file or rename it.
 pub fn write_private(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     let parent = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     let mut dir = std::fs::DirBuilder::new();

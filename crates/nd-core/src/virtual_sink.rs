@@ -84,11 +84,20 @@ async fn module_index() -> Result<Option<u32>> {
 }
 
 /// Whether the card is there right now.
+///
+/// # Errors
+///
+/// [`NdError::Audio`] when the sound server does not answer.
 pub async fn exists() -> Result<bool> {
     Ok(module_index().await?.is_some())
 }
 
 /// Makes sure the card exists. Doing it twice is not an error.
+///
+/// # Errors
+///
+/// [`NdError::Audio`] when the sound server does not answer or refuses the
+/// card.
 pub async fn ensure() -> Result<()> {
     let _card = CARD.lock().await;
     if exists().await? {
@@ -113,6 +122,11 @@ pub async fn ensure() -> Result<()> {
 }
 
 /// Removes the card. Removing one that is not there is not an error.
+///
+/// # Errors
+///
+/// [`NdError::Audio`] when the sound server does not answer or refuses the
+/// removal.
 pub async fn remove() -> Result<()> {
     let _card = CARD.lock().await;
     let Some(index) = module_index().await? else {

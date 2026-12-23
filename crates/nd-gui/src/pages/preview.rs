@@ -200,11 +200,8 @@ fn decode(path: &Path, kind: MediaKind) -> Result<Preview, String> {
         .as_ref()
         .and_then(|tags| {
             tags.get::<gst::tags::Image>()
-                .map(|tag| tag.get().to_owned())
-                .or_else(|| {
-                    tags.get::<gst::tags::PreviewImage>()
-                        .map(|tag| tag.get().to_owned())
-                })
+                .map(|tag| tag.get())
+                .or_else(|| tags.get::<gst::tags::PreviewImage>().map(|tag| tag.get()))
         })
         .and_then(|sample| Thumbnail::embedded(&sample));
     if kind == MediaKind::Video {

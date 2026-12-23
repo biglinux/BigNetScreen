@@ -152,9 +152,7 @@ impl FactoryComponent for MediaTile {
             TileMsg::SetSelected(selected) => self.selected = selected,
             TileMsg::Toggled(selected) => {
                 self.selected = selected;
-                sender
-                    .output(TileOutput::Selected(self.file.path.clone(), selected))
-                    .ok();
+                let _ = sender.output(TileOutput::Selected(self.file.path.clone(), selected));
             }
         }
     }
