@@ -4,7 +4,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 use nd_core::{NdError, Result};
-use nd_net::p2p::LanAddresses;
+use nd_net::p2p::{LanAddress, LanAddresses};
 
 /// How long NetworkManager gets to list this computer's addresses.
 const NETWORK_MANAGER_TIMEOUT: Duration = Duration::from_secs(2);
@@ -19,8 +19,9 @@ pub const PORTS: [u16; 6] = [8080, 8081, 8082, 8083, 8084, 8085];
 ///
 /// NetworkManager's list leaves out VPNs, which carry the default route on
 /// some machines but no television. Where it lists several, the one the
-/// outside world is reached from is the likelier, and then the first, which
-/// has a gateway where any has; where it is absent, the route alone decides.
+/// outside world is reached from is the likelier, and then the first with a
+/// gateway. Where none has one, the network in use is of a kind it leaves
+/// out and the list holds the bridges of containers: the route decides.
 pub async fn lan_ip() -> Result<IpAddr> {
     let route = route_ip();
     let mut lan = LanAddresses::default();
@@ -39,11 +40,15 @@ pub async fn lan_ip() -> Result<IpAddr> {
         .ok_or_else(|| NdError::Network("this computer is not connected to a network".into()))
 }
 
-fn shareable(route: Option<IpAddr>, listed: &[Ipv4Addr]) -> Option<IpAddr> {
+fn shareable(route: Option<IpAddr>, listed: &[LanAddress]) -> Option<IpAddr> {
     route
-        .filter(|ip| listed.iter().any(|listed| IpAddr::V4(*listed) == *ip))
-        .or_else(|| listed.first().copied().map(IpAddr::V4))
+        .filter(|route| listed.iter().any(|address| address.ip == *route))
+        .or_else(|| {
+            let routed = listed.iter().find(|address| address.routed)?;
+            Some(routed.ip.into())
+        })
         .or(route)
+        .or_else(|| Some(listed.first()?.ip.into()))
 }
 
 /// The address the outside world is reached from. A "connected" UDP socket
@@ -115,16 +120,30 @@ mod tests {
 
     #[test]
     fn page_is_on_the_lan_address() {
-        let ip = |last| Ipv4Addr::new(192, 168, 1, last);
-        let vpn = Some(IpAddr::V4(Ipv4Addr::new(10, 8, 0, 2)));
-        assert_eq!(shareable(vpn, &[ip(20)]), Some(ip(20).into()));
-        assert_eq!(shareable(None, &[ip(20)]), Some(ip(20).into()));
-        assert_eq!(
-            shareable(Some(ip(30).into()), &[ip(20), ip(30)]),
-            Some(ip(30).into())
-        );
-        assert_eq!(shareable(vpn, &[]), vpn);
-        assert_eq!(shareable(None, &[]), None);
+        let address = |ip: [u8; 4], routed| LanAddress {
+            ip: ip.into(),
+            routed,
+        };
+        let wired = address([192, 168, 1, 20], true);
+        let wifi = address([192, 168, 1, 30], true);
+        let container = address([172, 17, 0, 1], false);
+        let vpn = Some(IpAddr::from([10, 8, 0, 2]));
+        let tether = Some(IpAddr::from([192, 168, 44, 5]));
+        for (route, listed, shared) in [
+            (vpn, vec![wired], Some(wired.ip.into())),
+            (None, vec![wired], Some(wired.ip.into())),
+            (
+                Some(wifi.ip.into()),
+                vec![wired, wifi],
+                Some(wifi.ip.into()),
+            ),
+            (tether, vec![container], tether),
+            (None, vec![container], Some(container.ip.into())),
+            (vpn, vec![], vpn),
+            (None, vec![], None),
+        ] {
+            assert_eq!(shareable(route, &listed), shared, "{route:?}, {listed:?}");
+        }
     }
 
     #[test]
