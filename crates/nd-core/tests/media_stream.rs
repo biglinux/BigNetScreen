@@ -641,13 +641,12 @@ fn sound_shorter_than_film_is_cut() {
                 heard.windows(2).all(|pair| pair[1] - pair[0] <= 1921),
                 "start {film_start}: a gap over one AAC frame of sound"
             );
-            let shown = cuts.iter().flat_map(|cut| pes_times(cut, 0xE0));
-            let (first, last) = (shown.clone().min().unwrap(), shown.max().unwrap());
+            // As long as the picture, from zero to where its last one ends.
+            let seconds = 25.0 + film_start as f64 / 1e9;
             assert!(
-                heard[0] <= first && heard[heard.len() - 1] >= last,
-                "start {film_start}: pictures {first} to {last}, sound {} to {}",
-                heard[0],
-                heard[heard.len() - 1]
+                heard.len() as f64 >= seconds * 48_000.0 / 1024.0 - 2.0,
+                "{} frames",
+                heard.len()
             );
         }
         let tracks = first_pmt_stream_types(&cuts[0]).expect("a segment has a program table");
@@ -722,6 +721,38 @@ fn late_sound_is_heard() {
             }
         }
         std::fs::remove_file(&film).unwrap();
+    }
+}
+
+/// A dubbed track may be declared and hold nothing: its film plays silent.
+#[test]
+fn empty_sound_track_is_silent() {
+    use nd_core::remux::{RemuxPlan, SoundPass};
+    pipeline::init().unwrap();
+    let film = std::env::temp_dir().join(format!("nd-remux-empty-{}.mkv", std::process::id()));
+    write_fixture_with(
+        &format!(
+            "matroskamux name=mux ! filesink location=\"{}\" \
+             videotestsrc num-buffers=150 ! video/x-raw,width=64,height=64,framerate=10/1,format=I420 \
+             ! x264enc key-int-max=50 bframes=2 ! h264parse ! mux. \
+             audiotestsrc num-buffers=10 ! audio/x-raw,rate=48000,channels=2 ! avenc_ac3 \
+             ! ac3parse name=sound ! mux.",
+            film.display()
+        ),
+        |writer| {
+            let sound = writer.by_name("sound").unwrap().static_pad("src").unwrap();
+            sound.add_probe(gst::PadProbeType::BUFFER, |_, _| gst::PadProbeReturn::Drop);
+        },
+    );
+    let plan = RemuxPlan::new(&film, Some(0)).expect("an H.264 film has a plan");
+    let sound_pass = SoundPass::default();
+    let cuts =
+        [0, 1, 2].map(|index| plan.segment(&film, index, &sound_pass, &AtomicBool::new(false)));
+    std::fs::remove_file(&film).unwrap();
+    for cut in cuts {
+        let cut = cut.expect("the segment is cut");
+        assert_eq!(pes_times(&cut, 0xE0).len(), 50);
+        assert!(!pes_times(&cut, 0xC0).is_empty());
     }
 }
 

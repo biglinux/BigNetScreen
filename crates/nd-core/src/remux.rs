@@ -281,18 +281,24 @@ impl RemuxPlan {
         let deadline = Instant::now() + SEGMENT_TIMEOUT;
         let cut = |sound: Option<CutSound>| cut_segment(path, sound, span, cancel, deadline);
         crate::pipeline::init()?;
-        if let Some(RemuxSound::Encoded { place }) = self.sound {
-            let mut running = sound_pass.take(
-                path,
-                place,
+        let place = match self.sound {
+            Some(RemuxSound::Encoded { place: track }) => Some(sound_pass::Place {
+                path: path.to_path_buf(),
+                track,
                 index,
-                span,
-                film_end.saturating_add(READ_PAST_END),
-            )?;
-            if let Some(segment) = cut(Some(CutSound::Pass(&mut running)))? {
-                sound_pass.keep(running);
-                return Ok(segment);
+            }),
+            _ => None,
+        };
+        if let Some(place) = &place
+            && let Some(mut run) =
+                sound_pass.take(place, span, film_end.saturating_add(READ_PAST_END))?
+            && let Some(segment) = cut(Some(CutSound::Pass(&mut run)))?
+        {
+            // Nothing follows the last segment: the film is let go of.
+            if !last {
+                sound_pass.keep(run);
             }
+            return Ok(segment);
         }
         if let Some(segment) = cut(self.sound.as_ref().map(CutSound::Track))? {
             return Ok(segment);
@@ -300,6 +306,9 @@ impl RemuxPlan {
         // Part of a film without its sound: the receiver still expects every
         // segment to have the same tracks.
         tracing::debug!(index, "no sound in this segment; sending silence");
+        if let Some(place) = place {
+            sound_pass.note_silence(place);
+        }
         let format = match self.sound {
             Some(RemuxSound::Copied { format, .. }) => format,
             _ => SoundFormat::ENCODED,
@@ -355,8 +364,8 @@ fn segments(keyframes: &[u64], duration: u64) -> Option<Vec<(u64, u64)>> {
     Some(segments)
 }
 
-/// Cuts `span` of `path` into MPEG-TS, before `deadline`. `None` when the
-/// track of `sound` has nothing in the span.
+/// Cuts `span` of `path` into MPEG-TS, before `deadline`. `None` when
+/// `sound` has nothing in the span, or its run cannot go on.
 fn cut_segment(
     path: &Path,
     mut sound: Option<CutSound>,
@@ -418,7 +427,7 @@ fn cut_segment(
             continue;
         };
         if let Some(pad) = queue.static_pad("src") {
-            keep_film_time(&pad, to);
+            keep_film_time(&pad, warm_up, to);
         }
         if let Some(pad) = queue.static_pad("sink") {
             let decoded = matches!(sound, Some(CutSound::Track(RemuxSound::Encoded { .. })));
@@ -442,9 +451,9 @@ fn cut_segment(
         _ => None,
     };
     if let Some(format) = encoded
-        && let Ok(frames) = element("sound-frames")
+        && !matches!(sound, Some(CutSound::Pass(_)))
     {
-        align_sound_frames(&frames, format);
+        align_sound_frames(&element("sound-frames")?, format);
     }
     let sound_delay = encoded.map_or(gst::ClockTime::ZERO, |format| format.time_of(AAC_FRAME));
     let kept = start_at_segment(
@@ -664,14 +673,7 @@ fn drop_until_flushed(pad: &gst::Pad, opening: &mpsc::SyncSender<gst::ClockTime>
                     _ => {}
                 },
                 Some(gst::PadProbeData::Buffer(_)) if !flushed.load(Ordering::Relaxed) => {
-                    let film_start = pad
-                        .sticky_event::<gst::event::Segment>(0)
-                        .and_then(|event| {
-                            let segment = event.segment().downcast_ref::<gst::ClockTime>()?;
-                            segment.start()?.checked_sub(segment.time()?)
-                        });
-                    // Full: another buffer told it first.
-                    let _ = opening.try_send(film_start.unwrap_or_default());
+                    tell_film_start(pad, &opening);
                     return gst::PadProbeReturn::Drop;
                 }
                 _ => {}
@@ -679,6 +681,19 @@ fn drop_until_flushed(pad: &gst::Pad, opening: &mpsc::SyncSender<gst::ClockTime>
             gst::PadProbeReturn::Ok
         },
     );
+}
+
+/// Sends the film's first timestamp, from the segment of a demuxer's `pad`
+/// before any seek.
+fn tell_film_start(pad: &gst::Pad, opening: &mpsc::SyncSender<gst::ClockTime>) {
+    let film_start = pad
+        .sticky_event::<gst::event::Segment>(0)
+        .and_then(|event| {
+            let segment = event.segment().downcast_ref::<gst::ClockTime>()?;
+            segment.start()?.checked_sub(segment.time()?)
+        });
+    // Full: another buffer told it first.
+    let _ = opening.try_send(film_start.unwrap_or_default());
 }
 
 /// Starts the AAC encoder on a 1024-sample frame boundary of the film, so
@@ -740,9 +755,10 @@ fn align_sound_frames(converter: &gst::Element, format: SoundFormat) {
 
 /// Makes the demuxer's segments count from the film's start, so the muxer
 /// stamps the film's timestamps and not ones counted from the seek. They stop
-/// at `to`, in nanoseconds: the demuxer stops them at the length the file
-/// states, which may leave its end without the gap filler's silence.
-fn keep_film_time(pad: &gst::Pad, to: u64) {
+/// at `to` and start no later than `from`, in nanoseconds: the demuxer holds
+/// them to the film's first timestamp and the length the file states, and the
+/// gap filler puts silence only inside them.
+fn keep_film_time(pad: &gst::Pad, from: u64, to: u64) {
     pad.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, move |_, info| {
         let Some(gst::PadProbeData::Event(event)) = &mut info.data else {
             return gst::PadProbeReturn::Ok;
@@ -753,6 +769,10 @@ fn keep_film_time(pad: &gst::Pad, to: u64) {
         let Some(mut segment) = segment.segment().downcast_ref::<gst::ClockTime>().cloned() else {
             return gst::PadProbeReturn::Ok;
         };
+        let start = segment
+            .start()
+            .min(Some(gst::ClockTime::from_nseconds(from)));
+        segment.set_start(start);
         segment.set_base(segment.start());
         segment.set_time(segment.start());
         segment.set_stop(gst::ClockTime::from_nseconds(to));
