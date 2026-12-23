@@ -156,6 +156,8 @@ pub(super) struct StreamSender {
     /// that were dropped and never reached the receiver.
     resyncing: bool,
     resync_requested: Option<Instant>,
+    /// The running time of the last frame pulled.
+    last_running: Option<gst::ClockTime>,
     /// Frames not sent: refused by a full ACK window, or video waiting for a
     /// key frame after such a refusal.
     pub(super) frames_dropped: u64,
@@ -221,6 +223,7 @@ impl StreamSender {
             key_frame_request: false,
             resyncing: stream.is_video,
             resync_requested: None,
+            last_running: None,
             frames_dropped: 0,
             dropped_window: 0,
             dropped_in_flight: 0,
@@ -268,7 +271,14 @@ impl StreamSender {
         let buffer = sample
             .buffer()
             .ok_or_else(|| NdError::Gst("encoded Cast sample has no buffer".into()))?;
-        let pts = self.session_time(sample_running_time(&sample)?);
+        let running = sample_running_time(&sample)?;
+        // A flushing seek restarts the running time, and drops the frames that
+        // waited here: what follows may reference one of them.
+        if self.last_running.replace(running) >= Some(running) && self.is_video() {
+            self.resyncing = true;
+            self.resync_requested = None;
+        }
+        let pts = self.session_time(running);
         if self.capture_start.is_some_and(|start| pts < start) {
             return Ok(true);
         }
@@ -501,6 +511,11 @@ impl StreamSender {
     /// Whether a key frame is needed to resync, clearing the request.
     pub(super) fn take_key_frame_request(&mut self) -> bool {
         std::mem::take(&mut self.key_frame_request)
+    }
+
+    /// How long the receiver holds a frame before showing it.
+    pub(super) fn playout_delay(&self) -> Duration {
+        Duration::from_millis(self.playout_delay_ms.load(Ordering::Relaxed).into())
     }
 
     pub(super) fn unacked_frames(&self) -> u32 {

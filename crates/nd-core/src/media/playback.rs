@@ -60,6 +60,8 @@ pub struct FilePlaybackControl {
     /// Whether the end of stream reached each of the pipeline's sinks, by name.
     ended: Arc<Mutex<BTreeMap<String, bool>>>,
     keeps_timeline: Arc<AtomicBool>,
+    /// The pause or resume last asked for since [`Self::attach`].
+    pause_asked: Arc<AtomicBool>,
     subtitle_style: Arc<crate::subtitles::SubtitleStyle>,
 }
 
@@ -76,6 +78,7 @@ impl FilePlaybackControl {
         style_subtitle_text(pipeline, &self.subtitle_style);
         self.watch_end(pipeline);
         self.keeps_timeline.store(false, Ordering::Relaxed);
+        self.pause_asked.store(false, Ordering::Relaxed);
         self.pipeline
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -279,8 +282,12 @@ impl FilePlaybackControl {
             .ok_or_else(|| crate::NdError::Gst("media pipeline is not ready".into()))?;
         let state = self.state();
         match command {
-            MediaCommand::TogglePause if state.can_pause => set_paused(&pipeline, !state.paused),
-            MediaCommand::SetPaused(paused) if state.can_pause => set_paused(&pipeline, *paused),
+            MediaCommand::TogglePause if state.can_pause => {
+                self.ask_paused(&pipeline, !state.paused)
+            }
+            MediaCommand::SetPaused(paused) if state.can_pause => {
+                self.ask_paused(&pipeline, *paused)
+            }
             MediaCommand::SeekRelative(offset) if state.can_seek => seek(
                 &pipeline,
                 seek_target(state.seconds, *offset, state.duration),
@@ -313,6 +320,27 @@ impl FilePlaybackControl {
                 "playback control is not available for this item".into(),
             )),
         }
+    }
+
+    fn ask_paused(&self, pipeline: &gst::Pipeline, paused: bool) -> crate::Result<()> {
+        self.pause_asked.store(paused, Ordering::Relaxed);
+        set_paused(pipeline, paused)
+    }
+
+    /// Pauses the file again if it was paused before its session started the
+    /// pipeline, which undoes a pause.
+    ///
+    /// # Errors
+    ///
+    /// The pipeline is gone or refuses to pause.
+    pub async fn restore_pause(&self) -> crate::Result<()> {
+        if !self.pause_asked.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let control = self.clone();
+        tokio::task::spawn_blocking(move || control.command(&MediaCommand::SetPaused(true)))
+            .await
+            .map_err(|err| crate::NdError::Gst(err.to_string()))?
     }
 }
 

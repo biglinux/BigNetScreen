@@ -63,6 +63,17 @@ async fn only_the_apps_answer_counts() {
     let session = mirror::negotiate(&channel, &app, ip, &cfg, 1).await;
     assert!(matches!(session, Err(NdError::Protocol(_))), "{session:?}");
 
+    let receiver = TestReceiver::start("mirror-sound-alone", |offer| {
+        let mut sound = answer(offer, 2_000, Value::Null);
+        sound["answer"]["sendIndexes"] = json!([1]);
+        sound["answer"]["ssrcs"] = json!([RECEIVER_SSRCS[1]]);
+        Some(sound)
+    })
+    .await;
+    let (channel, app) = receiver.open(MIRRORING_APP_ID).await;
+    let session = mirror::negotiate(&channel, &app, ip, &cfg, 1).await;
+    assert!(session.is_err(), "no picture: {session:?}");
+
     // The one outcome that falls back to HTTP.
     let receiver = TestReceiver::start("mirror-refused", |_| {
         Some(json!({"type": "ANSWER_ERROR", "seqNum": 1}))
@@ -102,6 +113,15 @@ fn acknowledge(peer: &UdpSocket, pictures: &AtomicUsize) {
 /// A receiver that shows pictures of 240x180, counted as they arrive, with
 /// sound of `channels` at most, or without any for zero.
 async fn local_receiver(identity: &'static str, channels: u32) -> (TestReceiver, Arc<AtomicUsize>) {
+    late_receiver(identity, channels, Duration::ZERO).await
+}
+
+/// A [`local_receiver`] that thinks for `wait` before each ANSWER.
+async fn late_receiver(
+    identity: &'static str,
+    channels: u32,
+    wait: Duration,
+) -> (TestReceiver, Arc<AtomicUsize>) {
     let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
     let port = peer.local_addr().unwrap().port();
     peer.set_read_timeout(Some(Duration::from_secs(20)))
@@ -111,6 +131,7 @@ async fn local_receiver(identity: &'static str, channels: u32) -> (TestReceiver,
     std::thread::spawn(move || acknowledge(&peer, &shown));
 
     let receiver = TestReceiver::start(identity, move |offer| {
+        std::thread::sleep(wait);
         let limits = json!({
             "video": {
                 "maxDimensions": {"width": 240, "height": 180, "frameRate": "30"},
@@ -288,6 +309,43 @@ async fn silent_film_stays_mirrored() {
     std::fs::remove_dir_all(film.parent().unwrap()).unwrap();
     ended.unwrap();
     assert!(!link.without_sound);
+}
+
+/// The television takes a while to answer, and a person may pause meanwhile.
+#[tokio::test(flavor = "multi_thread")]
+async fn early_pause_holds_the_film() {
+    use nd_core::media::MediaCommand;
+    let _alone = ONE_SESSION.lock().await;
+    let film = crate::session::tests::test_film("mirror-paused", 4, 0);
+    let wait = Duration::from_millis(800);
+    let (receiver, pictures) = late_receiver("mirror-paused-receiver", 1, wait).await;
+    let control = FilePlaybackControl::default();
+    let status = SinkStatus::new();
+    let session = mirror_file(&receiver, film.clone(), &control, &status);
+    let set_paused = async |paused| {
+        let control = control.clone();
+        let command = move || control.command(&MediaCommand::SetPaused(paused));
+        tokio::task::spawn_blocking(command).await.unwrap().unwrap();
+    };
+    let person = async {
+        receiver.asked("OFFER", 1).await;
+        set_paused(true).await;
+        while status.state() != SinkState::Streaming {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let held = (control.state().paused, pictures.load(Ordering::Relaxed));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let later = pictures.load(Ordering::Relaxed);
+        set_paused(false).await;
+        (held, later)
+    };
+    let (ended, ((paused, before), later)) = tokio::join!(session, person);
+    std::fs::remove_dir_all(film.parent().unwrap()).unwrap();
+    ended.unwrap();
+    assert!(paused);
+    assert_eq!(before, later, "pictures went on");
+    assert!(control.played_to_end());
 }
 
 /// Some films' sound runs on for a while after their last picture.
