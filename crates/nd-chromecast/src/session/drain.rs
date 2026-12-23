@@ -233,6 +233,9 @@ impl BufferDrain {
             }
         };
         self.lag.observe(&status);
+        if paused(&status) {
+            return;
+        }
         if self.lag.stalled {
             self.controller.on_stall();
         } else {
@@ -358,6 +361,12 @@ impl LagMeter {
         else {
             return;
         };
+        // Paused on the television's remote: standing still is no stall.
+        if paused(payload) {
+            self.previous = None;
+            self.stalled = false;
+            return;
+        }
         // While it is buffering, `currentTime` stands still and the arithmetic
         // means nothing yet.
         if current <= 0.0 {
@@ -402,6 +411,13 @@ impl LagMeter {
         sorted.sort_by(f64::total_cmp);
         Some(sorted[sorted.len() / 2])
     }
+}
+
+fn paused(payload: &Value) -> bool {
+    payload
+        .pointer("/status/0/playerState")
+        .and_then(Value::as_str)
+        == Some("PAUSED")
 }
 
 /// Extracts the `mediaSessionId` from a `MEDIA_STATUS` (required to command media).
@@ -624,13 +640,14 @@ mod tests {
     /// for. The rates, and the drain.
     async fn probed(
         identity: &'static str,
+        player: &str,
         controller: DrainController,
         rate: f64,
         probes: u32,
         mut answer: impl FnMut(f64) -> Option<Value> + Send + 'static,
     ) -> (Vec<f64>, BufferDrain) {
         let playing = json!({"type": "MEDIA_STATUS", "status": [{
-            "mediaSessionId": 7, "currentTime": 8.0,
+            "mediaSessionId": 7, "currentTime": 8.0, "playerState": player,
         }]});
         let receiver = TestReceiver::start(identity, move |asked| {
             match asked["playbackRate"].as_f64() {
@@ -669,7 +686,7 @@ mod tests {
             ..controller(0.9)
         };
         let mut answers = 0;
-        let (rates, drain) = probed("drain-stall", last_chance, 1.2, 3, move |_| {
+        let (rates, drain) = probed("drain-stall", "PLAYING", last_chance, 1.2, 3, move |_| {
             answers += 1;
             Some(if answers == 1 {
                 json!({"type": "INVALID_REQUEST"})
@@ -684,12 +701,34 @@ mod tests {
         assert_eq!(drain.rate, Some(1.0));
     }
 
+    #[tokio::test]
+    async fn paused_receiver_keeps_draining() {
+        let probes = MAX_STALL_PROBES + 1;
+        let (rates, drain) = probed(
+            "drain-paused",
+            "PAUSED",
+            controller(0.9),
+            1.0,
+            probes,
+            |_| Some(json!({"type": "MEDIA_STATUS"})),
+        )
+        .await;
+        assert!(rates.is_empty(), "{rates:?}");
+        assert!(drain.controller.enabled);
+        assert_eq!((drain.controller.target, drain.controller.stalls), (0.9, 0));
+    }
+
     /// The receiver may have applied the rate it did not confirm.
     #[tokio::test]
     async fn unconfirmed_rate_is_taken_back() {
-        let (rates, _) = probed("drain-lost-reply", controller(0.9), 1.0, 2, |rate| {
-            (rate == 1.0).then(|| json!({"type": "MEDIA_STATUS"}))
-        })
+        let (rates, _) = probed(
+            "drain-lost-reply",
+            "PLAYING",
+            controller(0.9),
+            1.0,
+            2,
+            |rate| (rate == 1.0).then(|| json!({"type": "MEDIA_STATUS"})),
+        )
         .await;
         assert_eq!(rates, [1.2, 1.0]);
     }

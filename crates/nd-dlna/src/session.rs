@@ -237,6 +237,7 @@ async fn serve_until_over(
         &sink,
         gst_pipeline,
         &started,
+        playback,
         status,
         cancel.clone(),
     );
@@ -382,6 +383,7 @@ async fn serve_stream(
     sink: &gst::Element,
     gst_pipeline: &gst::Pipeline,
     started: &AtomicBool,
+    playback: Option<&FilePlaybackControl>,
     status: &SinkStatus,
     cancel: tokio::sync::watch::Receiver<bool>,
 ) -> Result<()> {
@@ -391,6 +393,9 @@ async fn serve_stream(
         // on the television, and the moment the interface should stop saying
         // "preparing".
         status.set(SinkState::Streaming);
+        if let Some(playback) = playback {
+            playback.receiver_reads();
+        }
         gst_pipeline
             .set_state(gst::State::Playing)
             .map(|_| ())

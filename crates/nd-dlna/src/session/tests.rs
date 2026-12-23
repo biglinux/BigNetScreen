@@ -359,6 +359,9 @@ async fn early_pause_reaches_the_renderer() {
             let action = action(&headers);
             match action {
                 "SetAVTransportURI" => {
+                    playback.command(&MediaCommand::SetPaused(false)).unwrap();
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    assert_eq!(playback.state().seconds, 1.0, "nobody reads it yet");
                     playback.command(&MediaCommand::SetPaused(true)).unwrap();
                     watch(fetch(&body).await);
                 }

@@ -210,7 +210,12 @@ async fn early_pause_holds_the_stream() {
     let session = run(ip, port, identity, source, &status, cancelled);
     let person = async {
         receiver.asked("LOAD", 1).await;
-        control.command(&MediaCommand::SetPaused(true)).unwrap();
+        // Playing it now would play its opening to nobody.
+        control.command(&MediaCommand::SetPaused(false)).unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let waiting = control.state();
+        assert_eq!((waiting.seconds, waiting.paused), (1.0, false));
+        control.command(&MediaCommand::TogglePause).unwrap();
         let mut stream = open_stream(&receiver).await;
         let mut shown = tokio::io::sink();
         let watching = tokio::io::copy(&mut stream, &mut shown);
@@ -349,8 +354,17 @@ fn load_failure_is_an_error() {
         namespace: NS_MEDIA.to_string(),
         payload: json!({"type": "LOAD_FAILED", "reason": "MEDIA_UNSUPPORTED"}),
     };
-    let err = media_error(&event).expect("it should become an error");
-    assert!(err.contains("MEDIA_UNSUPPORTED"), "{err}");
+    let app = LaunchedApp {
+        transport_id: "transport-test".into(),
+        session_id: "session".into(),
+    };
+    let mut media = LoadedStream {
+        url: "http://192.0.2.1/stream".into(),
+        session_id: None,
+    };
+    let outcome = receiver_event(Some(event), &app, &mut media, None);
+    let err = outcome.expect("it ends the session").unwrap_err();
+    assert!(err.to_string().contains("MEDIA_UNSUPPORTED"), "{err}");
 }
 
 #[test]
