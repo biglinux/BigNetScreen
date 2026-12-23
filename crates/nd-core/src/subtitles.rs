@@ -239,34 +239,8 @@ pub fn webvtt(path: &std::path::Path) -> crate::Result<String> {
             path.display()
         )));
     }
-    let pipeline = gst::Pipeline::new();
-    let elements = [
-        gst::ElementFactory::make("filesrc")
-            .property("location", path)
-            .build(),
-        gst::ElementFactory::make("subparse").build(),
-        gst::ElementFactory::make("webvttenc").build(),
-        gst::ElementFactory::make("appsink")
-            .property("sync", false)
-            .build(),
-    ];
-    let elements = elements
-        .into_iter()
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| crate::NdError::Gst(err.to_string()))?;
-    pipeline
-        .add_many(&elements)
-        .and_then(|()| gst::Element::link_many(&elements))
-        .map_err(|err| crate::NdError::Gst(err.to_string()))?;
-    let sink = elements
-        .last()
-        .cloned()
-        .ok_or_else(|| crate::NdError::Gst("no subtitle sink".into()))?;
-    let guard = crate::pipeline::PipelineGuard::new(pipeline);
-    guard
-        .pipeline()
-        .set_state(gst::State::Playing)
-        .map_err(|err| crate::NdError::Gst(err.to_string()))?;
+    let (guard, sink) =
+        subtitle_converter(path).map_err(|err| crate::NdError::Gst(err.to_string()))?;
     let bus = guard
         .pipeline()
         .bus()
@@ -312,6 +286,30 @@ pub fn webvtt(path: &std::path::Path) -> crate::Result<String> {
         text.insert_str(0, "WEBVTT\n\n");
     }
     Ok(text)
+}
+
+/// A pipeline turning the subtitle file `path` into WebVTT, already playing,
+/// and the sink the text ends in.
+fn subtitle_converter(
+    path: &std::path::Path,
+) -> Result<(crate::pipeline::PipelineGuard, gst::Element), gst::glib::BoolError> {
+    let guard = crate::pipeline::PipelineGuard::new(gst::Pipeline::new());
+    let pipeline = guard.pipeline();
+    let source = gst::ElementFactory::make("filesrc")
+        .property("location", path)
+        .build()?;
+    let parser = gst::ElementFactory::make("subparse").build()?;
+    let encoder = gst::ElementFactory::make("webvttenc").build()?;
+    let sink = gst::ElementFactory::make("appsink")
+        .property("sync", false)
+        .build()?;
+    let chain = [&source, &parser, &encoder, &sink];
+    pipeline.add_many(chain)?;
+    gst::Element::link_many(chain)?;
+    pipeline
+        .set_state(gst::State::Playing)
+        .map_err(|err| gst::glib::bool_error!("{err}"))?;
+    Ok((guard, sink))
 }
 
 /// The containers whose subtitle tracks [`embedded_webvtt`] reads.
@@ -381,7 +379,7 @@ mod tests {
     }
 
     #[test]
-    fn indexed_tracks_are_read_through_the_index() {
+    fn indexed_tracks_use_the_index() {
         for name in ["subtitles-indexed.mkv", "subtitles.mp4"] {
             let path = fixture(name);
             let file = std::fs::File::open(&path).unwrap();
