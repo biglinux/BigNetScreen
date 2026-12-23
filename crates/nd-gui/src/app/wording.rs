@@ -57,6 +57,15 @@ pub(super) fn describe_refusal(reason: &str) -> String {
         .unwrap_or_else(|| tr!("Sharing could not be completed. Open Details to see why."))
 }
 
+/// [`describe_refusal`] for the banner, which cuts a text past three lines in a
+/// narrow window: the long explanation is left to its Details.
+pub(super) fn banner_refusal(reason: &str) -> String {
+    if nd_chromecast::identity::refused_for_identity(reason) {
+        return tr!("This receiver may not be the device used before. Open Details.");
+    }
+    describe_refusal(reason)
+}
+
 /// The sentence for a refusal this build recognises.
 pub(super) fn known_refusal(reason: &str) -> Option<String> {
     if reason.contains(refusal::SOUND_CARD) {
@@ -229,5 +238,18 @@ mod tests {
             tr!("Sharing could not be completed. Open Details to see why.")
         );
         assert!(describe_refusal("").is_empty());
+    }
+
+    #[test]
+    fn banner_leaves_long_refusal_to_details() {
+        let refused = format!(
+            "protocol: changed: {}",
+            nd_chromecast::identity::IDENTITY_CHANGED
+        );
+        // Three lines of a banner in a window 480 pixels wide.
+        assert!(banner_refusal(&refused).chars().count() <= 100);
+        assert!(known_refusal(&refused).is_some_and(|text| text.contains("choose Trust again")));
+        let running = "org.freedesktop.DBus.Error.Failed: a stream is already running";
+        assert_eq!(banner_refusal(running), describe_refusal(running));
     }
 }

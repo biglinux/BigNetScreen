@@ -68,6 +68,8 @@ pub enum ShareOutput {
     Cast(String),
     Web,
     Ndi,
+    /// A refused receiver's identity was forgotten.
+    Retrusted,
     Stop,
 }
 
@@ -454,6 +456,7 @@ impl Component for SharePage {
             Ok(()) => {
                 self.retrusted.push(id);
                 self.show_devices(widgets, &sender);
+                let _ = sender.output(ShareOutput::Retrusted);
                 root.announce(
                     &tr!("The device that answers on the next connection will be trusted"),
                     gtk::AccessibleAnnouncementPriority::Medium,

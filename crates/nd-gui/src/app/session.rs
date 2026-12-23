@@ -140,6 +140,13 @@ impl AppModel {
         let ndi_missing = state.status.is(StatusKind::NdiRuntimeMissing)
             && !self.state.status.is(StatusKind::NdiRuntimeMissing);
         let was_streaming = !self.state.session.is_idle();
+        // A refusal is about what ran when it came. Unsaved settings stay so.
+        if running(&state) != running(&self.state) && !self.settings_unsaved() {
+            self.failure = None;
+        }
+        if state.status != self.state.status {
+            self.error_settled = false;
+        }
         self.state = state;
         self.status = describe_status(&self.state.status, &self.state.session);
         if virtual_changed {
@@ -209,9 +216,28 @@ impl AppModel {
             .emit(MediaMsg::Status(Some(self.state.media_status())));
     }
 
+    /// The failure to save the preferences is what the banner says.
+    fn settings_unsaved(&self) -> bool {
+        self.failure
+            .as_deref()
+            .is_some_and(|failure| failure.starts_with(SAVE_FAILED))
+    }
+
+    /// The untranslated reason behind the failure banner, while it applies.
+    pub(super) fn refusal(&self) -> Option<&str> {
+        let published = &self.state.status;
+        let error = published.is(StatusKind::Error) && !self.error_settled;
+        self.failure
+            .as_deref()
+            .or_else(|| error.then_some(published.detail.as_str()))
+    }
+
     /// The header's title: the status, unless the empty receiver list
-    /// already says it.
+    /// already says it. The banner below says why something failed.
     pub(super) fn header_title(&self) -> String {
+        if self.failure.is_some() && !self.settings_unsaved() && !self.is_busy() {
+            return tr!("Sharing failed");
+        }
         let said_below = !self.receivers_listed
             && self.failure.is_none()
             && (self.service.is_none()
@@ -219,7 +245,7 @@ impl AppModel {
                     self.state.status.kind(),
                     Some(StatusKind::Searching | StatusKind::Empty | StatusKind::DiscoveryOff)
                 ));
-        if said_below {
+        if said_below || (self.error_settled && self.failure.is_none()) {
             "BigNetScreen".into()
         } else {
             self.status.clone()
@@ -236,6 +262,11 @@ impl AppModel {
             .collect::<Vec<_>>()
             .join(" · ")
     }
+}
+
+/// The running share: its receiver's id, and whether files play.
+fn running(state: &ServiceState) -> (&str, bool) {
+    (&state.session.id, state.media.active)
 }
 
 /// What the receiver list says once the service publishes `kind`. A session's

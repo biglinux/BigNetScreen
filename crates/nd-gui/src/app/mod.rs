@@ -27,6 +27,7 @@ use relm4::gtk;
 use relm4::prelude::*;
 
 use nd_chromecast::file_server::MediaFile;
+use nd_chromecast::identity::refused_for_identity;
 use nd_core::capture::SourceType;
 use nd_core::settings::{self, Settings};
 use nd_service::dbus::ServiceProxy;
@@ -40,7 +41,7 @@ use crate::pages::share::{ShareMsg, ShareOutput, SharePage};
 use crate::tr;
 use service_link::{Connection, LinkFailure, ServiceState, follow_the_service};
 use wording::{
-    SAVE_FAILED, describe_refusal, describe_status, friendly_reason, known_refusal, web_page_text,
+    SAVE_FAILED, banner_refusal, describe_status, friendly_reason, known_refusal, web_page_text,
 };
 
 pub struct AppModel {
@@ -64,6 +65,8 @@ pub struct AppModel {
     /// The sentence under the window title, in the person's language.
     status: String,
     failure: Option<String>,
+    /// The person dealt with the error the service still publishes.
+    error_settled: bool,
     /// What was asked for while something else ran, until the person says
     /// whether to switch.
     switch_to: Option<Request>,
@@ -111,6 +114,8 @@ pub enum AppMsg {
     Cast(String),
     /// Stream the screen with this connector to this receiver.
     CastOnScreen(String, String),
+    /// A refused receiver's identity was forgotten, so its refusal is dealt with.
+    Retrusted,
     Stop,
     /// Stop the running session, then start the one asked for meanwhile.
     SwitchStream,
@@ -245,9 +250,9 @@ impl Component for AppModel {
                         adw::Banner {
                             set_use_markup: false,
                             #[watch]
-                            set_revealed: model.failure.is_some() || model.state.status.is(StatusKind::Error),
+                            set_revealed: model.refusal().is_some(),
                             #[watch]
-                            set_title: &describe_refusal(model.failure.as_deref().unwrap_or(&model.state.status.detail)),
+                            set_title: &model.refusal().map(banner_refusal).unwrap_or_default(),
                             set_button_label: Some(&tr!("Details")),
                             connect_button_clicked => AppMsg::ShowFailure,
                         },
@@ -283,6 +288,7 @@ impl Component for AppModel {
                 ShareOutput::Cast(id) => AppMsg::Cast(id),
                 ShareOutput::Web => AppMsg::PublishWeb,
                 ShareOutput::Ndi => AppMsg::PublishNdi,
+                ShareOutput::Retrusted => AppMsg::Retrusted,
                 ShareOutput::Stop => AppMsg::Stop,
             });
         let media = MediaPage::builder()
@@ -309,6 +315,7 @@ impl Component for AppModel {
 
         let model = AppModel {
             failure: None,
+            error_settled: false,
             switch_to: None,
             pending: None,
             settings_changed: false,
@@ -544,6 +551,9 @@ impl Component for AppModel {
                     self.begin_pending(&sender);
                 }
             }
+            AppMsg::Retrusted => {
+                self.error_settled = refused_for_identity(&self.state.status.detail);
+            }
             AppMsg::Stop | AppMsg::CancelMedia => {
                 self.failure = None;
                 self.status = tr!("Stopping…");
@@ -563,7 +573,8 @@ impl Component for AppModel {
                 dialogs::issues(root, &self.state.issues, sender.input_sender().clone())
             }
             AppMsg::ShowFailure => {
-                let detail = self.failure.as_deref().unwrap_or(&self.state.status.detail);
+                // The banner may be closing over a refusal that is already gone.
+                let detail = self.refusal().unwrap_or(&self.state.status.detail);
                 if let Some(reason) = detail.strip_prefix(SAVE_FAILED) {
                     dialogs::settings_failure(root, reason.trim_start_matches(": "));
                 } else {
@@ -582,10 +593,7 @@ impl Component for AppModel {
                     &sender,
                     |service| async move { service.reload_settings().await },
                 ),
-                Err(reason) => {
-                    self.failure = Some(format!("{SAVE_FAILED}: {reason}"));
-                    self.status = tr!("Could not save settings");
-                }
+                Err(reason) => self.failure = Some(format!("{SAVE_FAILED}: {reason}")),
             },
             AppMsg::SendMedia(files, target) => {
                 self.begin(Request::Files(files, target), &sender);
@@ -691,7 +699,11 @@ impl Component for AppModel {
                 // After a refused stop the other share goes on, and the one
                 // asked for must not start whenever it ends.
                 self.pending = None;
-                self.status = describe_refusal(&reason);
+                self.status = describe_status(&self.state.status, &self.state.session);
+                root.announce(
+                    &banner_refusal(&reason),
+                    gtk::AccessibleAnnouncementPriority::Medium,
+                );
                 self.failure = Some(reason);
             }
             AppCmd::State(state) => self.apply_state(*state, &sender),
