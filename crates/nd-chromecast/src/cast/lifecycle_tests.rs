@@ -1,86 +1,10 @@
 //! The channel against a local TLS peer that answers like a receiver. It
 //! checks message order and content, not any physical receiver's firmware.
 
-use super::device_auth::*;
-use super::wire::*;
+use super::test_receiver::*;
 use super::*;
-use prost::Message as _;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio_rustls::TlsAcceptor;
-
-/// Removes the test build's identity store for one receiver when the test
-/// that connects to it ends.
-struct IdentityStore(&'static str);
-
-impl Drop for IdentityStore {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(crate::identity::test_store(self.0));
-    }
-}
-
-async fn receive<R: AsyncRead + Unpin>(reader: &mut R) -> CastMessage {
-    tokio::time::timeout(Duration::from_secs(5), async {
-        let length = reader.read_u32().await.unwrap() as usize;
-        assert!(length <= MAX_MESSAGE_BYTES);
-        let mut bytes = vec![0; length];
-        reader.read_exact(&mut bytes).await.unwrap();
-        CastMessage::decode(&bytes[..]).unwrap()
-    })
-    .await
-    .expect("local TLS peer did not receive the expected control message")
-}
-
-async fn send<W: AsyncWrite + Unpin>(writer: &mut W, message: CastMessage) {
-    writer
-        .write_all(&message.to_frame().unwrap())
-        .await
-        .unwrap();
-    writer.flush().await.unwrap();
-}
-
-async fn reply<W: AsyncWrite + Unpin>(writer: &mut W, source: &str, namespace: &str, value: Value) {
-    let message = CastMessage::text(source, SOURCE_ID, namespace, &value.to_string());
-    send(writer, message).await;
-}
-
-/// Answers the identity challenge the way a receiver without DeviceAuth does.
-async fn decline_identity<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S) {
-    let challenge = receive(stream).await;
-    assert_eq!(challenge.namespace, NS_DEVICE_AUTH);
-    let error = DeviceAuthMessage {
-        challenge: None,
-        response: None,
-        error: Some(AuthError { error_type: 0 }),
-    };
-    let message = CastMessage::binary(
-        PLATFORM_DEST,
-        SOURCE_ID,
-        NS_DEVICE_AUTH,
-        error.encode_to_vec(),
-    );
-    send(stream, message).await;
-}
-
-fn tls_acceptor() -> TlsAcceptor {
-    let certificate =
-        CertificateDer::from(include_bytes!("../../tests/fixtures/test-receiver.der").to_vec());
-    let root = CertificateDer::from(include_bytes!("../../tests/fixtures/test-ca.der").to_vec());
-    let key = PrivateKeyDer::try_from(
-        include_bytes!("../../tests/fixtures/test-receiver-key.der").to_vec(),
-    )
-    .unwrap();
-    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .unwrap()
-    .with_no_client_auth()
-    .with_single_cert(vec![certificate, root], key)
-    .unwrap();
-    TlsAcceptor::from(Arc::new(config))
-}
 
 /// Plays one receiver session: LAUNCH, then a STOP for our session whose
 /// confirmation is withheld until the sender answers a PING, then the two
@@ -311,57 +235,6 @@ async fn media_load_applies_settings_before_play() {
     .unwrap();
 }
 
-/// Answers the identity challenge as a Cast device holding `key` does: its
-/// certificate, and a signature over the nonce and this TLS certificate.
-async fn prove_identity<S: AsyncRead + AsyncWrite + Unpin>(
-    stream: &mut S,
-    key: &[u8],
-    device: &[u8],
-) {
-    let challenge = receive(stream).await;
-    assert_eq!(challenge.namespace, NS_DEVICE_AUTH);
-    let asked = DeviceAuthMessage::decode(&challenge.payload_binary.unwrap()[..])
-        .unwrap()
-        .challenge
-        .unwrap();
-    assert_eq!(asked.hash_algorithm, Some(SHA256));
-    let nonce = asked.sender_nonce.unwrap();
-    let key = ring::signature::RsaKeyPair::from_der(key).unwrap();
-    let mut signature = vec![0; key.public().modulus_len()];
-    let signed = [
-        &nonce[..],
-        include_bytes!("../../tests/fixtures/test-receiver.der"),
-    ]
-    .concat();
-    key.sign(
-        &ring::signature::RSA_PKCS1_SHA256,
-        &ring::rand::SystemRandom::new(),
-        &signed,
-        &mut signature,
-    )
-    .unwrap();
-    let answer = DeviceAuthMessage {
-        challenge: None,
-        response: Some(AuthResponse {
-            signature,
-            client_auth_certificate: device.to_vec(),
-            intermediate_certificate: Vec::new(),
-            signature_algorithm: Some(RSASSA_PKCS1V15),
-            sender_nonce: Some(nonce),
-            hash_algorithm: Some(SHA256),
-            crl: None,
-        }),
-        error: None,
-    };
-    let message = CastMessage::binary(
-        PLATFORM_DEST,
-        SOURCE_ID,
-        NS_DEVICE_AUTH,
-        answer.encode_to_vec(),
-    );
-    send(stream, message).await;
-}
-
 #[tokio::test]
 async fn receiver_keeps_first_proved_key() {
     let _store = IdentityStore("identity-test._googlecast._tcp.local.");
@@ -416,4 +289,38 @@ async fn receiver_keeps_first_proved_key() {
         .await
         .unwrap()
         .unwrap();
+}
+
+/// Silence is not proof of an impostor, and not a proof of identity either.
+#[tokio::test]
+async fn silent_receiver_is_asked_again() {
+    const KEY: &[u8] = include_bytes!("../../tests/fixtures/test-device-a-key.der");
+    const DEVICE: &[u8] = include_bytes!("../../tests/fixtures/test-device-a.der");
+    let _store = IdentityStore("silent-receiver");
+    let _other = IdentityStore("silent-stranger");
+    let acceptor = tls_acceptor();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        for proves in [true, false, false, true] {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut stream = acceptor.accept(socket).await.unwrap();
+            if proves {
+                prove_identity(&mut stream, KEY, DEVICE).await;
+            }
+            let _ = stream.read_to_end(&mut Vec::new()).await;
+        }
+    });
+    let connect = |receiver| CastChannel::connect_to(address.ip(), address.port(), receiver);
+    drop(connect("silent-receiver").await.unwrap());
+    let error = connect("silent-receiver").await.err().unwrap().to_string();
+    assert!(error.ends_with(identity::IDENTITY_UNANSWERED), "{error}");
+    assert!(!identity::refused_for_identity(&error), "{error}");
+    drop(
+        connect("silent-stranger")
+            .await
+            .expect("nothing to compare"),
+    );
+    drop(connect("silent-receiver").await.expect("answers again"));
+    server.await.unwrap();
 }

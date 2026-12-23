@@ -20,6 +20,10 @@ use nd_core::{NdError, Result};
 /// The token the interface turns into a sentence (`describe_refusal`).
 pub const IDENTITY_CHANGED: &str = "receiver-identity-changed";
 
+/// How the refusal of a receiver that has a remembered key and did not answer
+/// in time ends: nothing says it is another device.
+pub const IDENTITY_UNANSWERED: &str = "the receiver did not answer in time, try again";
+
 /// Whether `error` is the refusal of a receiver that proved another identity.
 pub fn refused_for_identity(error: &str) -> bool {
     error.ends_with(IDENTITY_CHANGED)
@@ -71,6 +75,27 @@ pub fn check_and_remember(receiver: &str, device_key: Option<&[u8]>) -> Result<(
         return Ok(());
     };
     check_in(&path, receiver, device_key)
+}
+
+/// Judges a receiver that left the identity challenge unanswered: refused
+/// when it proved a key before, which is asked again on the next connection,
+/// and accepted without a check when it never did.
+///
+/// # Errors
+///
+/// A key is remembered for `receiver` ([`IDENTITY_UNANSWERED`]), or the store
+/// cannot be read.
+pub(crate) fn check_silent(receiver: &str) -> Result<()> {
+    let Some(path) = store_path(receiver) else {
+        return Ok(());
+    };
+    if known_key(&read_store(&path)?, receiver).is_some() {
+        return Err(NdError::Protocol(format!(
+            "the receiver's identity could not be checked: {IDENTITY_UNANSWERED}"
+        )));
+    }
+    tracing::warn!("the receiver did not answer the identity check; nothing to remember");
+    Ok(())
 }
 
 /// Forgets the key remembered for `receiver`, so that whichever device
@@ -141,22 +166,24 @@ fn check_in(path: &Path, receiver: &str, device_key: Option<&[u8]>) -> Result<()
     Ok(())
 }
 
+/// The key the store's `text` holds for `receiver`, in hexadecimal.
+fn known_key<'a>(text: &'a str, receiver: &str) -> Option<&'a str> {
+    let name = nd_core::secret::hex(receiver.as_bytes());
+    text.lines()
+        .filter_map(|line| line.split_once(' '))
+        .find_map(|(n, key)| (n == name).then_some(key))
+}
+
 /// The verdict on `receiver` against the store's `text`: an error when the
 /// device proves another key or none after proving one, the new store
 /// contents when its key is to be remembered, and `None` when nothing changes.
 fn remembered(text: &str, receiver: &str, device_key: Option<&[u8]>) -> Result<Option<String>> {
-    let name = nd_core::secret::hex(receiver.as_bytes());
-    let mut entries: Vec<(&str, &str)> = text.lines().filter_map(|l| l.split_once(' ')).collect();
-    let known = entries
-        .iter()
-        .find(|(n, _)| *n == name)
-        .map(|(_, key)| *key);
-
-    match (known, device_key) {
+    match (known_key(text, receiver), device_key) {
         (Some(known), Some(key)) if known == nd_core::secret::hex(key) => Ok(None),
         (Some(_), Some(_)) => Err(NdError::Protocol(format!(
             "the device answering for this receiver proved a different identity key \
-             than the first time: {IDENTITY_CHANGED}"
+             than the first time, as an impostor would, or a speaker group now led by \
+             another speaker: {IDENTITY_CHANGED}"
         ))),
         // A device that proved itself before cannot drop the proof: that is
         // how an impostor would get around the check.
@@ -169,7 +196,10 @@ fn remembered(text: &str, receiver: &str, device_key: Option<&[u8]>) -> Result<O
             Ok(None)
         }
         (None, Some(key)) => {
+            let name = nd_core::secret::hex(receiver.as_bytes());
             let key = nd_core::secret::hex(key);
+            let mut entries: Vec<(&str, &str)> =
+                text.lines().filter_map(|l| l.split_once(' ')).collect();
             entries.push((&name, &key));
             let skip = entries.len().saturating_sub(MAX_REMEMBERED);
             let mut contents = String::new();
@@ -198,9 +228,7 @@ mod tests {
     }
 
     fn store(name: &str) -> (Store, PathBuf) {
-        let dir =
-            std::env::temp_dir().join(format!("nd-cast-identity-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_store(name);
         let path = dir.join("cast-receivers");
         (Store(dir), path)
     }

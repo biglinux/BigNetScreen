@@ -22,7 +22,7 @@ msgstr ""
 "0 lætur kerfið velja. Stilltu aðeins á ef þú opnaðir gátt á eldveggnum "
 "handvirkt."
 
-#: crates/nd-gui/src/pages/options.rs:511
+#: crates/nd-gui/src/pages/options.rs:509
 msgid "A new screen beside yours, to use as a second monitor"
 msgstr "Nýr skjár við hliðina á þínum, til að nota sem aukaskjá"
 
@@ -42,7 +42,7 @@ msgstr "Um BigNetScreen"
 msgid "Add a folder"
 msgstr "Bæta við möppu"
 
-#: crates/nd-gui/src/pages/options.rs:565
+#: crates/nd-gui/src/pages/options.rs:563
 msgid "Adds a “BigNetScreen” output: only what you send to it is shared"
 msgstr ""
 "Bætir við úttakinu „BigNetScreen“: aðeins því sem þú sendir þangað er deilt"
@@ -55,11 +55,11 @@ msgstr "Ítarlegt"
 msgid "AirPlay"
 msgstr "AirPlay"
 
-#: crates/nd-gui/src/pages/options.rs:589
+#: crates/nd-gui/src/pages/options.rs:587
 msgid "All"
 msgstr "Allt"
 
-#: crates/nd-gui/src/pages/options.rs:559
+#: crates/nd-gui/src/pages/options.rs:557
 msgid "All computer sound"
 msgstr "Allt hljóð tölvunnar"
 
@@ -100,12 +100,12 @@ msgid "Available"
 msgstr "Laus"
 
 #: crates/nd-gui/src/pages/media/mod.rs:227
-#: crates/nd-gui/src/pages/media/mod.rs:735
+#: crates/nd-gui/src/pages/media/mod.rs:731
 msgid "Back 10 seconds"
 msgstr "Aftur um 10 sekúndur"
 
 #: crates/nd-gui/src/pages/options.rs:263
-#: crates/nd-gui/src/pages/options.rs:449
+#: crates/nd-gui/src/pages/options.rs:447
 msgid "Balanced"
 msgstr "Jafnvægi"
 
@@ -146,7 +146,7 @@ msgstr "Veldu möppu"
 msgid "Choose files"
 msgstr "Veldu skrár"
 
-#: crates/nd-gui/src/pages/options.rs:590
+#: crates/nd-gui/src/pages/options.rs:588
 msgid "Chosen apps"
 msgstr "Valin forrit"
 
@@ -167,7 +167,7 @@ msgid "Clear queue"
 msgstr "Hreinsa biðröð"
 
 #: crates/nd-gui/src/app/dialogs.rs:65 crates/nd-gui/src/app/dialogs.rs:250
-#: crates/nd-gui/src/app/dialogs.rs:272 crates/nd-gui/src/pages/options.rs:892
+#: crates/nd-gui/src/app/dialogs.rs:272 crates/nd-gui/src/pages/options.rs:890
 #: crates/nd-gui/src/pages/share.rs:469
 msgid "Close"
 msgstr "Loka"
@@ -185,7 +185,7 @@ msgid "Connecting to the sharing service…"
 msgstr "Tengist deiliþjónustunni…"
 
 #: crates/nd-gui/src/app/mod.rs:316 crates/nd-gui/src/app/session.rs:95
-#: crates/nd-gui/src/app/wording.rs:25 crates/nd-gui/src/app/wording.rs:144
+#: crates/nd-gui/src/app/wording.rs:25 crates/nd-gui/src/app/wording.rs:159
 #: crates/nd-gui/src/pages/mod.rs:168
 msgid "Connecting…"
 msgstr "Tengist…"
@@ -198,7 +198,7 @@ msgstr "Afrita nánari upplýsingar"
 msgid "Copy the address"
 msgstr "Afrita vistfangið"
 
-#: crates/nd-gui/src/app/wording.rs:147
+#: crates/nd-gui/src/app/wording.rs:162
 msgid "Could not connect. Make sure both devices are on the same network."
 msgstr ""
 "Tókst ekki að tengjast. Gakktu úr skugga um að bæði tækin séu á sama neti."
@@ -220,7 +220,7 @@ msgstr ""
 msgid "Could not save settings"
 msgstr "Tókst ekki að vista stillingar"
 
-#: crates/nd-gui/src/pages/options.rs:857
+#: crates/nd-gui/src/pages/options.rs:855
 msgid "Custom size"
 msgstr "Sérsniðin stærð"
 
@@ -232,7 +232,7 @@ msgstr "Seinkun"
 msgid "Details"
 msgstr "Nánar"
 
-#: crates/nd-gui/src/app/wording.rs:125
+#: crates/nd-gui/src/app/wording.rs:129
 msgid "Device discovery is unavailable. Open Details to see why."
 msgstr "Uppgötvun tækja er ekki tiltæk. Opnaðu „Nánar“ til að sjá ástæðuna."
 
@@ -264,7 +264,7 @@ msgstr ""
 "Kóða á skjákortinu, sem er hraðvirkara og notar mun minna af örgjörvanum. "
 "Slökktu á þessu ef myndin berst röng, brengluð eða alls ekki."
 
-#: crates/nd-gui/src/app/wording.rs:133
+#: crates/nd-gui/src/app/wording.rs:148
 msgid "Enter the PIN shown on the computer that is sharing."
 msgstr "Sláðu inn PIN-númerið sem birtist á tölvunni sem deilir."
 
@@ -276,11 +276,11 @@ msgstr ""
 "Allar stillingar fara aftur í sjálfgefin gildi, þar á meðal nafn þessarar "
 "tölvu og fasta gáttin."
 
-#: crates/nd-gui/src/pages/options.rs:503
+#: crates/nd-gui/src/pages/options.rs:501
 msgid "Everything on your screen, as you see it"
 msgstr "Allt á skjánum þínum, eins og þú sérð það"
 
-#: crates/nd-gui/src/pages/options.rs:560
+#: crates/nd-gui/src/pages/options.rs:558
 msgid "Everything this computer plays, notifications included"
 msgstr "Allt sem þessi tölva spilar, tilkynningar meðtaldar"
 
@@ -297,11 +297,11 @@ msgid "Files"
 msgstr "Skrár"
 
 #: crates/nd-gui/src/pages/options.rs:264
-#: crates/nd-gui/src/pages/options.rs:450
+#: crates/nd-gui/src/pages/options.rs:448
 msgid "Film"
 msgstr "Kvikmynd"
 
-#: crates/nd-gui/src/pages/media/mod.rs:530
+#: crates/nd-gui/src/pages/media/mod.rs:526
 msgid "Finished"
 msgstr "Lokið"
 
@@ -327,11 +327,11 @@ msgstr ""
 "næst"
 
 #: crates/nd-gui/src/pages/media/mod.rs:243
-#: crates/nd-gui/src/pages/media/mod.rs:736
+#: crates/nd-gui/src/pages/media/mod.rs:732
 msgid "Forward 10 seconds"
 msgstr "Áfram um 10 sekúndur"
 
-#: crates/nd-gui/src/pages/options.rs:688
+#: crates/nd-gui/src/pages/options.rs:686
 msgid "Frames per second"
 msgstr "Rammar á sekúndu"
 
@@ -343,11 +343,11 @@ msgstr "Skil það"
 msgid "Hardware acceleration"
 msgstr "Vélbúnaðarhröðun"
 
-#: crates/nd-gui/src/pages/options.rs:671
+#: crates/nd-gui/src/pages/options.rs:669
 msgid "Height (pixels)"
 msgstr "Hæð (pixlar)"
 
-#: crates/nd-gui/src/pages/options.rs:854
+#: crates/nd-gui/src/pages/options.rs:852
 msgid "High (1080p)"
 msgstr "Hátt (1080p)"
 
@@ -367,7 +367,7 @@ msgstr ""
 msgid "Installing NDI…"
 msgstr "Set upp NDI…"
 
-#: crates/nd-gui/src/pages/media/mod.rs:539
+#: crates/nd-gui/src/pages/media/mod.rs:535
 msgid "Item {position} of {total}"
 msgstr "Atriði {position} af {total}"
 
@@ -379,7 +379,7 @@ msgstr "Halda áfram að deila"
 msgid "Keep open"
 msgstr "Halda opnu"
 
-#: crates/nd-gui/src/app/wording.rs:123
+#: crates/nd-gui/src/app/wording.rs:127
 msgid "Local network discovery is unavailable. Check your network connection."
 msgstr "Uppgötvun á staðarneti er ekki tiltæk. Athugaðu nettenginguna þína."
 
@@ -391,7 +391,7 @@ msgstr "Aðeins staðarnet (Chromecast, DLNA, AirPlay)"
 msgid "Look for receivers as soon as the app starts"
 msgstr "Leitaðu að möttakendum um leið og appið ræsist"
 
-#: crates/nd-gui/src/pages/media/mod.rs:492
+#: crates/nd-gui/src/pages/media/mod.rs:488
 msgid "Looking for files…"
 msgstr "Leita að skrám…"
 
@@ -400,11 +400,11 @@ msgid "Looking for receivers…"
 msgstr "Leita að móttakendum…"
 
 #: crates/nd-gui/src/pages/options.rs:260
-#: crates/nd-gui/src/pages/options.rs:448
+#: crates/nd-gui/src/pages/options.rs:446
 msgid "Low"
 msgstr "Lítil"
 
-#: crates/nd-gui/src/pages/options.rs:856
+#: crates/nd-gui/src/pages/options.rs:854
 msgid "Low (480p)"
 msgstr "Lágt (480p)"
 
@@ -412,7 +412,7 @@ msgstr "Lágt (480p)"
 msgid "Main menu"
 msgstr "Aðalvalmynd"
 
-#: crates/nd-gui/src/pages/options.rs:852
+#: crates/nd-gui/src/pages/options.rs:850
 msgid "Maximum (2160p)"
 msgstr "Hámark (2160p)"
 
@@ -420,7 +420,7 @@ msgstr "Hámark (2160p)"
 msgid "Measuring…"
 msgstr "Mæli…"
 
-#: crates/nd-gui/src/pages/options.rs:855
+#: crates/nd-gui/src/pages/options.rs:853
 msgid "Medium (720p)"
 msgstr "Miðlungs (720p)"
 
@@ -428,8 +428,8 @@ msgstr "Miðlungs (720p)"
 msgid "Microphone"
 msgstr "Hljóðnemi"
 
-#: crates/nd-gui/src/pages/options.rs:616
-#: crates/nd-gui/src/pages/options.rs:622
+#: crates/nd-gui/src/pages/options.rs:614
+#: crates/nd-gui/src/pages/options.rs:620
 msgid "Microphone volume"
 msgstr "Hljóðstyrkur hljóðnema"
 
@@ -437,14 +437,14 @@ msgstr "Hljóðstyrkur hljóðnema"
 msgid "Miracast"
 msgstr "Miracast"
 
-#: crates/nd-gui/src/app/wording.rs:103
+#: crates/nd-gui/src/app/wording.rs:107
 msgid ""
 "Miracast does not work in the Flatpak build (it needs the system "
 "NetworkManager)"
 msgstr ""
 "Miracast virkar ekki í Flatpak-útgáfunni (það þarf system NetworkManager)"
 
-#: crates/nd-gui/src/app/wording.rs:118
+#: crates/nd-gui/src/app/wording.rs:122
 msgid ""
 "Miracast is unavailable. Check that Wi-Fi is enabled, or share with a web "
 "browser."
@@ -452,7 +452,7 @@ msgstr ""
 "Miracast er ekki tiltækt. Athugaðu hvort kveikt sé á Wi-Fi, eða deildu með "
 "vafra."
 
-#: crates/nd-gui/src/app/wording.rs:110
+#: crates/nd-gui/src/app/wording.rs:114
 msgid ""
 "Miracast needs a Wi-Fi adapter, and this computer has none. Casting over the "
 "network still works."
@@ -464,11 +464,11 @@ msgstr ""
 msgid "Miracast only"
 msgstr "Aðeins Miracast"
 
-#: crates/nd-gui/src/app/wording.rs:116
+#: crates/nd-gui/src/app/wording.rs:120
 msgid "Miracast unavailable: this Wi-Fi card does not support Wi-Fi Direct"
 msgstr "Miracast ótiltækt: þetta Wi-Fi-kort styður ekki Wi-Fi Direct"
 
-#: crates/nd-gui/src/pages/options.rs:607
+#: crates/nd-gui/src/pages/options.rs:605
 msgid "Mix your voice into what is sent"
 msgstr "Blandaðu röddinni þinni inn í það sem sent er"
 
@@ -532,16 +532,16 @@ msgid "Network response: {} ms. This is not the picture delay."
 msgstr "Svartími netsins: {} ms. Þetta er ekki seinkun myndarinnar."
 
 #: crates/nd-gui/src/pages/media/mod.rs:250
-#: crates/nd-gui/src/pages/media/mod.rs:737
+#: crates/nd-gui/src/pages/media/mod.rs:733
 msgid "Next file"
 msgstr "Næsta skrá"
 
-#: crates/nd-gui/src/pages/media/mod.rs:500
+#: crates/nd-gui/src/pages/media/mod.rs:496
 msgid "No music in {}. Use “Select files” to pick them elsewhere."
 msgstr ""
 "Engin tónlist í {}. Notaðu „Veldu skrár“ til að velja skrár annars staðar."
 
-#: crates/nd-gui/src/pages/media/mod.rs:498
+#: crates/nd-gui/src/pages/media/mod.rs:494
 msgid "No photos in {}. Use “Select files” to pick them elsewhere."
 msgstr ""
 "Engar myndir í {}. Notaðu „Veldu skrár“ til að velja skrár annars staðar."
@@ -554,17 +554,17 @@ msgstr "Engir móttakendur fundust"
 msgid "No receivers yet"
 msgstr "Engir móttakarar enn"
 
-#: crates/nd-gui/src/pages/options.rs:556
+#: crates/nd-gui/src/pages/options.rs:554
 msgid "No sound"
 msgstr "Ekkert hljóð"
 
-#: crates/nd-gui/src/pages/media/mod.rs:499
+#: crates/nd-gui/src/pages/media/mod.rs:495
 msgid "No videos in {}. Use “Select files” to pick them elsewhere."
 msgstr ""
 "Engin myndbönd í {}. Notaðu „Veldu skrár“ til að velja skrár annars staðar."
 
-#: crates/nd-gui/src/pages/options.rs:458
-#: crates/nd-gui/src/pages/options.rs:742
+#: crates/nd-gui/src/pages/options.rs:456
+#: crates/nd-gui/src/pages/options.rs:740
 msgid "Not used for files"
 msgstr "Á ekki við um skrár"
 
@@ -572,13 +572,13 @@ msgstr "Á ekki við um skrár"
 msgid "Now playing"
 msgstr "Spilar nú"
 
-#: crates/nd-gui/src/pages/options.rs:588
-#: crates/nd-gui/src/pages/options.rs:606
-#: crates/nd-gui/src/pages/options.rs:640
+#: crates/nd-gui/src/pages/options.rs:586
+#: crates/nd-gui/src/pages/options.rs:604
+#: crates/nd-gui/src/pages/options.rs:638
 msgid "Off"
 msgstr "Slökkt"
 
-#: crates/nd-gui/src/pages/options.rs:607
+#: crates/nd-gui/src/pages/options.rs:605
 msgid "On"
 msgstr "Kveikt"
 
@@ -586,7 +586,7 @@ msgstr "Kveikt"
 msgid "On the TV, phone or computer, open:"
 msgstr "Opnaðu í sjónvarpinu, símanum eða tölvunni:"
 
-#: crates/nd-gui/src/pages/options.rs:564
+#: crates/nd-gui/src/pages/options.rs:562
 msgid "Only chosen applications"
 msgstr "Aðeins valin forrit"
 
@@ -598,15 +598,15 @@ msgstr ""
 "Aðeins móttakarar sem spila skrár eru sýndir: Chromecast, DLNA-sjónvörp og "
 "Miracast."
 
-#: crates/nd-gui/src/pages/options.rs:507
+#: crates/nd-gui/src/pages/options.rs:505
 msgid "Only the window you pick; the rest stays private"
 msgstr "Aðeins glugginn sem þú velur; restin er áfram einkamál"
 
-#: crates/nd-gui/src/pages/options.rs:571
+#: crates/nd-gui/src/pages/options.rs:569
 msgid "Open sound settings"
 msgstr "Opna hljóðstillingar"
 
-#: crates/nd-gui/src/pages/options.rs:877
+#: crates/nd-gui/src/pages/options.rs:875
 msgid "Open your desktop's sound settings to choose the BigNetScreen output."
 msgstr "Opnaðu hljóðstillingar skjáborðsins til að velja BigNetScreen-úttakið."
 
@@ -626,7 +626,7 @@ msgstr "Gera hlé"
 msgid "Photos"
 msgstr "Myndir"
 
-#: crates/nd-gui/src/pages/options.rs:515
+#: crates/nd-gui/src/pages/options.rs:513
 msgid "Photos, videos and music, played by the receiver"
 msgstr "Myndir, myndbönd og tónlist, spilað af móttakaranum"
 
@@ -671,7 +671,7 @@ msgid "Restore defaults"
 msgstr "Endursetja sjálfgefnar stillingar"
 
 #: crates/nd-gui/src/pages/media/mod.rs:236
-#: crates/nd-gui/src/pages/media/mod.rs:734
+#: crates/nd-gui/src/pages/media/mod.rs:730
 msgid "Resume"
 msgstr "Halda áfram"
 
@@ -695,7 +695,7 @@ msgstr "Veldu skrár"
 msgid "Select files below first"
 msgstr "Veldu fyrst skrár hér fyrir neðan"
 
-#: crates/nd-gui/src/pages/media/mod.rs:509
+#: crates/nd-gui/src/pages/media/mod.rs:505
 msgid "Select files, then choose Share on a device above."
 msgstr "Veldu skrár og veldu svo „Deila“ við tæki hér fyrir ofan."
 
@@ -736,7 +736,7 @@ msgstr "Deildu skjánum þínum með sjónvörpum, skjávörpum og vöfrum"
 msgid "Sharing could not be completed"
 msgstr "Ekki tókst að ljúka deilingunni"
 
-#: crates/nd-gui/src/app/wording.rs:57 crates/nd-gui/src/app/wording.rs:229
+#: crates/nd-gui/src/app/wording.rs:57 crates/nd-gui/src/app/wording.rs:244
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr "Ekki tókst að ljúka deilingunni. Opnaðu „Nánar“ til að sjá ástæðuna."
 
@@ -768,7 +768,7 @@ msgstr "Mýksta, til að horfa á"
 msgid "Sound"
 msgstr "Hljóð"
 
-#: crates/nd-gui/src/pages/options.rs:891
+#: crates/nd-gui/src/pages/options.rs:889
 msgid "Sound settings"
 msgstr "Hljóðstillingar"
 
@@ -788,7 +788,7 @@ msgstr "Hætta sendingu"
 msgid "Stop sharing"
 msgstr "Hætta að deila"
 
-#: crates/nd-gui/src/pages/options.rs:457
+#: crates/nd-gui/src/pages/options.rs:455
 msgid "Stop sharing to change it"
 msgstr "Hættu að deila til að breyta þessu"
 
@@ -804,7 +804,7 @@ msgstr "Stöðva…"
 msgid "Streaming"
 msgstr "Streymir"
 
-#: crates/nd-gui/src/app/wording.rs:152
+#: crates/nd-gui/src/app/wording.rs:167
 msgid "Tap or click the picture for full screen."
 msgstr "Ýttu eða smelltu á myndina til að fá fullan skjá."
 
@@ -812,7 +812,7 @@ msgstr "Ýttu eða smelltu á myndina til að fá fullan skjá."
 msgid "Test"
 msgstr "Próf"
 
-#: crates/nd-gui/src/app/wording.rs:138
+#: crates/nd-gui/src/app/wording.rs:153
 msgid "That PIN is not right. Check the computer's screen."
 msgstr "Þetta PIN-númer er rangt. Athugaðu skjá tölvunnar."
 
@@ -872,11 +872,17 @@ msgstr ""
 "Gerðu þetta aðeins ef þú skiptir um tækið eða endurstilltir það og enginn "
 "annar hefur aðgang að þessu neti."
 
+#: crates/nd-gui/src/app/wording.rs:95
+#, fuzzy
+msgid ""
+"The receiver did not answer in time, so the screen was not sent. Try again."
+msgstr "Móttakarinn svaraði ekki tengingarprófuninni"
+
 #: crates/nd-gui/src/pages/mod.rs:216
 msgid "The receiver did not answer the connection check"
 msgstr "Móttakarinn svaraði ekki tengingarprófuninni"
 
-#: crates/nd-gui/src/app/wording.rs:149
+#: crates/nd-gui/src/app/wording.rs:164
 msgid "The sharing has ended."
 msgstr "Deilingunni er lokið."
 
@@ -892,7 +898,7 @@ msgstr "Hljóðið sem fylgir myndinni."
 msgid "This computer's name"
 msgstr "Nafn þessarar tölvu"
 
-#: crates/nd-gui/src/pages/options.rs:522
+#: crates/nd-gui/src/pages/options.rs:520
 msgid "This desktop cannot create an extra screen."
 msgstr "Þetta skjáborðsumhverfi getur ekki búið til aukaskjá."
 
@@ -902,16 +908,18 @@ msgid ""
 msgstr "Þetta tæki sést á netinu, en BigNetScreen getur ekki deilt með því."
 
 #: crates/nd-gui/src/app/wording.rs:89
+#, fuzzy
 msgid ""
 "This receiver did not prove it is the same device used before, so the screen "
 "was not sent. Someone on the network may be impersonating it. If you "
-"replaced or reset the device, choose Trust again on its row."
+"replaced or reset the device, choose Trust again on its row. A speaker group "
+"can also cause this, when another of its speakers answers."
 msgstr ""
 "Þessi móttakari sannaði ekki að hann sé sama tæki og áður, svo skjárinn var "
 "ekki sendur. Einhver á netinu gæti verið að þykjast vera hann. Ef þú skiptir "
 "um tækið eða endurstilltir það skaltu velja „Treysta aftur“ í línu þess."
 
-#: crates/nd-gui/src/app/wording.rs:142
+#: crates/nd-gui/src/app/wording.rs:157
 msgid "Too many attempts. Wait half a minute and try again."
 msgstr "Of margar tilraunir. Bíddu í hálfa mínútu og reyndu aftur."
 
@@ -936,7 +944,7 @@ msgstr ""
 "Kveiktu á sjónvarpinu eða skjávarpanum og opnaðu skjáspeglun, eða deildu með "
 "vafra."
 
-#: crates/nd-gui/src/pages/options.rs:853
+#: crates/nd-gui/src/pages/options.rs:851
 msgid "Very high (1440p)"
 msgstr "Mjög há (1440p)"
 
@@ -952,7 +960,7 @@ msgstr "Skoða ndi-sdk í AUR"
 msgid "Waiting for the receiver…"
 msgstr "Beðið eftir móttakara…"
 
-#: crates/nd-gui/src/app/wording.rs:135
+#: crates/nd-gui/src/app/wording.rs:150
 msgid "Watch"
 msgstr "Horfa"
 
@@ -977,7 +985,7 @@ msgstr "Hvaða skjá viltu deila?"
 msgid "Whole screen"
 msgstr "Allur skjárinn"
 
-#: crates/nd-gui/src/pages/options.rs:670
+#: crates/nd-gui/src/pages/options.rs:668
 msgid "Width (pixels)"
 msgstr "Breidd (pixlar)"
 
@@ -1001,7 +1009,7 @@ msgstr "og sláðu inn PIN-númerið"
 msgid "delayed a few seconds"
 msgstr "nokkurra sekúndna seinkun"
 
-#: crates/nd-gui/src/pages/media/mod.rs:512
+#: crates/nd-gui/src/pages/media/mod.rs:508
 msgid "{} file selected"
 msgid_plural "{} files selected"
 msgstr[0] "{} skrá valin"

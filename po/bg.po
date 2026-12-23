@@ -22,7 +22,7 @@ msgstr ""
 "0 означава системата да избере. Задайте стойност само ако сте отворили порт "
 "на защитната стена ръчно."
 
-#: crates/nd-gui/src/pages/options.rs:511
+#: crates/nd-gui/src/pages/options.rs:509
 msgid "A new screen beside yours, to use as a second monitor"
 msgstr "Нов екран до вашия, който да ползвате като втори монитор"
 
@@ -42,7 +42,7 @@ msgstr "Относно BigNetScreen"
 msgid "Add a folder"
 msgstr "Добавяне на папка"
 
-#: crates/nd-gui/src/pages/options.rs:565
+#: crates/nd-gui/src/pages/options.rs:563
 msgid "Adds a “BigNetScreen” output: only what you send to it is shared"
 msgstr ""
 "Добавя изход „BigNetScreen“: споделя се само това, което изпратите към него"
@@ -55,11 +55,11 @@ msgstr "Разширени"
 msgid "AirPlay"
 msgstr "AirPlay"
 
-#: crates/nd-gui/src/pages/options.rs:589
+#: crates/nd-gui/src/pages/options.rs:587
 msgid "All"
 msgstr "Всичко"
 
-#: crates/nd-gui/src/pages/options.rs:559
+#: crates/nd-gui/src/pages/options.rs:557
 msgid "All computer sound"
 msgstr "Целият звук на компютъра"
 
@@ -100,12 +100,12 @@ msgid "Available"
 msgstr "Налично"
 
 #: crates/nd-gui/src/pages/media/mod.rs:227
-#: crates/nd-gui/src/pages/media/mod.rs:735
+#: crates/nd-gui/src/pages/media/mod.rs:731
 msgid "Back 10 seconds"
 msgstr "Назад 10 секунди"
 
 #: crates/nd-gui/src/pages/options.rs:263
-#: crates/nd-gui/src/pages/options.rs:449
+#: crates/nd-gui/src/pages/options.rs:447
 msgid "Balanced"
 msgstr "Балансирано"
 
@@ -146,7 +146,7 @@ msgstr "Изберете папка"
 msgid "Choose files"
 msgstr "Изберете файлове"
 
-#: crates/nd-gui/src/pages/options.rs:590
+#: crates/nd-gui/src/pages/options.rs:588
 msgid "Chosen apps"
 msgstr "Избрани приложения"
 
@@ -167,7 +167,7 @@ msgid "Clear queue"
 msgstr "Изчистване на опашката"
 
 #: crates/nd-gui/src/app/dialogs.rs:65 crates/nd-gui/src/app/dialogs.rs:250
-#: crates/nd-gui/src/app/dialogs.rs:272 crates/nd-gui/src/pages/options.rs:892
+#: crates/nd-gui/src/app/dialogs.rs:272 crates/nd-gui/src/pages/options.rs:890
 #: crates/nd-gui/src/pages/share.rs:469
 msgid "Close"
 msgstr "Затваряне"
@@ -185,7 +185,7 @@ msgid "Connecting to the sharing service…"
 msgstr "Свързване с услугата за споделяне…"
 
 #: crates/nd-gui/src/app/mod.rs:316 crates/nd-gui/src/app/session.rs:95
-#: crates/nd-gui/src/app/wording.rs:25 crates/nd-gui/src/app/wording.rs:144
+#: crates/nd-gui/src/app/wording.rs:25 crates/nd-gui/src/app/wording.rs:159
 #: crates/nd-gui/src/pages/mod.rs:168
 msgid "Connecting…"
 msgstr "Свързване…"
@@ -198,7 +198,7 @@ msgstr "Копиране на подробностите"
 msgid "Copy the address"
 msgstr "Копиране на адреса"
 
-#: crates/nd-gui/src/app/wording.rs:147
+#: crates/nd-gui/src/app/wording.rs:162
 msgid "Could not connect. Make sure both devices are on the same network."
 msgstr ""
 "Неуспешно свързване. Уверете се, че двете устройства са в същата мрежа."
@@ -220,7 +220,7 @@ msgstr ""
 msgid "Could not save settings"
 msgstr "Настройките не могат да бъдат запазени"
 
-#: crates/nd-gui/src/pages/options.rs:857
+#: crates/nd-gui/src/pages/options.rs:855
 msgid "Custom size"
 msgstr "Потребителски размер"
 
@@ -232,7 +232,7 @@ msgstr "Забавяне"
 msgid "Details"
 msgstr "Подробности"
 
-#: crates/nd-gui/src/app/wording.rs:125
+#: crates/nd-gui/src/app/wording.rs:129
 msgid "Device discovery is unavailable. Open Details to see why."
 msgstr ""
 "Откриването на устройства е недостъпно. Отворете „Подробности“, за да видите "
@@ -267,7 +267,7 @@ msgstr ""
 "малко. Изключете го, ако картината пристига грешна, повредена или изобщо не "
 "пристига."
 
-#: crates/nd-gui/src/app/wording.rs:133
+#: crates/nd-gui/src/app/wording.rs:148
 msgid "Enter the PIN shown on the computer that is sharing."
 msgstr "Въведете ПИН кода, показан на компютъра, който споделя."
 
@@ -279,11 +279,11 @@ msgstr ""
 "Всички настройки се връщат към стандартните си стойности, включително името "
 "на този компютър и фиксирания порт."
 
-#: crates/nd-gui/src/pages/options.rs:503
+#: crates/nd-gui/src/pages/options.rs:501
 msgid "Everything on your screen, as you see it"
 msgstr "Всичко на екрана ви, както го виждате"
 
-#: crates/nd-gui/src/pages/options.rs:560
+#: crates/nd-gui/src/pages/options.rs:558
 msgid "Everything this computer plays, notifications included"
 msgstr "Всичко, което този компютър възпроизвежда, включително известията"
 
@@ -300,11 +300,11 @@ msgid "Files"
 msgstr "Файлове"
 
 #: crates/nd-gui/src/pages/options.rs:264
-#: crates/nd-gui/src/pages/options.rs:450
+#: crates/nd-gui/src/pages/options.rs:448
 msgid "Film"
 msgstr "Филм"
 
-#: crates/nd-gui/src/pages/media/mod.rs:530
+#: crates/nd-gui/src/pages/media/mod.rs:526
 msgid "Finished"
 msgstr "Готово"
 
@@ -330,11 +330,11 @@ msgstr ""
 "следващото, което отговори"
 
 #: crates/nd-gui/src/pages/media/mod.rs:243
-#: crates/nd-gui/src/pages/media/mod.rs:736
+#: crates/nd-gui/src/pages/media/mod.rs:732
 msgid "Forward 10 seconds"
 msgstr "Напред 10 секунди"
 
-#: crates/nd-gui/src/pages/options.rs:688
+#: crates/nd-gui/src/pages/options.rs:686
 msgid "Frames per second"
 msgstr "Кадри в секунда"
 
@@ -346,11 +346,11 @@ msgstr "Разбрах"
 msgid "Hardware acceleration"
 msgstr "Хардуерно ускорение"
 
-#: crates/nd-gui/src/pages/options.rs:671
+#: crates/nd-gui/src/pages/options.rs:669
 msgid "Height (pixels)"
 msgstr "Височина (в пиксели)"
 
-#: crates/nd-gui/src/pages/options.rs:854
+#: crates/nd-gui/src/pages/options.rs:852
 msgid "High (1080p)"
 msgstr "Високо (1080p)"
 
@@ -370,7 +370,7 @@ msgstr ""
 msgid "Installing NDI…"
 msgstr "Инсталиране на NDI…"
 
-#: crates/nd-gui/src/pages/media/mod.rs:539
+#: crates/nd-gui/src/pages/media/mod.rs:535
 msgid "Item {position} of {total}"
 msgstr "Елемент {position} от {total}"
 
@@ -382,7 +382,7 @@ msgstr "Продължаване на споделянето"
 msgid "Keep open"
 msgstr "Без затваряне"
 
-#: crates/nd-gui/src/app/wording.rs:123
+#: crates/nd-gui/src/app/wording.rs:127
 msgid "Local network discovery is unavailable. Check your network connection."
 msgstr ""
 "Откриването в локалната мрежа е недостъпно. Проверете мрежовата връзка."
@@ -395,7 +395,7 @@ msgstr "Само локална мрежа (Chromecast, DLNA, AirPlay)"
 msgid "Look for receivers as soon as the app starts"
 msgstr "Търсене на приемници веднага след стартирането на приложението"
 
-#: crates/nd-gui/src/pages/media/mod.rs:492
+#: crates/nd-gui/src/pages/media/mod.rs:488
 msgid "Looking for files…"
 msgstr "Търсене на файлове…"
 
@@ -404,11 +404,11 @@ msgid "Looking for receivers…"
 msgstr "Търсене на приемници…"
 
 #: crates/nd-gui/src/pages/options.rs:260
-#: crates/nd-gui/src/pages/options.rs:448
+#: crates/nd-gui/src/pages/options.rs:446
 msgid "Low"
 msgstr "Ниско"
 
-#: crates/nd-gui/src/pages/options.rs:856
+#: crates/nd-gui/src/pages/options.rs:854
 msgid "Low (480p)"
 msgstr "Ниско (480p)"
 
@@ -416,7 +416,7 @@ msgstr "Ниско (480p)"
 msgid "Main menu"
 msgstr "Главно меню"
 
-#: crates/nd-gui/src/pages/options.rs:852
+#: crates/nd-gui/src/pages/options.rs:850
 msgid "Maximum (2160p)"
 msgstr "Максимално (2160p)"
 
@@ -424,7 +424,7 @@ msgstr "Максимално (2160p)"
 msgid "Measuring…"
 msgstr "Измерване…"
 
-#: crates/nd-gui/src/pages/options.rs:855
+#: crates/nd-gui/src/pages/options.rs:853
 msgid "Medium (720p)"
 msgstr "Средно (720p)"
 
@@ -432,8 +432,8 @@ msgstr "Средно (720p)"
 msgid "Microphone"
 msgstr "Микрофон"
 
-#: crates/nd-gui/src/pages/options.rs:616
-#: crates/nd-gui/src/pages/options.rs:622
+#: crates/nd-gui/src/pages/options.rs:614
+#: crates/nd-gui/src/pages/options.rs:620
 msgid "Microphone volume"
 msgstr "Сила на микрофона"
 
@@ -441,14 +441,14 @@ msgstr "Сила на микрофона"
 msgid "Miracast"
 msgstr "Miracast"
 
-#: crates/nd-gui/src/app/wording.rs:103
+#: crates/nd-gui/src/app/wording.rs:107
 msgid ""
 "Miracast does not work in the Flatpak build (it needs the system "
 "NetworkManager)"
 msgstr ""
 "Miracast не работи в Flatpak версията (изисква системния NetworkManager)"
 
-#: crates/nd-gui/src/app/wording.rs:118
+#: crates/nd-gui/src/app/wording.rs:122
 msgid ""
 "Miracast is unavailable. Check that Wi-Fi is enabled, or share with a web "
 "browser."
@@ -456,7 +456,7 @@ msgstr ""
 "Miracast е недостъпен. Проверете дали Wi-Fi е включен или споделете с уеб "
 "браузър."
 
-#: crates/nd-gui/src/app/wording.rs:110
+#: crates/nd-gui/src/app/wording.rs:114
 msgid ""
 "Miracast needs a Wi-Fi adapter, and this computer has none. Casting over the "
 "network still works."
@@ -468,11 +468,11 @@ msgstr ""
 msgid "Miracast only"
 msgstr "Само Miracast"
 
-#: crates/nd-gui/src/app/wording.rs:116
+#: crates/nd-gui/src/app/wording.rs:120
 msgid "Miracast unavailable: this Wi-Fi card does not support Wi-Fi Direct"
 msgstr "Miracast е недостъпен: тази Wi-Fi карта не поддържа Wi-Fi Direct"
 
-#: crates/nd-gui/src/pages/options.rs:607
+#: crates/nd-gui/src/pages/options.rs:605
 msgid "Mix your voice into what is sent"
 msgstr "Примесване на гласа ви в изпращаното"
 
@@ -539,17 +539,17 @@ msgid "Network response: {} ms. This is not the picture delay."
 msgstr "Отговор на мрежата: {} ms. Това не е забавянето на картината."
 
 #: crates/nd-gui/src/pages/media/mod.rs:250
-#: crates/nd-gui/src/pages/media/mod.rs:737
+#: crates/nd-gui/src/pages/media/mod.rs:733
 msgid "Next file"
 msgstr "Следващ файл"
 
-#: crates/nd-gui/src/pages/media/mod.rs:500
+#: crates/nd-gui/src/pages/media/mod.rs:496
 msgid "No music in {}. Use “Select files” to pick them elsewhere."
 msgstr ""
 "Няма музика в {}. Използвайте „Избор на файлове“, за да изберете от друго "
 "място."
 
-#: crates/nd-gui/src/pages/media/mod.rs:498
+#: crates/nd-gui/src/pages/media/mod.rs:494
 msgid "No photos in {}. Use “Select files” to pick them elsewhere."
 msgstr ""
 "Няма снимки в {}. Използвайте „Избор на файлове“, за да изберете от друго "
@@ -563,18 +563,18 @@ msgstr "Не са открити приемници"
 msgid "No receivers yet"
 msgstr "Все още няма приемници"
 
-#: crates/nd-gui/src/pages/options.rs:556
+#: crates/nd-gui/src/pages/options.rs:554
 msgid "No sound"
 msgstr "Без звук"
 
-#: crates/nd-gui/src/pages/media/mod.rs:499
+#: crates/nd-gui/src/pages/media/mod.rs:495
 msgid "No videos in {}. Use “Select files” to pick them elsewhere."
 msgstr ""
 "Няма видеа в {}. Използвайте „Избор на файлове“, за да изберете от друго "
 "място."
 
-#: crates/nd-gui/src/pages/options.rs:458
-#: crates/nd-gui/src/pages/options.rs:742
+#: crates/nd-gui/src/pages/options.rs:456
+#: crates/nd-gui/src/pages/options.rs:740
 msgid "Not used for files"
 msgstr "Не се използва за файлове"
 
@@ -582,13 +582,13 @@ msgstr "Не се използва за файлове"
 msgid "Now playing"
 msgstr "В момента се възпроизвежда"
 
-#: crates/nd-gui/src/pages/options.rs:588
-#: crates/nd-gui/src/pages/options.rs:606
-#: crates/nd-gui/src/pages/options.rs:640
+#: crates/nd-gui/src/pages/options.rs:586
+#: crates/nd-gui/src/pages/options.rs:604
+#: crates/nd-gui/src/pages/options.rs:638
 msgid "Off"
 msgstr "Изключено"
 
-#: crates/nd-gui/src/pages/options.rs:607
+#: crates/nd-gui/src/pages/options.rs:605
 msgid "On"
 msgstr "Включено"
 
@@ -596,7 +596,7 @@ msgstr "Включено"
 msgid "On the TV, phone or computer, open:"
 msgstr "На телевизора, телефона или компютъра отворете:"
 
-#: crates/nd-gui/src/pages/options.rs:564
+#: crates/nd-gui/src/pages/options.rs:562
 msgid "Only chosen applications"
 msgstr "Само избрани приложения"
 
@@ -608,15 +608,15 @@ msgstr ""
 "Показват се само приемници, които възпроизвеждат файлове: Chromecast, "
 "телевизори с DLNA и Miracast."
 
-#: crates/nd-gui/src/pages/options.rs:507
+#: crates/nd-gui/src/pages/options.rs:505
 msgid "Only the window you pick; the rest stays private"
 msgstr "Само прозорецът, който изберете; останалото остава лично"
 
-#: crates/nd-gui/src/pages/options.rs:571
+#: crates/nd-gui/src/pages/options.rs:569
 msgid "Open sound settings"
 msgstr "Отваряне на настройките за звук"
 
-#: crates/nd-gui/src/pages/options.rs:877
+#: crates/nd-gui/src/pages/options.rs:875
 msgid "Open your desktop's sound settings to choose the BigNetScreen output."
 msgstr ""
 "Отворете настройките за звук на работната среда и изберете изхода "
@@ -638,7 +638,7 @@ msgstr "Пауза"
 msgid "Photos"
 msgstr "Снимки"
 
-#: crates/nd-gui/src/pages/options.rs:515
+#: crates/nd-gui/src/pages/options.rs:513
 msgid "Photos, videos and music, played by the receiver"
 msgstr "Снимки, видеа и музика, възпроизвеждани от приемника"
 
@@ -683,7 +683,7 @@ msgid "Restore defaults"
 msgstr "Възстановяване на стандартните настройки"
 
 #: crates/nd-gui/src/pages/media/mod.rs:236
-#: crates/nd-gui/src/pages/media/mod.rs:734
+#: crates/nd-gui/src/pages/media/mod.rs:730
 msgid "Resume"
 msgstr "Възобновяване"
 
@@ -707,7 +707,7 @@ msgstr "Избор на файлове"
 msgid "Select files below first"
 msgstr "Първо изберете файлове по-долу"
 
-#: crates/nd-gui/src/pages/media/mod.rs:509
+#: crates/nd-gui/src/pages/media/mod.rs:505
 msgid "Select files, then choose Share on a device above."
 msgstr ""
 "Изберете файлове, след което натиснете „Споделяне“ при устройство по-горе."
@@ -749,7 +749,7 @@ msgstr "Споделяйте екрана си с телевизори, прое
 msgid "Sharing could not be completed"
 msgstr "Споделянето не може да бъде завършено"
 
-#: crates/nd-gui/src/app/wording.rs:57 crates/nd-gui/src/app/wording.rs:229
+#: crates/nd-gui/src/app/wording.rs:57 crates/nd-gui/src/app/wording.rs:244
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr ""
 "Споделянето не може да бъде завършено. Отворете „Подробности“, за да видите "
@@ -783,7 +783,7 @@ msgstr "Най-плавно, за гледане"
 msgid "Sound"
 msgstr "Звук"
 
-#: crates/nd-gui/src/pages/options.rs:891
+#: crates/nd-gui/src/pages/options.rs:889
 msgid "Sound settings"
 msgstr "Настройки за звук"
 
@@ -803,7 +803,7 @@ msgstr "Спиране на изпращането"
 msgid "Stop sharing"
 msgstr "Спиране на споделянето"
 
-#: crates/nd-gui/src/pages/options.rs:457
+#: crates/nd-gui/src/pages/options.rs:455
 msgid "Stop sharing to change it"
 msgstr "Спрете споделянето, за да го промените"
 
@@ -819,7 +819,7 @@ msgstr "Спиране…"
 msgid "Streaming"
 msgstr "Предаване"
 
-#: crates/nd-gui/src/app/wording.rs:152
+#: crates/nd-gui/src/app/wording.rs:167
 msgid "Tap or click the picture for full screen."
 msgstr "Докоснете или щракнете върху картината за цял екран."
 
@@ -827,7 +827,7 @@ msgstr "Докоснете или щракнете върху картината
 msgid "Test"
 msgstr "Тест"
 
-#: crates/nd-gui/src/app/wording.rs:138
+#: crates/nd-gui/src/app/wording.rs:153
 msgid "That PIN is not right. Check the computer's screen."
 msgstr "Грешен ПИН. Проверете екрана на компютъра."
 
@@ -890,11 +890,17 @@ msgstr ""
 "за доверено и ще бъде запомнено. Направете го само ако сте сменили или "
 "нулирали устройството и никой друг няма достъп до тази мрежа."
 
+#: crates/nd-gui/src/app/wording.rs:95
+#, fuzzy
+msgid ""
+"The receiver did not answer in time, so the screen was not sent. Try again."
+msgstr "Приемникът не отговори на проверката на връзката"
+
 #: crates/nd-gui/src/pages/mod.rs:216
 msgid "The receiver did not answer the connection check"
 msgstr "Приемникът не отговори на проверката на връзката"
 
-#: crates/nd-gui/src/app/wording.rs:149
+#: crates/nd-gui/src/app/wording.rs:164
 msgid "The sharing has ended."
 msgstr "Споделянето приключи."
 
@@ -910,7 +916,7 @@ msgstr "Звукът, който съпровожда картината."
 msgid "This computer's name"
 msgstr "Име на този компютър"
 
-#: crates/nd-gui/src/pages/options.rs:522
+#: crates/nd-gui/src/pages/options.rs:520
 msgid "This desktop cannot create an extra screen."
 msgstr "Тази работна среда не може да създаде допълнителен екран."
 
@@ -922,16 +928,18 @@ msgstr ""
 "него."
 
 #: crates/nd-gui/src/app/wording.rs:89
+#, fuzzy
 msgid ""
 "This receiver did not prove it is the same device used before, so the screen "
 "was not sent. Someone on the network may be impersonating it. If you "
-"replaced or reset the device, choose Trust again on its row."
+"replaced or reset the device, choose Trust again on its row. A speaker group "
+"can also cause this, when another of its speakers answers."
 msgstr ""
 "Този приемник не доказа, че е същото устройство като преди, затова екранът "
 "не беше изпратен. Някой в мрежата може да се представя за него. Ако сте "
 "сменили или нулирали устройството, изберете „Повторно доверяване“ на реда му."
 
-#: crates/nd-gui/src/app/wording.rs:142
+#: crates/nd-gui/src/app/wording.rs:157
 msgid "Too many attempts. Wait half a minute and try again."
 msgstr "Твърде много опити. Изчакайте половин минута и опитайте отново."
 
@@ -956,7 +964,7 @@ msgstr ""
 "Включете телевизора или проектора и пуснете дублирането на екрана или "
 "споделете с уеб браузър."
 
-#: crates/nd-gui/src/pages/options.rs:853
+#: crates/nd-gui/src/pages/options.rs:851
 msgid "Very high (1440p)"
 msgstr "Много високо (1440p)"
 
@@ -972,7 +980,7 @@ msgstr "Преглед на ndi-sdk в AUR"
 msgid "Waiting for the receiver…"
 msgstr "Изчакване на приемника…"
 
-#: crates/nd-gui/src/app/wording.rs:135
+#: crates/nd-gui/src/app/wording.rs:150
 msgid "Watch"
 msgstr "Гледане"
 
@@ -996,7 +1004,7 @@ msgstr "Кой екран искате да споделите?"
 msgid "Whole screen"
 msgstr "Цял екран"
 
-#: crates/nd-gui/src/pages/options.rs:670
+#: crates/nd-gui/src/pages/options.rs:668
 msgid "Width (pixels)"
 msgstr "Ширина (в пиксели)"
 
@@ -1021,7 +1029,7 @@ msgstr "и въведете ПИН кода"
 msgid "delayed a few seconds"
 msgstr "забавяне от няколко секунди"
 
-#: crates/nd-gui/src/pages/media/mod.rs:512
+#: crates/nd-gui/src/pages/media/mod.rs:508
 msgid "{} file selected"
 msgid_plural "{} files selected"
 msgstr[0] "Избран е {} файл"

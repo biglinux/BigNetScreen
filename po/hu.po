@@ -22,7 +22,7 @@ msgstr ""
 "A 0 értéknél a rendszer dönt. Csak akkor állítson be értéket, ha a tűzfalon "
 "kézzel nyitott meg egy portot."
 
-#: crates/nd-gui/src/pages/options.rs:511
+#: crates/nd-gui/src/pages/options.rs:509
 msgid "A new screen beside yours, to use as a second monitor"
 msgstr "Új képernyő a meglévő mellett, második monitorként használható"
 
@@ -42,7 +42,7 @@ msgstr "A BigNetScreen névjegye"
 msgid "Add a folder"
 msgstr "Mappa hozzáadása"
 
-#: crates/nd-gui/src/pages/options.rs:565
+#: crates/nd-gui/src/pages/options.rs:563
 msgid "Adds a “BigNetScreen” output: only what you send to it is shared"
 msgstr ""
 "Hozzáad egy „BigNetScreen” kimenetet: csak az lesz megosztva, amit oda küld"
@@ -55,11 +55,11 @@ msgstr "Speciális"
 msgid "AirPlay"
 msgstr "AirPlay"
 
-#: crates/nd-gui/src/pages/options.rs:589
+#: crates/nd-gui/src/pages/options.rs:587
 msgid "All"
 msgstr "Összes"
 
-#: crates/nd-gui/src/pages/options.rs:559
+#: crates/nd-gui/src/pages/options.rs:557
 msgid "All computer sound"
 msgstr "A számítógép összes hangja"
 
@@ -101,12 +101,12 @@ msgid "Available"
 msgstr "Elérhető"
 
 #: crates/nd-gui/src/pages/media/mod.rs:227
-#: crates/nd-gui/src/pages/media/mod.rs:735
+#: crates/nd-gui/src/pages/media/mod.rs:731
 msgid "Back 10 seconds"
 msgstr "Ugrás 10 másodperccel vissza"
 
 #: crates/nd-gui/src/pages/options.rs:263
-#: crates/nd-gui/src/pages/options.rs:449
+#: crates/nd-gui/src/pages/options.rs:447
 msgid "Balanced"
 msgstr "Kiegyensúlyozott"
 
@@ -148,7 +148,7 @@ msgstr "Mappa kiválasztása"
 msgid "Choose files"
 msgstr "Fájlok kiválasztása"
 
-#: crates/nd-gui/src/pages/options.rs:590
+#: crates/nd-gui/src/pages/options.rs:588
 msgid "Chosen apps"
 msgstr "Kiválasztott alkalmazások"
 
@@ -169,7 +169,7 @@ msgid "Clear queue"
 msgstr "Lejátszási sor ürítése"
 
 #: crates/nd-gui/src/app/dialogs.rs:65 crates/nd-gui/src/app/dialogs.rs:250
-#: crates/nd-gui/src/app/dialogs.rs:272 crates/nd-gui/src/pages/options.rs:892
+#: crates/nd-gui/src/app/dialogs.rs:272 crates/nd-gui/src/pages/options.rs:890
 #: crates/nd-gui/src/pages/share.rs:469
 msgid "Close"
 msgstr "Bezárás"
@@ -187,7 +187,7 @@ msgid "Connecting to the sharing service…"
 msgstr "Kapcsolódás a megosztási szolgáltatáshoz…"
 
 #: crates/nd-gui/src/app/mod.rs:316 crates/nd-gui/src/app/session.rs:95
-#: crates/nd-gui/src/app/wording.rs:25 crates/nd-gui/src/app/wording.rs:144
+#: crates/nd-gui/src/app/wording.rs:25 crates/nd-gui/src/app/wording.rs:159
 #: crates/nd-gui/src/pages/mod.rs:168
 msgid "Connecting…"
 msgstr "Csatlakozás…"
@@ -200,7 +200,7 @@ msgstr "Részletek másolása"
 msgid "Copy the address"
 msgstr "Cím másolása"
 
-#: crates/nd-gui/src/app/wording.rs:147
+#: crates/nd-gui/src/app/wording.rs:162
 msgid "Could not connect. Make sure both devices are on the same network."
 msgstr ""
 "Nem sikerült kapcsolódni. Győződjön meg róla, hogy mindkét eszköz ugyanazon "
@@ -223,7 +223,7 @@ msgstr ""
 msgid "Could not save settings"
 msgstr "Nem sikerült menteni a beállításokat"
 
-#: crates/nd-gui/src/pages/options.rs:857
+#: crates/nd-gui/src/pages/options.rs:855
 msgid "Custom size"
 msgstr "Egyéni méret"
 
@@ -235,7 +235,7 @@ msgstr "Késleltetés"
 msgid "Details"
 msgstr "Részletek"
 
-#: crates/nd-gui/src/app/wording.rs:125
+#: crates/nd-gui/src/app/wording.rs:129
 msgid "Device discovery is unavailable. Open Details to see why."
 msgstr ""
 "Az eszközök felderítése nem érhető el. Az okát a Részletek megnyitásával "
@@ -270,7 +270,7 @@ msgstr ""
 "processzort. Kapcsolja ki, ha a kép hibásan, sérülten vagy egyáltalán nem "
 "érkezik meg."
 
-#: crates/nd-gui/src/app/wording.rs:133
+#: crates/nd-gui/src/app/wording.rs:148
 msgid "Enter the PIN shown on the computer that is sharing."
 msgstr "Adja meg a megosztást végző számítógépen látható PIN-kódot."
 
@@ -282,11 +282,11 @@ msgstr ""
 "Minden beállítás visszaáll az alapértékére, beleértve a számítógép nevét és "
 "a rögzített portot is."
 
-#: crates/nd-gui/src/pages/options.rs:503
+#: crates/nd-gui/src/pages/options.rs:501
 msgid "Everything on your screen, as you see it"
 msgstr "Minden, ami a képernyőn van, ahogy Ön látja"
 
-#: crates/nd-gui/src/pages/options.rs:560
+#: crates/nd-gui/src/pages/options.rs:558
 msgid "Everything this computer plays, notifications included"
 msgstr "Minden, amit ez a számítógép lejátszik, az értesítéseket is beleértve"
 
@@ -303,11 +303,11 @@ msgid "Files"
 msgstr "Fájlok"
 
 #: crates/nd-gui/src/pages/options.rs:264
-#: crates/nd-gui/src/pages/options.rs:450
+#: crates/nd-gui/src/pages/options.rs:448
 msgid "Film"
 msgstr "Film"
 
-#: crates/nd-gui/src/pages/media/mod.rs:530
+#: crates/nd-gui/src/pages/media/mod.rs:526
 msgid "Finished"
 msgstr "Kész"
 
@@ -333,11 +333,11 @@ msgstr ""
 "eszköz megbízhatónak tekintése"
 
 #: crates/nd-gui/src/pages/media/mod.rs:243
-#: crates/nd-gui/src/pages/media/mod.rs:736
+#: crates/nd-gui/src/pages/media/mod.rs:732
 msgid "Forward 10 seconds"
 msgstr "Ugrás 10 másodperccel előre"
 
-#: crates/nd-gui/src/pages/options.rs:688
+#: crates/nd-gui/src/pages/options.rs:686
 msgid "Frames per second"
 msgstr "Képkocka másodpercenként"
 
@@ -349,11 +349,11 @@ msgstr "Értem"
 msgid "Hardware acceleration"
 msgstr "Hardveres gyorsítás"
 
-#: crates/nd-gui/src/pages/options.rs:671
+#: crates/nd-gui/src/pages/options.rs:669
 msgid "Height (pixels)"
 msgstr "Magasság (képpont)"
 
-#: crates/nd-gui/src/pages/options.rs:854
+#: crates/nd-gui/src/pages/options.rs:852
 msgid "High (1080p)"
 msgstr "Magas (1080p)"
 
@@ -373,7 +373,7 @@ msgstr ""
 msgid "Installing NDI…"
 msgstr "NDI telepítése…"
 
-#: crates/nd-gui/src/pages/media/mod.rs:539
+#: crates/nd-gui/src/pages/media/mod.rs:535
 msgid "Item {position} of {total}"
 msgstr "Elem: {position}/{total}"
 
@@ -385,7 +385,7 @@ msgstr "Megosztás folytatása"
 msgid "Keep open"
 msgstr "Nyitva tartás"
 
-#: crates/nd-gui/src/app/wording.rs:123
+#: crates/nd-gui/src/app/wording.rs:127
 msgid "Local network discovery is unavailable. Check your network connection."
 msgstr ""
 "A helyi hálózati felderítés nem érhető el. Ellenőrizze a hálózati "
@@ -399,7 +399,7 @@ msgstr "Csak helyi hálózat (Chromecast, DLNA, AirPlay)"
 msgid "Look for receivers as soon as the app starts"
 msgstr "Fogadók keresése az alkalmazás indításakor"
 
-#: crates/nd-gui/src/pages/media/mod.rs:492
+#: crates/nd-gui/src/pages/media/mod.rs:488
 msgid "Looking for files…"
 msgstr "Fájlok keresése…"
 
@@ -408,11 +408,11 @@ msgid "Looking for receivers…"
 msgstr "Fogadók keresése…"
 
 #: crates/nd-gui/src/pages/options.rs:260
-#: crates/nd-gui/src/pages/options.rs:448
+#: crates/nd-gui/src/pages/options.rs:446
 msgid "Low"
 msgstr "Alacsony"
 
-#: crates/nd-gui/src/pages/options.rs:856
+#: crates/nd-gui/src/pages/options.rs:854
 msgid "Low (480p)"
 msgstr "Alacsony (480p)"
 
@@ -420,7 +420,7 @@ msgstr "Alacsony (480p)"
 msgid "Main menu"
 msgstr "Főmenü"
 
-#: crates/nd-gui/src/pages/options.rs:852
+#: crates/nd-gui/src/pages/options.rs:850
 msgid "Maximum (2160p)"
 msgstr "Maximális (2160p)"
 
@@ -428,7 +428,7 @@ msgstr "Maximális (2160p)"
 msgid "Measuring…"
 msgstr "Mérés…"
 
-#: crates/nd-gui/src/pages/options.rs:855
+#: crates/nd-gui/src/pages/options.rs:853
 msgid "Medium (720p)"
 msgstr "Közepes (720p)"
 
@@ -436,8 +436,8 @@ msgstr "Közepes (720p)"
 msgid "Microphone"
 msgstr "Mikrofon"
 
-#: crates/nd-gui/src/pages/options.rs:616
-#: crates/nd-gui/src/pages/options.rs:622
+#: crates/nd-gui/src/pages/options.rs:614
+#: crates/nd-gui/src/pages/options.rs:620
 msgid "Microphone volume"
 msgstr "Mikrofon hangereje"
 
@@ -445,7 +445,7 @@ msgstr "Mikrofon hangereje"
 msgid "Miracast"
 msgstr "Miracast"
 
-#: crates/nd-gui/src/app/wording.rs:103
+#: crates/nd-gui/src/app/wording.rs:107
 msgid ""
 "Miracast does not work in the Flatpak build (it needs the system "
 "NetworkManager)"
@@ -453,7 +453,7 @@ msgstr ""
 "A Miracast nem működik a Flatpak verzióban (ehhez rendszer szintű "
 "NetworkManager szükséges)"
 
-#: crates/nd-gui/src/app/wording.rs:118
+#: crates/nd-gui/src/app/wording.rs:122
 msgid ""
 "Miracast is unavailable. Check that Wi-Fi is enabled, or share with a web "
 "browser."
@@ -461,7 +461,7 @@ msgstr ""
 "A Miracast nem érhető el. Ellenőrizze, hogy be van-e kapcsolva a Wi-Fi, vagy "
 "osszon meg webböngészővel."
 
-#: crates/nd-gui/src/app/wording.rs:110
+#: crates/nd-gui/src/app/wording.rs:114
 msgid ""
 "Miracast needs a Wi-Fi adapter, and this computer has none. Casting over the "
 "network still works."
@@ -473,12 +473,12 @@ msgstr ""
 msgid "Miracast only"
 msgstr "Csak Miracast"
 
-#: crates/nd-gui/src/app/wording.rs:116
+#: crates/nd-gui/src/app/wording.rs:120
 msgid "Miracast unavailable: this Wi-Fi card does not support Wi-Fi Direct"
 msgstr ""
 "A Miracast nem érhető el: ez a Wi-Fi kártya nem támogatja a Wi-Fi Directet"
 
-#: crates/nd-gui/src/pages/options.rs:607
+#: crates/nd-gui/src/pages/options.rs:605
 msgid "Mix your voice into what is sent"
 msgstr "Saját hang bekeverése a küldött tartalomba"
 
@@ -546,16 +546,16 @@ msgid "Network response: {} ms. This is not the picture delay."
 msgstr "Hálózati válaszidő: {} ms. Ez nem a kép késleltetése."
 
 #: crates/nd-gui/src/pages/media/mod.rs:250
-#: crates/nd-gui/src/pages/media/mod.rs:737
+#: crates/nd-gui/src/pages/media/mod.rs:733
 msgid "Next file"
 msgstr "Következő fájl"
 
-#: crates/nd-gui/src/pages/media/mod.rs:500
+#: crates/nd-gui/src/pages/media/mod.rs:496
 msgid "No music in {}. Use “Select files” to pick them elsewhere."
 msgstr ""
 "Nincs zene itt: {}. Máshonnan a „Fájlok kiválasztása” gombbal választhat."
 
-#: crates/nd-gui/src/pages/media/mod.rs:498
+#: crates/nd-gui/src/pages/media/mod.rs:494
 msgid "No photos in {}. Use “Select files” to pick them elsewhere."
 msgstr ""
 "Nincs fénykép itt: {}. Máshonnan a „Fájlok kiválasztása” gombbal választhat."
@@ -568,17 +568,17 @@ msgstr "Nem található fogadó"
 msgid "No receivers yet"
 msgstr "Még nincs fogadó"
 
-#: crates/nd-gui/src/pages/options.rs:556
+#: crates/nd-gui/src/pages/options.rs:554
 msgid "No sound"
 msgstr "Nincs hang"
 
-#: crates/nd-gui/src/pages/media/mod.rs:499
+#: crates/nd-gui/src/pages/media/mod.rs:495
 msgid "No videos in {}. Use “Select files” to pick them elsewhere."
 msgstr ""
 "Nincs videó itt: {}. Máshonnan a „Fájlok kiválasztása” gombbal választhat."
 
-#: crates/nd-gui/src/pages/options.rs:458
-#: crates/nd-gui/src/pages/options.rs:742
+#: crates/nd-gui/src/pages/options.rs:456
+#: crates/nd-gui/src/pages/options.rs:740
 msgid "Not used for files"
 msgstr "Fájloknál nem használatos"
 
@@ -586,13 +586,13 @@ msgstr "Fájloknál nem használatos"
 msgid "Now playing"
 msgstr "Most játszott"
 
-#: crates/nd-gui/src/pages/options.rs:588
-#: crates/nd-gui/src/pages/options.rs:606
-#: crates/nd-gui/src/pages/options.rs:640
+#: crates/nd-gui/src/pages/options.rs:586
+#: crates/nd-gui/src/pages/options.rs:604
+#: crates/nd-gui/src/pages/options.rs:638
 msgid "Off"
 msgstr "Ki"
 
-#: crates/nd-gui/src/pages/options.rs:607
+#: crates/nd-gui/src/pages/options.rs:605
 msgid "On"
 msgstr "Be"
 
@@ -600,7 +600,7 @@ msgstr "Be"
 msgid "On the TV, phone or computer, open:"
 msgstr "Nyissa meg a tévén, telefonon vagy számítógépen:"
 
-#: crates/nd-gui/src/pages/options.rs:564
+#: crates/nd-gui/src/pages/options.rs:562
 msgid "Only chosen applications"
 msgstr "Csak a kiválasztott alkalmazások"
 
@@ -612,15 +612,15 @@ msgstr ""
 "Csak a fájlokat lejátszó fogadók jelennek meg: Chromecast, DLNA-tévék és "
 "Miracast."
 
-#: crates/nd-gui/src/pages/options.rs:507
+#: crates/nd-gui/src/pages/options.rs:505
 msgid "Only the window you pick; the rest stays private"
 msgstr "Csak a kiválasztott ablak; a többi rejtve marad"
 
-#: crates/nd-gui/src/pages/options.rs:571
+#: crates/nd-gui/src/pages/options.rs:569
 msgid "Open sound settings"
 msgstr "Hangbeállítások megnyitása"
 
-#: crates/nd-gui/src/pages/options.rs:877
+#: crates/nd-gui/src/pages/options.rs:875
 msgid "Open your desktop's sound settings to choose the BigNetScreen output."
 msgstr ""
 "Nyissa meg az asztali környezet hangbeállításait, és válassza a BigNetScreen "
@@ -642,7 +642,7 @@ msgstr "Szüneteltetés"
 msgid "Photos"
 msgstr "Fényképek"
 
-#: crates/nd-gui/src/pages/options.rs:515
+#: crates/nd-gui/src/pages/options.rs:513
 msgid "Photos, videos and music, played by the receiver"
 msgstr "Fényképek, videók és zene, a fogadó játssza le őket"
 
@@ -687,7 +687,7 @@ msgid "Restore defaults"
 msgstr "Alapértékek visszaállítása"
 
 #: crates/nd-gui/src/pages/media/mod.rs:236
-#: crates/nd-gui/src/pages/media/mod.rs:734
+#: crates/nd-gui/src/pages/media/mod.rs:730
 msgid "Resume"
 msgstr "Folytatás"
 
@@ -711,7 +711,7 @@ msgstr "Fájlok kiválasztása"
 msgid "Select files below first"
 msgstr "Előbb jelöljön ki fájlokat lent"
 
-#: crates/nd-gui/src/pages/media/mod.rs:509
+#: crates/nd-gui/src/pages/media/mod.rs:505
 msgid "Select files, then choose Share on a device above."
 msgstr ""
 "Jelöljön ki fájlokat, majd válassza a Megosztás gombot egy fenti eszköznél."
@@ -753,7 +753,7 @@ msgstr "Ossza meg képernyőjét tévékkel, projektorokkal és webböngészőkk
 msgid "Sharing could not be completed"
 msgstr "A megosztást nem sikerült befejezni"
 
-#: crates/nd-gui/src/app/wording.rs:57 crates/nd-gui/src/app/wording.rs:229
+#: crates/nd-gui/src/app/wording.rs:57 crates/nd-gui/src/app/wording.rs:244
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr ""
 "A megosztást nem sikerült befejezni. Az okát a Részletek megnyitásával "
@@ -787,7 +787,7 @@ msgstr "A legsimább, nézéshez"
 msgid "Sound"
 msgstr "Hang"
 
-#: crates/nd-gui/src/pages/options.rs:891
+#: crates/nd-gui/src/pages/options.rs:889
 msgid "Sound settings"
 msgstr "Hangbeállítások"
 
@@ -807,7 +807,7 @@ msgstr "Küldés leállítása"
 msgid "Stop sharing"
 msgstr "Megosztás leállítása"
 
-#: crates/nd-gui/src/pages/options.rs:457
+#: crates/nd-gui/src/pages/options.rs:455
 msgid "Stop sharing to change it"
 msgstr "A módosításhoz állítsa le a megosztást"
 
@@ -823,7 +823,7 @@ msgstr "Leállítás…"
 msgid "Streaming"
 msgstr "Közvetítés"
 
-#: crates/nd-gui/src/app/wording.rs:152
+#: crates/nd-gui/src/app/wording.rs:167
 msgid "Tap or click the picture for full screen."
 msgstr "A teljes képernyős nézethez koppintson vagy kattintson a képre."
 
@@ -831,7 +831,7 @@ msgstr "A teljes képernyős nézethez koppintson vagy kattintson a képre."
 msgid "Test"
 msgstr "Teszt"
 
-#: crates/nd-gui/src/app/wording.rs:138
+#: crates/nd-gui/src/app/wording.rs:153
 msgid "That PIN is not right. Check the computer's screen."
 msgstr "Ez a PIN-kód nem megfelelő. Nézze meg a számítógép képernyőjét."
 
@@ -892,11 +892,17 @@ msgstr ""
 "tekinti és megjegyzi. Csak akkor tegye ezt, ha kicserélte vagy "
 "visszaállította az eszközt, és senki más nem fér hozzá ehhez a hálózathoz."
 
+#: crates/nd-gui/src/app/wording.rs:95
+#, fuzzy
+msgid ""
+"The receiver did not answer in time, so the screen was not sent. Try again."
+msgstr "A fogadó nem válaszolt a kapcsolatellenőrzésre"
+
 #: crates/nd-gui/src/pages/mod.rs:216
 msgid "The receiver did not answer the connection check"
 msgstr "A fogadó nem válaszolt a kapcsolatellenőrzésre"
 
-#: crates/nd-gui/src/app/wording.rs:149
+#: crates/nd-gui/src/app/wording.rs:164
 msgid "The sharing has ended."
 msgstr "A megosztás véget ért."
 
@@ -912,7 +918,7 @@ msgstr "A képhez tartozó hang."
 msgid "This computer's name"
 msgstr "Ennek a számítógépnek a neve"
 
-#: crates/nd-gui/src/pages/options.rs:522
+#: crates/nd-gui/src/pages/options.rs:520
 msgid "This desktop cannot create an extra screen."
 msgstr "Ez az asztali környezet nem tud további képernyőt létrehozni."
 
@@ -923,17 +929,19 @@ msgstr ""
 "Ez az eszköz látható a hálózaton, de a BigNetScreen nem tud megosztani vele."
 
 #: crates/nd-gui/src/app/wording.rs:89
+#, fuzzy
 msgid ""
 "This receiver did not prove it is the same device used before, so the screen "
 "was not sent. Someone on the network may be impersonating it. If you "
-"replaced or reset the device, choose Trust again on its row."
+"replaced or reset the device, choose Trust again on its row. A speaker group "
+"can also cause this, when another of its speakers answers."
 msgstr ""
 "Ez a fogadó nem igazolta, hogy ugyanaz az eszköz, mint korábban, ezért a "
 "képernyő nem lett elküldve. Lehet, hogy valaki a hálózaton annak adja ki "
 "magát. Ha kicserélte vagy visszaállította az eszközt, válassza a sorában a "
 "Bizalom visszaállítása gombot."
 
-#: crates/nd-gui/src/app/wording.rs:142
+#: crates/nd-gui/src/app/wording.rs:157
 msgid "Too many attempts. Wait half a minute and try again."
 msgstr "Túl sok próbálkozás. Várjon fél percet, és próbálja újra."
 
@@ -958,7 +966,7 @@ msgstr ""
 "Kapcsolja be a tévét vagy a projektort, és nyissa meg a képernyőtükrözést, "
 "vagy osszon meg webböngészővel."
 
-#: crates/nd-gui/src/pages/options.rs:853
+#: crates/nd-gui/src/pages/options.rs:851
 msgid "Very high (1440p)"
 msgstr "Nagyon magas (1440p)"
 
@@ -974,7 +982,7 @@ msgstr "Az ndi-sdk megtekintése az AUR-ban"
 msgid "Waiting for the receiver…"
 msgstr "Várakozás a fogadóra…"
 
-#: crates/nd-gui/src/app/wording.rs:135
+#: crates/nd-gui/src/app/wording.rs:150
 msgid "Watch"
 msgstr "Megtekintés"
 
@@ -998,7 +1006,7 @@ msgstr "Melyik képernyőt szeretné megosztani?"
 msgid "Whole screen"
 msgstr "Teljes képernyő"
 
-#: crates/nd-gui/src/pages/options.rs:670
+#: crates/nd-gui/src/pages/options.rs:668
 msgid "Width (pixels)"
 msgstr "Szélesség (képpont)"
 
@@ -1022,7 +1030,7 @@ msgstr "és adja meg a PIN-kódot"
 msgid "delayed a few seconds"
 msgstr "néhány másodperces késéssel"
 
-#: crates/nd-gui/src/pages/media/mod.rs:512
+#: crates/nd-gui/src/pages/media/mod.rs:508
 msgid "{} file selected"
 msgid_plural "{} files selected"
 msgstr[0] "{} fájl kijelölve"

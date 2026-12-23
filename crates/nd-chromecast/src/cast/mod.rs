@@ -37,7 +37,8 @@ use tokio_rustls::client::TlsStream;
 
 use nd_core::{NdError, Result};
 
-use device_auth::{CastCertVerifier, authenticate_device};
+use crate::identity;
+use device_auth::{CastCertVerifier, Proof, authenticate_device};
 use wire::read_message;
 use writer::ControlWriter;
 
@@ -182,14 +183,16 @@ impl CastChannel {
     ///
     /// [`NdError::Network`] when the receiver is not reached in time, and
     /// [`NdError::Protocol`] when it does not prove the key remembered for
-    /// `receiver`.
+    /// `receiver`, or does not answer the question in time.
     pub async fn connect_to(ip: IpAddr, port: u16, receiver: &str) -> Result<Self> {
         let mut stream = open_tls(ip, port).await?;
-        let device_key = authenticate_device(&mut stream).await?;
+        let proof = authenticate_device(&mut stream).await?;
         // Remembering a key writes the store: blocking file I/O.
         let receiver = receiver.to_owned();
-        tokio::task::spawn_blocking(move || {
-            crate::identity::check_and_remember(&receiver, device_key.as_deref())
+        tokio::task::spawn_blocking(move || match proof {
+            Proof::Key(key) => identity::check_and_remember(&receiver, Some(&key)),
+            Proof::Declined => identity::check_and_remember(&receiver, None),
+            Proof::Silent => identity::check_silent(&receiver),
         })
         .await
         .map_err(|err| NdError::Protocol(format!("receiver identity check failed: {err}")))??;
@@ -709,3 +712,5 @@ mod tests {
 
 #[cfg(test)]
 mod lifecycle_tests;
+#[cfg(test)]
+pub(crate) mod test_receiver;

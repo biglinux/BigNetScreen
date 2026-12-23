@@ -22,7 +22,7 @@ msgstr ""
 "0 lar systemet velge. Sett den kun hvis du har åpnet en port i brannmuren "
 "manuelt."
 
-#: crates/nd-gui/src/pages/options.rs:511
+#: crates/nd-gui/src/pages/options.rs:509
 msgid "A new screen beside yours, to use as a second monitor"
 msgstr "En ny skjerm ved siden av din, til bruk som ekstra skjerm"
 
@@ -42,7 +42,7 @@ msgstr "Om BigNetScreen"
 msgid "Add a folder"
 msgstr "Legg til en mappe"
 
-#: crates/nd-gui/src/pages/options.rs:565
+#: crates/nd-gui/src/pages/options.rs:563
 msgid "Adds a “BigNetScreen” output: only what you send to it is shared"
 msgstr "Legger til en «BigNetScreen»-utgang: bare det du sender til den, deles"
 
@@ -54,11 +54,11 @@ msgstr "Avansert"
 msgid "AirPlay"
 msgstr "AirPlay"
 
-#: crates/nd-gui/src/pages/options.rs:589
+#: crates/nd-gui/src/pages/options.rs:587
 msgid "All"
 msgstr "Alt"
 
-#: crates/nd-gui/src/pages/options.rs:559
+#: crates/nd-gui/src/pages/options.rs:557
 msgid "All computer sound"
 msgstr "All lyd fra datamaskinen"
 
@@ -99,12 +99,12 @@ msgid "Available"
 msgstr "Tilgjengelig"
 
 #: crates/nd-gui/src/pages/media/mod.rs:227
-#: crates/nd-gui/src/pages/media/mod.rs:735
+#: crates/nd-gui/src/pages/media/mod.rs:731
 msgid "Back 10 seconds"
 msgstr "10 sekunder tilbake"
 
 #: crates/nd-gui/src/pages/options.rs:263
-#: crates/nd-gui/src/pages/options.rs:449
+#: crates/nd-gui/src/pages/options.rs:447
 msgid "Balanced"
 msgstr "Balansert"
 
@@ -145,7 +145,7 @@ msgstr "Velg en mappe"
 msgid "Choose files"
 msgstr "Velg filer"
 
-#: crates/nd-gui/src/pages/options.rs:590
+#: crates/nd-gui/src/pages/options.rs:588
 msgid "Chosen apps"
 msgstr "Valgte apper"
 
@@ -166,7 +166,7 @@ msgid "Clear queue"
 msgstr "Tøm køen"
 
 #: crates/nd-gui/src/app/dialogs.rs:65 crates/nd-gui/src/app/dialogs.rs:250
-#: crates/nd-gui/src/app/dialogs.rs:272 crates/nd-gui/src/pages/options.rs:892
+#: crates/nd-gui/src/app/dialogs.rs:272 crates/nd-gui/src/pages/options.rs:890
 #: crates/nd-gui/src/pages/share.rs:469
 msgid "Close"
 msgstr "Lukk"
@@ -184,7 +184,7 @@ msgid "Connecting to the sharing service…"
 msgstr "Kobler til delingstjenesten…"
 
 #: crates/nd-gui/src/app/mod.rs:316 crates/nd-gui/src/app/session.rs:95
-#: crates/nd-gui/src/app/wording.rs:25 crates/nd-gui/src/app/wording.rs:144
+#: crates/nd-gui/src/app/wording.rs:25 crates/nd-gui/src/app/wording.rs:159
 #: crates/nd-gui/src/pages/mod.rs:168
 msgid "Connecting…"
 msgstr "Kobler til…"
@@ -197,7 +197,7 @@ msgstr "Kopier detaljer"
 msgid "Copy the address"
 msgstr "Kopier adressen"
 
-#: crates/nd-gui/src/app/wording.rs:147
+#: crates/nd-gui/src/app/wording.rs:162
 msgid "Could not connect. Make sure both devices are on the same network."
 msgstr ""
 "Kunne ikke koble til. Kontroller at begge enhetene er på samme nettverk."
@@ -219,7 +219,7 @@ msgstr ""
 msgid "Could not save settings"
 msgstr "Kunne ikke lagre innstillingene"
 
-#: crates/nd-gui/src/pages/options.rs:857
+#: crates/nd-gui/src/pages/options.rs:855
 msgid "Custom size"
 msgstr "Egendefinert størrelse"
 
@@ -231,7 +231,7 @@ msgstr "Forsinkelse"
 msgid "Details"
 msgstr "Detaljer"
 
-#: crates/nd-gui/src/app/wording.rs:125
+#: crates/nd-gui/src/app/wording.rs:129
 msgid "Device discovery is unavailable. Open Details to see why."
 msgstr "Enhetsoppdagelse er utilgjengelig. Åpne «Detaljer» for å se hvorfor."
 
@@ -263,7 +263,7 @@ msgstr ""
 "Kod på grafikkortet, som er raskere og bruker langt mindre prosessorkraft. "
 "Slå det av hvis bildet kommer frem feil, ødelagt eller ikke i det hele tatt."
 
-#: crates/nd-gui/src/app/wording.rs:133
+#: crates/nd-gui/src/app/wording.rs:148
 msgid "Enter the PIN shown on the computer that is sharing."
 msgstr "Skriv inn PIN-koden som vises på datamaskinen som deler."
 
@@ -275,11 +275,11 @@ msgstr ""
 "Alle innstillinger går tilbake til standardverdien, også navnet på denne "
 "datamaskinen og den faste porten."
 
-#: crates/nd-gui/src/pages/options.rs:503
+#: crates/nd-gui/src/pages/options.rs:501
 msgid "Everything on your screen, as you see it"
 msgstr "Alt på skjermen din, slik du ser det"
 
-#: crates/nd-gui/src/pages/options.rs:560
+#: crates/nd-gui/src/pages/options.rs:558
 msgid "Everything this computer plays, notifications included"
 msgstr "Alt denne datamaskinen spiller av, også varsler"
 
@@ -296,11 +296,11 @@ msgid "Files"
 msgstr "Filer"
 
 #: crates/nd-gui/src/pages/options.rs:264
-#: crates/nd-gui/src/pages/options.rs:450
+#: crates/nd-gui/src/pages/options.rs:448
 msgid "Film"
 msgstr "Film"
 
-#: crates/nd-gui/src/pages/media/mod.rs:530
+#: crates/nd-gui/src/pages/media/mod.rs:526
 msgid "Finished"
 msgstr "Fullført"
 
@@ -326,11 +326,11 @@ msgstr ""
 "neste gang"
 
 #: crates/nd-gui/src/pages/media/mod.rs:243
-#: crates/nd-gui/src/pages/media/mod.rs:736
+#: crates/nd-gui/src/pages/media/mod.rs:732
 msgid "Forward 10 seconds"
 msgstr "10 sekunder frem"
 
-#: crates/nd-gui/src/pages/options.rs:688
+#: crates/nd-gui/src/pages/options.rs:686
 msgid "Frames per second"
 msgstr "Bilder per sekund"
 
@@ -342,11 +342,11 @@ msgstr "Skjønner"
 msgid "Hardware acceleration"
 msgstr "Maskinvareakselerasjon"
 
-#: crates/nd-gui/src/pages/options.rs:671
+#: crates/nd-gui/src/pages/options.rs:669
 msgid "Height (pixels)"
 msgstr "Høyde (piksler)"
 
-#: crates/nd-gui/src/pages/options.rs:854
+#: crates/nd-gui/src/pages/options.rs:852
 msgid "High (1080p)"
 msgstr "Høy (1080p)"
 
@@ -366,7 +366,7 @@ msgstr ""
 msgid "Installing NDI…"
 msgstr "Installerer NDI…"
 
-#: crates/nd-gui/src/pages/media/mod.rs:539
+#: crates/nd-gui/src/pages/media/mod.rs:535
 msgid "Item {position} of {total}"
 msgstr "Element {position} av {total}"
 
@@ -378,7 +378,7 @@ msgstr "Fortsett å dele"
 msgid "Keep open"
 msgstr "La være åpen"
 
-#: crates/nd-gui/src/app/wording.rs:123
+#: crates/nd-gui/src/app/wording.rs:127
 msgid "Local network discovery is unavailable. Check your network connection."
 msgstr ""
 "Oppdagelse på det lokale nettverket er utilgjengelig. Kontroller "
@@ -392,7 +392,7 @@ msgstr "Bare lokalt nettverk (Chromecast, DLNA, AirPlay)"
 msgid "Look for receivers as soon as the app starts"
 msgstr "Se etter mottakere så snart appen starter"
 
-#: crates/nd-gui/src/pages/media/mod.rs:492
+#: crates/nd-gui/src/pages/media/mod.rs:488
 msgid "Looking for files…"
 msgstr "Ser etter filer…"
 
@@ -401,11 +401,11 @@ msgid "Looking for receivers…"
 msgstr "Søker etter mottakere…"
 
 #: crates/nd-gui/src/pages/options.rs:260
-#: crates/nd-gui/src/pages/options.rs:448
+#: crates/nd-gui/src/pages/options.rs:446
 msgid "Low"
 msgstr "Lav"
 
-#: crates/nd-gui/src/pages/options.rs:856
+#: crates/nd-gui/src/pages/options.rs:854
 msgid "Low (480p)"
 msgstr "Lav (480p)"
 
@@ -413,7 +413,7 @@ msgstr "Lav (480p)"
 msgid "Main menu"
 msgstr "Hovedmeny"
 
-#: crates/nd-gui/src/pages/options.rs:852
+#: crates/nd-gui/src/pages/options.rs:850
 msgid "Maximum (2160p)"
 msgstr "Maksimum (2160p)"
 
@@ -421,7 +421,7 @@ msgstr "Maksimum (2160p)"
 msgid "Measuring…"
 msgstr "Måler…"
 
-#: crates/nd-gui/src/pages/options.rs:855
+#: crates/nd-gui/src/pages/options.rs:853
 msgid "Medium (720p)"
 msgstr "Middels (720p)"
 
@@ -429,8 +429,8 @@ msgstr "Middels (720p)"
 msgid "Microphone"
 msgstr "Mikrofon"
 
-#: crates/nd-gui/src/pages/options.rs:616
-#: crates/nd-gui/src/pages/options.rs:622
+#: crates/nd-gui/src/pages/options.rs:614
+#: crates/nd-gui/src/pages/options.rs:620
 msgid "Microphone volume"
 msgstr "Mikrofonvolum"
 
@@ -438,14 +438,14 @@ msgstr "Mikrofonvolum"
 msgid "Miracast"
 msgstr "Miracast"
 
-#: crates/nd-gui/src/app/wording.rs:103
+#: crates/nd-gui/src/app/wording.rs:107
 msgid ""
 "Miracast does not work in the Flatpak build (it needs the system "
 "NetworkManager)"
 msgstr ""
 "Miracast fungerer ikke i Flatpak-bygget (det krever systemets NetworkManager)"
 
-#: crates/nd-gui/src/app/wording.rs:118
+#: crates/nd-gui/src/app/wording.rs:122
 msgid ""
 "Miracast is unavailable. Check that Wi-Fi is enabled, or share with a web "
 "browser."
@@ -453,7 +453,7 @@ msgstr ""
 "Miracast er utilgjengelig. Kontroller at Wi-Fi er slått på, eller del med en "
 "nettleser."
 
-#: crates/nd-gui/src/app/wording.rs:110
+#: crates/nd-gui/src/app/wording.rs:114
 msgid ""
 "Miracast needs a Wi-Fi adapter, and this computer has none. Casting over the "
 "network still works."
@@ -465,11 +465,11 @@ msgstr ""
 msgid "Miracast only"
 msgstr "Kun Miracast"
 
-#: crates/nd-gui/src/app/wording.rs:116
+#: crates/nd-gui/src/app/wording.rs:120
 msgid "Miracast unavailable: this Wi-Fi card does not support Wi-Fi Direct"
 msgstr "Miracast utilgjengelig: dette Wi-Fi-kortet støtter ikke Wi-Fi Direct"
 
-#: crates/nd-gui/src/pages/options.rs:607
+#: crates/nd-gui/src/pages/options.rs:605
 msgid "Mix your voice into what is sent"
 msgstr "Bland stemmen din inn i det som sendes"
 
@@ -535,15 +535,15 @@ msgid "Network response: {} ms. This is not the picture delay."
 msgstr "Nettverkssvar: {} ms. Dette er ikke bildeforsinkelsen."
 
 #: crates/nd-gui/src/pages/media/mod.rs:250
-#: crates/nd-gui/src/pages/media/mod.rs:737
+#: crates/nd-gui/src/pages/media/mod.rs:733
 msgid "Next file"
 msgstr "Neste fil"
 
-#: crates/nd-gui/src/pages/media/mod.rs:500
+#: crates/nd-gui/src/pages/media/mod.rs:496
 msgid "No music in {}. Use “Select files” to pick them elsewhere."
 msgstr "Ingen musikk i {}. Bruk «Velg filer» for å velge filer et annet sted."
 
-#: crates/nd-gui/src/pages/media/mod.rs:498
+#: crates/nd-gui/src/pages/media/mod.rs:494
 msgid "No photos in {}. Use “Select files” to pick them elsewhere."
 msgstr "Ingen bilder i {}. Bruk «Velg filer» for å velge filer et annet sted."
 
@@ -555,16 +555,16 @@ msgstr "Ingen mottakere funnet"
 msgid "No receivers yet"
 msgstr "Ingen mottakere ennå"
 
-#: crates/nd-gui/src/pages/options.rs:556
+#: crates/nd-gui/src/pages/options.rs:554
 msgid "No sound"
 msgstr "Ingen lyd"
 
-#: crates/nd-gui/src/pages/media/mod.rs:499
+#: crates/nd-gui/src/pages/media/mod.rs:495
 msgid "No videos in {}. Use “Select files” to pick them elsewhere."
 msgstr "Ingen videoer i {}. Bruk «Velg filer» for å velge filer et annet sted."
 
-#: crates/nd-gui/src/pages/options.rs:458
-#: crates/nd-gui/src/pages/options.rs:742
+#: crates/nd-gui/src/pages/options.rs:456
+#: crates/nd-gui/src/pages/options.rs:740
 msgid "Not used for files"
 msgstr "Brukes ikke for filer"
 
@@ -572,13 +572,13 @@ msgstr "Brukes ikke for filer"
 msgid "Now playing"
 msgstr "Spilles nå"
 
-#: crates/nd-gui/src/pages/options.rs:588
-#: crates/nd-gui/src/pages/options.rs:606
-#: crates/nd-gui/src/pages/options.rs:640
+#: crates/nd-gui/src/pages/options.rs:586
+#: crates/nd-gui/src/pages/options.rs:604
+#: crates/nd-gui/src/pages/options.rs:638
 msgid "Off"
 msgstr "Av"
 
-#: crates/nd-gui/src/pages/options.rs:607
+#: crates/nd-gui/src/pages/options.rs:605
 msgid "On"
 msgstr "På"
 
@@ -586,7 +586,7 @@ msgstr "På"
 msgid "On the TV, phone or computer, open:"
 msgstr "Åpne dette på TV-en, telefonen eller datamaskinen:"
 
-#: crates/nd-gui/src/pages/options.rs:564
+#: crates/nd-gui/src/pages/options.rs:562
 msgid "Only chosen applications"
 msgstr "Bare valgte programmer"
 
@@ -598,15 +598,15 @@ msgstr ""
 "Bare mottakere som spiller av filer, vises: Chromecast, DLNA-TV-er og "
 "Miracast."
 
-#: crates/nd-gui/src/pages/options.rs:507
+#: crates/nd-gui/src/pages/options.rs:505
 msgid "Only the window you pick; the rest stays private"
 msgstr "Bare vinduet du velger; resten forblir privat"
 
-#: crates/nd-gui/src/pages/options.rs:571
+#: crates/nd-gui/src/pages/options.rs:569
 msgid "Open sound settings"
 msgstr "Åpne lydinnstillinger"
 
-#: crates/nd-gui/src/pages/options.rs:877
+#: crates/nd-gui/src/pages/options.rs:875
 msgid "Open your desktop's sound settings to choose the BigNetScreen output."
 msgstr ""
 "Åpne lydinnstillingene for skrivebordet for å velge BigNetScreen-utgangen."
@@ -627,7 +627,7 @@ msgstr "Sett på pause"
 msgid "Photos"
 msgstr "Bilder"
 
-#: crates/nd-gui/src/pages/options.rs:515
+#: crates/nd-gui/src/pages/options.rs:513
 msgid "Photos, videos and music, played by the receiver"
 msgstr "Bilder, videoer og musikk, spilt av av mottakeren"
 
@@ -672,7 +672,7 @@ msgid "Restore defaults"
 msgstr "Gjenopprett standardverdier"
 
 #: crates/nd-gui/src/pages/media/mod.rs:236
-#: crates/nd-gui/src/pages/media/mod.rs:734
+#: crates/nd-gui/src/pages/media/mod.rs:730
 msgid "Resume"
 msgstr "Gjenoppta"
 
@@ -696,7 +696,7 @@ msgstr "Velg filer"
 msgid "Select files below first"
 msgstr "Velg filer nedenfor først"
 
-#: crates/nd-gui/src/pages/media/mod.rs:509
+#: crates/nd-gui/src/pages/media/mod.rs:505
 msgid "Select files, then choose Share on a device above."
 msgstr "Velg filer, og velg deretter «Del» ved en enhet ovenfor."
 
@@ -737,7 +737,7 @@ msgstr "Del skjermen din med TV-er, projektorer og nettlesere"
 msgid "Sharing could not be completed"
 msgstr "Delingen kunne ikke fullføres"
 
-#: crates/nd-gui/src/app/wording.rs:57 crates/nd-gui/src/app/wording.rs:229
+#: crates/nd-gui/src/app/wording.rs:57 crates/nd-gui/src/app/wording.rs:244
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr "Delingen kunne ikke fullføres. Åpne «Detaljer» for å se hvorfor."
 
@@ -769,7 +769,7 @@ msgstr "Jevnest, for å se på"
 msgid "Sound"
 msgstr "Lyd"
 
-#: crates/nd-gui/src/pages/options.rs:891
+#: crates/nd-gui/src/pages/options.rs:889
 msgid "Sound settings"
 msgstr "Lydinnstillinger"
 
@@ -789,7 +789,7 @@ msgstr "Slutt å sende"
 msgid "Stop sharing"
 msgstr "Stopp delingen"
 
-#: crates/nd-gui/src/pages/options.rs:457
+#: crates/nd-gui/src/pages/options.rs:455
 msgid "Stop sharing to change it"
 msgstr "Stopp delingen for å endre det"
 
@@ -805,7 +805,7 @@ msgstr "Stopper…"
 msgid "Streaming"
 msgstr "Strømmer"
 
-#: crates/nd-gui/src/app/wording.rs:152
+#: crates/nd-gui/src/app/wording.rs:167
 msgid "Tap or click the picture for full screen."
 msgstr "Trykk eller klikk på bildet for fullskjerm."
 
@@ -813,7 +813,7 @@ msgstr "Trykk eller klikk på bildet for fullskjerm."
 msgid "Test"
 msgstr "Test"
 
-#: crates/nd-gui/src/app/wording.rs:138
+#: crates/nd-gui/src/app/wording.rs:153
 msgid "That PIN is not right. Check the computer's screen."
 msgstr "PIN-koden er feil. Se på skjermen til datamaskinen."
 
@@ -874,11 +874,17 @@ msgstr ""
 "Gjør dette bare hvis du har byttet ut eller tilbakestilt enheten og ingen "
 "andre har tilgang til dette nettverket."
 
+#: crates/nd-gui/src/app/wording.rs:95
+#, fuzzy
+msgid ""
+"The receiver did not answer in time, so the screen was not sent. Try again."
+msgstr "Mottakeren svarte ikke på tilkoblingskontrollen"
+
 #: crates/nd-gui/src/pages/mod.rs:216
 msgid "The receiver did not answer the connection check"
 msgstr "Mottakeren svarte ikke på tilkoblingskontrollen"
 
-#: crates/nd-gui/src/app/wording.rs:149
+#: crates/nd-gui/src/app/wording.rs:164
 msgid "The sharing has ended."
 msgstr "Delingen er avsluttet."
 
@@ -894,7 +900,7 @@ msgstr "Lyden som hører til bildet."
 msgid "This computer's name"
 msgstr "Denne datamaskinens navn"
 
-#: crates/nd-gui/src/pages/options.rs:522
+#: crates/nd-gui/src/pages/options.rs:520
 msgid "This desktop cannot create an extra screen."
 msgstr "Dette skrivebordsmiljøet kan ikke lage en ekstra skjerm."
 
@@ -906,17 +912,19 @@ msgstr ""
 "den."
 
 #: crates/nd-gui/src/app/wording.rs:89
+#, fuzzy
 msgid ""
 "This receiver did not prove it is the same device used before, so the screen "
 "was not sent. Someone on the network may be impersonating it. If you "
-"replaced or reset the device, choose Trust again on its row."
+"replaced or reset the device, choose Trust again on its row. A speaker group "
+"can also cause this, when another of its speakers answers."
 msgstr ""
 "Denne mottakeren har ikke bevist at den er samme enhet som før, så skjermen "
 "ble ikke sendt. Noen på nettverket kan utgi seg for å være den. Hvis du har "
 "byttet ut eller tilbakestilt enheten, velger du «Stol på igjen» på raden til "
 "enheten."
 
-#: crates/nd-gui/src/app/wording.rs:142
+#: crates/nd-gui/src/app/wording.rs:157
 msgid "Too many attempts. Wait half a minute and try again."
 msgstr "For mange forsøk. Vent et halvt minutt og prøv på nytt."
 
@@ -941,7 +949,7 @@ msgstr ""
 "Slå på TV-en eller projektoren og åpne skjermspeiling, eller del med en "
 "nettleser."
 
-#: crates/nd-gui/src/pages/options.rs:853
+#: crates/nd-gui/src/pages/options.rs:851
 msgid "Very high (1440p)"
 msgstr "Veldig høy (1440p)"
 
@@ -957,7 +965,7 @@ msgstr "Vis ndi-sdk i AUR"
 msgid "Waiting for the receiver…"
 msgstr "Ventar på mottakeren…"
 
-#: crates/nd-gui/src/app/wording.rs:135
+#: crates/nd-gui/src/app/wording.rs:150
 msgid "Watch"
 msgstr "Se på"
 
@@ -981,7 +989,7 @@ msgstr "Hvilken skjerm vil du dele?"
 msgid "Whole screen"
 msgstr "Hele skjermen"
 
-#: crates/nd-gui/src/pages/options.rs:670
+#: crates/nd-gui/src/pages/options.rs:668
 msgid "Width (pixels)"
 msgstr "Bredde (piksler)"
 
@@ -1005,7 +1013,7 @@ msgstr "og skriv inn PIN-koden"
 msgid "delayed a few seconds"
 msgstr "forsinket noen sekunder"
 
-#: crates/nd-gui/src/pages/media/mod.rs:512
+#: crates/nd-gui/src/pages/media/mod.rs:508
 msgid "{} file selected"
 msgid_plural "{} files selected"
 msgstr[0] "{} fil valgt"

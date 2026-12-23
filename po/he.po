@@ -20,7 +20,7 @@ msgid ""
 "by hand."
 msgstr "0 מאפשר למערכת לבחור. הגדר ערך רק אם פתחת פורט בחומת האש באופן ידני."
 
-#: crates/nd-gui/src/pages/options.rs:511
+#: crates/nd-gui/src/pages/options.rs:509
 msgid "A new screen beside yours, to use as a second monitor"
 msgstr "מסך חדש לצד המסך שלך, לשימוש כצג שני"
 
@@ -40,7 +40,7 @@ msgstr "אודות BigNetScreen"
 msgid "Add a folder"
 msgstr "הוספת תיקייה"
 
-#: crates/nd-gui/src/pages/options.rs:565
+#: crates/nd-gui/src/pages/options.rs:563
 msgid "Adds a “BigNetScreen” output: only what you send to it is shared"
 msgstr "מוסיף פלט בשם “BigNetScreen”: רק מה שתשלח אליו ישותף"
 
@@ -52,11 +52,11 @@ msgstr "מתקדם"
 msgid "AirPlay"
 msgstr "AirPlay"
 
-#: crates/nd-gui/src/pages/options.rs:589
+#: crates/nd-gui/src/pages/options.rs:587
 msgid "All"
 msgstr "הכול"
 
-#: crates/nd-gui/src/pages/options.rs:559
+#: crates/nd-gui/src/pages/options.rs:557
 msgid "All computer sound"
 msgstr "כל השמע של המחשב"
 
@@ -95,12 +95,12 @@ msgid "Available"
 msgstr "זמין"
 
 #: crates/nd-gui/src/pages/media/mod.rs:227
-#: crates/nd-gui/src/pages/media/mod.rs:735
+#: crates/nd-gui/src/pages/media/mod.rs:731
 msgid "Back 10 seconds"
 msgstr "10 שניות אחורה"
 
 #: crates/nd-gui/src/pages/options.rs:263
-#: crates/nd-gui/src/pages/options.rs:449
+#: crates/nd-gui/src/pages/options.rs:447
 msgid "Balanced"
 msgstr "מאוזנת"
 
@@ -141,7 +141,7 @@ msgstr "בחירת תיקייה"
 msgid "Choose files"
 msgstr "בחירת קבצים"
 
-#: crates/nd-gui/src/pages/options.rs:590
+#: crates/nd-gui/src/pages/options.rs:588
 msgid "Chosen apps"
 msgstr "אפליקציות נבחרות"
 
@@ -162,7 +162,7 @@ msgid "Clear queue"
 msgstr "נקה את רשימת ההשמעה"
 
 #: crates/nd-gui/src/app/dialogs.rs:65 crates/nd-gui/src/app/dialogs.rs:250
-#: crates/nd-gui/src/app/dialogs.rs:272 crates/nd-gui/src/pages/options.rs:892
+#: crates/nd-gui/src/app/dialogs.rs:272 crates/nd-gui/src/pages/options.rs:890
 #: crates/nd-gui/src/pages/share.rs:469
 msgid "Close"
 msgstr "סגירה"
@@ -180,7 +180,7 @@ msgid "Connecting to the sharing service…"
 msgstr "מתחבר לשירות השיתוף…"
 
 #: crates/nd-gui/src/app/mod.rs:316 crates/nd-gui/src/app/session.rs:95
-#: crates/nd-gui/src/app/wording.rs:25 crates/nd-gui/src/app/wording.rs:144
+#: crates/nd-gui/src/app/wording.rs:25 crates/nd-gui/src/app/wording.rs:159
 #: crates/nd-gui/src/pages/mod.rs:168
 msgid "Connecting…"
 msgstr "מתחבר…"
@@ -193,7 +193,7 @@ msgstr "העתקת הפרטים"
 msgid "Copy the address"
 msgstr "העתקת הכתובת"
 
-#: crates/nd-gui/src/app/wording.rs:147
+#: crates/nd-gui/src/app/wording.rs:162
 msgid "Could not connect. Make sure both devices are on the same network."
 msgstr "לא ניתן היה להתחבר. ודא ששני המכשירים נמצאים באותה רשת."
 
@@ -213,7 +213,7 @@ msgstr ""
 msgid "Could not save settings"
 msgstr "לא ניתן היה לשמור את ההגדרות"
 
-#: crates/nd-gui/src/pages/options.rs:857
+#: crates/nd-gui/src/pages/options.rs:855
 msgid "Custom size"
 msgstr "גודל מותאם אישית"
 
@@ -225,7 +225,7 @@ msgstr "השהיה"
 msgid "Details"
 msgstr "פרטים"
 
-#: crates/nd-gui/src/app/wording.rs:125
+#: crates/nd-gui/src/app/wording.rs:129
 msgid "Device discovery is unavailable. Open Details to see why."
 msgstr "גילוי המכשירים אינו זמין. פתח את “פרטים” כדי לראות מדוע."
 
@@ -257,7 +257,7 @@ msgstr ""
 "קידוד בכרטיס הגרפי, מהיר יותר וחוסך הרבה עבודת מעבד. כבה אותו אם התמונה "
 "מגיעה שגויה, פגומה או לא מגיעה כלל."
 
-#: crates/nd-gui/src/app/wording.rs:133
+#: crates/nd-gui/src/app/wording.rs:148
 msgid "Enter the PIN shown on the computer that is sharing."
 msgstr "הזן את ה-PIN שמוצג במחשב המשתף."
 
@@ -267,11 +267,11 @@ msgid ""
 "fixed port."
 msgstr "כל ההגדרות יחזרו לברירת המחדל, כולל שם המחשב הזה והפורט הקבוע."
 
-#: crates/nd-gui/src/pages/options.rs:503
+#: crates/nd-gui/src/pages/options.rs:501
 msgid "Everything on your screen, as you see it"
 msgstr "כל מה שעל המסך שלך, כפי שאתה רואה אותו"
 
-#: crates/nd-gui/src/pages/options.rs:560
+#: crates/nd-gui/src/pages/options.rs:558
 msgid "Everything this computer plays, notifications included"
 msgstr "כל מה שהמחשב הזה מנגן, כולל התראות"
 
@@ -288,11 +288,11 @@ msgid "Files"
 msgstr "קבצים"
 
 #: crates/nd-gui/src/pages/options.rs:264
-#: crates/nd-gui/src/pages/options.rs:450
+#: crates/nd-gui/src/pages/options.rs:448
 msgid "Film"
 msgstr "סרט"
 
-#: crates/nd-gui/src/pages/media/mod.rs:530
+#: crates/nd-gui/src/pages/media/mod.rs:526
 msgid "Finished"
 msgstr "הושלם"
 
@@ -316,11 +316,11 @@ msgid ""
 msgstr "שכח את המכשיר שנשמר עבור מקלט זה וסמוך על המכשיר שיענה בפעם הבאה"
 
 #: crates/nd-gui/src/pages/media/mod.rs:243
-#: crates/nd-gui/src/pages/media/mod.rs:736
+#: crates/nd-gui/src/pages/media/mod.rs:732
 msgid "Forward 10 seconds"
 msgstr "10 שניות קדימה"
 
-#: crates/nd-gui/src/pages/options.rs:688
+#: crates/nd-gui/src/pages/options.rs:686
 msgid "Frames per second"
 msgstr "פריימים לשנייה"
 
@@ -332,11 +332,11 @@ msgstr "הבנתי"
 msgid "Hardware acceleration"
 msgstr "האצת חומרה"
 
-#: crates/nd-gui/src/pages/options.rs:671
+#: crates/nd-gui/src/pages/options.rs:669
 msgid "Height (pixels)"
 msgstr "גובה (פיקסלים)"
 
-#: crates/nd-gui/src/pages/options.rs:854
+#: crates/nd-gui/src/pages/options.rs:852
 msgid "High (1080p)"
 msgstr "גבוה (1080p)"
 
@@ -355,7 +355,7 @@ msgstr ""
 msgid "Installing NDI…"
 msgstr "מתקין NDI…"
 
-#: crates/nd-gui/src/pages/media/mod.rs:539
+#: crates/nd-gui/src/pages/media/mod.rs:535
 msgid "Item {position} of {total}"
 msgstr "פריט {position} מתוך {total}"
 
@@ -367,7 +367,7 @@ msgstr "המשך שיתוף"
 msgid "Keep open"
 msgstr "השאר פתוח"
 
-#: crates/nd-gui/src/app/wording.rs:123
+#: crates/nd-gui/src/app/wording.rs:127
 msgid "Local network discovery is unavailable. Check your network connection."
 msgstr "גילוי ברשת המקומית אינו זמין. בדוק את החיבור לרשת."
 
@@ -379,7 +379,7 @@ msgstr "רשת מקומית בלבד (Chromecast, DLNA, AirPlay)"
 msgid "Look for receivers as soon as the app starts"
 msgstr "חפש מקלטים מיד עם הפעלת האפליקציה"
 
-#: crates/nd-gui/src/pages/media/mod.rs:492
+#: crates/nd-gui/src/pages/media/mod.rs:488
 msgid "Looking for files…"
 msgstr "מחפש קבצים…"
 
@@ -388,11 +388,11 @@ msgid "Looking for receivers…"
 msgstr "מחפש מקלטים…"
 
 #: crates/nd-gui/src/pages/options.rs:260
-#: crates/nd-gui/src/pages/options.rs:448
+#: crates/nd-gui/src/pages/options.rs:446
 msgid "Low"
 msgstr "נמוכה"
 
-#: crates/nd-gui/src/pages/options.rs:856
+#: crates/nd-gui/src/pages/options.rs:854
 msgid "Low (480p)"
 msgstr "נמוך (480p)"
 
@@ -400,7 +400,7 @@ msgstr "נמוך (480p)"
 msgid "Main menu"
 msgstr "תפריט ראשי"
 
-#: crates/nd-gui/src/pages/options.rs:852
+#: crates/nd-gui/src/pages/options.rs:850
 msgid "Maximum (2160p)"
 msgstr "מקסימלי (2160p)"
 
@@ -408,7 +408,7 @@ msgstr "מקסימלי (2160p)"
 msgid "Measuring…"
 msgstr "מודד…"
 
-#: crates/nd-gui/src/pages/options.rs:855
+#: crates/nd-gui/src/pages/options.rs:853
 msgid "Medium (720p)"
 msgstr "בינוני (720p)"
 
@@ -416,8 +416,8 @@ msgstr "בינוני (720p)"
 msgid "Microphone"
 msgstr "מיקרופון"
 
-#: crates/nd-gui/src/pages/options.rs:616
-#: crates/nd-gui/src/pages/options.rs:622
+#: crates/nd-gui/src/pages/options.rs:614
+#: crates/nd-gui/src/pages/options.rs:620
 msgid "Microphone volume"
 msgstr "עוצמת מיקרופון"
 
@@ -425,20 +425,20 @@ msgstr "עוצמת מיקרופון"
 msgid "Miracast"
 msgstr "Miracast"
 
-#: crates/nd-gui/src/app/wording.rs:103
+#: crates/nd-gui/src/app/wording.rs:107
 msgid ""
 "Miracast does not work in the Flatpak build (it needs the system "
 "NetworkManager)"
 msgstr ""
 "Miracast אינו פועל בגרסת Flatpak (הוא דורש את NetworkManager של המערכת)"
 
-#: crates/nd-gui/src/app/wording.rs:118
+#: crates/nd-gui/src/app/wording.rs:122
 msgid ""
 "Miracast is unavailable. Check that Wi-Fi is enabled, or share with a web "
 "browser."
 msgstr "Miracast אינו זמין. ודא שה-Wi-Fi מופעל, או שתף עם דפדפן."
 
-#: crates/nd-gui/src/app/wording.rs:110
+#: crates/nd-gui/src/app/wording.rs:114
 msgid ""
 "Miracast needs a Wi-Fi adapter, and this computer has none. Casting over the "
 "network still works."
@@ -449,11 +449,11 @@ msgstr ""
 msgid "Miracast only"
 msgstr "Miracast בלבד"
 
-#: crates/nd-gui/src/app/wording.rs:116
+#: crates/nd-gui/src/app/wording.rs:120
 msgid "Miracast unavailable: this Wi-Fi card does not support Wi-Fi Direct"
 msgstr "Miracast אינו זמין: כרטיס ה-Wi-Fi הזה אינו תומך ב-Wi-Fi Direct"
 
-#: crates/nd-gui/src/pages/options.rs:607
+#: crates/nd-gui/src/pages/options.rs:605
 msgid "Mix your voice into what is sent"
 msgstr "ערבב את קולך עם מה שנשלח"
 
@@ -516,15 +516,15 @@ msgid "Network response: {} ms. This is not the picture delay."
 msgstr "תגובת הרשת: {} ms. זו אינה ההשהיה של התמונה."
 
 #: crates/nd-gui/src/pages/media/mod.rs:250
-#: crates/nd-gui/src/pages/media/mod.rs:737
+#: crates/nd-gui/src/pages/media/mod.rs:733
 msgid "Next file"
 msgstr "הקובץ הבא"
 
-#: crates/nd-gui/src/pages/media/mod.rs:500
+#: crates/nd-gui/src/pages/media/mod.rs:496
 msgid "No music in {}. Use “Select files” to pick them elsewhere."
 msgstr "אין מוזיקה ב-{}. השתמש ב“בחירת קבצים” כדי לבחור ממקום אחר."
 
-#: crates/nd-gui/src/pages/media/mod.rs:498
+#: crates/nd-gui/src/pages/media/mod.rs:494
 msgid "No photos in {}. Use “Select files” to pick them elsewhere."
 msgstr "אין תמונות ב-{}. השתמש ב“בחירת קבצים” כדי לבחור ממקום אחר."
 
@@ -536,16 +536,16 @@ msgstr "לא נמצאו מקלטים"
 msgid "No receivers yet"
 msgstr "אין עדיין מקלטים"
 
-#: crates/nd-gui/src/pages/options.rs:556
+#: crates/nd-gui/src/pages/options.rs:554
 msgid "No sound"
 msgstr "ללא שמע"
 
-#: crates/nd-gui/src/pages/media/mod.rs:499
+#: crates/nd-gui/src/pages/media/mod.rs:495
 msgid "No videos in {}. Use “Select files” to pick them elsewhere."
 msgstr "אין סרטונים ב-{}. השתמש ב“בחירת קבצים” כדי לבחור ממקום אחר."
 
-#: crates/nd-gui/src/pages/options.rs:458
-#: crates/nd-gui/src/pages/options.rs:742
+#: crates/nd-gui/src/pages/options.rs:456
+#: crates/nd-gui/src/pages/options.rs:740
 msgid "Not used for files"
 msgstr "לא בשימוש עבור קבצים"
 
@@ -553,13 +553,13 @@ msgstr "לא בשימוש עבור קבצים"
 msgid "Now playing"
 msgstr "מתנגן כעת"
 
-#: crates/nd-gui/src/pages/options.rs:588
-#: crates/nd-gui/src/pages/options.rs:606
-#: crates/nd-gui/src/pages/options.rs:640
+#: crates/nd-gui/src/pages/options.rs:586
+#: crates/nd-gui/src/pages/options.rs:604
+#: crates/nd-gui/src/pages/options.rs:638
 msgid "Off"
 msgstr "כבוי"
 
-#: crates/nd-gui/src/pages/options.rs:607
+#: crates/nd-gui/src/pages/options.rs:605
 msgid "On"
 msgstr "מופעל"
 
@@ -567,7 +567,7 @@ msgstr "מופעל"
 msgid "On the TV, phone or computer, open:"
 msgstr "בטלוויזיה, בטלפון או במחשב, פתח:"
 
-#: crates/nd-gui/src/pages/options.rs:564
+#: crates/nd-gui/src/pages/options.rs:562
 msgid "Only chosen applications"
 msgstr "רק אפליקציות נבחרות"
 
@@ -577,15 +577,15 @@ msgid ""
 "Miracast."
 msgstr "מוצגים רק מקלטים שמנגנים קבצים: Chromecast, טלוויזיות DLNA ו-Miracast."
 
-#: crates/nd-gui/src/pages/options.rs:507
+#: crates/nd-gui/src/pages/options.rs:505
 msgid "Only the window you pick; the rest stays private"
 msgstr "רק החלון שתבחר; כל השאר נשאר פרטי"
 
-#: crates/nd-gui/src/pages/options.rs:571
+#: crates/nd-gui/src/pages/options.rs:569
 msgid "Open sound settings"
 msgstr "פתיחת הגדרות השמע"
 
-#: crates/nd-gui/src/pages/options.rs:877
+#: crates/nd-gui/src/pages/options.rs:875
 msgid "Open your desktop's sound settings to choose the BigNetScreen output."
 msgstr ""
 "פתח את הגדרות השמע של סביבת שולחן העבודה כדי לבחור את הפלט BigNetScreen."
@@ -606,7 +606,7 @@ msgstr "השהה"
 msgid "Photos"
 msgstr "תמונות"
 
-#: crates/nd-gui/src/pages/options.rs:515
+#: crates/nd-gui/src/pages/options.rs:513
 msgid "Photos, videos and music, played by the receiver"
 msgstr "תמונות, סרטונים ומוזיקה, שהמקלט מנגן"
 
@@ -651,7 +651,7 @@ msgid "Restore defaults"
 msgstr "שחזור ברירות מחדל"
 
 #: crates/nd-gui/src/pages/media/mod.rs:236
-#: crates/nd-gui/src/pages/media/mod.rs:734
+#: crates/nd-gui/src/pages/media/mod.rs:730
 msgid "Resume"
 msgstr "המשך"
 
@@ -675,7 +675,7 @@ msgstr "בחירת קבצים"
 msgid "Select files below first"
 msgstr "בחר קודם קבצים למטה"
 
-#: crates/nd-gui/src/pages/media/mod.rs:509
+#: crates/nd-gui/src/pages/media/mod.rs:505
 msgid "Select files, then choose Share on a device above."
 msgstr "בחר קבצים ואז בחר “שיתוף” באחד המכשירים שלמעלה."
 
@@ -716,7 +716,7 @@ msgstr "שתף את המסך שלך עם טלוויזיות, מקרנים ודפ
 msgid "Sharing could not be completed"
 msgstr "לא ניתן היה להשלים את השיתוף"
 
-#: crates/nd-gui/src/app/wording.rs:57 crates/nd-gui/src/app/wording.rs:229
+#: crates/nd-gui/src/app/wording.rs:57 crates/nd-gui/src/app/wording.rs:244
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr "לא ניתן היה להשלים את השיתוף. פתח את “פרטים” כדי לראות מדוע."
 
@@ -747,7 +747,7 @@ msgstr "החלק ביותר, לצפייה"
 msgid "Sound"
 msgstr "שמע"
 
-#: crates/nd-gui/src/pages/options.rs:891
+#: crates/nd-gui/src/pages/options.rs:889
 msgid "Sound settings"
 msgstr "הגדרות שמע"
 
@@ -767,7 +767,7 @@ msgstr "הפסק שליחה"
 msgid "Stop sharing"
 msgstr "הפסקת השיתוף"
 
-#: crates/nd-gui/src/pages/options.rs:457
+#: crates/nd-gui/src/pages/options.rs:455
 msgid "Stop sharing to change it"
 msgstr "יש להפסיק את השיתוף כדי לשנות זאת"
 
@@ -783,7 +783,7 @@ msgstr "מפסיק…"
 msgid "Streaming"
 msgstr "מזרים"
 
-#: crates/nd-gui/src/app/wording.rs:152
+#: crates/nd-gui/src/app/wording.rs:167
 msgid "Tap or click the picture for full screen."
 msgstr "הקש או לחץ על התמונה למסך מלא."
 
@@ -791,7 +791,7 @@ msgstr "הקש או לחץ על התמונה למסך מלא."
 msgid "Test"
 msgstr "בדיקה"
 
-#: crates/nd-gui/src/app/wording.rs:138
+#: crates/nd-gui/src/app/wording.rs:153
 msgid "That PIN is not right. Check the computer's screen."
 msgstr "ה-PIN הזה שגוי. בדוק את המסך של המחשב."
 
@@ -846,11 +846,17 @@ msgstr ""
 "המכשיר הבא שיענה עבור מקלט זה ייחשב מהימן ויישמר. עשה זאת רק אם החלפת או "
 "איפסת אותו ואף אחד אחר אינו יכול לגשת לרשת הזו."
 
+#: crates/nd-gui/src/app/wording.rs:95
+#, fuzzy
+msgid ""
+"The receiver did not answer in time, so the screen was not sent. Try again."
+msgstr "המקלט לא ענה לבדיקת החיבור"
+
 #: crates/nd-gui/src/pages/mod.rs:216
 msgid "The receiver did not answer the connection check"
 msgstr "המקלט לא ענה לבדיקת החיבור"
 
-#: crates/nd-gui/src/app/wording.rs:149
+#: crates/nd-gui/src/app/wording.rs:164
 msgid "The sharing has ended."
 msgstr "השיתוף הסתיים."
 
@@ -866,7 +872,7 @@ msgstr "השמע שמלווה את התמונה."
 msgid "This computer's name"
 msgstr "השם של מחשב זה"
 
-#: crates/nd-gui/src/pages/options.rs:522
+#: crates/nd-gui/src/pages/options.rs:520
 msgid "This desktop cannot create an extra screen."
 msgstr "סביבת שולחן העבודה הזו אינה יכולה ליצור מסך נוסף."
 
@@ -876,15 +882,17 @@ msgid ""
 msgstr "ניתן למצוא את המכשיר הזה ברשת, אך BigNetScreen אינו יכול לשתף אליו."
 
 #: crates/nd-gui/src/app/wording.rs:89
+#, fuzzy
 msgid ""
 "This receiver did not prove it is the same device used before, so the screen "
 "was not sent. Someone on the network may be impersonating it. If you "
-"replaced or reset the device, choose Trust again on its row."
+"replaced or reset the device, choose Trust again on its row. A speaker group "
+"can also cause this, when another of its speakers answers."
 msgstr ""
 "מקלט זה לא הוכיח שהוא אותו מכשיר ששימש בעבר, ולכן המסך לא נשלח. ייתכן שמישהו "
 "ברשת מתחזה אליו. אם החלפת או איפסת את המכשיר, בחר “מתן אמון מחדש” בשורה שלו."
 
-#: crates/nd-gui/src/app/wording.rs:142
+#: crates/nd-gui/src/app/wording.rs:157
 msgid "Too many attempts. Wait half a minute and try again."
 msgstr "יותר מדי ניסיונות. המתן חצי דקה ונסה שוב."
 
@@ -907,7 +915,7 @@ msgid ""
 "browser."
 msgstr "הדלק את הטלוויזיה או המקרן ופתח את שיקוף המסך, או שתף עם דפדפן."
 
-#: crates/nd-gui/src/pages/options.rs:853
+#: crates/nd-gui/src/pages/options.rs:851
 msgid "Very high (1440p)"
 msgstr "גבוה מאוד (1440p)"
 
@@ -923,7 +931,7 @@ msgstr "הצגת ndi-sdk ב‑AUR"
 msgid "Waiting for the receiver…"
 msgstr "ממתין למקלט…"
 
-#: crates/nd-gui/src/app/wording.rs:135
+#: crates/nd-gui/src/app/wording.rs:150
 msgid "Watch"
 msgstr "צפייה"
 
@@ -947,7 +955,7 @@ msgstr "איזה מסך ברצונך לשתף?"
 msgid "Whole screen"
 msgstr "כל המסך"
 
-#: crates/nd-gui/src/pages/options.rs:670
+#: crates/nd-gui/src/pages/options.rs:668
 msgid "Width (pixels)"
 msgstr "רוחב (פיקסלים)"
 
@@ -971,7 +979,7 @@ msgstr "והזן את ה-PIN"
 msgid "delayed a few seconds"
 msgstr "בהשהיה של כמה שניות"
 
-#: crates/nd-gui/src/pages/media/mod.rs:512
+#: crates/nd-gui/src/pages/media/mod.rs:508
 msgid "{} file selected"
 msgid_plural "{} files selected"
 msgstr[0] "נבחר {} קובץ"

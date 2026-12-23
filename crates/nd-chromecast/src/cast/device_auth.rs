@@ -1,9 +1,9 @@
 //! Receiver identity on the Cast channel: the TLS certificate check and the
 //! DeviceAuth challenge that follows the handshake.
 //!
-//! [`CastCertVerifier`] accepts a receiver's self-issued chain;
-//! [`authenticate_device`] obtains the device key that [`crate::identity`]
-//! remembers on first use. Together they recognise a receiver seen before;
+//! [`CastCertVerifier`] accepts the chain a receiver presents, whoever issued
+//! it; [`authenticate_device`] obtains the device key that [`crate::identity`]
+//! remembers on first use. Together they recognize a receiver seen before;
 //! they do not prove the first one was genuine (see `SECURITY.md`).
 
 use std::sync::Arc;
@@ -24,8 +24,7 @@ use super::{PLATFORM_DEST, SOURCE_ID, WRITE_TIMEOUT};
 
 pub(super) const NS_DEVICE_AUTH: &str = "urn:x-cast:com.google.cast.tp.deviceauth";
 /// How long a receiver gets to answer the identity challenge. A Google
-/// receiver answers within milliseconds; one that never does is treated as
-/// unauthenticated rather than waited on.
+/// receiver answers within milliseconds.
 const AUTH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 // The messages below are `cast_channel.proto`'s DeviceAuth. Its enums stay
@@ -80,26 +79,33 @@ pub(super) struct DeviceAuthMessage {
     pub(super) error: Option<AuthError>,
 }
 
+/// What a receiver made of the identity challenge.
+#[derive(Debug, PartialEq)]
+pub(super) enum Proof {
+    /// The device key it proved: its certificate's SPKI.
+    Key(Vec<u8>),
+    /// It answered that it proves nothing.
+    Declined,
+    /// It did not answer within [`AUTH_TIMEOUT`].
+    Silent,
+}
+
 /// Asks the receiver to prove which device it is, before anything else is
 /// said on the channel.
 ///
-/// The TLS certificate cannot identify a receiver: it is self-signed and a
-/// Chromecast rotates it every two days. What stays is the device
+/// The TLS certificate cannot identify a receiver: any device can make one and
+/// a Chromecast rotates its own every two days. What stays is the device
 /// certificate it answers the challenge with, whose key signs our fresh nonce
-/// followed by this session's TLS certificate. Returns that key (the
-/// certificate's SPKI) once the signature verifies, binding the device to the
-/// connection just made.
+/// followed by this session's TLS certificate. Returns that key once the
+/// signature verifies, binding the device to the connection just made.
 ///
 /// Whether the key belongs to a device Google issued is not checked: that
 /// takes Cast's own root CA and revocation list (see [`CastCertVerifier`]).
 /// Remembering the key on first use, as VLC remembers a receiver's TLS key,
 /// is what [`crate::identity`] does with it.
 ///
-/// `None` when the receiver declines or does not answer within
-/// [`AUTH_TIMEOUT`]; an answer that fails verification is an error.
-pub(super) async fn authenticate_device(
-    stream: &mut TlsStream<TcpStream>,
-) -> Result<Option<Vec<u8>>> {
+/// An answer that fails verification is an error.
+pub(super) async fn authenticate_device(stream: &mut TlsStream<TcpStream>) -> Result<Proof> {
     let peer = stream
         .get_ref()
         .1
@@ -147,7 +153,7 @@ pub(super) async fn authenticate_device(
         Ok(Ok(Some(msg))) => msg.payload_binary.unwrap_or_default(),
         Ok(Ok(None)) | Err(_) => {
             tracing::info!("the receiver did not answer the identity challenge");
-            return Ok(None);
+            return Ok(Proof::Silent);
         }
         Ok(Err(err)) => return Err(err),
     };
@@ -157,9 +163,9 @@ pub(super) async fn authenticate_device(
             error = ?reply.error.map(|e| e.error_type),
             "the receiver declined the identity challenge"
         );
-        return Ok(None);
+        return Ok(Proof::Declined);
     };
-    verify_auth_response(&nonce, &peer, &response).map(Some)
+    verify_auth_response(&nonce, &peer, &response).map(Proof::Key)
 }
 
 /// Checks a DeviceAuth answer against our nonce and the session's TLS
@@ -190,11 +196,11 @@ fn verify_auth_response(nonce: &[u8], peer_der: &[u8], response: &AuthResponse) 
 
 /// Certificate verifier for Cast receivers.
 ///
-/// A Chromecast presents a chain issued by a Google CA that is in no system
-/// trust store, for a name that is not the IP connected to. The presented
-/// chain's root becomes an ad-hoc anchor and webpki's validation runs on top
-/// of it: every signature, the validity period and the key usage are still
-/// checked; only the anchor's provenance and the host name are waived.
+/// A Chromecast presents a certificate no system trust store vouches for, for a
+/// name that is not the IP connected to. The presented chain's root becomes an
+/// ad-hoc anchor and webpki's validation runs on top of it: every signature, the
+/// validity period and the key usage are still checked; only the anchor's
+/// provenance and the host name are waived.
 ///
 /// This checks a certificate, not a receiver. [`authenticate_device`] and
 /// [`crate::identity`] hold a receiver to the device key it proved on first
