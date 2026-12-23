@@ -726,6 +726,10 @@ msgstr[0] "Naraz môžete vybrať najviac {} súbor."
 msgstr[1] "Naraz môžete vybrať najviac {} súbory."
 msgstr[2] "Naraz môžete vybrať najviac {} súborov."
 
+#: crates/nd-gui/src/app/mod.rs
+msgid "Send the picture over Wi-Fi"
+msgstr ""
+
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Sending files…"
 msgstr "Odosielanie súborov…"

@@ -729,6 +729,10 @@ msgstr[0] "За раз можна вибрати не більше {} файлу
 msgstr[1] "За раз можна вибрати не більше {} файлів."
 msgstr[2] "За раз можна вибрати не більше {} файлів."
 
+#: crates/nd-gui/src/app/mod.rs
+msgid "Send the picture over Wi-Fi"
+msgstr ""
+
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Sending files…"
 msgstr "Надсилання файлів…"

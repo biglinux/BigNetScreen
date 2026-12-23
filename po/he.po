@@ -697,6 +697,10 @@ msgid_plural "Select up to {} files at a time."
 msgstr[0] "ניתן לבחור עד קובץ {} בכל פעם."
 msgstr[1] "ניתן לבחור עד {} קבצים בכל פעם."
 
+#: crates/nd-gui/src/app/mod.rs
+msgid "Send the picture over Wi-Fi"
+msgstr ""
+
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Sending files…"
 msgstr "שולח קבצים…"

@@ -732,6 +732,10 @@ msgstr[0] "Można wybrać naraz najwyżej {} plik."
 msgstr[1] "Można wybrać naraz najwyżej {} pliki."
 msgstr[2] "Można wybrać naraz najwyżej {} plików."
 
+#: crates/nd-gui/src/app/mod.rs
+msgid "Send the picture over Wi-Fi"
+msgstr ""
+
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Sending files…"
 msgstr "Wysyłanie plików…"
