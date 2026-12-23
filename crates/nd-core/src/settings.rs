@@ -510,27 +510,18 @@ fn unless_unreadable(file: Loaded, in_force: Loaded) -> Loaded {
     }
 }
 
-/// Applies new settings and writes them to disk.
-///
-/// Returns a persistence error so the caller can keep the change visible.
-///
-/// # Errors
-///
-/// Those of [`persist`].
-pub fn set(settings: Settings) -> std::io::Result<()> {
-    set_in_memory(&settings);
-    persist()
-}
-
 /// Applies new settings to the running process without touching the disk.
 ///
 /// For callers that write on their own schedule: the preferences page
 /// coalesces a slider's stream of values into one [`persist`] instead of a
-/// write per pixel of movement. [`set`] does both at once.
+/// write per pixel of movement.
+///
+/// Settings equal to those in force are to be saved too: restoring the defaults
+/// replaces whatever the file holds.
 pub fn set_in_memory(settings: &Settings) {
     let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
     let loaded = current.get_or_insert_with(load_current);
-    loaded.unsaved |= loaded.settings != *settings;
+    loaded.unsaved = true;
     loaded.settings = settings.clone();
     crate::latency::set(settings.latency);
 }
@@ -557,15 +548,6 @@ pub fn persist() -> std::io::Result<()> {
         loaded.unsaved = loaded.settings != written.settings;
     }
     Ok(())
-}
-
-/// Resets everything to the defaults, on disk as well.
-///
-/// # Errors
-///
-/// Those of [`set`].
-pub fn reset() -> std::io::Result<()> {
-    set(Settings::default())
 }
 
 #[cfg(test)]
@@ -810,9 +792,10 @@ mod tests {
             unsaved: false,
         });
         set_in_memory(&Settings::default());
-        let kept = current_loaded().read_error;
+        let kept = current_loaded();
         *CURRENT.write().unwrap() = restore;
-        assert_eq!(kept, Some(std::io::ErrorKind::PermissionDenied));
+        assert_eq!(kept.read_error, Some(std::io::ErrorKind::PermissionDenied));
+        assert!(kept.unsaved, "restored defaults still go to the file");
     }
 
     #[test]
