@@ -4,8 +4,8 @@
 //! Acknowledgements move each track's [`AckWindow`], retransmission requests
 //! go to that track's [`super::worker`], receiver reports and the playout
 //! delay the receiver applies go to the track's [`Link`], and picture-loss
-//! requests ask the video thread for a key frame. Every accepted packet is
-//! also the receiver's sign of life.
+//! requests ask the video thread for a key frame. Accepted Cast feedback and
+//! picture-loss requests are also the receiver's sign of life.
 
 use std::collections::HashMap;
 use std::net::UdpSocket;
@@ -118,13 +118,17 @@ impl FeedbackRoutes {
             };
             // Stale or reordered feedback must not move the window, nor have
             // its repairs served.
-            if !track
-                .window
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .acknowledge(feedback.checkpoint_frame_id, feedback.reference_time)
-            {
-                continue;
+            let acknowledged = {
+                let mut window = track.window.lock().unwrap_or_else(PoisonError::into_inner);
+                if !window.acknowledge(feedback.checkpoint_frame_id, feedback.reference_time) {
+                    continue;
+                }
+                window.checkpoint()
+            };
+            if self.video_ssrc == Some(feedback.sender_ssrc) && acknowledged >= 0 {
+                signals
+                    .picture_shown
+                    .send_if_modified(|shown| !std::mem::replace(shown, true));
             }
             signals.receiver_alive.fetch_add(1, Ordering::Relaxed);
             track
@@ -235,6 +239,28 @@ mod tests {
         assert_eq!(video_window.lock().unwrap().checkpoint(), 0);
         assert!(video_nacks.try_recv().is_err());
         assert_eq!(signals.receiver_alive.load(Ordering::Relaxed), 1);
+    }
+
+    /// Reordered on the way: older than what the window already knows.
+    #[test]
+    fn stale_feedback_changes_nothing() {
+        let (mut routes, video, _) = routes();
+        let window = Arc::new(Mutex::new(AckWindow::default()));
+        let nacks = routes.add_track(video, window.clone(), Arc::default());
+        for id in 0..4 {
+            window.lock().unwrap().sent(id);
+        }
+        let signals = signals();
+        routes.route(&feedback(VIDEO_RECEIVER, video, 255, None), &signals);
+        assert!(!*signals.picture_shown.borrow(), "nothing arrived yet");
+        routes.route(&feedback(VIDEO_RECEIVER, video, 2, None), &signals);
+        assert!(*signals.picture_shown.borrow());
+        let alive = signals.receiver_alive.load(Ordering::Relaxed);
+
+        routes.route(&feedback(VIDEO_RECEIVER, video, 1, Some(2)), &signals);
+        assert_eq!(window.lock().unwrap().checkpoint(), 2);
+        assert!(nacks.try_recv().is_err());
+        assert_eq!(signals.receiver_alive.load(Ordering::Relaxed), alive);
     }
 
     #[test]
