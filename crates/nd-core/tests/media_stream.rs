@@ -545,6 +545,32 @@ fn clusters_of_any_size_are_cut() {
     assert_eq!(pictures, [25, 25, 25]);
 }
 
+#[test]
+fn abandoned_or_swapped_cut_is_refused() {
+    use nd_core::remux::RemuxPlan;
+    pipeline::init().unwrap();
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/uneven-clusters.mkv"
+    );
+    let film = std::env::temp_dir().join(format!("nd-remux-swapped-{}", std::process::id()));
+    std::fs::copy(fixture, &film).unwrap();
+    let plan = RemuxPlan::new(&film, None).expect("an H.264 film has a plan");
+    assert!(plan.segment(&film, 0, &AtomicBool::new(true)).is_err());
+    // Opening a FIFO would wait for a writer that never comes.
+    std::fs::remove_file(&film).unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(&film)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let swapped = plan.segment(&film, 0, &AtomicBool::new(false));
+    let planned = RemuxPlan::new(&film, None);
+    std::fs::remove_file(&film).unwrap();
+    assert!(swapped.is_err());
+    assert_eq!(planned, None);
+}
+
 /// A dubbed track may start late and end early: the picture goes on, and every
 /// segment lists the same two tracks. A film cut from a recording also keeps
 /// the recording's timestamps.

@@ -19,6 +19,31 @@ pub(crate) struct Cue {
     pub text: String,
 }
 
+/// The lines read from one track, bounded: an index may point thousands of
+/// lines at the same bytes, so the file's size bounds nothing.
+#[derive(Default)]
+pub(crate) struct Lines {
+    cues: Vec<Cue>,
+    bytes: usize,
+}
+
+impl Lines {
+    /// Takes a line, or refuses the track with `None` past [`MAX_CUES`] lines
+    /// or [`MAX_SUBTITLE_BYTES`](super::MAX_SUBTITLE_BYTES) of text.
+    pub(crate) fn push(&mut self, cue: Cue) -> Option<()> {
+        self.bytes = self.bytes.saturating_add(cue.text.len());
+        if self.cues.len() >= MAX_CUES || self.bytes as u64 > super::MAX_SUBTITLE_BYTES {
+            return None;
+        }
+        self.cues.push(cue);
+        Some(())
+    }
+
+    pub(crate) fn into_cues(self) -> Vec<Cue> {
+        self.cues
+    }
+}
+
 /// The lines in WebVTT, in time order. A line without an end lasts until the
 /// next one starts, at most [`DEFAULT_SECONDS`].
 pub(crate) fn webvtt(mut cues: Vec<Cue>) -> String {
@@ -174,6 +199,22 @@ mod tests {
             vtt,
             "WEBVTT\n\n00:00:01.000 --> 00:00:02.500\none\n\n00:00:04.000 --> 00:00:08.000\ntwo\n"
         );
+    }
+
+    #[test]
+    fn track_text_is_bounded() {
+        let cue = |bytes: usize| Cue {
+            start: 0,
+            end: None,
+            text: "x".repeat(bytes),
+        };
+        let limit = usize::try_from(crate::subtitles::MAX_SUBTITLE_BYTES).unwrap();
+        let mut lines = Lines::default();
+        assert_eq!(lines.push(cue(limit)), Some(()));
+        assert_eq!(lines.push(cue(1)), None);
+        let mut lines = Lines::default();
+        assert!((0..MAX_CUES).all(|_| lines.push(cue(0)).is_some()));
+        assert_eq!(lines.push(cue(0)), None);
     }
 
     #[test]

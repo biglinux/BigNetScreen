@@ -562,6 +562,39 @@ mod tests {
     }
 
     #[test]
+    fn online_failure_hides_the_address() {
+        use futures::StreamExt;
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for mut client in listener.incoming().flatten() {
+                let _ = client.read(&mut [0; 1024]);
+                let _ = client.write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+        let source = VideoSource::Media {
+            source: crate::media::MediaSource::Url(format!("http://{address}/secret-film")),
+            kind: crate::media::MediaKind::Video,
+            title: "film".into(),
+            subtitle: None,
+        };
+        let description = format!("{} ! fakesink", source.description());
+        let (pipeline, mut events) = build_pipeline(&description, 0).unwrap();
+        let guard = PipelineGuard::new(pipeline);
+        let _ = guard.pipeline().set_state(gst::State::Playing);
+        let event = futures::executor::block_on(events.next());
+        assert!(
+            matches!(event, Some(PipelineEvent::Error { .. })),
+            "{event:?}"
+        );
+        let told = format!("{event:?}");
+        assert!(!told.contains("secret"), "{told}");
+    }
+
+    #[test]
     fn pipeline_guard_sets_null() {
         // A pipeline dropped while playing leaves its elements running.
         init().expect("gstreamer");

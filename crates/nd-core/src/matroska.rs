@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 
-use crate::subtitles::cues::{Cue, MAX_CUES, MAX_LINE_BYTES, ass_text, plain_text};
+use crate::subtitles::cues::{Cue, Lines, MAX_CUES, MAX_LINE_BYTES, ass_text, plain_text};
 
 const EBML: u32 = 0x1A45_DFA3;
 const SEGMENT: u32 = 0x1853_8067;
@@ -100,7 +100,7 @@ pub(crate) fn subtitle_cues(file: &File, place: u32) -> Found<Vec<Cue>> {
     let cues = reader.whole(leading.get(&CUES)?, MAX_CUES_BYTES)?;
     let positions = block_positions(&cues, track.number)?;
     let mut clusters = BTreeMap::new();
-    let mut lines = Vec::with_capacity(positions.len());
+    let mut lines = Lines::default();
     for (cluster, relative, cue_duration) in positions {
         let cluster_at = segment.start.checked_add(cluster)?;
         let (data_start, timestamp) = match clusters.get(&cluster_at) {
@@ -126,9 +126,9 @@ pub(crate) fn subtitle_cues(file: &File, place: u32) -> Found<Vec<Cue>> {
             Codec::Utf8 => plain_text(&text),
             Codec::Ass => plain_text(&ass_text(&text)),
         };
-        lines.push(Cue { start, end, text });
+        lines.push(Cue { start, end, text })?;
     }
-    Some(lines)
+    Some(lines.into_cues())
 }
 
 /// The times, in nanoseconds, of the first video track's key frames the

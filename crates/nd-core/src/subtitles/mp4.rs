@@ -16,7 +16,7 @@
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 
-use super::cues::{Cue, MAX_CUES, plain_text};
+use super::cues::{Cue, Lines, MAX_CUES, plain_text};
 
 /// The largest `moov` read whole: its tables run to a few megabytes for a
 /// long film.
@@ -56,7 +56,7 @@ pub(super) fn mp4_cues(file: &File, place: u32) -> Option<Vec<Cue>> {
     if offsets.len() != sizes.len() || durations.len() < sizes.len() {
         return None;
     }
-    let mut lines = Vec::with_capacity(sizes.len());
+    let mut lines = Lines::default();
     let mut ticks = 0u64;
     for ((offset, size), duration) in offsets.iter().zip(&sizes).zip(&durations) {
         let start = nanoseconds(ticks, timescale)?;
@@ -73,9 +73,9 @@ pub(super) fn mp4_cues(file: &File, place: u32) -> Option<Vec<Cue>> {
             start,
             end: Some(end),
             text: plain_text(&String::from_utf8_lossy(text)),
-        });
+        })?;
     }
-    Some(lines)
+    Some(lines.into_cues())
 }
 
 /// The `moov` box's contents, found among the top-level boxes by their

@@ -657,6 +657,11 @@ mod tests {
         };
         let url = server.url();
         assert!(url.starts_with("http://"), "{url}");
+        assert_eq!(
+            server.local_addr().ip(),
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            "the stream is offered only on the receiver's side"
+        );
         assert!(
             url.contains(&server.local_addr().port().to_string()),
             "{url}"
@@ -698,6 +703,36 @@ mod tests {
         let response = client.await.unwrap();
         assert!(response.starts_with("HTTP/1.1 404"), "{response}");
     }
+    #[tokio::test]
+    async fn stranger_is_closed_unread() {
+        gst::init().unwrap();
+        let server = StreamServer {
+            listener: TcpListener::bind("127.0.0.1:0").await.unwrap(),
+            path: "/test".into(),
+            allowed: IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2)),
+            local_addr: "127.0.0.1:0".parse().unwrap(),
+            media: CAST_MEDIA,
+            attendance: Arc::default(),
+        };
+        let address = server.listener.local_addr().unwrap();
+        let sink = gst::ElementFactory::make("multisocketsink")
+            .build()
+            .unwrap();
+        let (cancel, cancelled) = tokio::sync::watch::channel(false);
+        let serving = tokio::spawn(async move { server.serve(sink, || Ok(()), cancelled).await });
+        // A stranger that says nothing would hold the receiver's place for the
+        // whole request timeout.
+        let mut stranger = TcpStream::connect(address).await.unwrap();
+        let mut answer = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), stranger.read_to_end(&mut answer))
+            .await
+            .expect("closed at once")
+            .unwrap();
+        assert!(answer.is_empty());
+        cancel.send_replace(true);
+        serving.await.unwrap().unwrap();
+    }
+
     #[tokio::test]
     async fn stalled_reader_hits_queue_bound() {
         use crate::pipeline::{self, PipelineGuard, StreamConfig, VideoSource, VideoTarget};

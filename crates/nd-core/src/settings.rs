@@ -713,6 +713,31 @@ mod tests {
     }
 
     #[test]
+    fn name_writes_no_other_key() {
+        let settings = Settings {
+            device_name: "TV\r\nport = 1".to_string(),
+            ..Default::default()
+        };
+        let read = Settings::from_file(&settings.to_file());
+        assert_eq!(read.port, 0);
+        assert_eq!(read.device_name, "TV  port = 1");
+    }
+
+    #[test]
+    fn change_keeps_unread_file_protected() {
+        let _exclusive = crate::latency::exclusive();
+        let restore = CURRENT.read().unwrap().clone();
+        *CURRENT.write().unwrap() = Some(Loaded {
+            settings: Settings::default(),
+            read_error: Some(std::io::ErrorKind::PermissionDenied),
+        });
+        set_in_memory(&Settings::default());
+        let kept = current_loaded().read_error;
+        *CURRENT.write().unwrap() = restore;
+        assert_eq!(kept, Some(std::io::ErrorKind::PermissionDenied));
+    }
+
+    #[test]
     fn blank_name_falls_back() {
         let settings = Settings {
             device_name: "   ".to_string(),

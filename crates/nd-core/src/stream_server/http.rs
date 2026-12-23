@@ -117,7 +117,7 @@ pub(super) fn response_headers(verdict: Verdict, media: MediaType) -> String {
 ///
 /// Public so file serving rejects exactly what this server rejects.
 pub fn request_line(request: &str) -> Option<(&str, &str)> {
-    if !request.is_ascii() || request.len() > MAX_REQUEST_BYTES {
+    if request.len() > MAX_REQUEST_BYTES {
         return None;
     }
     let mut lines = request.strip_suffix("\r\n\r\n")?.split("\r\n");
@@ -127,7 +127,7 @@ pub fn request_line(request: &str) -> Option<(&str, &str)> {
         || method.is_empty()
         || !method.bytes().all(token_char)
         || !target.starts_with('/')
-        || target.bytes().any(|b| b <= 32 || b == 127)
+        || target.bytes().any(|b| b <= 32 || b >= 127)
         || !matches!(version, "HTTP/1.0" | "HTTP/1.1")
     {
         return None;
@@ -357,11 +357,27 @@ mod tests {
             "GET /secret HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\n\r\n",
             "GET /secret HTTP/1.1\r\nHost: a\r\n folded: bad\r\n\r\n",
             "GET /secret HTTP/1.1\r\nHost: a\r\nX: \0\r\n\r\n",
+            "GET /secret HTTP/1.1\r\nHost: a\r\nRange: bytes=0-\r\nRange: bytes=1-\r\n\r\n",
+            "GET /secret HTTP/1.1 extra\r\nHost: a\r\n\r\n",
+            "GET /secret HTTP/2.0\r\nHost: a\r\n\r\n",
+            "G(T /secret HTTP/1.1\r\nHost: a\r\n\r\n",
+            "GET http://a/secret HTTP/1.1\r\nHost: a\r\n\r\n",
+            "GET /sec\tret HTTP/1.1\r\nHost: a\r\n\r\n",
+            "GET /secr\u{e9}t HTTP/1.1\r\nHost: a\r\n\r\n",
+            &format!(
+                "GET /secret HTTP/1.1\r\nHost: a\r\nX: {}\r\n\r\n",
+                "x".repeat(MAX_REQUEST_BYTES)
+            ),
         ] {
             assert!(request_line(raw).is_none(), "accepted {raw:?}");
         }
         assert_eq!(
             request_line("GET /secret HTTP/1.0\r\n\r\n"),
+            Some(("GET", "/secret"))
+        );
+        // A television may send its name; RFC 9110, 5.5 allows such values.
+        assert_eq!(
+            request_line("GET /secret HTTP/1.1\r\nHost: a\r\nX-Name: S\u{e3}o\r\n\r\n"),
             Some(("GET", "/secret"))
         );
     }
