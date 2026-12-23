@@ -412,6 +412,9 @@ impl Engine {
     }
 
     async fn set_auto_discovery(&mut self, on: bool) -> Result<(), String> {
+        // The whole file is written back: what the window or an editor saved
+        // since this process read it must be in it.
+        self.settings = settings::reload();
         self.settings.auto_discovery = on;
         settings::set_in_memory(&self.settings);
         let persisted = tokio::task::spawn_blocking(settings::persist)
