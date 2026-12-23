@@ -12,7 +12,7 @@ use nd_core::pipeline::{
 };
 use nd_core::subtitles::{Argb, SubtitleStyle};
 
-use support::{first_pmt_stream_types, play, pull, write_fixture};
+use support::{first_pmt_stream_types, play, pull, write_fixture, write_fixture_with};
 
 mod support;
 
@@ -400,6 +400,51 @@ fn chosen_tracks_are_sent() {
         assert_eq!(play_tracks(&film, tracks, seconds), (pitch, line.into()));
     }
     for path in [first, second, beside, film] {
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+/// Closed captions are a track too, though none is drawn.
+#[test]
+fn captions_keep_their_place() {
+    use nd_core::media::{Subtitle, TrackChoice};
+    pipeline::init().unwrap();
+    let temp = |name: &str| {
+        std::env::temp_dir().join(format!("nd-captions-{}-{name}", std::process::id()))
+    };
+    let (lines, film) = (temp("line.srt"), temp("film.mp4"));
+    std::fs::write(&lines, "1\n00:00:00,000 --> 00:00:05,000\nTEXT\n").unwrap();
+    let description = format!(
+        "qtmux name=mux ! filesink location=\"{}\" \
+         videotestsrc num-buffers=150 ! video/x-raw,width=160,height=90,framerate=30/1 \
+         ! x264enc speed-preset=ultrafast ! mux. \
+         appsrc name=captions format=time \
+         caps=closedcaption/x-cea-608,format=s334-1a,framerate=30/1 ! mux.caption_0 \
+         filesrc location=\"{}\" ! subparse ! mux.",
+        film.display(),
+        lines.display()
+    );
+    write_fixture_with(&description, |writer| {
+        let captions = writer.by_name("captions").unwrap();
+        for frame in 0..150 {
+            // CTA-608's "resume caption loading", in its first field.
+            let mut caption = gst::Buffer::from_slice([0x80, 0x94, 0x20]);
+            let buffer = caption.get_mut().unwrap();
+            buffer.set_pts(gst::ClockTime::from_mseconds(frame * 1000 / 30));
+            buffer.set_duration(gst::ClockTime::from_mseconds(1000 / 30));
+            let pushed: gst::FlowReturn = captions.emit_by_name("push-buffer", &[&caption]);
+            assert_eq!(pushed, gst::FlowReturn::Ok);
+        }
+        let ended: gst::FlowReturn = captions.emit_by_name("end-of-stream", &[]);
+        assert_eq!(ended, gst::FlowReturn::Ok);
+    });
+    let tracks = TrackChoice {
+        audio: None,
+        subtitle: Some(Subtitle::Track(1)),
+        ..TrackChoice::default()
+    };
+    assert_eq!(play_tracks(&film, tracks, 0.0), (None, "TEXT".into()));
+    for path in [lines, film] {
         std::fs::remove_file(path).unwrap();
     }
 }
