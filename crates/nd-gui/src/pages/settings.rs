@@ -136,8 +136,10 @@ impl Component for SettingsPage {
                                 sender.input(SettingsMsg::SetHardwareEncoding(row.is_active()));
                             } @hardware_encoding_handler,
                         },
+                        // libadwaita hides its spin row, with all inside, from
+                        // screen readers.
                         #[name = "port"]
-                        adw::SpinRow {
+                        adw::SpinRow::builder().accessible_role(gtk::AccessibleRole::ListItem).build() -> adw::SpinRow {
                             set_title: &tr!("Fixed port"),
                             add_prefix = &gtk::Image { set_icon_name: Some("network-wired-symbolic"), set_pixel_size: 22, set_valign: gtk::Align::Center, add_css_class: "settings-icon" },
                             set_subtitle: &tr!(
