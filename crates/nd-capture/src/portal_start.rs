@@ -74,12 +74,10 @@ pub(crate) async fn start(
 }
 
 fn parse_response(status: u32, mut properties: Properties) -> Result<StartedStream> {
-    if status != 0 {
-        return Err(error(if status == 1 {
-            "screen selection was cancelled"
-        } else {
-            "the portal could not start screen capture"
-        }));
+    match status {
+        0 => {}
+        1 => return Err(NdError::Cancelled),
+        _ => return Err(error("the portal could not start screen capture")),
     }
     let value = properties
         .remove("streams")
@@ -174,6 +172,19 @@ mod tests {
             assert!(parse_response(0, response(None, (10, 10), count)).is_err());
         }
         assert!(parse_response(0, response(None, (-1, 10), 1)).is_err());
-        assert!(parse_response(1, response(None, (10, 10), 1)).is_err());
+        assert!(matches!(
+            parse_response(1, response(None, (10, 10), 1)),
+            Err(NdError::Cancelled)
+        ));
+        assert!(matches!(
+            parse_response(2, response(None, (10, 10), 1)),
+            Err(NdError::Capture(_))
+        ));
+        for (length, taken) in [(4096, true), (4097, false)] {
+            let mut answer = response(None, (10, 10), 1);
+            let token = Variant::from("t".repeat(length)).try_to_owned().unwrap();
+            answer.insert("restore_token".into(), token);
+            assert_eq!(parse_response(0, answer).is_ok(), taken, "{length}");
+        }
     }
 }
