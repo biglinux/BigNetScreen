@@ -14,7 +14,7 @@ msgstr ""
 "Plural-Forms: nplurals=1; plural=0;\n"
 "X-Generator: LangForge\n"
 
-#: crates/nd-gui/src/pages/settings.rs:135
+#: crates/nd-gui/src/pages/settings.rs:143
 msgid ""
 "0 lets the system choose. Set one only if you opened a port on your firewall "
 "by hand."
@@ -22,7 +22,7 @@ msgstr ""
 "0 の場合はシステムが選択します。ファイアウォールで手動でポートを開放した場合"
 "にのみ設定してください。"
 
-#: crates/nd-gui/src/pages/options.rs:509
+#: crates/nd-gui/src/pages/options.rs:525
 msgid "A new screen beside yours, to use as a second monitor"
 msgstr "今の画面の横に追加する新しい画面。セカンドモニターとして使えます"
 
@@ -34,7 +34,7 @@ msgstr "ストリームがすでに実行されています"
 msgid "A window"
 msgstr "ウィンドウ"
 
-#: crates/nd-gui/src/app/mod.rs:733
+#: crates/nd-gui/src/app/mod.rs:744
 msgid "About BigNetScreen"
 msgstr "BigNetScreen について"
 
@@ -42,32 +42,32 @@ msgstr "BigNetScreen について"
 msgid "Add a folder"
 msgstr "フォルダーを追加"
 
-#: crates/nd-gui/src/pages/share.rs:181 crates/nd-gui/src/pages/share.rs:448
+#: crates/nd-gui/src/pages/share.rs:181 crates/nd-gui/src/pages/share.rs:450
 #, fuzzy
 msgid "Address copied"
 msgstr "アドレス"
 
-#: crates/nd-gui/src/pages/options.rs:563
+#: crates/nd-gui/src/pages/options.rs:579
 msgid "Adds a “BigNetScreen” output: only what you send to it is shared"
 msgstr "「BigNetScreen」出力を追加します。そこに送ったものだけが共有されます"
 
-#: crates/nd-gui/src/pages/settings.rs:117
+#: crates/nd-gui/src/pages/settings.rs:124
 msgid "Advanced"
 msgstr "詳細設定"
 
-#: crates/nd-gui/src/pages/mod.rs:144
+#: crates/nd-gui/src/pages/mod.rs:145
 msgid "AirPlay"
 msgstr "AirPlay"
 
-#: crates/nd-gui/src/pages/options.rs:587
+#: crates/nd-gui/src/pages/options.rs:603
 msgid "All"
 msgstr "すべて"
 
-#: crates/nd-gui/src/pages/options.rs:557
+#: crates/nd-gui/src/pages/options.rs:573
 msgid "All computer sound"
 msgstr "コンピューターのすべての音"
 
-#: crates/nd-gui/src/pages/share.rs:313
+#: crates/nd-gui/src/pages/share.rs:315
 msgid ""
 "Any phone, tablet or computer on this network opens an address and enters a "
 "PIN"
@@ -75,7 +75,7 @@ msgstr ""
 "このネットワーク上のスマートフォン、タブレット、コンピューターでアドレスを開"
 "き、PINを入力します"
 
-#: crates/nd-gui/src/pages/options.rs:224
+#: crates/nd-gui/src/pages/options.rs:226
 msgid "Audio"
 msgstr "オーディオ"
 
@@ -88,15 +88,15 @@ msgstr ""
 "かかることがあります。インストールが完了するまでアプリを開いたままにしてくだ"
 "さい。"
 
-#: crates/nd-gui/src/pages/settings.rs:84
+#: crates/nd-gui/src/pages/settings.rs:90
 msgid "Automatic"
 msgstr "自動"
 
-#: crates/nd-gui/src/pages/settings.rs:98
+#: crates/nd-gui/src/pages/settings.rs:104
 msgid "Automatic discovery"
 msgstr "自動検出"
 
-#: crates/nd-gui/src/app/wording.rs:27 crates/nd-gui/src/pages/mod.rs:336
+#: crates/nd-gui/src/app/wording.rs:27 crates/nd-gui/src/pages/mod.rs:337
 msgid "Automatic discovery is off"
 msgstr "自動検出はオフです"
 
@@ -105,12 +105,12 @@ msgid "Available"
 msgstr "利用可能"
 
 #: crates/nd-gui/src/pages/media/mod.rs:230
-#: crates/nd-gui/src/pages/media/mod.rs:735
+#: crates/nd-gui/src/pages/media/mod.rs:740
 msgid "Back 10 seconds"
 msgstr "10秒戻る"
 
-#: crates/nd-gui/src/pages/options.rs:263
-#: crates/nd-gui/src/pages/options.rs:447
+#: crates/nd-gui/src/pages/options.rs:265
+#: crates/nd-gui/src/pages/options.rs:452
 msgid "Balanced"
 msgstr "バランス"
 
@@ -120,7 +120,7 @@ msgid ""
 "that its data folder can be read and written, then choose Trust again."
 msgstr ""
 
-#: crates/nd-gui/src/pages/mod.rs:342
+#: crates/nd-gui/src/pages/mod.rs:343
 msgid ""
 "BigNetScreen finds receivers and shares through its service, bignetscreend. "
 "Reinstall BigNetScreen to restore it."
@@ -128,7 +128,7 @@ msgstr ""
 "BigNetScreenは、サービス「bignetscreend」を通じてレシーバーを検出し、共有しま"
 "す。復元するにはBigNetScreenを再インストールしてください。"
 
-#: crates/nd-gui/src/pages/options.rs:304
+#: crates/nd-gui/src/pages/options.rs:306
 msgid ""
 "Buffering smooths uneven playback and delays everything, the pointer "
 "included. Chromecast may ignore it."
@@ -136,36 +136,36 @@ msgstr ""
 "バッファリングは再生のむらを抑えますが、ポインターも含めてすべてが遅れます。"
 "Chromecastでは無視される場合があります。"
 
-#: crates/nd-gui/src/app/dialogs.rs:126 crates/nd-gui/src/pages/settings.rs:222
-#: crates/nd-gui/src/pages/share.rs:470
+#: crates/nd-gui/src/app/dialogs.rs:126 crates/nd-gui/src/pages/settings.rs:228
+#: crates/nd-gui/src/pages/share.rs:472
 msgid "Cancel"
 msgstr "キャンセル"
 
-#: crates/nd-gui/src/pages/settings.rs:164
+#: crates/nd-gui/src/pages/settings.rs:166
 msgid "Changes are saved automatically"
 msgstr "変更は自動的に保存されます"
 
-#: crates/nd-gui/src/pages/mod.rs:337
+#: crates/nd-gui/src/pages/mod.rs:338
 msgid "Choose Search to look once."
 msgstr "一度だけ検索するには「検索」を選んでください。"
 
-#: crates/nd-gui/src/pages/media/library.rs:140
+#: crates/nd-gui/src/pages/media/library.rs:158
 msgid "Choose a folder"
 msgstr "フォルダーを選択"
 
-#: crates/nd-gui/src/pages/media/library.rs:142
+#: crates/nd-gui/src/pages/media/library.rs:160
 msgid "Choose files"
 msgstr "ファイルを選択"
 
-#: crates/nd-gui/src/pages/options.rs:588
+#: crates/nd-gui/src/pages/options.rs:604
 msgid "Chosen apps"
 msgstr "選択したアプリ"
 
-#: crates/nd-gui/src/pages/mod.rs:138
+#: crates/nd-gui/src/pages/mod.rs:139
 msgid "Chromecast"
 msgstr "Chromecast"
 
-#: crates/nd-gui/src/pages/share.rs:265
+#: crates/nd-gui/src/pages/share.rs:267
 msgid ""
 "Chromecast and DLNA receivers must be on the same network. For Miracast, "
 "open screen mirroring on the TV, then search again."
@@ -173,12 +173,19 @@ msgstr ""
 "ChromecastとDLNAのレシーバーは同じネットワーク上にある必要があります。"
 "Miracastの場合は、テレビで画面ミラーリングを開いてから再度検索してください。"
 
+#: crates/nd-gui/src/pages/settings.rs:87
+#, fuzzy
+msgid "Chromecast, DLNA and AirPlay receivers are on the local network"
+msgstr ""
+"Chromecast を使うには、両方のデバイスを同じ Wi-Fi ネットワークに接続してくだ"
+"さい。"
+
 #: crates/nd-gui/src/pages/media/mod.rs:170
 msgid "Clear queue"
 msgstr "再生キューをクリア"
 
 #: crates/nd-gui/src/app/dialogs.rs:50 crates/nd-gui/src/app/dialogs.rs:301
-#: crates/nd-gui/src/app/dialogs.rs:323 crates/nd-gui/src/pages/options.rs:890
+#: crates/nd-gui/src/app/dialogs.rs:323 crates/nd-gui/src/pages/options.rs:923
 msgid "Close"
 msgstr "閉じる"
 
@@ -190,13 +197,13 @@ msgstr "保存せずに閉じる"
 msgid "Connected"
 msgstr "接続済み"
 
-#: crates/nd-gui/src/pages/mod.rs:327
+#: crates/nd-gui/src/pages/mod.rs:328
 msgid "Connecting to the sharing service…"
 msgstr "共有サービスに接続しています…"
 
-#: crates/nd-gui/src/app/mod.rs:336 crates/nd-gui/src/app/session.rs:125
+#: crates/nd-gui/src/app/mod.rs:338 crates/nd-gui/src/app/session.rs:125
 #: crates/nd-gui/src/app/wording.rs:28 crates/nd-gui/src/app/wording.rs:156
-#: crates/nd-gui/src/pages/mod.rs:168
+#: crates/nd-gui/src/pages/mod.rs:169
 msgid "Connecting…"
 msgstr "接続中…"
 
@@ -230,15 +237,15 @@ msgstr ""
 msgid "Could not save settings"
 msgstr "設定を保存できませんでした"
 
-#: crates/nd-gui/src/pages/options.rs:855
+#: crates/nd-gui/src/pages/options.rs:888
 msgid "Custom size"
 msgstr "カスタムサイズ"
 
-#: crates/nd-gui/src/pages/options.rs:303
+#: crates/nd-gui/src/pages/options.rs:305
 msgid "Delay"
 msgstr "遅延"
 
-#: crates/nd-gui/src/app/mod.rs:259
+#: crates/nd-gui/src/app/mod.rs:260
 msgid "Details"
 msgstr "詳細"
 
@@ -252,7 +259,7 @@ msgstr ""
 msgid "Device discovery problems"
 msgstr "デバイス検出の問題"
 
-#: crates/nd-gui/src/pages/share.rs:221
+#: crates/nd-gui/src/pages/share.rs:222
 msgid "Devices nearby"
 msgstr "近くのデバイス"
 
@@ -260,20 +267,20 @@ msgstr "近くのデバイス"
 msgid "Did not prove it is the same device used before"
 msgstr "以前使用したデバイスと同じであることを証明できませんでした"
 
-#: crates/nd-gui/src/pages/settings.rs:75
+#: crates/nd-gui/src/pages/settings.rs:82
 msgid "Discovery and devices"
 msgstr "検出とデバイス"
 
-#: crates/nd-gui/src/app/mod.rs:249
+#: crates/nd-gui/src/app/mod.rs:250
 #, fuzzy
 msgid "Discovery details"
 msgstr "検出とデバイス"
 
-#: crates/nd-gui/src/pages/mod.rs:96 crates/nd-gui/src/pages/mod.rs:295
+#: crates/nd-gui/src/pages/mod.rs:96 crates/nd-gui/src/pages/mod.rs:296
 msgid "Discovery only"
 msgstr "検出のみ"
 
-#: crates/nd-gui/src/pages/settings.rs:123
+#: crates/nd-gui/src/pages/settings.rs:130
 msgid ""
 "Encode on the graphics card, which is faster and uses far less processor. "
 "Turn it off if the picture arrives wrong, broken or not at all."
@@ -286,18 +293,18 @@ msgstr ""
 msgid "Enter the PIN shown on the computer that is sharing."
 msgstr "共有しているコンピューターに表示されているPINを入力してください。"
 
-#: crates/nd-gui/src/pages/settings.rs:218
+#: crates/nd-gui/src/pages/settings.rs:224
 msgid ""
 "Every setting returns to its default, including this computer's name and the "
 "fixed port."
 msgstr ""
 "このコンピューターの名前や固定ポートを含め、すべての設定が既定値に戻ります。"
 
-#: crates/nd-gui/src/pages/options.rs:501
+#: crates/nd-gui/src/pages/options.rs:517
 msgid "Everything on your screen, as you see it"
 msgstr "画面に表示されているすべてを、そのまま"
 
-#: crates/nd-gui/src/pages/options.rs:558
+#: crates/nd-gui/src/pages/options.rs:574
 msgid "Everything this computer plays, notifications included"
 msgstr "このコンピューターで再生されるすべての音（通知音を含む）"
 
@@ -305,16 +312,16 @@ msgstr "このコンピューターで再生されるすべての音（通知音
 msgid "Extra screen"
 msgstr "追加画面"
 
-#: crates/nd-gui/src/pages/mod.rs:93 crates/nd-gui/src/pages/mod.rs:173
+#: crates/nd-gui/src/pages/mod.rs:93 crates/nd-gui/src/pages/mod.rs:174
 msgid "Failed"
 msgstr "失敗"
 
-#: crates/nd-gui/src/pages/options.rs:48 crates/nd-gui/src/pages/share.rs:277
+#: crates/nd-gui/src/pages/options.rs:48 crates/nd-gui/src/pages/share.rs:279
 msgid "Files"
 msgstr "ファイル"
 
-#: crates/nd-gui/src/pages/options.rs:264
-#: crates/nd-gui/src/pages/options.rs:448
+#: crates/nd-gui/src/pages/options.rs:266
+#: crates/nd-gui/src/pages/options.rs:453
 msgid "Film"
 msgstr "映画"
 
@@ -322,16 +329,19 @@ msgstr "映画"
 msgid "Finished"
 msgstr "完了"
 
-#: crates/nd-gui/src/pages/settings.rs:133
-#: crates/nd-gui/src/pages/settings.rs:142
+#: crates/nd-gui/src/pages/settings.rs:141
 msgid "Fixed port"
 msgstr "固定ポート"
 
-#: crates/nd-gui/src/pages/share.rs:336
+#: crates/nd-gui/src/pages/share.rs:338
 msgid "For OBS and other video production software on the network"
 msgstr "ネットワーク上のOBSなどの映像制作ソフトウェア向け"
 
-#: crates/nd-gui/src/pages/options.rs:261
+#: crates/nd-gui/src/pages/options.rs:462
+msgid "For files, used only when this computer converts them"
+msgstr ""
+
+#: crates/nd-gui/src/pages/options.rs:263
 msgid "For using the computer on the big screen"
 msgstr "大画面でコンピューターを操作する場合に"
 
@@ -344,19 +354,19 @@ msgstr ""
 "します"
 
 #: crates/nd-gui/src/pages/media/mod.rs:246
-#: crates/nd-gui/src/pages/media/mod.rs:736
+#: crates/nd-gui/src/pages/media/mod.rs:741
 msgid "Forward 10 seconds"
 msgstr "10秒進む"
 
-#: crates/nd-gui/src/pages/options.rs:686
+#: crates/nd-gui/src/pages/options.rs:702
 msgid "Frames per second"
 msgstr "1秒あたりのフレーム数"
 
-#: crates/nd-gui/src/pages/settings.rs:121
+#: crates/nd-gui/src/pages/settings.rs:128
 msgid "Hardware acceleration"
 msgstr "ハードウェアアクセラレーション"
 
-#: crates/nd-gui/src/pages/options.rs:669
+#: crates/nd-gui/src/pages/options.rs:685
 msgid "Height (pixels)"
 msgstr "高さ（ピクセル）"
 
@@ -364,7 +374,7 @@ msgstr "高さ（ピクセル）"
 msgid "Hide this warning"
 msgstr ""
 
-#: crates/nd-gui/src/pages/options.rs:852
+#: crates/nd-gui/src/pages/options.rs:885
 msgid "High (1080p)"
 msgstr "高（1080p）"
 
@@ -384,7 +394,7 @@ msgstr ""
 msgid "Installing NDI…"
 msgstr "NDI をインストール中…"
 
-#: crates/nd-gui/src/pages/media/mod.rs:539 crates/nd-gui/src/pages/mod.rs:227
+#: crates/nd-gui/src/pages/media/mod.rs:539 crates/nd-gui/src/pages/mod.rs:228
 msgid "Item {position} of {total}"
 msgstr "{total}件中{position}件目"
 
@@ -403,11 +413,11 @@ msgstr ""
 "ローカルネットワークの検出を利用できません。ネットワーク接続を確認してくださ"
 "い。"
 
-#: crates/nd-gui/src/pages/settings.rs:86
-msgid "Local network only (Chromecast, DLNA, AirPlay)"
-msgstr "ローカルネットワークのみ（Chromecast、DLNA、AirPlay）"
+#: crates/nd-gui/src/pages/settings.rs:92
+msgid "Local network only"
+msgstr ""
 
-#: crates/nd-gui/src/pages/settings.rs:100
+#: crates/nd-gui/src/pages/settings.rs:106
 msgid "Look for receivers as soon as the app starts"
 msgstr "アプリ起動時にすぐレシーバーを探す"
 
@@ -415,45 +425,45 @@ msgstr "アプリ起動時にすぐレシーバーを探す"
 msgid "Looking for files…"
 msgstr "ファイルを探しています…"
 
-#: crates/nd-gui/src/pages/mod.rs:328
+#: crates/nd-gui/src/pages/mod.rs:329
 msgid "Looking for receivers…"
 msgstr "レシーバーを検索中…"
 
-#: crates/nd-gui/src/pages/options.rs:260
-#: crates/nd-gui/src/pages/options.rs:446
+#: crates/nd-gui/src/pages/options.rs:262
+#: crates/nd-gui/src/pages/options.rs:451
 msgid "Low"
 msgstr "低"
 
-#: crates/nd-gui/src/pages/options.rs:854
+#: crates/nd-gui/src/pages/options.rs:887
 msgid "Low (480p)"
 msgstr "低（480p）"
 
-#: crates/nd-gui/src/app/mod.rs:220
+#: crates/nd-gui/src/app/mod.rs:221
 msgid "Main menu"
 msgstr "メインメニュー"
 
-#: crates/nd-gui/src/pages/options.rs:850
+#: crates/nd-gui/src/pages/options.rs:883
 msgid "Maximum (2160p)"
 msgstr "最大 (2160p)"
 
-#: crates/nd-gui/src/pages/mod.rs:252
+#: crates/nd-gui/src/pages/mod.rs:253
 msgid "Measuring…"
 msgstr "測定中…"
 
-#: crates/nd-gui/src/pages/options.rs:853
+#: crates/nd-gui/src/pages/options.rs:886
 msgid "Medium (720p)"
 msgstr "中（720p）"
 
-#: crates/nd-gui/src/pages/options.rs:285
+#: crates/nd-gui/src/pages/options.rs:287
 msgid "Microphone"
 msgstr "マイク"
 
-#: crates/nd-gui/src/pages/options.rs:614
-#: crates/nd-gui/src/pages/options.rs:620
+#: crates/nd-gui/src/pages/options.rs:630
+#: crates/nd-gui/src/pages/options.rs:636
 msgid "Microphone volume"
 msgstr "マイク音量"
 
-#: crates/nd-gui/src/pages/mod.rs:145
+#: crates/nd-gui/src/pages/mod.rs:146
 msgid "Miracast"
 msgstr "Miracast"
 
@@ -480,7 +490,7 @@ msgstr ""
 "Miracast にはWi-Fiアダプターが必要ですが、このコンピューターにはありません。"
 "ネットワーク経由でのキャストは引き続き動作します。"
 
-#: crates/nd-gui/src/pages/settings.rs:85
+#: crates/nd-gui/src/pages/settings.rs:91
 msgid "Miracast only"
 msgstr "Miracastのみ"
 
@@ -489,7 +499,7 @@ msgid "Miracast unavailable: this Wi-Fi card does not support Wi-Fi Direct"
 msgstr ""
 "Miracastは利用できません：このWi-FiカードはWi-Fi Directをサポートしていません"
 
-#: crates/nd-gui/src/pages/options.rs:605
+#: crates/nd-gui/src/pages/options.rs:621
 msgid "Mix your voice into what is sent"
 msgstr "送信内容にあなたの声をミックスする"
 
@@ -502,7 +512,7 @@ msgstr "複数の画面が接続されています。選んだ画面がレシー
 msgid "Music"
 msgstr "音楽"
 
-#: crates/nd-gui/src/pages/share.rs:335
+#: crates/nd-gui/src/pages/share.rs:337
 msgid "NDI"
 msgstr "NDI"
 
@@ -551,12 +561,12 @@ msgstr ""
 "NDIサポートを読み込めませんでした。復元するにはBigNetScreenを再インストールし"
 "てください。"
 
-#: crates/nd-gui/src/pages/mod.rs:250
+#: crates/nd-gui/src/pages/mod.rs:251
 msgid "Network response: {} ms. This is not the picture delay."
 msgstr "ネットワークの応答時間：{} ms。映像の遅延ではありません。"
 
 #: crates/nd-gui/src/pages/media/mod.rs:253
-#: crates/nd-gui/src/pages/media/mod.rs:737
+#: crates/nd-gui/src/pages/media/mod.rs:742
 msgid "Next file"
 msgstr "次のファイル"
 
@@ -573,15 +583,15 @@ msgstr ""
 "い。"
 
 #: crates/nd-gui/src/app/wording.rs:26 crates/nd-gui/src/app/wording.rs:222
-#: crates/nd-gui/src/pages/mod.rs:330
+#: crates/nd-gui/src/pages/mod.rs:331
 msgid "No receivers found"
 msgstr "レシーバーが見つかりません"
 
-#: crates/nd-gui/src/pages/mod.rs:127
+#: crates/nd-gui/src/pages/mod.rs:128
 msgid "No receivers yet"
 msgstr "レシーバーはまだありません"
 
-#: crates/nd-gui/src/pages/options.rs:554
+#: crates/nd-gui/src/pages/options.rs:570
 msgid "No sound"
 msgstr "音声なし"
 
@@ -591,8 +601,8 @@ msgstr ""
 "{}にビデオがありません。ほかの場所から選ぶには「ファイルを選択」を使ってくだ"
 "さい。"
 
-#: crates/nd-gui/src/pages/options.rs:456
-#: crates/nd-gui/src/pages/options.rs:740
+#: crates/nd-gui/src/pages/options.rs:461
+#: crates/nd-gui/src/pages/options.rs:763
 msgid "Not used for files"
 msgstr "ファイルには適用されません"
 
@@ -600,13 +610,13 @@ msgstr "ファイルには適用されません"
 msgid "Now playing"
 msgstr "再生中"
 
-#: crates/nd-gui/src/pages/options.rs:586
-#: crates/nd-gui/src/pages/options.rs:604
-#: crates/nd-gui/src/pages/options.rs:638
+#: crates/nd-gui/src/pages/options.rs:602
+#: crates/nd-gui/src/pages/options.rs:620
+#: crates/nd-gui/src/pages/options.rs:654
 msgid "Off"
 msgstr "オフ"
 
-#: crates/nd-gui/src/pages/options.rs:605
+#: crates/nd-gui/src/pages/options.rs:621
 msgid "On"
 msgstr "オン"
 
@@ -614,11 +624,11 @@ msgstr "オン"
 msgid "On the TV, phone or computer, open:"
 msgstr "テレビ、スマートフォン、コンピューターで次を開きます："
 
-#: crates/nd-gui/src/pages/options.rs:562
+#: crates/nd-gui/src/pages/options.rs:578
 msgid "Only chosen applications"
 msgstr "選択したアプリのみ"
 
-#: crates/nd-gui/src/pages/share.rs:263
+#: crates/nd-gui/src/pages/share.rs:265
 msgid ""
 "Only receivers that play files are listed: Chromecast, DLNA televisions and "
 "Miracast."
@@ -626,24 +636,24 @@ msgstr ""
 "ファイルを再生できるレシーバーのみ表示されます：Chromecast、DLNAテレビ、"
 "Miracast。"
 
-#: crates/nd-gui/src/pages/options.rs:505
+#: crates/nd-gui/src/pages/options.rs:521
 msgid "Only the window you pick; the rest stays private"
 msgstr "選んだウィンドウのみ。それ以外は共有されません"
 
-#: crates/nd-gui/src/pages/options.rs:569
+#: crates/nd-gui/src/pages/options.rs:585
 msgid "Open sound settings"
 msgstr "サウンド設定を開く"
 
-#: crates/nd-gui/src/pages/options.rs:875
+#: crates/nd-gui/src/pages/options.rs:908
 msgid "Open your desktop's sound settings to choose the BigNetScreen output."
 msgstr ""
 "デスクトップ環境のサウンド設定を開いて、BigNetScreen出力を選択してください。"
 
-#: crates/nd-gui/src/pages/mod.rs:169
+#: crates/nd-gui/src/pages/mod.rs:170
 msgid "Opening the firewall port…"
 msgstr "ファイアウォールのポートを開いています…"
 
-#: crates/nd-gui/src/pages/share.rs:292
+#: crates/nd-gui/src/pages/share.rs:294
 msgid "Other ways to share"
 msgstr "その他の共有方法"
 
@@ -655,23 +665,24 @@ msgstr "一時停止"
 msgid "Photos"
 msgstr "写真"
 
-#: crates/nd-gui/src/pages/options.rs:513
+#: crates/nd-gui/src/pages/options.rs:529
 msgid "Photos, videos and music, played by the receiver"
 msgstr "写真、ビデオ、音楽をレシーバーで再生します"
 
-#: crates/nd-gui/src/pages/settings.rs:79
-msgid "Preferred protocol"
-msgstr "優先プロトコル"
-
-#: crates/nd-gui/src/pages/mod.rs:171
+#: crates/nd-gui/src/pages/mod.rs:172
 msgid "Preparing the video…"
 msgstr "ビデオを準備しています…"
 
-#: crates/nd-gui/src/pages/share.rs:348
+#: crates/nd-gui/src/pages/share.rs:350
 msgid "Publish with NDI"
 msgstr "NDI で配信"
 
-#: crates/nd-gui/src/pages/options.rs:294
+#: crates/nd-gui/src/pages/share.rs:204
+#, fuzzy
+msgid "QR code that opens the address"
+msgstr "アドレスをコピー"
+
+#: crates/nd-gui/src/pages/options.rs:296
 msgid "Quality"
 msgstr "画質"
 
@@ -679,40 +690,45 @@ msgstr "画質"
 msgid "Queue"
 msgstr "再生キュー"
 
-#: crates/nd-gui/src/app/mod.rs:697 crates/nd-gui/src/pages/mod.rs:339
+#: crates/nd-gui/src/pages/settings.rs:86
+#, fuzzy
+msgid "Receivers to look for"
+msgstr "検索するレシーバーの種類"
+
+#: crates/nd-gui/src/app/mod.rs:708 crates/nd-gui/src/pages/mod.rs:340
 msgid "Reconnecting to the sharing service…"
 msgstr "共有サービスに再接続しています…"
 
-#: crates/nd-gui/src/pages/media/queue.rs:79
+#: crates/nd-gui/src/pages/media/queue.rs:78
 msgid "Remove from queue"
 msgstr "再生キューから削除"
 
-#: crates/nd-gui/src/pages/settings.rs:223
+#: crates/nd-gui/src/pages/settings.rs:229
 msgid "Restore"
 msgstr "既定値に戻す"
 
-#: crates/nd-gui/src/pages/settings.rs:217
+#: crates/nd-gui/src/pages/settings.rs:223
 msgid "Restore default settings?"
 msgstr "既定の設定に戻しますか？"
 
-#: crates/nd-gui/src/pages/settings.rs:174
+#: crates/nd-gui/src/pages/settings.rs:176
 msgid "Restore defaults"
 msgstr "既定値に戻す"
 
 #: crates/nd-gui/src/pages/media/mod.rs:239
-#: crates/nd-gui/src/pages/media/mod.rs:734
+#: crates/nd-gui/src/pages/media/mod.rs:739
 msgid "Resume"
 msgstr "再開"
 
-#: crates/nd-gui/src/app/mod.rs:232
+#: crates/nd-gui/src/app/mod.rs:233
 msgid "Search"
 msgstr "検索"
 
-#: crates/nd-gui/src/app/mod.rs:228
+#: crates/nd-gui/src/app/mod.rs:229
 msgid "Search for devices again (F5)"
 msgstr "デバイスを再検索（F5）"
 
-#: crates/nd-gui/src/app/mod.rs:579 crates/nd-gui/src/app/wording.rs:21
+#: crates/nd-gui/src/app/mod.rs:589 crates/nd-gui/src/app/wording.rs:21
 msgid "Searching…"
 msgstr "検索中…"
 
@@ -720,7 +736,7 @@ msgstr "検索中…"
 msgid "Select files"
 msgstr "ファイルを選択"
 
-#: crates/nd-gui/src/pages/share.rs:555
+#: crates/nd-gui/src/pages/share.rs:557
 msgid "Select files below first"
 msgstr "先に下でファイルを選択してください"
 
@@ -728,23 +744,23 @@ msgstr "先に下でファイルを選択してください"
 msgid "Select files, then choose Share on a device above."
 msgstr "ファイルを選択してから、上のデバイスで「共有」を選んでください。"
 
-#: crates/nd-gui/src/pages/media/library.rs:74
+#: crates/nd-gui/src/pages/media/library.rs:92
 msgid "Select up to {} file at a time."
 msgid_plural "Select up to {} files at a time."
 msgstr[0] "一度に選択できるファイルは{}個までです。"
 
-#: crates/nd-gui/src/app/wording.rs:30 crates/nd-gui/src/pages/mod.rs:233
+#: crates/nd-gui/src/app/wording.rs:30 crates/nd-gui/src/pages/mod.rs:234
 msgid "Sending files…"
 msgstr "ファイルを送信中…"
 
-#: crates/nd-gui/src/app/dialogs.rs:164 crates/nd-gui/src/app/mod.rs:507
-#: crates/nd-gui/src/app/mod.rs:732
+#: crates/nd-gui/src/app/dialogs.rs:164 crates/nd-gui/src/app/mod.rs:517
+#: crates/nd-gui/src/app/mod.rs:743
 msgid "Settings"
 msgstr "設定"
 
 #: crates/nd-gui/src/pages/device_row.rs:87
-#: crates/nd-gui/src/pages/options.rs:273 crates/nd-gui/src/pages/share.rs:324
-#: crates/nd-gui/src/pages/share.rs:347
+#: crates/nd-gui/src/pages/options.rs:275 crates/nd-gui/src/pages/share.rs:326
+#: crates/nd-gui/src/pages/share.rs:349
 msgid "Share"
 msgstr "共有"
 
@@ -752,7 +768,7 @@ msgstr "共有"
 msgid "Share to {}"
 msgstr "{}に共有"
 
-#: crates/nd-gui/src/pages/share.rs:325
+#: crates/nd-gui/src/pages/share.rs:327
 msgid "Share with a web browser"
 msgstr "ウェブブラウザーで共有"
 
@@ -772,7 +788,7 @@ msgstr "共有を完了できませんでした。理由は「詳細」を開い
 msgid "Sharing failed"
 msgstr "共有に失敗しました"
 
-#: crates/nd-gui/src/app/mod.rs:694
+#: crates/nd-gui/src/app/mod.rs:705
 msgid "Sharing service not installed"
 msgstr "共有サービスがインストールされていません"
 
@@ -784,19 +800,19 @@ msgstr ""
 "ウェブブラウザーとの共有にはGStreamerのWebRTCプラグインが必要ですが、このシス"
 "テムにはありません。"
 
-#: crates/nd-gui/src/app/mod.rs:208
+#: crates/nd-gui/src/app/mod.rs:209
 msgid "Show the options"
 msgstr "オプションを表示"
 
-#: crates/nd-gui/src/pages/options.rs:264
+#: crates/nd-gui/src/pages/options.rs:266
 msgid "Smoothest, for watching"
 msgstr "最もなめらか、視聴向け"
 
-#: crates/nd-gui/src/pages/options.rs:279
+#: crates/nd-gui/src/pages/options.rs:281
 msgid "Sound"
 msgstr "サウンド"
 
-#: crates/nd-gui/src/pages/options.rs:889
+#: crates/nd-gui/src/pages/options.rs:922
 msgid "Sound settings"
 msgstr "サウンド設定"
 
@@ -813,11 +829,11 @@ msgstr "停止して切り替え"
 msgid "Stop sending"
 msgstr "送信を停止"
 
-#: crates/nd-gui/src/pages/share.rs:210
+#: crates/nd-gui/src/pages/share.rs:211
 msgid "Stop sharing"
 msgstr "共有を停止"
 
-#: crates/nd-gui/src/pages/options.rs:455
+#: crates/nd-gui/src/pages/options.rs:460
 msgid "Stop sharing to change it"
 msgstr "変更するには共有を停止してください"
 
@@ -825,13 +841,13 @@ msgstr "変更するには共有を停止してください"
 msgid "Stop the current sharing?"
 msgstr "現在の共有を停止しますか？"
 
-#: crates/nd-gui/src/app/mod.rs:571 crates/nd-gui/src/app/service_link.rs:210
+#: crates/nd-gui/src/app/mod.rs:581 crates/nd-gui/src/app/service_link.rs:210
 #: crates/nd-gui/src/app/service_link.rs:333
-#: crates/nd-gui/src/app/wording.rs:29 crates/nd-gui/src/pages/mod.rs:231
+#: crates/nd-gui/src/app/wording.rs:29 crates/nd-gui/src/pages/mod.rs:232
 msgid "Stopping…"
 msgstr "停止中…"
 
-#: crates/nd-gui/src/app/service_link.rs:330 crates/nd-gui/src/pages/mod.rs:172
+#: crates/nd-gui/src/app/service_link.rs:330 crates/nd-gui/src/pages/mod.rs:173
 msgid "Streaming"
 msgstr "ストリーミング中"
 
@@ -839,7 +855,7 @@ msgstr "ストリーミング中"
 msgid "Tap or click the picture for full screen."
 msgstr "映像をタップまたはクリックすると全画面表示になります。"
 
-#: crates/nd-gui/src/pages/mod.rs:146
+#: crates/nd-gui/src/pages/mod.rs:147
 msgid "Test"
 msgstr "テスト"
 
@@ -874,19 +890,24 @@ msgstr ""
 msgid "The current sharing stops before the new one starts."
 msgstr "新しい共有を始める前に、現在の共有は停止します。"
 
-#: crates/nd-gui/src/pages/options.rs:263
+#: crates/nd-gui/src/pages/options.rs:265
 msgid "The default"
 msgstr "既定"
 
-#: crates/nd-gui/src/app/mod.rs:594
+#: crates/nd-gui/src/app/mod.rs:604
 msgid "The details below say what went wrong."
 msgstr "問題の内容は以下の詳細に記載されています。"
 
-#: crates/nd-gui/src/pages/share.rs:509
+#: crates/nd-gui/src/pages/share.rs:511
 msgid "The device that answers on the next connection will be trusted"
 msgstr "次の接続で応答したデバイスを信頼します"
 
-#: crates/nd-gui/src/pages/options.rs:295
+#: crates/nd-gui/src/pages/media/mod.rs:527
+#, fuzzy
+msgid "The files could not be played."
+msgstr "共有を完了できませんでした"
+
+#: crates/nd-gui/src/pages/options.rs:297
 msgid ""
 "The largest picture sent; a smaller screen is sent as it is. Many Chromecast "
 "models stay at 1080p and 30 frames per second."
@@ -894,7 +915,7 @@ msgstr ""
 "送信する映像の最大サイズです。これより小さい画面はそのまま送信されます。多く"
 "のChromecastモデルは1080p、30フレーム/秒が上限です。"
 
-#: crates/nd-gui/src/pages/share.rs:464
+#: crates/nd-gui/src/pages/share.rs:466
 msgid ""
 "The next device that answers for this receiver will be trusted and "
 "remembered. Do this only if you replaced or reset it and nobody else can "
@@ -904,7 +925,12 @@ msgstr ""
 "またはリセットし、ほかの誰もこのネットワークにアクセスできない場合にのみ実行"
 "してください。"
 
-#: crates/nd-gui/src/pages/mod.rs:247
+#: crates/nd-gui/src/pages/media/mod.rs:547
+#, fuzzy
+msgid "The receiver did not accept that."
+msgstr "レシーバーが接続確認に応答しませんでした"
+
+#: crates/nd-gui/src/pages/mod.rs:248
 msgid "The receiver did not answer the connection check"
 msgstr "レシーバーが接続確認に応答しませんでした"
 
@@ -912,19 +938,20 @@ msgstr "レシーバーが接続確認に応答しませんでした"
 msgid "The sharing has ended."
 msgstr "共有が終了しました。"
 
-#: crates/nd-gui/src/pages/mod.rs:341
+#: crates/nd-gui/src/pages/mod.rs:342
 msgid "The sharing service is not installed"
 msgstr "共有サービスがインストールされていません"
 
-#: crates/nd-gui/src/pages/options.rs:280
+#: crates/nd-gui/src/pages/options.rs:282
 msgid "The sound that goes with the picture."
 msgstr "映像に付随する音声です。"
 
-#: crates/nd-gui/src/pages/settings.rs:108
-msgid "This computer's name"
+#: crates/nd-gui/src/pages/settings.rs:114
+#, fuzzy
+msgid "This computer's name ({} when empty)"
 msgstr "このコンピューターの名前"
 
-#: crates/nd-gui/src/pages/options.rs:520
+#: crates/nd-gui/src/pages/options.rs:536
 msgid "This desktop cannot create an extra screen."
 msgstr "このデスクトップ環境では追加画面を作成できません。"
 
@@ -951,15 +978,16 @@ msgid "This receiver may not be the device used before. Open Details."
 msgstr ""
 
 #: crates/nd-gui/src/app/wording.rs:154
-msgid "Too many attempts. Wait half a minute and try again."
+#, fuzzy
+msgid "Too many attempts. Wait a while and try again."
 msgstr "試行回数が多すぎます。30秒待ってから、もう一度お試しください。"
 
 #: crates/nd-gui/src/pages/device_row.rs:86
-#: crates/nd-gui/src/pages/share.rs:471
+#: crates/nd-gui/src/pages/share.rs:473
 msgid "Trust again"
 msgstr "再度信頼"
 
-#: crates/nd-gui/src/pages/share.rs:463
+#: crates/nd-gui/src/pages/share.rs:465
 msgid "Trust this receiver again?"
 msgstr "このレシーバーを再度信頼しますか？"
 
@@ -967,7 +995,7 @@ msgstr "このレシーバーを再度信頼しますか？"
 msgid "Trust {} again"
 msgstr "{}を再度信頼"
 
-#: crates/nd-gui/src/pages/mod.rs:331
+#: crates/nd-gui/src/pages/mod.rs:332
 msgid ""
 "Turn on your TV or projector and open screen mirroring, or share with a web "
 "browser."
@@ -975,7 +1003,7 @@ msgstr ""
 "テレビまたはプロジェクターの電源を入れて画面ミラーリングを開くか、ウェブブラ"
 "ウザーで共有してください。"
 
-#: crates/nd-gui/src/pages/options.rs:851
+#: crates/nd-gui/src/pages/options.rs:884
 msgid "Very high (1440p)"
 msgstr "非常に高い (1440p)"
 
@@ -987,7 +1015,7 @@ msgstr "ビデオ"
 msgid "View ndi-sdk in the AUR"
 msgstr "AUR で ndi-sdk を表示"
 
-#: crates/nd-gui/src/pages/mod.rs:170
+#: crates/nd-gui/src/pages/mod.rs:171
 msgid "Waiting for the receiver…"
 msgstr "レシーバーを待っています…"
 
@@ -995,17 +1023,13 @@ msgstr "レシーバーを待っています…"
 msgid "Watch"
 msgstr "視聴する"
 
-#: crates/nd-gui/src/pages/mod.rs:143 crates/nd-gui/src/pages/share.rs:312
+#: crates/nd-gui/src/pages/mod.rs:144 crates/nd-gui/src/pages/share.rs:314
 msgid "Web browser"
 msgstr "ウェブブラウザー"
 
-#: crates/nd-gui/src/pages/options.rs:274
+#: crates/nd-gui/src/pages/options.rs:276
 msgid "What the receiver shows. Choose before picking where to share."
 msgstr "レシーバーに表示する内容です。共有先を選ぶ前に選択してください。"
-
-#: crates/nd-gui/src/pages/settings.rs:82
-msgid "Which kind of receiver to look for"
-msgstr "検索するレシーバーの種類"
 
 #: crates/nd-gui/src/app/dialogs.rs:94
 msgid "Which screen do you want to share?"
@@ -1015,7 +1039,7 @@ msgstr "どの画面を共有しますか？"
 msgid "Whole screen"
 msgstr "画面全体"
 
-#: crates/nd-gui/src/pages/options.rs:668
+#: crates/nd-gui/src/pages/options.rs:684
 msgid "Width (pixels)"
 msgstr "幅（ピクセル）"
 
@@ -1027,7 +1051,7 @@ msgstr "NDI で配信できるようになりました。"
 msgid "You can publish with NDI as soon as the current sharing ends."
 msgstr "現在の共有が終わりしだい、NDI で配信できます。"
 
-#: crates/nd-gui/src/pages/options.rs:286
+#: crates/nd-gui/src/pages/options.rs:288
 msgid "Your voice, mixed into the sound that is sent."
 msgstr "あなたの声を、送信する音声にミックスします。"
 
@@ -1035,7 +1059,7 @@ msgstr "あなたの声を、送信する音声にミックスします。"
 msgid "and enter the PIN"
 msgstr "次のPINを入力します"
 
-#: crates/nd-gui/src/pages/mod.rs:182
+#: crates/nd-gui/src/pages/mod.rs:183
 msgid "delayed a few seconds"
 msgstr "数秒の遅延あり"
 
@@ -1044,22 +1068,28 @@ msgstr "数秒の遅延あり"
 msgid "the last sharing failed"
 msgstr "共有に失敗しました"
 
+#: crates/nd-gui/src/pages/media/library.rs:48
+msgid "{folder}: {} file that is not a photo, video or music was left out."
+msgid_plural ""
+"{folder}: {} files that are not photos, videos or music were left out."
+msgstr[0] ""
+
 #: crates/nd-gui/src/pages/media/mod.rs:512
 msgid "{} file selected"
 msgid_plural "{} files selected"
 msgstr[0] "{} 件のファイルを選択中"
 
-#: crates/nd-gui/src/pages/mod.rs:130
+#: crates/nd-gui/src/pages/mod.rs:131
 msgid "{} receiver"
 msgid_plural "{} receivers"
 msgstr[0] "{}台のレシーバー"
 
-#: crates/nd-gui/src/app/wording.rs:23 crates/nd-gui/src/pages/share.rs:243
+#: crates/nd-gui/src/app/wording.rs:23 crates/nd-gui/src/pages/share.rs:245
 msgid "{} receiver found"
 msgid_plural "{} receivers found"
 msgstr[0] "{}台のレシーバーが見つかりました"
 
-#: crates/nd-gui/src/pages/media/library.rs:57
+#: crates/nd-gui/src/pages/media/library.rs:71
 msgid "{}: a file with this name cannot be sent. Rename it and try again."
 msgstr ""
 
@@ -1068,6 +1098,16 @@ msgid ""
 "{}: this folder could not be opened. Check that you have permission to read "
 "it."
 msgstr ""
+
+#: crates/nd-gui/src/pages/media/library.rs:79
+msgid "{}: this is not a photo, video or music file that can be sent."
+msgstr ""
+
+#~ msgid "Local network only (Chromecast, DLNA, AirPlay)"
+#~ msgstr "ローカルネットワークのみ（Chromecast、DLNA、AirPlay）"
+
+#~ msgid "Preferred protocol"
+#~ msgstr "優先プロトコル"
 
 #~ msgid "Got it"
 #~ msgstr "了解"
@@ -1163,12 +1203,6 @@ msgstr ""
 
 #~ msgid "Find and connect to nearby wireless receivers."
 #~ msgstr "近くのワイヤレスレシーバーを検出して接続します。"
-
-#, fuzzy
-#~ msgid "For Chromecast and DLNA, connect both devices to the same network."
-#~ msgstr ""
-#~ "Chromecast を使うには、両方のデバイスを同じ Wi-Fi ネットワークに接続してく"
-#~ "ださい。"
 
 #, fuzzy
 #~ msgid ""
