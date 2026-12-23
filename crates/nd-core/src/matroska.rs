@@ -123,7 +123,7 @@ pub(crate) fn subtitle_cues(file: &File, place: u32) -> Found<Vec<Cue>> {
         let payload = track.decode(block.payload)?;
         let text = String::from_utf8_lossy(&payload);
         let text = match track.codec {
-            Codec::Utf8 | Codec::WebVtt => plain_text(&text),
+            Codec::Utf8 => plain_text(&text),
             Codec::Ass => plain_text(&ass_text(&text)),
         };
         lines.push(Cue { start, end, text });
@@ -375,7 +375,6 @@ impl Block {
 enum Codec {
     Utf8,
     Ass,
-    WebVtt,
 }
 
 enum Compression {
@@ -426,7 +425,6 @@ fn subtitle_track(tracks: &[u8], place: u32) -> Found<Track> {
     let codec = match std::str::from_utf8(field(CODEC_ID)?).ok()? {
         "S_TEXT/UTF8" => Codec::Utf8,
         "S_TEXT/ASS" | "S_TEXT/SSA" | "S_ASS" | "S_SSA" => Codec::Ass,
-        "S_TEXT/WEBVTT" => Codec::WebVtt,
         _ => return None,
     };
     let compression = match field(CONTENT_ENCODINGS) {

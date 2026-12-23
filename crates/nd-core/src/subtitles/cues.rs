@@ -66,7 +66,12 @@ pub(crate) fn plain_text(text: &str) -> String {
         let width = c.len_utf8();
         match c {
             '<' => {
-                let tag = rest.find('>').and_then(|end| rest.get(..=end));
+                // Up to the next `<` at most, so a run of them is read once.
+                let tag = rest
+                    .get(1..)
+                    .and_then(|after| after.find(['<', '>']))
+                    .and_then(|end| rest.get(..end + 2))
+                    .filter(|tag| tag.ends_with('>'));
                 let skip = match tag {
                     Some(tag @ ("<i>" | "</i>" | "<b>" | "</b>" | "<u>" | "</u>")) => {
                         out.push_str(tag);
@@ -106,17 +111,26 @@ fn is_markup(tag: &str) -> bool {
 }
 
 /// The text of an ASS or SSA event: the field after the eighth comma, with
-/// override blocks (`{\i1}`) dropped and `\N` as a line break.
+/// override blocks (`{\i1}`) and the drawings they start (`{\p1}m 0 0 …`)
+/// dropped, and `\N` as a line break.
 pub(crate) fn ass_text(event: &str) -> String {
     let text = event.splitn(9, ',').nth(8).unwrap_or(event);
     let mut out = String::with_capacity(text.len());
     let mut in_override = false;
+    let mut drawing = false;
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
             '{' => in_override = true,
             '}' if in_override => in_override = false,
-            _ if in_override => {}
+            // `\p` and a digit is the drawing scale, 0 for text; `\pos` and
+            // `\pbo` are other tags.
+            '\\' if in_override && chars.next_if_eq(&'p').is_some() => {
+                if let Some(scale) = chars.next_if(char::is_ascii_digit) {
+                    drawing = scale != '0';
+                }
+            }
+            _ if in_override || drawing => {}
             '\\' if matches!(chars.peek(), Some('N' | 'n')) => {
                 chars.next();
                 out.push('\n');
@@ -169,6 +183,7 @@ mod tests {
             "<i>Hi</i> &amp; you 1 &lt; 2 --&gt;"
         );
         assert_eq!(plain_text("a\r\n\r\nb"), "a\nb");
+        assert_eq!(plain_text("<<i>a</i><b"), "&lt;<i>a</i>&lt;b");
     }
 
     #[test]
@@ -176,6 +191,10 @@ mod tests {
         assert_eq!(
             ass_text("12,0,Default,,0,0,0,,{\\i1}Hello{\\i0}\\Nworld, again"),
             "Hello\nworld, again"
+        );
+        assert_eq!(
+            ass_text("0,0,Default,,0,0,0,,{\\pos(1,2)}a{\\an7\\p1}m 0 0 l 100 0{\\p0}b"),
+            "ab"
         );
     }
 }

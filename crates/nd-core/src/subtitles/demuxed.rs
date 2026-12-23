@@ -114,9 +114,15 @@ pub(super) fn demuxed_cues(
         let (Some(buffer), Some(caps)) = (sample.buffer(), sample.caps()) else {
             continue;
         };
-        let (Some(start), Ok(map)) = (buffer.pts(), buffer.map_readable()) else {
+        let (Some(pts), Ok(map)) = (buffer.pts(), buffer.map_readable()) else {
             continue;
         };
+        // An MP4 edit list moves a track's lines through its segments.
+        let start = sample
+            .segment()
+            .and_then(|segment| segment.downcast_ref::<gst::ClockTime>())
+            .and_then(|segment| segment.to_stream_time(pts))
+            .unwrap_or(pts);
         let text = String::from_utf8_lossy(&map);
         let caps = caps.structure(0);
         let text = match caps.map(|s| s.name().as_str()) {
