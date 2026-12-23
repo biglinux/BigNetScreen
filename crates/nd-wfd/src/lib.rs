@@ -183,13 +183,8 @@ fn announcement(
     match event {
         // Only peers advertising Wi-Fi Display are Miracast receivers.
         PeerEvent::Added(peer) if !peer.is_wfd => {
-            // Logged rather than dropped in silence. A receiver that is
-            // switched on but not in mirroring mode shows up here, and this
-            // line is the only way to tell "the TV was never seen" from "the
-            // TV was seen and is not offering itself". Amazon Fire TV only
-            // advertises WFD while its Display Mirroring screen is open, and
-            // that had people concluding the app could not see their device at
-            // all.
+            // Tells a receiver never seen from one not offering itself: a
+            // Fire TV advertises WFD only on its Display Mirroring screen.
             if seen_without_wfd.len() < nd_core::provider::MAX_RECEIVERS
                 && seen_without_wfd.insert(peer.path.clone())
             {

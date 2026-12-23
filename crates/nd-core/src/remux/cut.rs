@@ -406,17 +406,11 @@ pub(super) fn settle_gap_filler(gaps: &gst::Element) -> Arc<AtomicBool> {
 }
 
 /// Drops what a track sends before the cut's flushing seek. `opening` gets the
-/// film's first timestamp, known once the demuxer has read the header and sent
-/// a track's first buffer.
+/// film's first timestamp.
 ///
-/// The demuxer is let read the header first because a seek it gets before
-/// lands wrong in films whose clusters have size fields of different lengths.
-/// What it sends meanwhile must not reach the AAC encoder, which cannot be
-/// flushed.
-///
-/// `drop_gaps` keeps the demuxer's gap events from a decoder: `vorbisdec`
-/// fails on one that comes before its first sound, and [`FILL_GAPS`] puts
-/// silence there anyway.
+/// A seek before the demuxer has read the header lands wrong in some films, and
+/// the AAC encoder cannot be flushed of what comes meanwhile. `drop_gaps` is
+/// for `vorbisdec`, which fails on a gap before its first sound.
 pub(super) fn drop_until_flushed(
     pad: &gst::Pad,
     opening: &mpsc::SyncSender<gst::ClockTime>,

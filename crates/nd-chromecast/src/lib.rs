@@ -199,16 +199,8 @@ impl Provider for MdnsProvider {
 /// IPv4 first, since most receivers announce nothing else, then routable
 /// IPv6, so a receiver on an IPv6-only network still appears.
 ///
-/// The lowest address of a family is taken, so that a receiver with several
-/// keeps its address from one announcement to the next.
-///
-/// Unspecified, multicast and broadcast addresses name no one device, and
-/// `0.0.0.0` connects to this computer. Link-local addresses are excluded: an
-/// `fe80::…` is only usable together with the interface index, which does not
-/// survive the conversion to `IpAddr`, and connecting without it fails with
-/// `EINVAL`; IPv4's `169.254.0.0/16` likewise. A device announces itself
-/// several times with different address sets, so taking one would make a
-/// working receiver fail after its next announcement.
+/// The lowest of a family, so a receiver keeps its address between
+/// announcements. Never a link-local one: `IpAddr` has no interface index.
 fn best_address(addresses: impl Iterator<Item = IpAddr>) -> Option<IpAddr> {
     // `IpAddr` orders every IPv4 address before IPv6.
     addresses

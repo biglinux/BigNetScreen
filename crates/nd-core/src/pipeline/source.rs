@@ -470,10 +470,8 @@ impl AudioSource {
 
 /// Quotes a string property's value for `gst_parse_launch`.
 ///
-/// The launch syntax has no escape for a backslash before the closing quote,
-/// so the value is a string GStreamer deserializes, in quotes of its own,
-/// where any byte can be written in octal. One that is not UTF-8 fails to
-/// parse.
+/// The launch syntax cannot escape a backslash before the closing quote, so
+/// each unsafe byte is written in octal. A value that is not UTF-8 fails to parse.
 pub(super) fn quoted(value: impl AsRef<std::ffi::OsStr>) -> String {
     use std::os::unix::ffi::OsStrExt;
     let mut out = String::from(r#""\""#);

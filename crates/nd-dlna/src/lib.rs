@@ -9,7 +9,9 @@
 //! socket handover are the same [`nd_core::stream_server`] and
 //! [`nd_core::pipeline::ts_http_pipeline_description`] the Cast fallback uses.
 //! What this crate adds is the two halves DLNA does differently: finding the
-//! device ([`ssdp`]) and driving it ([`avtransport`]).
+//! device ([`ssdp`]) and driving it ([`avtransport`]). [`upnp`] fetches the
+//! description and invokes the actions, [`renderer`] is the device they
+//! describe, and [`session`] runs one transmission.
 //!
 //! DLNA reaches receivers over the existing LAN without a Wi-Fi Direct
 //! adapter. End-to-end delay depends on both sender and receiver buffering;

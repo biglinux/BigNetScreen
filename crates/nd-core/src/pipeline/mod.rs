@@ -494,10 +494,7 @@ fn forward_bus_message(
 /// Spreads a changed latency over the pipeline, which a bin does not do by
 /// itself. Hardware encoders often learn their delay from the first caps,
 /// after PLAYING, and the synchronised sinks would drop every frame as late.
-///
-/// The query walks the whole graph, so it leaves the caller's streaming
-/// thread; a burst of messages shares one thread, and one arriving mid-query
-/// runs it again.
+/// It runs off the streaming thread, one thread for a burst of messages.
 fn recalculate_latency(pipeline: gst::Pipeline, recalculating: &Arc<AtomicBool>) {
     if recalculating.swap(true, Ordering::AcqRel) {
         return;
