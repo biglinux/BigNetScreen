@@ -217,14 +217,14 @@ mod tests {
             (vec![sound, key], false),
         ] {
             let marked = tables.mark(gst::Buffer::from_slice(packets.concat()));
-            let data = marked.map_readable().unwrap();
+            let sent = marked.map_readable().unwrap();
             assert_eq!(
                 !marked.flags().contains(gst::BufferFlags::DELTA_UNIT),
                 joins,
                 "{packets:02x?}"
             );
             if joins {
-                assert_eq!(&data[..3], &[0x47, 0x40, 0x00], "{packets:02x?}");
+                assert_eq!(&sent[..3], &[0x47, 0x40, 0x00], "{packets:02x?}");
             }
         }
     }

@@ -424,6 +424,16 @@ pub fn build_configured_pipeline(
     Ok((pipeline, rx))
 }
 
+/// What kind of error it is, without its text: one from an HTTP source can
+/// repeat credentials or redirected URLs.
+fn error_category(error: &gst::glib::Error) -> String {
+    format!(
+        "resource={:?}; stream={:?}",
+        error.kind::<gst::ResourceError>(),
+        error.kind::<gst::StreamError>()
+    )
+}
+
 /// Turns one bus message into a [`PipelineEvent`], from a streaming thread.
 fn forward_bus_message(
     message: &gst::Message,
@@ -443,17 +453,11 @@ fn forward_bus_message(
     };
     match message.view() {
         gst::MessageView::Error(err) => {
-            // Errors from an HTTP source can repeat credentials or redirected
-            // URLs, so online media reports error categories only.
             let (message, details) = if remote_media {
                 (
                     "Could not read or decode the online media. Check the link and connection."
                         .to_string(),
-                    format!(
-                        "resource={:?}; stream={:?}",
-                        err.error().kind::<gst::ResourceError>(),
-                        err.error().kind::<gst::StreamError>()
-                    ),
+                    error_category(&err.error()),
                 )
             } else {
                 (
@@ -471,11 +475,7 @@ fn forward_bus_message(
         // out of the bounded channel.
         gst::MessageView::Warning(warning) => {
             let message = if remote_media {
-                format!(
-                    "online media warning (resource={:?}; stream={:?})",
-                    warning.error().kind::<gst::ResourceError>(),
-                    warning.error().kind::<gst::StreamError>()
-                )
+                format!("online media: {}", error_category(&warning.error()))
             } else {
                 warning.error().to_string()
             };
@@ -483,27 +483,33 @@ fn forward_bus_message(
         }
         gst::MessageView::Eos(_) => send(PipelineEvent::Eos),
         gst::MessageView::Latency(_) => {
-            // A bin does not redistribute latency by itself. Hardware encoders
-            // often learn their delay from the first caps, after PLAYING, and
-            // without a recalculation the synchronised sinks drop every frame
-            // as late. The query walks the whole graph, so it leaves this
-            // streaming thread; a burst of messages shares one thread, and
-            // one arriving mid-query runs it again.
-            if let Some(pipeline) = pipeline.upgrade()
-                && !recalculating.swap(true, Ordering::AcqRel)
-            {
-                let recalculating = recalculating.clone();
-                std::thread::spawn(move || {
-                    recalculating.store(false, Ordering::Release);
-                    match pipeline.recalculate_latency() {
-                        Ok(()) => tracing::debug!("pipeline latency recalculated"),
-                        Err(err) => tracing::debug!(%err, "latency could not be recalculated"),
-                    }
-                });
+            if let Some(pipeline) = pipeline.upgrade() {
+                recalculate_latency(pipeline, recalculating);
             }
         }
         _ => {}
     }
+}
+
+/// Spreads a changed latency over the pipeline, which a bin does not do by
+/// itself. Hardware encoders often learn their delay from the first caps,
+/// after PLAYING, and the synchronised sinks would drop every frame as late.
+///
+/// The query walks the whole graph, so it leaves the caller's streaming
+/// thread; a burst of messages shares one thread, and one arriving mid-query
+/// runs it again.
+fn recalculate_latency(pipeline: gst::Pipeline, recalculating: &Arc<AtomicBool>) {
+    if recalculating.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let recalculating = recalculating.clone();
+    std::thread::spawn(move || {
+        recalculating.store(false, Ordering::Release);
+        match pipeline.recalculate_latency() {
+            Ok(()) => tracing::debug!("pipeline latency recalculated"),
+            Err(err) => tracing::debug!(%err, "latency could not be recalculated"),
+        }
+    });
 }
 
 /// Takes the pipeline to `Null` when it goes out of scope.
@@ -697,25 +703,30 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
+    /// Half a second of film at 30 pictures a second.
+    fn short_film(with_audio: bool) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "nd-video-eos-{}-{with_audio}.mkv",
+            std::process::id()
+        ));
+        let audio = if with_audio {
+            "audiotestsrc num-buffers=22 ! audio/x-raw,rate=48000 ! vorbisenc ! mux."
+        } else {
+            ""
+        };
+        write_test_media(&format!(
+            "videotestsrc num-buffers=15 ! video/x-raw,width=320,height=240,framerate=30/1 ! vp8enc deadline=1 ! matroskamux name=mux ! filesink location={} {audio}",
+            quoted(&path)
+        ));
+        path
+    }
+
     #[tokio::test]
     async fn finite_video_keeps_frames_and_ends() {
         use futures::StreamExt;
         init().unwrap();
         for with_audio in [false, true] {
-            let path = std::env::temp_dir().join(format!(
-                "nd-video-eos-{}-{with_audio}.mkv",
-                std::process::id()
-            ));
-            let audio = if with_audio {
-                "audiotestsrc num-buffers=22 ! audio/x-raw,rate=48000 ! vorbisenc ! mux."
-            } else {
-                ""
-            };
-            let description = format!(
-                "videotestsrc num-buffers=15 ! video/x-raw,width=320,height=240,framerate=30/1 ! vp8enc deadline=1 ! matroskamux name=mux ! filesink location={} {audio}",
-                quoted(&path)
-            );
-            crate::pipeline::write_test_media(&description);
+            let path = short_film(with_audio);
             let video = VideoSource::Media {
                 source: crate::media::MediaSource::File(path.clone()),
                 kind: crate::media::MediaKind::Video,
@@ -826,18 +837,14 @@ mod tests {
                 encoder,
                 ..Default::default()
             };
-            assert!(
-                encoder.encoder_description(&base).contains("cabac=false"),
-                "{encoder:?} must not use CABAC on constrained baseline"
-            );
             let high = StreamConfig {
                 profile: H264Profile::High,
                 ..base
             };
-            assert!(
-                encoder.encoder_description(&high).contains("cabac=true"),
-                "{encoder:?} should use CABAC once the profile allows it"
-            );
+            for (cfg, setting) in [(base, "cabac=false"), (high, "cabac=true")] {
+                let description = encoder.encoder_description(&cfg);
+                assert!(description.contains(setting), "{encoder:?}: {description}");
+            }
         }
 
         // Miracast pins the profile itself: the Wi-Fi Display specification
@@ -855,27 +862,18 @@ mod tests {
         assert!(wfd.contains("cabac=false"), "{wfd}");
 
         // Cast mirroring takes whatever the session decided.
-        assert!(
-            mirror_pipeline_description(
-                &high,
+        for (cfg, profile) in [
+            (high, "profile=high"),
+            (StreamConfig::default(), "profile=constrained-baseline"),
+        ] {
+            let mirrored = mirror_pipeline_description(
+                &cfg,
                 &VideoSource::Test,
                 CHROMECAST_MAX_RESOLUTION,
-                false
-            )
-            .contains("profile=high"),
-            "the mirroring caps have to follow the configuration"
-        );
-        let base = StreamConfig::default();
-        assert!(
-            mirror_pipeline_description(
-                &base,
-                &VideoSource::Test,
-                CHROMECAST_MAX_RESOLUTION,
-                false
-            )
-            .contains("profile=constrained-baseline"),
-            "and default to what every path assumed before there was a choice"
-        );
+                false,
+            );
+            assert!(mirrored.contains(profile), "{mirrored}");
+        }
     }
 
     #[test]

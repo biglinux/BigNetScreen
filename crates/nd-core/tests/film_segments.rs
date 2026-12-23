@@ -216,6 +216,30 @@ fn clusters_of_any_size_are_cut() {
     assert_eq!(pictures, [25, 25, 25]);
 }
 
+/// A film the oldest Chromecast cannot decode stays on the path that decodes
+/// it here.
+#[test]
+fn undecodable_film_has_no_plan() {
+    pipeline::init().unwrap();
+    let film = std::env::temp_dir().join(format!("nd-remux-undecodable-{}", std::process::id()));
+    let planned = [
+        "video/x-raw,format=I420 ! x264enc ! h264parse",
+        "video/x-raw,format=I420_10LE ! x264enc ! h264parse",
+        "video/x-raw,format=I420 ! vp8enc deadline=1",
+    ]
+    .map(|picture| {
+        write_fixture(&format!(
+            "matroskamux name=mux ! filesink location=\"{}\" \
+             videotestsrc num-buffers=30 ! video/x-raw,width=64,height=48,framerate=30/1 \
+             ! videoconvert ! {picture} ! mux.",
+            film.display()
+        ));
+        RemuxPlan::new(&film, None).is_some()
+    });
+    std::fs::remove_file(&film).unwrap();
+    assert_eq!(planned, [true, false, false], "8 bits, 10 bits, VP8");
+}
+
 #[test]
 fn abandoned_or_swapped_cut_is_refused() {
     pipeline::init().unwrap();

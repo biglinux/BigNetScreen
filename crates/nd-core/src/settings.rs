@@ -942,22 +942,10 @@ mod tests {
                 continue;
             }
             let loaded = load(path);
-            assert!(
-                loaded.read_error.is_some(),
-                "{}: read error kept",
-                path.display()
-            );
-            assert_eq!(
-                loaded.settings,
-                Settings::default(),
-                "{}: usable",
-                path.display()
-            );
-            assert!(
-                save(path, &loaded).is_err(),
-                "{}: save refused",
-                path.display()
-            );
+            let name = path.display();
+            assert!(loaded.read_error.is_some(), "{name}: read error kept");
+            assert_eq!(loaded.settings, Settings::default(), "{name}: usable");
+            assert!(save(path, &loaded).is_err(), "{name}: save refused");
         }
 
         std::fs::set_permissions(&no_permission, std::fs::Permissions::from_mode(0o600)).unwrap();

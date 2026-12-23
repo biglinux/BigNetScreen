@@ -194,7 +194,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn one_service_at_a_time_has_the_card() {
+    fn card_has_one_service() {
         let path = std::env::temp_dir()
             .join(format!("nd-card-{}", std::process::id()))
             .join("sound-card.lock");

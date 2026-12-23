@@ -1,8 +1,11 @@
 //! The server against receivers on this computer.
 
 use super::*;
+use crate::pipeline::{self, PipelineGuard, StreamConfig, VideoSource, VideoTarget};
 use join_points::{random_access, ts_pid};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+const GET: &[u8] = b"GET /test HTTP/1.1\r\nHost: localhost\r\n\r\n";
 
 /// A server at `/test` for a receiver on this computer.
 async fn loopback_server(media: MediaType) -> StreamServer {
@@ -14,6 +17,59 @@ async fn loopback_server(media: MediaType) -> StreamServer {
         media,
         attendance: Arc::default(),
     }
+}
+
+/// A receiver that asked for the stream.
+async fn receiver(address: SocketAddr) -> TcpStream {
+    let mut client = TcpStream::connect(address).await.expect("it connects");
+    client.write_all(GET).await.expect("it asks");
+    client
+}
+
+/// A pipeline ready to play into its `out` sink.
+fn ready(description: &str) -> (PipelineGuard, gst::Element) {
+    pipeline::init().expect("GStreamer starts");
+    let built = gst::parse::launch(description)
+        .expect("it parses")
+        .downcast::<gst::Pipeline>()
+        .expect("it is a pipeline");
+    let guard = PipelineGuard::new(built);
+    let sink = guard.pipeline().by_name("out").expect("its sink");
+    play_state(guard.pipeline(), gst::State::Ready).expect("it gets ready");
+    (guard, sink)
+}
+
+/// The test pattern as the server's receivers are sent it, and its sink.
+fn test_pattern(mux_bitrate_bps: Option<u32>) -> (PipelineGuard, gst::Element) {
+    let cfg = StreamConfig {
+        width: 320,
+        height: 240,
+        ..Default::default()
+    };
+    let description = pipeline::ts_http_pipeline_description(
+        &cfg,
+        &VideoSource::Test,
+        VideoTarget::Exact((320, 240)),
+        mux_bitrate_bps,
+    );
+    let (built, _) = pipeline::build_pipeline(&description, cfg.latency_ms()).expect("it builds");
+    let guard = PipelineGuard::new(built);
+    let sink = guard
+        .pipeline()
+        .by_name(pipeline::TS_HTTP_SINK_NAME)
+        .expect("its sink");
+    (guard, sink)
+}
+
+fn play_state(pipeline: &gst::Pipeline, state: gst::State) -> Result<()> {
+    pipeline
+        .set_state(state)
+        .map(|_| ())
+        .map_err(NdError::network)
+}
+
+fn play(guard: &PipelineGuard) -> Result<()> {
+    play_state(guard.pipeline(), gst::State::Playing)
 }
 
 #[test]
@@ -77,9 +133,10 @@ async fn server_refuses_wrong_path() {
     let response = client.await.unwrap();
     assert!(response.starts_with("HTTP/1.1 404"), "{response}");
 }
+
 #[tokio::test]
 async fn stranger_is_closed_unread() {
-    crate::pipeline::init().unwrap();
+    pipeline::init().unwrap();
     let server = StreamServer {
         listener: TcpListener::bind("127.0.0.1:0").await.unwrap(),
         path: "/test".into(),
@@ -109,7 +166,7 @@ async fn stranger_is_closed_unread() {
 
 #[tokio::test]
 async fn idle_connection_holds_nobody_back() {
-    crate::pipeline::init().unwrap();
+    pipeline::init().unwrap();
     let server = loopback_server(CAST_MEDIA).await;
     let address = server.listener.local_addr().unwrap();
     let sink = gst::ElementFactory::make("multisocketsink")
@@ -132,74 +189,46 @@ async fn idle_connection_holds_nobody_back() {
     serving.abort();
 }
 
+/// A receiver that asks for the stream and reads none of it, its receive
+/// window small enough to stop the stream at once.
+fn stalled_receiver(address: SocketAddr) -> gio::Socket {
+    let client = gio::Socket::new(
+        gio::SocketFamily::Ipv4,
+        gio::SocketType::Stream,
+        gio::SocketProtocol::Tcp,
+    )
+    .expect("a socket");
+    // SOL_SOCKET/SO_RCVBUF on Linux; production socket options stay untouched.
+    client.set_option(1, 8, 4096).expect("a small window");
+    gio::prelude::SocketExt::connect(
+        &client,
+        &gio::InetSocketAddress::from_string("127.0.0.1", address.port().into())
+            .expect("an address"),
+        gio::Cancellable::NONE,
+    )
+    .expect("it connects");
+    client.send(GET, gio::Cancellable::NONE).expect("it asks");
+    client
+}
+
 #[tokio::test]
 async fn stalled_reader_hits_queue_bound() {
-    use crate::pipeline::{self, PipelineGuard, StreamConfig, VideoSource, VideoTarget};
-    use gst::prelude::*;
-
     for (mux_bitrate_bps, media, bound) in [
         (Some(8_000_000), DLNA_MEDIA, 8_000_000),
         (None, CAST_MEDIA, 33_554_432),
     ] {
-        let cfg = StreamConfig {
-            width: 320,
-            height: 240,
-            ..Default::default()
-        };
-        let description = pipeline::ts_http_pipeline_description(
-            &cfg,
-            &VideoSource::Test,
-            VideoTarget::Exact((320, 240)),
-            mux_bitrate_bps,
-        );
-        let (built, _events) = pipeline::build_pipeline(&description, cfg.latency_ms()).unwrap();
-        let guard = PipelineGuard::new(built);
-        let sink = guard
-            .pipeline()
-            .by_name(pipeline::TS_HTTP_SINK_NAME)
-            .unwrap();
+        let (guard, sink) = test_pattern(mux_bitrate_bps);
         // The stall runs against the 1 MiB floor instead, which the multiplex
         // fills in seconds.
         const FLOOR: u64 = 1_048_576;
         assert_eq!(sink.property::<i64>("units-max"), bound);
         sink.set_property("units-max", FLOOR as i64);
-        // A small OS receive window makes a stopped TV deterministic on loopback.
         let server = loopback_server(media).await;
-        let client = gio::Socket::new(
-            gio::SocketFamily::Ipv4,
-            gio::SocketType::Stream,
-            gio::SocketProtocol::Tcp,
-        )
-        .unwrap();
-        // SOL_SOCKET/SO_RCVBUF on Linux; production socket options stay untouched.
-        client.set_option(1, 8, 4096).unwrap();
-        let address = server.listener.local_addr().unwrap();
-        gio::prelude::SocketExt::connect(
-            &client,
-            &gio::InetSocketAddress::from_string("127.0.0.1", address.port().into()).unwrap(),
-            gio::Cancellable::NONE,
-        )
-        .unwrap();
-        client
-            .send(
-                b"GET /test HTTP/1.1\r\nHost: localhost\r\n\r\n",
-                gio::Cancellable::NONE,
-            )
-            .unwrap();
+        let client = stalled_receiver(server.listener.local_addr().unwrap());
         let (_cancel, cancelled) = tokio::sync::watch::channel(false);
         let result = tokio::time::timeout(
             Duration::from_secs(20),
-            server.serve(
-                sink.clone(),
-                || {
-                    guard
-                        .pipeline()
-                        .set_state(gst::State::Playing)
-                        .map(|_| ())
-                        .map_err(|err| NdError::Gst(err.to_string()))
-                },
-                cancelled,
-            ),
+            server.serve(sink.clone(), || play(&guard), cancelled),
         )
         .await
         .expect("a stalled receiver must be disconnected");
@@ -213,6 +242,29 @@ async fn stalled_reader_hits_queue_bound() {
     }
 }
 
+/// `multisocketsink` leaves a removed client's socket open.
+#[tokio::test]
+async fn removed_receiver_socket_is_closed() {
+    let (guard, sink) = ready("fakesrc is-live=true ! multisocketsink name=out sync=false");
+    let _slow = watch_clients(&sink, Arc::default());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap())
+        .await
+        .unwrap();
+    let (served, _) = listener.accept().await.unwrap();
+    let served = served.into_std().unwrap();
+    let socket = gio::Socket::from_fd(std::os::fd::OwnedFd::from(served)).unwrap();
+    play(&guard).unwrap();
+    sink.emit_by_name::<()>("add", &[&socket]);
+    sink.emit_by_name::<()>("remove", &[&socket]);
+    let mut left = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), client.read_to_end(&mut left))
+        .await
+        .expect("the receiver sees the end")
+        .unwrap();
+    assert!(socket.is_closed());
+}
+
 /// The receiver reads on and the sink, on a busy computer, has yet to write
 /// what it queues.
 #[tokio::test(start_paused = true)]
@@ -220,7 +272,7 @@ async fn late_sink_writes_before_the_end() {
     use std::io::{ErrorKind, Read, Write};
 
     const LEFT: &[u8] = b"the end of the film";
-    crate::pipeline::init().unwrap();
+    pipeline::init().unwrap();
     let sink = gst::ElementFactory::make("multisocketsink")
         .build()
         .unwrap();
@@ -236,24 +288,14 @@ async fn late_sink_writes_before_the_end() {
         }
     };
     assert_eq!(full.kind(), ErrorKind::WouldBlock);
-    let attendance = Attendance {
-        open: HashMap::from([(
-            writer.as_raw_fd(),
-            Connection {
-                since: Instant::now(),
-                stream: writer.try_clone().unwrap(),
-            },
-        )]),
-        ..Default::default()
+    let server = loopback_server(CAST_MEDIA).await;
+    let connection = Connection {
+        since: Instant::now(),
+        stream: writer.try_clone().unwrap(),
     };
-    let server = StreamServer {
-        listener: TcpListener::bind("127.0.0.1:0").await.unwrap(),
-        path: "/test".into(),
-        allowed: IpAddr::V4(Ipv4Addr::LOCALHOST),
-        local_addr: "127.0.0.1:0".parse().unwrap(),
-        media: CAST_MEDIA,
-        attendance: Arc::new(Mutex::new(attendance)),
-    };
+    lock(&server.attendance)
+        .open
+        .insert(writer.as_raw_fd(), connection);
     let playing = async {
         tokio::time::sleep(FLUSH_PAUSE * 5 / 4).await;
         client.read_exact(&mut vec![0; filled]).unwrap();
@@ -268,39 +310,20 @@ async fn late_sink_writes_before_the_end() {
 
 #[tokio::test]
 async fn bursty_reader_gets_the_whole_end() {
-    use crate::pipeline::PipelineGuard;
-
     const SENT: usize = 4 * 1024 * 1024;
-    crate::pipeline::init().unwrap();
-    let built = gst::parse::launch(
+    let (guard, sink) = ready(
         "fakesrc num-buffers=64 sizetype=fixed sizemax=65536 filltype=zero ! \
          multisocketsink name=out sync=false",
-    )
-    .unwrap()
-    .downcast::<gst::Pipeline>()
-    .unwrap();
-    let guard = PipelineGuard::new(built);
-    let sink = guard.pipeline().by_name("out").unwrap();
-    guard.pipeline().set_state(gst::State::Ready).unwrap();
+    );
     let server = loopback_server(CAST_MEDIA).await;
     let address = server.listener.local_addr().unwrap();
     let (cancel, cancelled) = tokio::sync::watch::channel(false);
-    let serving = server.serve(
-        sink.clone(),
-        || {
-            let started = guard.pipeline().set_state(gst::State::Playing);
-            started.map(|_| ()).map_err(NdError::network)
-        },
-        cancelled,
-    );
+    let serving = server.serve(sink.clone(), || play(&guard), cancelled);
     let watching = async {
         let socket = tokio::net::TcpSocket::new_v4().unwrap();
         socket.set_recv_buffer_size(65536).unwrap();
         let mut client = socket.connect(address).await.unwrap();
-        client
-            .write_all(b"GET /test HTTP/1.1\r\nHost: localhost\r\n\r\n")
-            .await
-            .unwrap();
+        client.write_all(GET).await.unwrap();
         let mut received = Vec::new();
         loop {
             let before = received.len();
@@ -333,41 +356,20 @@ async fn bursty_reader_gets_the_whole_end() {
 /// session; one that reads none ends it.
 #[tokio::test]
 async fn last_unread_connection_ends_stream() {
-    use crate::pipeline::PipelineGuard;
-
-    crate::pipeline::init().unwrap();
-    let built = gst::parse::launch(
+    let (guard, sink) = ready(
         "fakesrc sizetype=fixed sizemax=65536 filltype=zero ! identity sleep-time=1000 ! \
          valve name=start drop=true ! \
          multisocketsink name=out sync=false unit-format=bytes units-max=4194304",
-    )
-    .unwrap()
-    .downcast::<gst::Pipeline>()
-    .unwrap();
-    let guard = PipelineGuard::new(built);
-    let sink = guard.pipeline().by_name("out").unwrap();
-    guard.pipeline().set_state(gst::State::Ready).unwrap();
+    );
     let server = loopback_server(CAST_MEDIA).await;
     let address = server.listener.local_addr().unwrap();
     let (_cancel, cancelled) = tokio::sync::watch::channel(false);
-    let serving = server.serve(
-        sink,
-        || {
-            let started = guard.pipeline().set_state(gst::State::Playing);
-            started.map(|_| ()).map_err(NdError::network)
-        },
-        cancelled,
-    );
+    let serving = server.serve(sink, || play(&guard), cancelled);
     let connections = || lock(&server.attendance).open.len();
     let watching = async {
         let mut clients = Vec::new();
         for _ in 0..2 {
-            let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
-            client
-                .write_all(b"GET /test HTTP/1.1\r\nHost: localhost\r\n\r\n")
-                .await
-                .unwrap();
-            clients.push(client);
+            clients.push(receiver(address).await);
             while connections() < clients.len() {
                 tokio::time::sleep(Duration::from_millis(1)).await;
             }
@@ -453,106 +455,67 @@ fn key_frame_pts(ts: &[u8]) -> Vec<u64> {
     found
 }
 
+/// What `client` is sent, until `enough` of it holds or ten seconds pass.
+async fn read_until(client: &mut TcpStream, enough: impl Fn(&[u8]) -> bool) -> Vec<u8> {
+    let mut received = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(10), async {
+        while !enough(&received) && client.read_buf(&mut received).await.is_ok_and(|n| n > 0) {}
+    })
+    .await;
+    received
+}
+
+/// The type of the first coded slice of an H.264 stream: 5 opens a key frame.
+fn first_slice(video: &[u8]) -> Option<u8> {
+    video
+        .windows(4)
+        .find(|w| w[..3] == [0, 0, 1] && matches!(w[3] & 0x1f, 1 | 5))
+        .map(|w| w[3] & 0x1f)
+}
+
 #[tokio::test]
 async fn late_receiver_starts_at_key_frame() {
-    use crate::pipeline::{self, PipelineGuard, StreamConfig, VideoSource, VideoTarget};
-    use gst::prelude::*;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
     // A key frame a second, as the DLNA stream has; at the higher rate the
     // muxer pads ahead of each key frame within the same write.
     for mux_bitrate_bps in [2_000_000, 15_000_000] {
-        let cfg = StreamConfig {
-            width: 320,
-            height: 240,
-            ..Default::default()
-        };
-        let description = pipeline::ts_http_pipeline_description(
-            &cfg,
-            &VideoSource::Test,
-            VideoTarget::Exact((320, 240)),
-            Some(mux_bitrate_bps),
-        );
-        let (built, _events) = pipeline::build_pipeline(&description, cfg.latency_ms()).unwrap();
-        let guard = PipelineGuard::new(built);
-        let pipeline = guard.pipeline().clone();
-        let sink = pipeline.by_name(pipeline::TS_HTTP_SINK_NAME).unwrap();
+        let (guard, sink) = test_pattern(Some(mux_bitrate_bps));
         let server = loopback_server(DLNA_MEDIA).await;
         let address = server.listener.local_addr().unwrap();
         let (cancel, cancelled) = tokio::sync::watch::channel(false);
-        let serving = tokio::spawn(async move {
-            server
-                .serve(
-                    sink,
-                    || {
-                        pipeline
-                            .set_state(gst::State::Playing)
-                            .map(|_| ())
-                            .map_err(|err| NdError::Gst(err.to_string()))
-                    },
-                    cancelled,
-                )
+        let serving = server.serve(sink, || play(&guard), cancelled);
+        let watching = async {
+            // The first receiver starts the pipeline and keeps it running until
+            // its stream holds a second key frame to join at.
+            let mut first = receiver(address).await;
+            let received =
+                read_until(&mut first, |sent| key_frame_pts(http_body(sent)).len() >= 2).await;
+            let stream_key_frames = key_frame_pts(http_body(&received));
+            assert!(stream_key_frames.len() >= 2, "{stream_key_frames:?}");
+
+            let draining = async { tokio::io::copy(&mut first, &mut tokio::io::sink()).await };
+            let joining = async {
+                let mut second = receiver(address).await;
+                read_until(&mut second, |sent| {
+                    !key_frame_pts(http_body(sent)).is_empty()
+                })
                 .await
-        });
-        let join = || async {
-            let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
-            client
-                .write_all(b"GET /test HTTP/1.1\r\nHost: localhost\r\n\r\n")
-                .await
-                .unwrap();
-            client
+            };
+            let received = tokio::select! {
+                drained = draining => unreachable!("the first receiver was left: {drained:?}"),
+                received = joining => received,
+            };
+            cancel.send_replace(true);
+            (stream_key_frames, received)
         };
+        let (served, (stream_key_frames, received)) = tokio::join!(serving, watching);
+        served.unwrap();
 
-        // The first receiver starts the pipeline and keeps it running until
-        // its stream holds a second key frame to join at.
-        let mut first = join().await;
-        let first_received = Arc::new(Mutex::new(Vec::new()));
-        let draining = tokio::spawn({
-            let first_received = first_received.clone();
-            async move {
-                let mut buffer = vec![0; 65536];
-                while let Ok(n) = first.read(&mut buffer).await
-                    && n > 0
-                {
-                    first_received
-                        .lock()
-                        .unwrap()
-                        .extend_from_slice(&buffer[..n]);
-                }
-            }
-        });
-        let first_key_frames = tokio::time::timeout(Duration::from_secs(30), async {
-            loop {
-                let key_frames = key_frame_pts(http_body(&first_received.lock().unwrap()));
-                if key_frames.len() >= 2 {
-                    break key_frames;
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-        })
-        .await
-        .expect("the first receiver must get two key frames");
-
-        let mut second = join().await;
-        let mut received = Vec::new();
-        let _ = tokio::time::timeout(Duration::from_secs(10), async {
-            let mut buffer = vec![0; 65536];
-            while let Ok(n) = second.read(&mut buffer).await
-                && n > 0
-            {
-                received.extend_from_slice(&buffer[..n]);
-                if !key_frame_pts(http_body(&received)).is_empty() {
-                    break;
-                }
-            }
-        })
-        .await;
         let body = http_body(&received);
         let joined_at = key_frame_pts(body).first().copied();
         assert!(
-            joined_at > first_key_frames.first().copied(),
+            joined_at > stream_key_frames.first().copied(),
             "{mux_bitrate_bps} bit/s: a late receiver joins at a key frame after the \
-             stream's first: joined at {joined_at:?}, stream key frames at {first_key_frames:?}"
+             stream's first: joined at {joined_at:?}, stream key frames at {stream_key_frames:?}"
         );
         // Its first packet is the PAT, and its first picture a key frame.
         assert_eq!(
@@ -560,20 +523,10 @@ async fn late_receiver_starts_at_key_frame() {
             Some(&[0x47, 0x40, 0x00][..]),
             "{mux_bitrate_bps} bit/s: joined mid-stream"
         );
-        let video = video_payload(body);
-        let first_slice = video
-            .windows(4)
-            .find(|w| w[..3] == [0, 0, 1] && matches!(w[3] & 0x1f, 1 | 5))
-            .map(|w| w[3] & 0x1f);
         assert_eq!(
-            first_slice,
+            first_slice(&video_payload(body)),
             Some(5),
             "{mux_bitrate_bps} bit/s: a receiver that joins late starts before a key frame"
         );
-
-        cancel.send_replace(true);
-        let _ = serving.await;
-        draining.abort();
-        drop(guard);
     }
 }

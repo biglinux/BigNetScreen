@@ -134,11 +134,6 @@ impl<'a> Cut<'a> {
         cancel: &'a AtomicBool,
         deadline: Instant,
     ) -> crate::Result<(Self, mpsc::Receiver<gst::ClockTime>)> {
-        let Span {
-            warm_up,
-            start,
-            end,
-        } = span;
         let gst_error = |err: &dyn std::fmt::Display| crate::NdError::Gst(err.to_string());
         let pipeline = gst::parse::launch(&description(sound, span))
             .map_err(|err| gst_error(&err))?
@@ -151,13 +146,13 @@ impl<'a> Cut<'a> {
         element("source")?.set_property("location", path);
         // Before the other probes, which must count only what follows the seek.
         let decodes = matches!(sound, Some(CutSound::Track(RemuxSound::Encoded { .. })));
-        let film_start = read_from_seek(pipeline, warm_up, end, decodes);
+        let film_start = read_from_seek(pipeline, span.warm_up, span.end, decodes);
         let decoded = pipeline
             .by_name("gaps")
             .map(|gaps| settle_gap_filler(&gaps));
         // The tracks left out stay unlinked: the demuxer goes on with the linked
         // ones, where a sink for each would hold it while the pipeline pauses.
-        end_at_next_segment(&element("picture")?, start, end);
+        end_at_next_segment(&element("picture")?, span.start, span.end);
         let encoded = encoded_format(sound);
         if let Some(format) = encoded
             && !matches!(sound, Some(CutSound::Pass(_)))
@@ -172,8 +167,8 @@ impl<'a> Cut<'a> {
             &element("picture-out")?,
             element("sound-out").ok().as_ref(),
             sound_delay,
-            start,
-            end,
+            span.start,
+            span.end,
         );
         pipeline
             .set_state(gst::State::Playing)

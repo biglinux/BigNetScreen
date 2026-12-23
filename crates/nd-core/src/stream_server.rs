@@ -345,18 +345,11 @@ impl StreamServer {
                 }
             };
 
-            let Some((stream, peer)) = admitted else {
+            let joined =
+                admitted.is_some_and(|(stream, peer)| self.join_stream(stream, peer, &sink));
+            if !joined {
                 continue;
-            };
-
-            match self.hand_socket_to_sink(stream, &sink) {
-                Ok(()) => tracing::info!(%peer, "receiver connected to the stream"),
-                Err(err) => {
-                    tracing::error!(%peer, %err, "could not hand the socket to the pipeline");
-                    continue;
-                }
             }
-
             if !served_any {
                 served_any = true;
                 on_first_client()?;
@@ -504,6 +497,18 @@ const ADMITTED_AT_ONCE: usize = 8;
 const FLUSH_PAUSE: Duration = Duration::from_millis(500);
 
 impl StreamServer {
+    /// Whether the sink took the receiver's connection.
+    fn join_stream(&self, stream: TcpStream, peer: SocketAddr, sink: &gst::Element) -> bool {
+        match self.hand_socket_to_sink(stream, sink) {
+            Ok(()) => tracing::info!(%peer, "receiver connected to the stream"),
+            Err(err) => {
+                tracing::error!(%peer, %err, "could not hand the socket to the pipeline");
+                return false;
+            }
+        }
+        true
+    }
+
     /// Transfers ownership of the TCP socket to `multisocketsink`.
     ///
     /// tokio's descriptor is non-blocking, but `multisocketsink` writes from its

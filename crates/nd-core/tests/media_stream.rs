@@ -235,12 +235,7 @@ fn started_again_at(
         segment
             .downcast_ref::<gst::ClockTime>()
             .expect("a segment of time")
-            .to_running_time(
-                sample
-                    .buffer()
-                    .and_then(|buffer| buffer.pts())
-                    .expect("a buffer has its time"),
-            )
+            .to_running_time(sample.buffer().and_then(|buffer| buffer.pts()))
     };
     // Two seconds in, so a sound that keeps its clock is two ahead.
     while running("picture").is_none_or(|time| time < gst::ClockTime::from_seconds(2)) {}
