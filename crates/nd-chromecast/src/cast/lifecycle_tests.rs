@@ -419,6 +419,7 @@ async fn unacknowledged_starts_are_errors() {
     };
     let refused = json!({"type": "INVALID_REQUEST"});
     let failed = json!({"type": "LOAD_FAILED"});
+    let gave_up = json!({"type": "INVALID_PLAYER_STATE"});
     let good = playing(0.25, false);
     // The answers to LOAD, SET_VOLUME and PLAY, and whether the item is at
     // fault.
@@ -434,6 +435,8 @@ async fn unacknowledged_starts_are_errors() {
             Some(false),
         ),
         ([good.clone(), good.clone(), refused], Some(false)),
+        ([good.clone(), gave_up.clone(), gave_up.clone()], Some(true)),
+        ([good.clone(), good.clone(), gave_up], Some(true)),
         ([good.clone(), good.clone(), good], None),
     ];
     let mut answers = Vec::new();

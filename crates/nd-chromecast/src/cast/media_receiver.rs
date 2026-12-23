@@ -155,9 +155,8 @@ impl CastChannel {
             .ok_or_else(|| NdError::Protocol("LOAD returned no media session".into()))?;
         if file.kind() != nd_core::media::MediaKind::Photo {
             response = self
-                .request(
-                    NS_MEDIA,
-                    &app.transport_id,
+                .start_step(
+                    app,
                     json!({
                         "type": "SET_VOLUME", "mediaSessionId": session,
                         "volume": {"level": start.volume, "muted": start.muted},
@@ -180,17 +179,26 @@ impl CastChannel {
         }
         if !start.paused {
             response = self
-                .request(
-                    NS_MEDIA,
-                    &app.transport_id,
-                    json!({"type":"PLAY", "mediaSessionId": session}),
-                )
+                .start_step(app, json!({"type":"PLAY", "mediaSessionId": session}))
                 .await?;
             if crate::media::active_status(&response, session, url).is_none() {
                 return Err(NdError::Protocol(
                     "receiver did not acknowledge playback".into(),
                 ));
             }
+        }
+        Ok(response)
+    }
+
+    /// One request of [`Self::apply_start`]. `INVALID_PLAYER_STATE` is the
+    /// player's answer once it gave the item up, which it does after the LOAD
+    /// it acknowledged.
+    async fn start_step(&self, app: &LaunchedApp, request: Value) -> Result<Value> {
+        let response = self.request(NS_MEDIA, &app.transport_id, request).await?;
+        if response.get("type").and_then(Value::as_str) == Some("INVALID_PLAYER_STATE") {
+            return Err(NdError::Unsupported(
+                "the receiver loaded this file and could not start it".into(),
+            ));
         }
         Ok(response)
     }
