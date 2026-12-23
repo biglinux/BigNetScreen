@@ -454,6 +454,7 @@ impl Service {
         nd_core::sink::UpnpService {
             control_url: self.endpoint.url(),
             service_type: self.service_type.clone(),
+            description_url: self.description.as_ref().map(Endpoint::url),
         }
     }
 }

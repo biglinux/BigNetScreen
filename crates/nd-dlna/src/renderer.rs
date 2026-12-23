@@ -33,7 +33,13 @@ impl Renderer {
     /// [`NdError::Protocol`] when the AVTransport control address is unusable.
     pub fn new(renderer: &UpnpRenderer) -> Result<Self> {
         let service = |service: &UpnpService, name| {
-            Service::from_parts(&service.control_url, &service.service_type, name)
+            let mut usable =
+                Service::from_parts(&service.control_url, &service.service_type, name)?;
+            usable.description = service
+                .description_url
+                .as_ref()
+                .and_then(|url| usable.endpoint.resolve(url));
+            Some(usable)
         };
         Ok(Self {
             av_transport: service(&renderer.av_transport, crate::avtransport::SERVICE).ok_or_else(
@@ -305,12 +311,16 @@ mod tests {
                  <SCPDURL>/rc.xml</SCPDURL><controlURL>/rc</controlURL></service>";
             let location = upnp::Endpoint::parse(&location).unwrap();
             let control = Service::find(announced, &location, RENDERING_CONTROL).unwrap();
-            let renderer = Renderer {
-                av_transport: control.clone(),
-                rendering_control: Some(control),
+            let renderer = Renderer::new(&UpnpRenderer {
+                address: control.endpoint.addr.ip(),
+                av_transport: UpnpService {
+                    service_type: "urn:schemas-upnp-org:service:AVTransport:1".into(),
+                    ..control.to_upnp()
+                },
+                rendering_control: Some(control.to_upnp()),
                 connection_manager: None,
-                volume_maximum: OnceCell::new(),
-            };
+            })
+            .unwrap();
             let television = async {
                 let mut described = 0;
                 loop {

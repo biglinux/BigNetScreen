@@ -409,6 +409,7 @@ mod tests {
         UpnpService {
             control_url: format!("{base}/{path}"),
             service_type: format!("urn:schemas-upnp-org:service:{name}:{version}"),
+            description_url: None,
         }
     }
 
