@@ -1134,7 +1134,7 @@ mod tests {
     #[test]
     fn volume_and_mute_change_samples() {
         use crate::pipeline::{AudioSource, PipelineGuard};
-        gst::init().unwrap();
+        crate::pipeline::init().unwrap();
         let description = format!(
             "audiotestsrc is-live=true samplesperbuffer=480 ! audio/x-raw,rate=48000 ! identity name=filedec {} ! audio/x-raw,format=F32LE ! appsink name=measure sync=false max-buffers=1 drop=true",
             AudioSource::MediaFile { track: Some(0) }.description()

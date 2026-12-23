@@ -769,7 +769,7 @@ mod tests {
     }
     #[tokio::test]
     async fn stranger_is_closed_unread() {
-        gst::init().unwrap();
+        crate::pipeline::init().unwrap();
         let server = StreamServer {
             listener: TcpListener::bind("127.0.0.1:0").await.unwrap(),
             path: "/test".into(),
@@ -894,7 +894,7 @@ mod tests {
         use std::io::{ErrorKind, Read, Write};
 
         const LEFT: &[u8] = b"the end of the film";
-        gst::init().unwrap();
+        crate::pipeline::init().unwrap();
         let sink = gst::ElementFactory::make("multisocketsink")
             .build()
             .unwrap();
@@ -945,7 +945,7 @@ mod tests {
         use crate::pipeline::PipelineGuard;
 
         const SENT: usize = 4 * 1024 * 1024;
-        gst::init().unwrap();
+        crate::pipeline::init().unwrap();
         let built = gst::parse::launch(
             "fakesrc num-buffers=64 sizetype=fixed sizemax=65536 filltype=zero ! \
              multisocketsink name=out sync=false",
@@ -1016,7 +1016,7 @@ mod tests {
     async fn only_the_last_unread_connection_ends_the_stream() {
         use crate::pipeline::PipelineGuard;
 
-        gst::init().unwrap();
+        crate::pipeline::init().unwrap();
         let built = gst::parse::launch(
             "fakesrc sizetype=fixed sizemax=65536 filltype=zero ! identity sleep-time=1000 ! \
              multisocketsink name=out sync=false unit-format=bytes units-max=4194304",

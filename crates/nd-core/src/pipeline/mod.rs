@@ -78,7 +78,12 @@ static GST_INIT: OnceLock<std::result::Result<(), String>> = OnceLock::new();
 /// [`NdError::Gst`] when GStreamer cannot start, the same one on every call.
 pub fn init() -> Result<()> {
     GST_INIT
-        .get_or_init(|| gst::init().map_err(|e| e.to_string()))
+        .get_or_init(|| {
+            // GLib deadlocks when one thread first registers this type to load
+            // the HTTP plugin and another to create a `multisocketsink`.
+            let _ = gio::Socket::static_type();
+            gst::init().map_err(|e| e.to_string())
+        })
         .clone()
         .map_err(NdError::Gst)
 }
