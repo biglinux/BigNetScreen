@@ -524,7 +524,7 @@ impl MediaPage {
             return String::new();
         };
         if let Some(error) = &status.error {
-            return error.clone();
+            return format!("{}\n{error}", tr!("The files could not be played."));
         }
         if status.finished {
             return tr!("Finished");
@@ -541,7 +541,12 @@ impl MediaPage {
             .replace("{total}", &status.total.to_string());
         let line = format!("{} · {position} · {progress}", status.title);
         match status.control_error.as_deref() {
-            Some(error) if !error.is_empty() => format!("{line}\n{error}"),
+            Some(error) if !error.is_empty() => {
+                format!(
+                    "{line}\n{}\n{error}",
+                    tr!("The receiver did not accept that.")
+                )
+            }
             _ => line,
         }
     }
