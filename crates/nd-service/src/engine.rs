@@ -414,15 +414,23 @@ impl Engine {
     async fn set_auto_discovery(&mut self, on: bool) -> Result<(), String> {
         // The whole file is written back: what the window or an editor saved
         // since this process read it must be in it.
-        self.settings = settings::reload();
-        self.settings.auto_discovery = on;
-        settings::set_in_memory(&self.settings);
+        let saved = settings::refresh();
+        let repeated = self.settings.auto_discovery == on;
+        let applied = self
+            .apply_settings(Settings {
+                auto_discovery: on,
+                ..saved
+            })
+            .await;
+        // Asked again, it still starts or ends a search.
+        if repeated {
+            self.apply_discovery_preference();
+        }
         let persisted = tokio::task::spawn_blocking(settings::persist)
             .await
             .map_err(|err| err.to_string())
             .and_then(|result| result.map_err(|err| err.to_string()));
-        self.apply_discovery_preference();
-        persisted
+        persisted.and(applied)
     }
 
     /// Takes preferences a client has just saved, acting at once on the ones

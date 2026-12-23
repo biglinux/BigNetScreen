@@ -295,26 +295,10 @@ impl Settings {
                         settings.fps = fps.clamp(1, 60);
                     }
                 }
-                "hardware_encoding" => {
-                    if let Ok(on) = value.parse() {
-                        settings.hardware_encoding = on;
-                    }
-                }
-                "system_audio" => {
-                    if let Ok(on) = value.parse() {
-                        settings.system_audio = on;
-                    }
-                }
-                "virtual_audio" => {
-                    if let Ok(on) = value.parse() {
-                        settings.virtual_audio = on;
-                    }
-                }
-                "microphone" => {
-                    if let Ok(on) = value.parse() {
-                        settings.microphone = on;
-                    }
-                }
+                "hardware_encoding" => read_switch(value, &mut settings.hardware_encoding),
+                "system_audio" => read_switch(value, &mut settings.system_audio),
+                "virtual_audio" => read_switch(value, &mut settings.virtual_audio),
+                "microphone" => read_switch(value, &mut settings.microphone),
                 // Parsed wide and then clamped, not parsed as `u8`: as a `u8`,
                 // 150 would be accepted and clamped while 900 was rejected and
                 // silently kept the default. Same kind of mistake, two
@@ -324,11 +308,7 @@ impl Settings {
                         settings.mic_volume = volume.min(100) as u8;
                     }
                 }
-                "auto_discovery" => {
-                    if let Ok(on) = value.parse() {
-                        settings.auto_discovery = on;
-                    }
-                }
+                "auto_discovery" => read_switch(value, &mut settings.auto_discovery),
                 "latency" => {
                     if let Some(profile) = parse_latency(value) {
                         settings.latency = profile;
@@ -349,6 +329,13 @@ impl Settings {
             }
         }
         settings
+    }
+}
+
+/// A value that is neither `true` nor `false` keeps the default.
+fn read_switch(value: &str, switch: &mut bool) {
+    if let Ok(on) = value.parse() {
+        *switch = on;
     }
 }
 
@@ -413,7 +400,7 @@ fn load(path: &Path) -> Loaded {
             tracing::warn!(
                 path = %path.display(),
                 error = %err,
-                "settings file unreadable; using defaults and leaving the file as it is"
+                "settings file unreadable; leaving it as it is"
             );
             Loaded {
                 settings: Settings::default(),
@@ -481,13 +468,30 @@ pub fn reload() -> Settings {
 /// [`reload`], keeping a change made here that is still to be saved: for a
 /// process that shows the settings while another may edit the file.
 ///
-/// A file that could not be read before and can be now wins over the changes
-/// made meanwhile, which [`persist`] refused to save.
+/// A file that cannot be read leaves the settings in force as they are. One
+/// that could not be read before and can be now wins over the changes made
+/// meanwhile, which [`persist`] refused to save.
 pub fn refresh() -> Settings {
     let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
-    match current.as_ref() {
-        Some(loaded) if loaded.unsaved && loaded.read_error.is_none() => loaded.settings.clone(),
-        _ => current.insert(load_current()).settings.clone(),
+    let loaded = match (current.take(), path()) {
+        (Some(in_force), Some(path)) => refreshed(in_force, &path),
+        _ => load_current(),
+    };
+    crate::latency::set(loaded.settings.latency);
+    current.insert(loaded).settings.clone()
+}
+
+fn refreshed(in_force: Loaded, path: &Path) -> Loaded {
+    let file = load(path);
+    if file.read_error.is_some() {
+        Loaded {
+            read_error: file.read_error,
+            ..in_force
+        }
+    } else if in_force.unsaved && in_force.read_error.is_none() {
+        in_force
+    } else {
+        file
     }
 }
 
@@ -568,6 +572,33 @@ mod tests {
         assert_eq!(refresh().device_name, SENTINEL, "unsaved, so kept");
         assert_ne!(reload().device_name, SENTINEL);
         set_in_memory(&restore);
+    }
+
+    #[test]
+    fn edited_file_is_taken_up() {
+        let path = std::env::temp_dir().join(format!("nd-settings-{}", std::process::id()));
+        let in_force = |unsaved, read_error| Loaded {
+            settings: Settings {
+                device_name: "Mine".into(),
+                ..Default::default()
+            },
+            read_error,
+            unsaved,
+        };
+        let name = |loaded: Loaded| (loaded.settings.device_name, loaded.read_error);
+        let unreadable = Some(std::io::ErrorKind::IsADirectory);
+
+        std::fs::write(&path, "device_name = File\n").unwrap();
+        let edited = [(false, None), (true, unreadable), (true, None)]
+            .map(|(unsaved, error)| name(refreshed(in_force(unsaved, error), &path)));
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let kept = [(false, None), (true, unreadable)]
+            .map(|(unsaved, error)| name(refreshed(in_force(unsaved, error), &path)));
+        std::fs::remove_dir(&path).unwrap();
+
+        assert_eq!(edited, ["File", "File", "Mine"].map(|n| (n.into(), None)));
+        assert_eq!(kept, ["Mine", "Mine"].map(|n| (n.into(), unreadable)));
     }
 
     #[test]
