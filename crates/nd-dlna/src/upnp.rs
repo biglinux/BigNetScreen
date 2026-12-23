@@ -581,8 +581,10 @@ mod tests {
             let err = read_response(&mut reply.as_bytes()).await.unwrap_err();
             assert_eq!(matches!(err, NdError::Network(_)), lost, "{reply:?}: {err}");
         }
+        // Refused at the cap, not once the device closes the connection.
         let endless = "x".repeat(MAX_RESPONSE_BYTES + 1);
-        assert!(read_response(&mut endless.as_bytes()).await.is_err());
+        let err = read_response(&mut endless.as_bytes()).await.unwrap_err();
+        assert!(matches!(err, NdError::Protocol(_)), "{err}");
     }
 
     /// Trimmed from the real Panasonic 75GX880 at `/dmr/ddd.xml`.
@@ -622,6 +624,14 @@ mod tests {
             Some("/dmr/control_0".into())
         );
         assert_eq!(found(PANASONIC, "ContentDirectory"), None);
+        // A vendor's service of the same name comes first and is not driven.
+        let vendor = "<service><serviceType>urn:example-com:service:AVTransport:1</serviceType>\
+                      <controlURL>/vendor</controlURL></service>";
+        let extended = PANASONIC.replace("<serviceList>", &format!("<serviceList>{vendor}"));
+        assert_eq!(
+            found(&extended, "AVTransport"),
+            found(PANASONIC, "AVTransport")
+        );
     }
 
     /// Trimmed from a Philips 50PUG6513/78 at `/dmr.xml`, which announces

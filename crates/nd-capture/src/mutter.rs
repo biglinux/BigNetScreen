@@ -373,6 +373,27 @@ impl Default for MutterBackend {
     }
 }
 
+/// Whether Mutter is on `conn`, in a version this code was written against.
+async fn speaks_known_version(conn: &Connection) -> bool {
+    let Ok(proxy) = ScreenCastProxy::new(conn).await else {
+        return false;
+    };
+    // The property only answers if the service really exists (zbus proxies
+    // are lazy).
+    let Ok(version) = proxy.version().await else {
+        return false;
+    };
+    let known = (MIN_API_VERSION..=MAX_API_VERSION).contains(&version);
+    if !known {
+        tracing::info!(
+            version,
+            supported = format!("{MIN_API_VERSION}..={MAX_API_VERSION}"),
+            "org.gnome.Mutter.ScreenCast version outside the known range; using the portal"
+        );
+    }
+    known
+}
+
 /// Creates a screen-cast session on `conn`.
 async fn create_session(
     conn: &Connection,
@@ -591,28 +612,10 @@ impl CaptureBackend for MutterBackend {
         if crate::is_sandboxed() {
             return false;
         }
-        let Ok(conn) = Connection::session().await else {
-            return false;
-        };
-        let Ok(proxy) = ScreenCastProxy::new(&conn).await else {
-            return false;
-        };
-        // The property only answers if the service really exists (zbus proxies
-        // are lazy).
-        let Ok(version) = proxy.version().await else {
-            return false;
-        };
-        // A private GNOME API: past the versions this code was written
-        // against, the portal is the safer path.
-        if !(MIN_API_VERSION..=MAX_API_VERSION).contains(&version) {
-            tracing::info!(
-                version,
-                supported = format!("{MIN_API_VERSION}..={MAX_API_VERSION}"),
-                "org.gnome.Mutter.ScreenCast version outside the known range; using the portal"
-            );
-            return false;
+        match Connection::session().await {
+            Ok(conn) => speaks_known_version(&conn).await,
+            Err(_) => false,
         }
-        true
     }
 
     async fn supported_sources(&self) -> Vec<SourceType> {
@@ -713,6 +716,28 @@ mod tests {
             Err(NdError::Unsupported(_))
         ));
     }
+
+    struct Compositor(i32);
+
+    #[zbus::interface(name = "org.gnome.Mutter.ScreenCast")]
+    impl Compositor {
+        #[zbus(property)]
+        fn version(&self) -> i32 {
+            self.0
+        }
+    }
+
+    #[tokio::test]
+    async fn unknown_mutter_versions_are_refused() {
+        for (version, spoken) in [(2, false), (3, true), (4, true), (5, false)] {
+            let (conn, _mutter) = crate::tests::stand_in_bus(|bus| {
+                bus.serve_at("/org/gnome/Mutter/ScreenCast", Compositor(version))
+            })
+            .await;
+            assert_eq!(speaks_known_version(&conn).await, spoken, "{version}");
+        }
+    }
+
     #[test]
     fn stream_is_targeted_by_serial() {
         gstreamer::init().unwrap();

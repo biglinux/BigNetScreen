@@ -6,9 +6,9 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use ashpd::desktop::{Session, screencast::Screencast};
-use futures::StreamExt;
+use futures::{Stream, StreamExt};
 use nd_core::{NdError, Result};
-use zbus::{OwnedObjectPath, OwnedVariant, Variant};
+use zbus::{Message, OwnedObjectPath, OwnedVariant, Variant};
 
 type Properties = HashMap<String, OwnedVariant>;
 type Streams = Vec<(u32, Properties)>;
@@ -56,13 +56,20 @@ pub(crate) async fn start(
     )
     .await
     .map_err(error)?;
-    let mut responses = request.receive_signal("Response").await.map_err(error)?;
+    let responses = request.receive_signal("Response").await.map_err(error)?;
     let options = HashMap::from([("handle_token", Variant::from(token.as_str()))]);
-    let returned: OwnedObjectPath = proxy
-        .call("Start", &(session, "", options))
-        .await
-        .map_err(error)?;
-    if returned.as_str() != path {
+    let arguments = (session, "", options);
+    started_stream(&path, proxy.call("Start", &arguments), responses).await
+}
+
+/// The stream of a `start` call that must answer with the request at `path`,
+/// whose `responses` are already listened for.
+async fn started_stream(
+    path: &str,
+    start: impl Future<Output = zbus::Result<OwnedObjectPath>>,
+    mut responses: impl Stream<Item = Message> + Unpin,
+) -> Result<StartedStream> {
+    if start.await.map_err(error)?.as_str() != path {
         return Err(error("portal returned an unexpected request handle"));
     }
     let response = responses
@@ -185,6 +192,20 @@ mod tests {
             let token = Variant::from("t".repeat(length)).try_to_owned().unwrap();
             answer.insert("restore_token".into(), token);
             assert_eq!(parse_response(0, answer).is_ok(), taken, "{length}");
+        }
+    }
+
+    /// Another request's stream may be another program's screen.
+    #[tokio::test]
+    async fn foreign_request_handle_is_refused() {
+        for (returned, taken) in [("/request/ours", true), ("/request/other", false)] {
+            let answer = Message::signal("/", "org.freedesktop.portal.Request", "Response")
+                .build(&(0u32, response(None, (10, 10), 1)))
+                .unwrap();
+            let start = async { Ok(returned.try_into().unwrap()) };
+            let responses = futures::stream::iter([answer]);
+            let started = started_stream("/request/ours", start, responses).await;
+            assert_eq!(started.is_ok(), taken, "{returned}");
         }
     }
 }
