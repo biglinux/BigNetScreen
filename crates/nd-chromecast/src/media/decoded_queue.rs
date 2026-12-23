@@ -93,7 +93,7 @@ impl<'a> DecodedQueue<'a> {
                 ItemEnd::Stop => return Ok(()),
             }
         }
-        queue.outcome(self.shared)
+        queue.outcome()
     }
 
     /// Holds an item that starts paused until it is asked to play, keeping
@@ -621,7 +621,7 @@ mod tests {
         *sink.failure.lock().unwrap() = Some((undecodable(), never));
         let session = MediaSession::start_mirroring(sink, vec![fixture("odd.mp4")], None).unwrap();
         let error = finished(&session).await.error.unwrap();
-        assert!(error.contains("no decoder"), "nothing played: {error}");
+        assert!(error.contains("no decoder"), "{error}");
     }
 
     #[tokio::test]

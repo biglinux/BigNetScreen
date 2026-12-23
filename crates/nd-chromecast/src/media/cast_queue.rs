@@ -77,7 +77,7 @@ impl<'a> CastQueue<'a> {
                 ItemEnd::Over(held) => return Ok(held),
             }
         }
-        queue.outcome(self.shared).map(|()| Held::Ours)
+        queue.outcome().map(|()| Held::Ours)
     }
 
     async fn play_item(
@@ -610,9 +610,17 @@ mod tests {
         assert!(ended.control_error.unwrap().contains("odd"));
         receiver.asked("LOAD", 3).await;
 
-        let receiver =
-            TestReceiver::start("all-skipped", |_| Some(json!({"type": "LOAD_FAILED"}))).await;
-        let session = start(&receiver, "all-skipped", films(&["torn", "odd"]));
+        let mut loads = 0;
+        let receiver = TestReceiver::start("last-skipped", move |asked| {
+            loads += i64::from(asked["type"] == "LOAD");
+            Some(match (asked["type"].as_str()?, loads) {
+                ("LOAD", 1) => status(1, "PLAYING", None),
+                (_, 1) => status(1, "IDLE", Some("FINISHED")),
+                _ => json!({"type": "LOAD_FAILED"}),
+            })
+        })
+        .await;
+        let session = start(&receiver, "last-skipped", films(&["good", "odd"]));
         let error = finished(&session).await.error.unwrap();
         assert!(error.contains("odd"), "{error}");
     }

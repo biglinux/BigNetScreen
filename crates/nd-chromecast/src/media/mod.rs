@@ -262,8 +262,6 @@ impl Shared {
 struct Queue {
     pending: VecDeque<(usize, MediaItem)>,
     completed: usize,
-    /// Whether an item ended other than by failing.
-    played: bool,
     /// Why the item before the current one was skipped, until it is published.
     failure: Option<String>,
 }
@@ -281,7 +279,6 @@ impl Queue {
                 })
                 .collect(),
             completed: 0,
-            played: false,
             failure: None,
         }
     }
@@ -311,7 +308,6 @@ impl Queue {
     fn advance(&mut self) {
         if self.pending.pop_front().is_some() {
             self.completed += 1;
-            self.played = true;
         }
     }
 
@@ -324,15 +320,11 @@ impl Queue {
         self.failure = Some(reason);
     }
 
-    /// The end of a queue that ran out: an error only when nothing in it
-    /// played, otherwise the reason the last item was skipped is published.
-    fn outcome(self, shared: &Shared) -> Result<()> {
+    /// The end of a queue that ran out: an error when its last item was
+    /// skipped, since only the item after one tells why.
+    fn outcome(self) -> Result<()> {
         match self.failure {
-            Some(reason) if !self.played => Err(NdError::Protocol(reason)),
-            Some(reason) => {
-                shared.update(|status| status.control_error = Some(reason));
-                Ok(())
-            }
+            Some(reason) => Err(NdError::Protocol(reason)),
             None => Ok(()),
         }
     }

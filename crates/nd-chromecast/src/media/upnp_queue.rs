@@ -88,7 +88,7 @@ pub(super) async fn play_upnp_queue(
             ItemEnd::Replaced => return Ok(Held::Another),
         }
     }
-    queue.outcome(shared).map(|()| Held::Ours)
+    queue.outcome().map(|()| Held::Ours)
 }
 
 /// Hands one file to the renderer and starts it.
