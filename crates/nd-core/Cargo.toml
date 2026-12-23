@@ -26,7 +26,7 @@ tokio = { workspace = true, features = ["process"] }
 gio = { version = "0.22", features = ["v2_66"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
 tracing-subscriber.workspace = true
 
 [lints]
