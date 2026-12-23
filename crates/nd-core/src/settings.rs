@@ -482,14 +482,16 @@ pub fn refresh() -> Settings {
 }
 
 fn refreshed(in_force: Loaded, path: &Path) -> Loaded {
+    // Before the read: recording its failure would stop the save under way.
+    if in_force.unsaved && in_force.read_error.is_none() {
+        return in_force;
+    }
     let file = load(path);
     if file.read_error.is_some() {
         Loaded {
             read_error: file.read_error,
             ..in_force
         }
-    } else if in_force.unsaved && in_force.read_error.is_none() {
-        in_force
     } else {
         file
     }
@@ -593,12 +595,13 @@ mod tests {
             .map(|(unsaved, error)| name(refreshed(in_force(unsaved, error), &path)));
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
-        let kept = [(false, None), (true, unreadable)]
+        let kept = [(false, None), (true, unreadable), (true, None)]
             .map(|(unsaved, error)| name(refreshed(in_force(unsaved, error), &path)));
         std::fs::remove_dir(&path).unwrap();
 
         assert_eq!(edited, ["File", "File", "Mine"].map(|n| (n.into(), None)));
-        assert_eq!(kept, ["Mine", "Mine"].map(|n| (n.into(), unreadable)));
+        let errors = [unreadable, unreadable, None];
+        assert_eq!(kept, errors.map(|error| ("Mine".into(), error)));
     }
 
     #[test]

@@ -414,23 +414,24 @@ impl Engine {
     async fn set_auto_discovery(&mut self, on: bool) -> Result<(), String> {
         // The whole file is written back: what the window or an editor saved
         // since this process read it must be in it.
-        let saved = settings::refresh();
-        let repeated = self.settings.auto_discovery == on;
-        let applied = self
-            .apply_settings(Settings {
-                auto_discovery: on,
-                ..saved
-            })
-            .await;
-        // Asked again, it still starts or ends a search.
-        if repeated {
-            self.apply_discovery_preference();
-        }
+        let new = Settings {
+            auto_discovery: on,
+            ..settings::refresh()
+        };
+        settings::set_in_memory(&new);
+        // Before the rest is applied, which can wait seconds for the sound
+        // server while the window saves something else.
         let persisted = tokio::task::spawn_blocking(settings::persist)
             .await
             .map_err(|err| err.to_string())
             .and_then(|result| result.map_err(|err| err.to_string()));
-        persisted.and(applied)
+        // Asked again, it still starts or ends a search.
+        if self.settings.auto_discovery == on && self.settings.protocol == new.protocol {
+            self.apply_discovery_preference();
+        }
+        // A sound card that fails shows in the status; the preference is saved.
+        let _ = self.apply_settings(new).await;
+        persisted
     }
 
     /// Takes preferences a client has just saved, acting at once on the ones
