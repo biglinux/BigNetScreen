@@ -356,7 +356,7 @@ mod tests {
     }
 
     #[test]
-    fn a_video_only_answer_may_leave_out_audio_constraints() {
+    fn picture_answer_needs_no_audio_limits() {
         let mut message = answer_json(1);
         message["answer"]["sendIndexes"] = json!([0]);
         message["answer"]["ssrcs"] = json!([100002]);

@@ -1164,7 +1164,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn video_waits_no_longer_than_the_in_flight_limit() {
+    fn video_keeps_its_in_flight_limit() {
         let (mut sender, frames, _peer, pipeline) = video_sender();
         let limit = max_in_flight(None, mirror::DEFAULT_TARGET_DELAY_MS);
         push(&frames, 0, true);
@@ -1189,7 +1189,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn slipped_timestamps_keep_rising_and_reach_the_slip() {
+    fn slipped_timestamps_rise_to_the_slip() {
         let (mut sender, frames, peer, pipeline) = video_sender();
         sender.timestamp_slip_target = LOW_LATENCY_TIMESTAMP_SLIP;
         peer.set_nonblocking(true).unwrap();
@@ -1238,7 +1238,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn slipped_timestamps_keep_rising_through_a_burst() {
+    fn slipped_timestamps_rise_through_bursts() {
         let (mut sender, frames, peer, pipeline) = video_sender();
         sender.timestamp_slip_target = LOW_LATENCY_TIMESTAMP_SLIP;
         peer.set_nonblocking(true).unwrap();
@@ -1287,7 +1287,7 @@ pub(super) mod tests {
     /// Open Screen's `OnReceiverIsMissingPackets` threshold: a packet sent
     /// within a round trip of the request's arrival is not resent.
     #[test]
-    fn requests_for_packets_on_their_way_are_not_served() {
+    fn recent_packets_are_sent_once() {
         let (mut sender, frames, _peer, pipeline) = video_sender();
         push(&frames, 0, true);
         pump_frame(&mut sender);

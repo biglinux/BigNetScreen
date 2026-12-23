@@ -437,7 +437,7 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn set_with_its_own_volume_gets_full_stream() {
+    fn own_volume_gets_full_stream() {
         let start = PlaybackStart {
             seconds: 30.0,
             paused: false,

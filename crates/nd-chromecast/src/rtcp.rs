@@ -446,7 +446,7 @@ mod tests {
     }
 
     #[test]
-    fn stats_accumulate() {
+    fn sent_packets_add_up() {
         let mut stats = SenderStats::default();
         stats.record(100);
         stats.record(250);
@@ -639,7 +639,7 @@ mod tests {
     /// RFC 3550 §6.4.2 layout: report blocks of 24 bytes after the reporter's
     /// SSRC, last sender report and the delay since it in the last two words.
     #[test]
-    fn reads_the_report_block_about_our_stream() {
+    fn reads_our_streams_report_block() {
         let mut rr = vec![0x82, PT_RECEIVER_REPORT, 0, 13];
         rr.extend_from_slice(&100_002u32.to_be_bytes());
         for (ssrc, lsr, dlsr) in [(7u32, 1u32, 2u32), (100_001, 0xA3B4_C5D6, 0x0001_8000)] {
