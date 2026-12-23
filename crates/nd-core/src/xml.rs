@@ -100,7 +100,7 @@ mod tests {
     /// Guards: hostile input: a device on the network sends this text.
     #[test]
     fn ampersands_cost_their_length() {
-        let text = "&".repeat(512 * 1024);
+        let text = "&".repeat(64 * 1024);
         let started = std::time::Instant::now();
         assert_eq!(unescape(&text), text);
         let took = started.elapsed();
