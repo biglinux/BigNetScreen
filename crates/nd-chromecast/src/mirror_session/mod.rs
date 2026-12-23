@@ -422,7 +422,7 @@ impl StreamWorkers {
 impl Drop for StreamWorkers {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
-        let _ = self.pipeline.set_state(gst::State::Null);
+        pipeline::stop(&self.pipeline);
         for thread in self.threads.drain(..) {
             if thread.join().is_err() {
                 tracing::error!("a Cast worker panicked during shutdown");
