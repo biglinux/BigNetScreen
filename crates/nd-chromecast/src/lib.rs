@@ -79,6 +79,11 @@ pub struct MdnsProvider {
 
 impl MdnsProvider {
     /// Creates a provider that browses the given services with one daemon.
+    ///
+    /// # Errors
+    ///
+    /// [`NdError::Network`] when the mDNS daemon cannot start or refuses its
+    /// settings.
     pub fn new(
         id: &'static str,
         display_name: &'static str,
@@ -100,6 +105,10 @@ impl MdnsProvider {
     }
 
     /// Browses Chromecast and AirPlay on a single daemon.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::new`].
     pub fn all_media_receivers() -> Result<Self> {
         Self::new(
             nd_core::provider::id::MDNS,
@@ -250,7 +259,8 @@ impl<'a> SessionReservation<'a> {
 
 impl Drop for SessionReservation<'_> {
     fn drop(&mut self) {
-        if let Some(handle) = self.0.lock().unwrap_or_else(PoisonError::into_inner).take() {
+        let handle = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(handle) = handle {
             handle.stop();
         }
     }

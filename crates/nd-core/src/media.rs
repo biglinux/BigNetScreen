@@ -75,6 +75,10 @@ pub struct PlaybackStart {
 }
 
 impl PlaybackStart {
+    /// # Errors
+    ///
+    /// [`NdError::Unsupported`](crate::NdError::Unsupported) when the position,
+    /// the volume or the height is out of range.
     pub fn validate(self) -> crate::Result<Self> {
         if !self.volume.is_finite()
             || !(0.0..=1.0).contains(&self.volume)
@@ -473,6 +477,11 @@ impl FilePlaybackControl {
     }
 
     /// Prepare on a worker before a receiver can consume any buffers.
+    ///
+    /// # Errors
+    ///
+    /// The start is invalid, or the pipeline is missing, refuses a step or does
+    /// not preroll in time.
     pub fn prepare(&self, start: PlaybackStart) -> crate::Result<()> {
         let start = start.validate()?;
         self.command(&MediaCommand::SetVolume(start.volume))?;
@@ -540,6 +549,13 @@ impl FilePlaybackControl {
 
     /// Applies one control to the playing file. Blocking: call from the
     /// session worker, never the GTK main thread.
+    ///
+    /// # Errors
+    ///
+    /// [`NdError::Gst`](crate::NdError::Gst) when no pipeline is attached or it
+    /// refuses the step, and
+    /// [`NdError::Unsupported`](crate::NdError::Unsupported) for a control this
+    /// playback does not have.
     pub fn command(&self, command: &MediaCommand) -> crate::Result<()> {
         let pipeline = self
             .pipeline()

@@ -120,7 +120,7 @@ impl StreamConfig {
         if self.bitrate_kbps != 0 {
             return self.bitrate_kbps;
         }
-        let base = match self.width as u64 * self.height as u64 {
+        let base = match u64::from(self.width) * u64::from(self.height) {
             n if n <= 640 * 480 => 6_000u32,
             n if n <= 1280 * 720 => 9_000,
             n if n <= 1920 * 1080 => 10_000,
@@ -152,11 +152,14 @@ impl StreamConfig {
             return (w & !1, h & !1);
         }
         // Scale by the most restrictive axis, using integer arithmetic.
-        let scaled_h = (h as u64 * max_w as u64 / w as u64) as u32;
+        let scaled_h = (u64::from(h) * u64::from(max_w) / u64::from(w)) as u32;
         let (fit_w, fit_h) = if scaled_h <= max_h {
             (max_w, scaled_h)
         } else {
-            ((w as u64 * max_h as u64 / h as u64) as u32, max_h)
+            (
+                (u64::from(w) * u64::from(max_h) / u64::from(h)) as u32,
+                max_h,
+            )
         };
         (fit_w.max(2) & !1, fit_h.max(2) & !1)
     }

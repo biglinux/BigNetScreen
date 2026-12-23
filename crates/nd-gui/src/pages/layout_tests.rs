@@ -98,7 +98,7 @@ fn layout_pages_and_breakpoints() {
     share.emit(share::ShareMsg::Discovery(Discovery::Unreachable));
     capture("share-unreachable-dark");
     share.emit(share::ShareMsg::Discovery(Discovery::Finished));
-    share.emit(share::ShareMsg::Devices(entries.clone()));
+    share.emit(share::ShareMsg::Devices(entries));
     share.emit(share::ShareMsg::Session(Some(SessionInfo {
         id: "web".into(),
         name: "Web browsers".into(),

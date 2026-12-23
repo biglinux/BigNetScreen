@@ -239,9 +239,7 @@ impl Component for SettingsPage {
         }
 
         self.schedule_write(sender.output_sender().clone());
-        sender
-            .output(SettingsOutput::Changed(self.settings.clone()))
-            .ok();
+        let _ = sender.output(SettingsOutput::Changed(self.settings.clone()));
         self.update_view(widgets, sender);
     }
 
@@ -297,7 +295,7 @@ impl SettingsPage {
             .auto_discovery
             .set_active(self.settings.auto_discovery);
         widgets.device_name.set_text(&self.settings.device_name);
-        widgets.port.set_value(self.settings.port as f64);
+        widgets.port.set_value(f64::from(self.settings.port));
 
         for (object, handler) in handlers {
             object.unblock_signal(handler);

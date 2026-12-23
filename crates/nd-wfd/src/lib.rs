@@ -303,12 +303,12 @@ impl Sink for WfdSink {
     async fn stop_stream(&self) -> Result<()> {
         // Tells the session; it tears the P2P group down, closes the firewall
         // and stops the pipeline on its own, and `start_stream` returns.
-        if let Some(tx) = self
+        let cancel = self
             .cancel
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-        {
+            .take();
+        if let Some(tx) = cancel {
             let _ = tx.send(true);
         }
         self.status.reset();
@@ -350,6 +350,12 @@ pub mod cast {
     const SESSION_ATTEMPTS: u32 = 3;
 
     /// Runs the whole session: P2P group → firewall → RTSP → streaming.
+    ///
+    /// # Errors
+    ///
+    /// The Wi-Fi Direct group cannot be formed, the firewall cannot be opened,
+    /// the receiver never connects back, or the RTSP session fails. Ending
+    /// through `cancel` is not an error.
     pub async fn run(
         sink: &WfdSink,
         source: CaptureSource,

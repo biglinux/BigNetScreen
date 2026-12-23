@@ -49,7 +49,7 @@ pub fn ntp_timestamp(at: SystemTime) -> u64 {
     let since_epoch = at.duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO);
     let seconds = since_epoch.as_secs() + NTP_UNIX_OFFSET_SECS;
     // The fraction uses the 2^32-per-second scale.
-    let fraction = ((since_epoch.subsec_nanos() as u64) << 32) / 1_000_000_000;
+    let fraction = (u64::from(since_epoch.subsec_nanos()) << 32) / 1_000_000_000;
     (seconds << 32) | fraction
 }
 

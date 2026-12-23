@@ -6,6 +6,10 @@ use std::io::Read;
 use crate::{NdError, Result};
 
 /// Fills `buf` from the kernel's random source.
+///
+/// # Errors
+///
+/// [`NdError::Network`] when `/dev/urandom` cannot be read.
 pub fn random_bytes(buf: &mut [u8]) -> Result<()> {
     std::fs::File::open("/dev/urandom")
         .and_then(|mut f| f.read_exact(buf))
@@ -13,6 +17,10 @@ pub fn random_bytes(buf: &mut [u8]) -> Result<()> {
 }
 
 /// A random 128-bit token in lowercase hexadecimal.
+///
+/// # Errors
+///
+/// Those of [`random_bytes`].
 pub fn random_token() -> Result<String> {
     let mut bytes = [0u8; 16];
     random_bytes(&mut bytes)?;

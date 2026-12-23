@@ -451,6 +451,11 @@ pub fn reload() -> Settings {
 /// Applies new settings and writes them to disk.
 ///
 /// Returns a persistence error so the caller can keep the change visible.
+///
+/// # Errors
+///
+/// The file cannot be written, or could not be read earlier and is left as it
+/// is.
 pub fn set(settings: Settings) -> std::io::Result<()> {
     set_in_memory(&settings);
     persist()
@@ -487,6 +492,10 @@ pub fn persist() -> std::io::Result<()> {
 }
 
 /// Resets everything to the defaults, on disk as well.
+///
+/// # Errors
+///
+/// Those of [`set`].
 pub fn reset() -> std::io::Result<()> {
     set(Settings::default())
 }
@@ -505,7 +514,7 @@ mod tests {
         const SENTINEL: &str = "cache-only-never-written-to-any-file";
         set_in_memory(&Settings {
             device_name: SENTINEL.into(),
-            ..restore.clone()
+            ..restore
         });
         assert_eq!(current().device_name, SENTINEL);
         assert_ne!(reload().device_name, SENTINEL);

@@ -118,6 +118,10 @@ pub struct StreamKeys {
 
 impl StreamKeys {
     /// Generates a random key and mask.
+    ///
+    /// # Errors
+    ///
+    /// The kernel's random source cannot be read.
     pub fn random() -> Result<Self> {
         Ok(Self {
             key: random_bytes()?,
@@ -354,6 +358,12 @@ pub(crate) fn build_offer(cfg: &MirrorConfig, seq_num: i64) -> Result<(Value, Of
 }
 
 /// Runs the full negotiation against an already connected receiver.
+///
+/// # Errors
+///
+/// [`NdError::Unsupported`] when the receiver does not answer in time or
+/// refuses the offer, and [`NdError::Protocol`] when the channel closes or the
+/// answer does not match the offer.
 pub async fn negotiate(
     channel: &CastChannel,
     app: &LaunchedApp,

@@ -64,6 +64,11 @@ impl MediaItem {
     /// A URL from another process, checked before it reaches a receiver or a
     /// decoder: HTTP(S) with a host, bounded, no control characters, and a
     /// plain `type/subtype` content type.
+    ///
+    /// # Errors
+    ///
+    /// [`NdError::Unsupported`] when the address, the title or the content type
+    /// breaks one of those rules.
     pub fn url(uri: String, content_type: String, title: String, audio: bool) -> Result<Self> {
         use gstreamer::glib::{Uri, UriFlags};
         if uri.len() > 8192 || uri.chars().any(char::is_control) {
@@ -326,6 +331,11 @@ impl Drop for MediaSession {
 impl MediaSession {
     /// Plays the files on a Cast receiver, which fetches each from this
     /// computer's [`FileServer`] or from the web.
+    ///
+    /// # Errors
+    ///
+    /// `files` is empty or over [`nd_core::media::MAX_FILES`], or `start` is out
+    /// of range. A failure while playing arrives on the session's state.
     pub fn start(
         receiver: SocketAddr,
         // The discovery identity its device key is remembered under.
@@ -391,6 +401,11 @@ impl MediaSession {
 
     /// Decodes the files here and streams them through `sink`, for a
     /// receiver that cannot fetch them.
+    ///
+    /// # Errors
+    ///
+    /// `files` is empty or over [`nd_core::media::MAX_FILES`], or `start` is out
+    /// of range. A failure while playing arrives on the session's state.
     pub fn start_mirroring(
         sink: Arc<dyn Sink>,
         files: Vec<MediaItem>,
@@ -412,6 +427,11 @@ impl MediaSession {
     /// and decodes their streams (`tv_plays_as_is`), so music goes as music
     /// and a film is not encoded again, and gets them decoded otherwise, as
     /// [`Self::start_mirroring`] does.
+    ///
+    /// # Errors
+    ///
+    /// `files` is empty or over [`nd_core::media::MAX_FILES`], or `start` is out
+    /// of range. A failure while playing arrives on the session's state.
     pub fn start_upnp(
         sink: Arc<dyn Sink>,
         renderer: UpnpRenderer,
@@ -504,6 +524,9 @@ impl MediaSession {
         self.cancel.send_replace(true);
     }
 
+    /// # Errors
+    ///
+    /// [`NdError::Protocol`] when playback has ended or too many commands wait.
     pub fn command(&self, command: MediaCommand) -> Result<()> {
         let busy = || NdError::Protocol("media control is busy or playback has ended".into());
         let mut latest = self.shared.latest.lock().unwrap_or_else(|e| e.into_inner());

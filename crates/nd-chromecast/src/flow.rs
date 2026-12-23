@@ -145,8 +145,12 @@ mod tests {
             window.sent(id);
         }
         let now = Instant::now();
-        let sent = now - Duration::from_millis(40);
-        window.unacked_sent = VecDeque::from([sent, now - Duration::from_millis(10), now]);
+        let sent = now.checked_sub(Duration::from_millis(40)).unwrap();
+        window.unacked_sent = VecDeque::from([
+            sent,
+            now.checked_sub(Duration::from_millis(10)).unwrap(),
+            now,
+        ]);
         assert_eq!(window.oldest_unacked_sent(), Some(sent));
         // Frame 1 arrived quickly, but the checkpoint waited for frame 0.
         assert!(window.acknowledge(1, None));
@@ -162,7 +166,7 @@ mod tests {
     fn idle_track_restarts_frame_timeout() {
         let mut window = AckWindow::default();
         let before = Instant::now();
-        window.last_progress = before - Duration::from_secs(60);
+        window.last_progress = before.checked_sub(Duration::from_secs(60)).unwrap();
         window.sent(0);
         assert!(window.last_progress >= before);
         // More outstanding frames must not keep renewing the timeout.

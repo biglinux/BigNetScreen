@@ -322,6 +322,11 @@ async fn flush(writer: &mut OwnedWriteHalf, outbox: &mut Vec<String>) -> Result<
 /// capabilities.
 ///
 /// Used by the diagnostic example; the full session is [`cast_to_sink`].
+///
+/// # Errors
+///
+/// [`NdError::Protocol`] when the sink does not finish in time or breaks the
+/// handshake, and the connection's failures.
 pub async fn negotiate_caps(stream: TcpStream) -> Result<SinkCaps> {
     let (read_half, mut writer) = stream.into_split();
     let mut reader = BufReader::new(read_half);
@@ -419,6 +424,12 @@ impl WfdCastConfig {
 ///
 /// `status` is reported from here because the resolution and frame rate are
 /// settled inside this negotiation; the caller only knows what was asked for.
+///
+/// # Errors
+///
+/// [`NdError::Protocol`] when the sink stops answering or breaks the
+/// negotiation, [`NdError::Gst`] when the pipeline fails, and the connection's
+/// failures.
 pub async fn cast_to_sink(
     stream: TcpStream,
     cfg: WfdCastConfig,

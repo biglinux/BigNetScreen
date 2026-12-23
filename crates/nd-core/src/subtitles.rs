@@ -114,6 +114,10 @@ impl SubtitleStyle {
     /// `shadow-color` (`#AARRGGBB`), `backdrop` (`outline` or `box`),
     /// `outline-size` and `shadow-offset` (scaled pixels). An unknown key is
     /// left out: a newer player may know more.
+    ///
+    /// # Errors
+    ///
+    /// A known key's value has the wrong type or is out of range.
     pub fn set(&mut self, key: &str, value: StyleValue<'_>) -> Result<(), StyleError> {
         let invalid = || StyleError(format!("subtitle style {key}: {value:?} is out of range"));
         let color = |text: &str| Argb::parse(text).ok_or_else(invalid);

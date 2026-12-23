@@ -172,6 +172,11 @@ fn token_char(b: u8) -> bool {
 
 /// Reads one request head, at most `MAX_REQUEST_BYTES`, within one deadline
 /// for the whole request so a client trickling bytes cannot hold the reader.
+///
+/// # Errors
+///
+/// [`NdError::Network`] when the head is late, cut short or too large, and
+/// [`NdError::Protocol`] when it is not HTTP.
 pub async fn read_request<R: AsyncRead + Unpin>(stream: &mut R) -> Result<String> {
     read_request_with_timeout(stream, REQUEST_TIMEOUT).await
 }
@@ -212,6 +217,10 @@ async fn read_request_with_timeout<R: AsyncRead + Unpin>(
 ///
 /// After a timeout the connection is dropped, never retried on a partially
 /// written response.
+///
+/// # Errors
+///
+/// [`NdError::Network`] when the peer stops reading or the connection fails.
 pub async fn write_bounded(stream: &mut TcpStream, bytes: &[u8]) -> Result<()> {
     tokio::time::timeout(Duration::from_secs(5), stream.write_all(bytes))
         .await

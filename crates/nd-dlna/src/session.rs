@@ -76,6 +76,11 @@ const PAUSE_POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// activation gave it, and this string is read off a television.
 const ITEM_TITLE: &str = "BigNetScreen";
 
+/// # Errors
+///
+/// The stream server cannot be bound, no encoder works, the renderer refuses
+/// the stream or never fetches it, or the pipeline fails. Ending through
+/// `cancel` is not an error.
 pub async fn run(
     receiver: IpAddr,
     control: &Service,
@@ -83,7 +88,7 @@ pub async fn run(
     status: &SinkStatus,
     cancel: tokio::sync::watch::Receiver<bool>,
 ) -> Result<()> {
-    let result = stream(receiver, control, &source, status, cancel).await;
+    let result = Box::pin(stream(receiver, control, &source, status, cancel)).await;
     drop(source);
     result
 }
@@ -166,7 +171,7 @@ async fn stream(
     }
 
     tracing::info!(%receiver, "handing the renderer the stream URL");
-    let outcome = serve_until_over(
+    let outcome = Box::pin(serve_until_over(
         &server,
         &gst_pipeline,
         &mut events,
@@ -174,7 +179,7 @@ async fn stream(
         control,
         status,
         cfg,
-    )
+    ))
     .await;
 
     // Always told, even on the way out of an error: a renderer left holding a

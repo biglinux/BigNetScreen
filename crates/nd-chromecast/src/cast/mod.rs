@@ -162,6 +162,10 @@ impl Drop for PendingRequest {
 
 impl CastChannel {
     /// Connects (TCP+TLS) to the receiver and sends the initial platform CONNECT.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::connect_to`].
     pub async fn connect(ip: IpAddr, receiver: &str) -> Result<Self> {
         Self::connect_to(ip, PORT, receiver).await
     }
@@ -173,6 +177,12 @@ impl CastChannel {
     ///
     /// `receiver` is the identity the person chose (the mDNS instance), under
     /// which the device's key is remembered; see [`crate::identity`].
+    ///
+    /// # Errors
+    ///
+    /// [`NdError::Network`] when the receiver is not reached in time, and
+    /// [`NdError::Protocol`] when it does not prove the key remembered for
+    /// `receiver`.
     pub async fn connect_to(ip: IpAddr, port: u16, receiver: &str) -> Result<Self> {
         let mut stream = open_tls(ip, port).await?;
         let device_key = authenticate_device(&mut stream).await?;
@@ -223,6 +233,10 @@ impl CastChannel {
     /// Not every protocol over the Cast channel uses `requestId`: the
     /// mirroring negotiation (`urn:x-cast:com.google.cast.webrtc`) matches
     /// messages by `seqNum`, and the reply arrives as a spontaneous event.
+    ///
+    /// # Errors
+    ///
+    /// The channel is closed or the write fails.
     pub async fn send_json(
         &self,
         namespace: &str,
@@ -240,6 +254,10 @@ impl CastChannel {
     /// Sends a request and waits for the reply carrying the same `requestId`
     /// from the same namespace and destination. A refusal is a reply too:
     /// callers check its `type`.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::request_with_timeout`].
     pub async fn request(
         &self,
         namespace: &str,
@@ -251,6 +269,11 @@ impl CastChannel {
     }
 
     /// Like [`Self::request`], but with an explicit deadline.
+    ///
+    /// # Errors
+    ///
+    /// The write fails, or [`NdError::Protocol`] when the channel closes or
+    /// `timeout` passes before the reply.
     pub async fn request_with_timeout(
         &self,
         namespace: &str,
@@ -295,6 +318,10 @@ impl CastChannel {
     }
 
     /// Asks for the receiver's status (running apps, volume, and so on).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::request`].
     pub async fn status(&self) -> Result<Value> {
         self.request(NS_RECEIVER, PLATFORM_DEST, json!({"type": "GET_STATUS"}))
             .await
@@ -305,6 +332,11 @@ impl CastChannel {
     ///
     /// A `LAUNCH_ERROR`, or an app missing from the reply, is
     /// [`NdError::Unsupported`]: the receiver does not have that app.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::request`] too, and the failure to connect to the
+    /// launched app.
     pub async fn launch(&self, app_id: &str) -> Result<LaunchedApp> {
         let response = self
             .request_with_timeout(
@@ -332,6 +364,10 @@ impl CastChannel {
 
     /// STOPs only the session we launched, then CLOSEs its virtual connection.
     /// Succeeds only when a receiver status shows that session gone.
+    ///
+    /// # Errors
+    ///
+    /// [`NdError::Protocol`] when no status confirms the session is gone.
     pub async fn stop_app(&self, app: &LaunchedApp) -> Result<()> {
         // Keep PING/PONG alive while STOP is awaiting confirmation. Only the
         // terminal platform CLOSE stops heartbeat traffic under the writer lock.
@@ -394,6 +430,11 @@ impl CastChannel {
     /// app CLOSE, platform CLOSE) and returns the session's outcome. The
     /// original failure wins and an unconfirmed STOP is not a success; the
     /// channel must stay alive until this returns.
+    ///
+    /// # Errors
+    ///
+    /// The session's own failure, or the unconfirmed STOP when the session had
+    /// none or failed only as [`NdError::Unsupported`].
     pub async fn finish_app(&self, app: &LaunchedApp, result: Result<()>) -> Result<()> {
         let stopped = self.stop_app(app).await;
         self.close().await;

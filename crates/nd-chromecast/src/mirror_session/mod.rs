@@ -60,6 +60,10 @@ pub fn is_unsupported(err: &NdError) -> bool {
     clippy::too_many_arguments,
     reason = "the session's own inputs, passed through once"
 )]
+/// # Errors
+///
+/// The receiver cannot be reached, refuses the session or stops answering, or
+/// the pipeline fails. Ending through `cancel` is not an error.
 pub async fn run(
     receiver_ip: IpAddr,
     // The control port the receiver announced over mDNS.

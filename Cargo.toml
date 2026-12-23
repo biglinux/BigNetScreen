@@ -1,6 +1,6 @@
 # BigNetScreen Rust workspace
 [workspace]
-resolver = "2"
+resolver = "3"
 members = [
     "crates/nd-core",
     "crates/nd-capture",
@@ -59,6 +59,9 @@ tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "io-util", 
 deprecated = "deny"
 unsafe_op_in_unsafe_fn = "deny"
 
+[workspace.lints.cargo]
+unused_dependencies = "deny"
+
 [workspace.lints.clippy]
 dbg_macro = "deny"
 # `process::exit` runs no destructors: return `ExitCode` from `main`.
@@ -67,6 +70,30 @@ todo = "deny"
 undocumented_unsafe_blocks = "deny"
 # `expect` states the invariant; `?` reports a failure that can happen.
 unwrap_used = "deny"
+unimplemented = "deny"
+unnecessary_safety_comment = "deny"
+allow_attributes_without_reason = "deny"
+unused_result_ok = "warn"
+significant_drop_in_scrutinee = "warn"
+unchecked_time_subtraction = "warn"
+read_zero_byte_vec = "warn"
+path_buf_push_overwrite = "warn"
+debug_assert_with_mut_call = "warn"
+unused_peekable = "warn"
+redundant_clone = "warn"
+implicit_clone = "warn"
+cloned_instead_of_copied = "warn"
+inefficient_to_string = "warn"
+unnecessary_join = "warn"
+manual_instant_elapsed = "warn"
+large_futures = "warn"
+cast_lossless = "warn"
+non_std_lazy_statics = "warn"
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+ignore_without_reason = "warn"
+should_panic_without_expect = "warn"
+redundant_test_prefix = "warn"
 
 [profile.release]
 opt-level = 3

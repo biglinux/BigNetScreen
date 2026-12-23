@@ -82,12 +82,12 @@ impl SessionSignals {
     }
 
     fn finish(&self, result: Result<()>) {
-        if let Some(outcome) = self
+        let outcome = self
             .outcome
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
+            .take();
+        if let Some(outcome) = outcome {
             let _ = outcome.send(result);
         }
     }

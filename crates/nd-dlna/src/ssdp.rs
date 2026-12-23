@@ -105,6 +105,10 @@ fn describes_itself(announcement: &Announcement, sender: SocketAddr) -> bool {
 /// The search names `MediaRenderer` rather than `ssdp:all`: televisions answer
 /// both, and only renderers answer the narrow one, where `ssdp:all` also
 /// brings in every router, printer and set-top box on the network.
+///
+/// # Errors
+///
+/// [`NdError::Network`] when no socket can send the search.
 pub async fn search() -> Result<Vec<Announcement>> {
     search_announcements(None, &mut LanAddresses::default()).await
 }
