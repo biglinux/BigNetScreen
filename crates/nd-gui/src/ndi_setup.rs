@@ -1,9 +1,18 @@
 //! Optional runtime installation. No vendor code is shipped with the app.
 
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::Stdio;
 
+use tokio::process::Command;
+
 const INSTALL_SCRIPT: &str = include_str!("install_ndi.sh");
+const TOOLS: [&str; 4] = [
+    "/usr/bin/bash",
+    "/usr/bin/pkexec",
+    "/usr/bin/pacman",
+    "/usr/bin/timeout",
+];
 pub const AUR_URL: &str = "https://aur.archlinux.org/packages/ndi-sdk";
 pub const GUIDE_URL: &str = "https://ndi.video/for-developers/ndi-sdk/";
 
@@ -21,43 +30,63 @@ fn arch_based(os_release: &str) -> bool {
     })
 }
 
+/// Whether the script can run on a system with this `os_release` and these
+/// tools, outside a sandbox. Never as root: it builds what it downloads.
+fn installable(
+    root: bool,
+    sandboxed: bool,
+    os_release: &str,
+    has_tool: impl Fn(&str) -> bool,
+) -> bool {
+    // The current AUR ndi-sdk recipe supports x86_64 only.
+    cfg!(target_arch = "x86_64")
+        && !root
+        && !sandboxed
+        && arch_based(os_release)
+        && TOOLS.into_iter().all(has_tool)
+}
+
 pub async fn can_install() -> bool {
     tokio::task::spawn_blocking(|| {
-        // The current AUR ndi-sdk recipe supports x86_64 only.
-        cfg!(target_arch = "x86_64")
-            && !nd_capture::is_sandboxed()
-            && std::fs::read_to_string("/etc/os-release")
-                .or_else(|_| std::fs::read_to_string("/usr/lib/os-release"))
-                .is_ok_and(|release| arch_based(&release))
-            && [
-                "/usr/bin/bash",
-                "/usr/bin/pkexec",
-                "/usr/bin/pacman",
-                "/usr/bin/timeout",
-            ]
-            .iter()
-            .all(|path| Path::new(path).is_file())
+        let Ok(process) = std::fs::metadata("/proc/self") else {
+            return false;
+        };
+        std::fs::read_to_string("/etc/os-release")
+            .or_else(|_| std::fs::read_to_string("/usr/lib/os-release"))
+            .is_ok_and(|release| {
+                installable(
+                    process.uid() == 0,
+                    nd_capture::is_sandboxed(),
+                    &release,
+                    |path| Path::new(path).is_file(),
+                )
+            })
     })
     .await
     .unwrap_or(false)
 }
 
 pub async fn install() -> Result<(), String> {
-    if !can_install().await {
+    // GNU timeout bounds the entire subprocess group, not just our wait.
+    let mut installer = Command::new("/usr/bin/timeout");
+    installer.args([
+        "--signal=TERM",
+        "--kill-after=10s",
+        "30m",
+        "/usr/bin/bash",
+        "--noprofile",
+        "--norc",
+        "-c",
+        INSTALL_SCRIPT,
+    ]);
+    run_installer(can_install().await, installer).await
+}
+
+async fn run_installer(installable: bool, mut installer: Command) -> Result<(), String> {
+    if !installable {
         return Err("Automatic NDI installation is unavailable on this system".into());
     }
-    // GNU timeout bounds the entire subprocess group, not just our wait.
-    let mut child = tokio::process::Command::new("/usr/bin/timeout")
-        .args([
-            "--signal=TERM",
-            "--kill-after=10s",
-            "30m",
-            "/usr/bin/bash",
-            "--noprofile",
-            "--norc",
-            "-c",
-            INSTALL_SCRIPT,
-        ])
+    let mut child = installer
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -116,6 +145,28 @@ mod tests {
         assert_eq!(tail.len(), 4096);
         assert!(tail.ends_with(b"END"));
         assert!(read_log_tail(&b""[..]).await.unwrap().is_empty());
+    }
+
+    #[test]
+    fn unfit_systems_are_refused() {
+        let offered = |root, sandboxed, missing| {
+            installable(root, sandboxed, "ID=arch", |tool| tool != missing)
+        };
+        assert_eq!(offered(false, false, ""), cfg!(target_arch = "x86_64"));
+        assert!(!offered(true, false, ""));
+        assert!(!offered(false, true, ""));
+        for tool in TOOLS {
+            assert!(!offered(false, false, tool), "{tool}");
+        }
+        assert!(!installable(false, false, "ID=debian", |_| true));
+    }
+
+    /// The command stands for the installer, which no test may start.
+    #[tokio::test]
+    async fn installer_runs_only_where_offered() {
+        let harmless = || Command::new("true");
+        assert!(run_installer(false, harmless()).await.is_err());
+        assert_eq!(run_installer(true, harmless()).await, Ok(()));
     }
 
     #[test]
