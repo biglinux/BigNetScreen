@@ -38,7 +38,12 @@ pub struct SharePage {
     qr_for: Option<String>,
     /// Where discovery stands; sharing needs the service to answer first.
     discovery: Discovery,
+    /// Runs while the copy button shows that the address was copied.
+    copied: big_gtk_kit::timer::OnceTimer,
 }
+
+/// How long the copy button shows its check mark.
+const COPIED_SHOWN: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[derive(Debug)]
 pub enum ShareMsg {
@@ -58,6 +63,8 @@ pub enum ShareMsg {
     Ndi,
     /// Put the session's address on the clipboard (for OBS, a chat, a mail).
     CopyUrl,
+    /// The copy button returns to its icon.
+    CopyShown,
     Stop,
 }
 
@@ -94,6 +101,7 @@ impl Component for SharePage {
                     set_spacing: 12,
 
                     // What is running, above the choices that would replace it.
+                    #[name = "session_card"]
                     gtk::Box {
                         set_orientation: gtk::Orientation::Vertical,
                         set_spacing: 6,
@@ -158,10 +166,20 @@ impl Component for SharePage {
                                     set_justify: gtk::Justification::Center,
                                 },
                                 gtk::Button {
-                                    set_icon_name: "edit-copy-symbolic",
+                                    #[watch]
+                                    set_icon_name: if model.copied.is_pending() {
+                                        "object-select-symbolic"
+                                    } else {
+                                        "edit-copy-symbolic"
+                                    },
                                     add_css_class: "flat",
                                     set_valign: gtk::Align::Center,
-                                    set_tooltip_text: Some(&tr!("Copy the address")),
+                                    #[watch]
+                                    set_tooltip_text: Some(&if model.copied.is_pending() {
+                                        tr!("Address copied")
+                                    } else {
+                                        tr!("Copy the address")
+                                    }),
                                     connect_clicked => ShareMsg::CopyUrl,
                                 },
                             },
@@ -188,6 +206,8 @@ impl Component for SharePage {
                         },
                         gtk::Button {
                             set_label: &tr!("Stop sharing"),
+                            #[watch]
+                            set_sensitive: model.session.as_ref().is_some_and(|s| !s.stopping),
                             add_css_class: "hero-stop",
                             set_halign: gtk::Align::Center,
                             set_margin_top: 10,
@@ -206,8 +226,6 @@ impl Component for SharePage {
                         set_selection_mode: gtk::SelectionMode::None,
                         add_css_class: "boxed-list",
                         add_css_class: "device-list",
-                            #[watch]
-                            set_sensitive: model.session.as_ref().is_some_and(|s| !s.stopping),
                     },
                     gtk::ListBox {
                         #[watch]
@@ -235,6 +253,9 @@ impl Component for SharePage {
                         },
                     },
                     gtk::Label {
+                        // Without the service there is nothing to search with.
+                        #[watch]
+                        set_visible: !model.discovery.awaits_service(),
                         #[watch]
                         set_label: &if model.files {
                             tr!("Only receivers that play files are listed: Chromecast, DLNA televisions and Miracast.")
@@ -280,8 +301,12 @@ impl Component for SharePage {
                         add_css_class: "boxed-list",
                         add_css_class: "device-list",
 
+                        #[name = "web_row"]
                         adw::ActionRow {
                             add_css_class: "device-row",
+                            #[watch]
+                            set_activatable: !model.discovery.awaits_service(),
+                            connect_activated => ShareMsg::Web,
                             set_title: &tr!("Web browser"),
                             set_subtitle: &tr!("Any phone, tablet or computer on this network opens an address and enters a PIN"),
                             add_prefix = &gtk::Image {
@@ -299,16 +324,17 @@ impl Component for SharePage {
                                 connect_clicked => ShareMsg::Web,
                             },
                         },
+                        #[name = "ndi_row"]
                         adw::ActionRow {
                             add_css_class: "device-row",
+                            #[watch]
+                            set_activatable: !model.discovery.awaits_service(),
+                            connect_activated => ShareMsg::Ndi,
                             set_title: &tr!("NDI"),
                             set_subtitle: &tr!("For OBS and other video production software on the network"),
                             add_prefix = &gtk::Image {
                                 set_icon_name: Some(crate::pages::icon_for(SinkKind::Ndi)),
                                 set_pixel_size: 22,
-                            #[watch]
-                            set_activatable: !model.discovery.awaits_service(),
-                            connect_activated => ShareMsg::Web,
                                 set_valign: gtk::Align::Center,
                                 add_css_class: "device-icon",
                             },
@@ -329,9 +355,6 @@ impl Component for SharePage {
 
     fn init(
         _init: Self::Init,
-                            #[watch]
-                            set_activatable: !model.discovery.awaits_service(),
-                            connect_activated => ShareMsg::Ndi,
         root: Self::Root,
         sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
@@ -357,6 +380,7 @@ impl Component for SharePage {
             retrusted: Vec::new(),
             qr_for: None,
             discovery: Discovery::Connecting,
+            copied: Default::default(),
         };
         let device_list = model.devices.widget();
         let widgets = view_output!();
@@ -392,6 +416,12 @@ impl Component for SharePage {
                     widgets.qr_picture.set_paintable(texture.as_ref());
                     self.qr_for = url;
                 }
+                match &session {
+                    // A share started from below leaves its card out of sight.
+                    Some(_) if self.session.is_none() => root.vadjustment().set_value(0.0),
+                    Some(running) if !running.stopping => {}
+                    _ => self.leave_card(widgets, root),
+                }
                 self.session = session;
             }
             ShareMsg::Discovery(discovery) => {
@@ -411,9 +441,17 @@ impl Component for SharePage {
             }
             ShareMsg::CopyUrl => {
                 if let Some(access) = self.access() {
-                    widgets.qr_picture.clipboard().set_text(&access.url);
+                    root.clipboard().set_text(&access.url);
+                    root.announce(
+                        &tr!("Address copied"),
+                        gtk::AccessibleAnnouncementPriority::Medium,
+                    );
+                    let input = sender.input_sender().clone();
+                    self.copied
+                        .arm(COPIED_SHOWN, move || input.emit(ShareMsg::CopyShown));
                 }
             }
+            ShareMsg::CopyShown => {}
             ShareMsg::Stop => {
                 let _ = sender.output(ShareOutput::Stop);
             }
@@ -486,6 +524,31 @@ impl Component for SharePage {
 }
 
 impl SharePage {
+    /// Takes the focus out of the card before its button, or the card itself,
+    /// goes away: to the row of the receiver, ready to share again.
+    fn leave_card(&self, widgets: &SharePageWidgets, root: &gtk::ScrolledWindow) {
+        let focused = root.root().and_then(|window| window.focus());
+        if !focused.is_some_and(|widget| widget.is_ancestor(&widgets.session_card)) {
+            return;
+        }
+        let id = self.session.as_ref().map_or("", |session| &session.id);
+        if id == nd_webrtc::ID {
+            widgets.web_row.grab_focus();
+        } else if id == nd_ndi::ID {
+            widgets.ndi_row.grab_focus();
+        } else {
+            // Files a Chromecast plays do not name it.
+            let index = self.devices.iter().position(|row| row.entry.id == id);
+            let row = self
+                .devices
+                .widget()
+                .row_at_index(index.unwrap_or(0) as i32);
+            if let Some(row) = row {
+                row.grab_focus();
+            }
+        }
+    }
+
     /// The rows for the receivers found, as the current mode offers them.
     fn show_devices(&mut self, widgets: &SharePageWidgets, sender: &ComponentSender<Self>) {
         // A refusal recorded before the identity was forgotten is shown as a
