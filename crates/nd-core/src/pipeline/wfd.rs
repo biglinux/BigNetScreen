@@ -286,6 +286,16 @@ mod tests {
         );
         assert!(desc.contains("profile=constrained-baseline"), "{desc}");
         assert!(desc.contains("mux."), "{desc}");
+
+        let silent = WfdTransport {
+            sound: false,
+            ..WfdTransport::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 19000)
+        };
+        let desc = wfd_desc_over(&StreamConfig::default(), &silent);
+        assert!(
+            !desc.contains("avenc_aac"),
+            "sound nobody agreed to: {desc}"
+        );
     }
 
     #[test]
