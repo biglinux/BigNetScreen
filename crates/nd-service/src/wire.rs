@@ -82,7 +82,7 @@ pub struct Session {
     pub height: u32,
     pub fps: u32,
     /// How many receivers are pulling the stream; negative when the protocol
-    /// cannot tell. Only NDI publishes to whoever asks, so only NDI knows;
+    /// cannot tell. NDI and the web page publish to whoever asks and know;
     /// on the point-to-point protocols "streaming" already means one.
     pub receivers: i32,
     /// Can this protocol's link be measured at all?

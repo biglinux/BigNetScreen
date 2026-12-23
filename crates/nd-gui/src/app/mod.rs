@@ -27,6 +27,7 @@ use relm4::gtk;
 use relm4::prelude::*;
 
 use nd_chromecast::file_server::MediaFile;
+use nd_chromecast::identity::refused_for_identity;
 use nd_core::capture::SourceType;
 use nd_core::settings::{self, Settings};
 use nd_service::dbus::ServiceProxy;
@@ -39,9 +40,7 @@ use crate::pages::settings::{SettingsMsg, SettingsOutput, SettingsPage};
 use crate::pages::share::{ShareMsg, ShareOutput, SharePage};
 use crate::tr;
 use service_link::{Connection, LinkFailure, ServiceState, follow_the_service};
-use wording::{
-    SAVE_FAILED, describe_refusal, describe_status, friendly_reason, known_refusal, web_page_text,
-};
+use wording::{SAVE_FAILED, banner_refusal, friendly_reason, known_refusal, web_page_text};
 
 pub struct AppModel {
     options: Controller<OptionsPanel>,
@@ -64,11 +63,13 @@ pub struct AppModel {
     /// The sentence under the window title, in the person's language.
     status: String,
     failure: Option<String>,
-    /// The receiver picked while another session ran, until the person says
+    /// The person dealt with the error the service still publishes.
+    error_settled: bool,
+    /// What was asked for while something else ran, until the person says
     /// whether to switch.
-    switch_to: Option<String>,
-    /// The receiver to start once the running session has stopped.
-    pending_cast: Option<String>,
+    switch_to: Option<Request>,
+    /// What to start once the running share has stopped.
+    pending: Option<Request>,
     settings_changed: bool,
     /// Issues the person has dismissed, so the banner does not come back for
     /// something they have already read.
@@ -86,6 +87,15 @@ pub struct AppModel {
     allow_close: Rc<Cell<bool>>,
 }
 
+/// A share the person asked for.
+#[derive(Debug)]
+enum Request {
+    /// The chosen source, to the receiver with this id.
+    Cast(String),
+    /// These files, to the receiver with this id.
+    Files(Vec<MediaFile>, String),
+}
+
 #[derive(Debug)]
 pub enum AppMsg {
     CloseRequested,
@@ -98,10 +108,16 @@ pub enum AppMsg {
     /// Share to web browsers on the network.
     PublishWeb,
     InstallNdi,
+    /// The guide to install NDI by hand was closed.
+    NdiGuideClosed,
     /// Start streaming the chosen source to this receiver.
     Cast(String),
     /// Stream the screen with this connector to this receiver.
     CastOnScreen(String, String),
+    /// A refused receiver's identity was forgotten, so its refusal is dealt with.
+    Retrusted,
+    /// A refused receiver's identity could not be forgotten, and why.
+    ForgetFailed(String),
     Stop,
     /// Stop the running session, then start the one asked for meanwhile.
     SwitchStream,
@@ -112,6 +128,7 @@ pub enum AppMsg {
     ShowIssues,
     ShowFailure,
     SettingsChanged(Settings),
+    SettingsRefreshed(Settings),
     SettingsSaved(Result<(), String>),
     /// Send these files to the receiver with this id.
     SendMedia(Vec<MediaFile>, String),
@@ -229,16 +246,17 @@ impl Component for AppModel {
                             set_revealed: !model.issues_summary().is_empty(),
                             #[watch]
                             set_title: &model.issues_summary(),
-                            set_button_label: Some(&tr!("Details")),
+                            // Named apart from the other banner's button.
+                            set_button_label: Some(&tr!("Discovery details")),
                             connect_button_clicked => AppMsg::ShowIssues,
                         },
 
                         adw::Banner {
                             set_use_markup: false,
                             #[watch]
-                            set_revealed: model.failure.is_some() || model.state.status.is(StatusKind::Error),
+                            set_revealed: model.refusal().is_some(),
                             #[watch]
-                            set_title: &describe_refusal(model.failure.as_deref().unwrap_or(&model.state.status.detail)),
+                            set_title: &model.refusal().map(banner_refusal).unwrap_or_default(),
                             set_button_label: Some(&tr!("Details")),
                             connect_button_clicked => AppMsg::ShowFailure,
                         },
@@ -274,6 +292,8 @@ impl Component for AppModel {
                 ShareOutput::Cast(id) => AppMsg::Cast(id),
                 ShareOutput::Web => AppMsg::PublishWeb,
                 ShareOutput::Ndi => AppMsg::PublishNdi,
+                ShareOutput::Retrusted => AppMsg::Retrusted,
+                ShareOutput::ForgetFailed(reason) => AppMsg::ForgetFailed(reason),
                 ShareOutput::Stop => AppMsg::Stop,
             });
         let media = MediaPage::builder()
@@ -288,6 +308,7 @@ impl Component for AppModel {
             sender.input_sender(),
             |output| match output {
                 SettingsOutput::Changed(settings) => AppMsg::SettingsChanged(settings),
+                SettingsOutput::Refreshed(settings) => AppMsg::SettingsRefreshed(settings),
                 SettingsOutput::Saved(result) => AppMsg::SettingsSaved(result),
             },
         );
@@ -300,8 +321,9 @@ impl Component for AppModel {
 
         let model = AppModel {
             failure: None,
+            error_settled: false,
             switch_to: None,
-            pending_cast: None,
+            pending: None,
             settings_changed: false,
             options,
             share_page,
@@ -397,6 +419,14 @@ impl Component for AppModel {
         add("F5", emit(|| AppMsg::Rescan));
         add("<Control>comma", emit(|| AppMsg::ShowSettings));
         root.add_controller(shortcuts);
+
+        // The file may have been edited while another window was in front.
+        let settings_input = model.settings_page.sender().clone();
+        root.connect_is_active_notify(move |window| {
+            if window.is_active() {
+                settings_input.emit(SettingsMsg::Refresh);
+            }
+        });
 
         let mapped = std::cell::Cell::new(false);
         root.connect_map(move |window| {
@@ -496,10 +526,10 @@ impl Component for AppModel {
             // status line explains.
             AppMsg::PublishNdi => {
                 if !self.ndi_installing.get() {
-                    self.begin_cast(nd_ndi::ID.into(), &sender);
+                    self.begin(Request::Cast(nd_ndi::ID.into()), &sender);
                 }
             }
-            AppMsg::PublishWeb => self.begin_cast(nd_webrtc::ID.into(), &sender),
+            AppMsg::PublishWeb => self.begin(Request::Cast(nd_webrtc::ID.into()), &sender),
             AppMsg::InstallNdi => {
                 if self.ndi_installing.get() {
                     return;
@@ -510,12 +540,19 @@ impl Component for AppModel {
                     AppCmd::NdiInstalled(crate::ndi_setup::install().await)
                 });
             }
+            // The service keeps a failed load of the runtime until it exits; the
+            // next one finds what was installed meanwhile.
+            AppMsg::NdiGuideClosed => {
+                self.call(&sender, |service| async move {
+                    service.restart_when_idle().await
+                });
+            }
             AppMsg::Cast(id) if self.share == Share::Files => {
                 self.media.emit(MediaMsg::SendTo(id));
             }
             AppMsg::Cast(id) => {
                 tracing::info!(source = ?self.source_type, "capture source chosen");
-                self.begin_cast(id, &sender);
+                self.begin(Request::Cast(id), &sender);
             }
             AppMsg::FilesChosen(chosen) => {
                 self.files_chosen = chosen;
@@ -527,9 +564,18 @@ impl Component for AppModel {
                 self.cast(id, format!("{monitor}:{screen}"), &sender);
             }
             AppMsg::SwitchStream => {
-                self.pending_cast = self.switch_to.take();
-                sender.input(AppMsg::Stop);
+                self.pending = self.switch_to.take();
+                if self.is_busy() {
+                    sender.input(AppMsg::Stop);
+                } else {
+                    // The other share ended while the question was on screen.
+                    self.begin_pending(&sender);
+                }
             }
+            AppMsg::Retrusted => {
+                self.error_settled = refused_for_identity(&self.state.status.detail);
+            }
+            AppMsg::ForgetFailed(reason) => dialogs::forget_failure(root, &reason),
             AppMsg::Stop | AppMsg::CancelMedia => {
                 self.failure = None;
                 self.status = tr!("Stopping…");
@@ -549,7 +595,8 @@ impl Component for AppModel {
                 dialogs::issues(root, &self.state.issues, sender.input_sender().clone())
             }
             AppMsg::ShowFailure => {
-                let detail = self.failure.as_deref().unwrap_or(&self.state.status.detail);
+                // The banner may be closing over a refusal that is already gone.
+                let detail = self.refusal().unwrap_or(&self.state.status.detail);
                 if let Some(reason) = detail.strip_prefix(SAVE_FAILED) {
                     dialogs::settings_failure(root, reason.trim_start_matches(": "));
                 } else {
@@ -563,24 +610,16 @@ impl Component for AppModel {
                 self.failure = None;
                 self.options.emit(OptionsMsg::Settings(new));
             }
+            AppMsg::SettingsRefreshed(new) => self.options.emit(OptionsMsg::Settings(new)),
             AppMsg::SettingsSaved(result) => match result {
                 Ok(()) => self.call(
                     &sender,
                     |service| async move { service.reload_settings().await },
                 ),
-                Err(reason) => {
-                    self.failure = Some(format!("{SAVE_FAILED}: {reason}"));
-                    self.status = tr!("Could not save settings");
-                }
+                Err(reason) => self.failure = Some(format!("{SAVE_FAILED}: {reason}")),
             },
             AppMsg::SendMedia(files, target) => {
-                let paths: Vec<String> = files
-                    .iter()
-                    .map(|file| file.path.display().to_string())
-                    .collect();
-                self.call_with_settings(&sender, move |service| async move {
-                    service.send_media(&target, &paths).await
-                });
+                self.begin(Request::Files(files, target), &sender);
             }
             AppMsg::ControlMedia(command) => {
                 let (name, value, path) = wire::media_command_args(&command);
@@ -655,9 +694,11 @@ impl Component for AppModel {
             AppCmd::Unreachable(failure) => {
                 tracing::error!(?failure, "the session service could not be reached");
                 self.service = None;
+                self.pending = None;
                 self.state = ServiceState::default();
                 self.options.emit(OptionsMsg::VirtualAvailable(false));
                 self.push_devices();
+                self.push_session();
                 self.push_media_status();
                 if failure == LinkFailure::NotInstalled {
                     self.push_discovery(Discovery::NotInstalled);
@@ -679,7 +720,14 @@ impl Component for AppModel {
                 }
             }
             AppCmd::Refused(reason) => {
-                self.status = describe_refusal(&reason);
+                // After a refused stop the other share goes on, and the one
+                // asked for must not start whenever it ends.
+                self.pending = None;
+                self.status = self.state.describe();
+                root.announce(
+                    &banner_refusal(&reason),
+                    gtk::AccessibleAnnouncementPriority::Medium,
+                );
                 self.failure = Some(reason);
             }
             AppCmd::State(state) => self.apply_state(*state, &sender),

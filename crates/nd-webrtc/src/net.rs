@@ -19,8 +19,8 @@ pub const PORTS: [u16; 6] = [8080, 8081, 8082, 8083, 8084, 8085];
 ///
 /// NetworkManager's list leaves out VPNs, which carry the default route on
 /// some machines but no television. Where it lists several, the one the
-/// outside world is reached from is the likelier; where it is absent, the
-/// route alone decides.
+/// outside world is reached from is the likelier, and then the first, which
+/// has a gateway where any has; where it is absent, the route alone decides.
 pub async fn lan_ip() -> Result<IpAddr> {
     let route = route_ip();
     let mut lan = LanAddresses::default();

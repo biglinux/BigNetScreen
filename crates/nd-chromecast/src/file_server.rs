@@ -92,6 +92,12 @@ impl MediaFile {
         Self::describe(path, format, native)
     }
 
+    /// Whether the name says a photo, video or music [`Self::inspect`] takes.
+    pub fn names_media(path: &Path) -> bool {
+        let extension = extension(path);
+        native_format(&extension).is_some() || decodable_format(&extension).is_some()
+    }
+
     /// Marks the file for decoding when a stream inside is one a Chromecast
     /// does not play, such as AV1 in a `.webm`. Blocking: it reads the
     /// file's headers, for up to five seconds.

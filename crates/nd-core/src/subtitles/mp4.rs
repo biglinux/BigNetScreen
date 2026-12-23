@@ -13,6 +13,7 @@
     clippy::indexing_slicing
 )]
 
+use std::collections::HashSet;
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 
@@ -35,9 +36,10 @@ pub(super) fn mp4_cues(file: &File, place: u32) -> Option<Vec<Cue>> {
     if boxes(&moov).any(|(kind, _)| kind == *b"mvex") {
         return None;
     }
+    let chapters = chapter_tracks(&moov);
     let track = boxes(&moov)
         .filter(|(kind, _)| kind == b"trak")
-        .filter(|(_, trak)| is_subtitle(trak) && !lists_chapters(&moov, trak))
+        .filter(|(_, trak)| is_subtitle(trak) && !lists_chapters(trak, &chapters))
         .nth(usize::try_from(place).ok()?)?
         .1;
     if !plays_from_its_start(track) {
@@ -146,19 +148,26 @@ fn is_subtitle(trak: &[u8]) -> bool {
         .is_some_and(|kind| matches!(kind, b"sbtl" | b"text" | b"subt"))
 }
 
-/// Whether another track names `trak` as its chapter list (`tref`/`chap`): a
-/// QuickTime text track players show as chapters, not as subtitles.
-fn lists_chapters(moov: &[u8], trak: &[u8]) -> bool {
-    let id = child(trak, b"tkhd").and_then(|header| match header.first()? {
-        0 => word(header, 12),
-        1 => word(header, 20),
-        _ => None,
-    });
-    let Some(id) = id else { return false };
+/// The ids of the tracks that others name as their chapter list
+/// (`tref`/`chap`): QuickTime text tracks players show as chapters, not as
+/// subtitles.
+fn chapter_tracks(moov: &[u8]) -> HashSet<[u8; 4]> {
     boxes(moov)
         .filter(|(kind, _)| kind == b"trak")
         .filter_map(|(_, trak)| child(child(trak, b"tref")?, b"chap"))
-        .any(|chapters| chapters.as_chunks::<4>().0.contains(&id.to_be_bytes()))
+        .flat_map(|chapters| chapters.as_chunks::<4>().0)
+        .copied()
+        .collect()
+}
+
+fn lists_chapters(trak: &[u8], chapters: &HashSet<[u8; 4]>) -> bool {
+    child(trak, b"tkhd")
+        .and_then(|header| match header.first()? {
+            0 => word(header, 12),
+            1 => word(header, 20),
+            _ => None,
+        })
+        .is_some_and(|id| chapters.contains(&id.to_be_bytes()))
 }
 
 /// Whether a track has no edit list (`edts`/`elst`), or one that plays it whole
@@ -328,8 +337,9 @@ mod tests {
     fn chapter_track_is_no_subtitle() {
         let film = a_box(b"tref", &a_box(b"chap", &[0, 0, 0, 2]));
         let moov = [track(1, &film), track(2, &[]), track(3, &[])].concat();
+        let named = chapter_tracks(&moov);
         let chapters: Vec<bool> = boxes(&moov)
-            .map(|(_, trak)| lists_chapters(&moov, trak))
+            .map(|(_, trak)| lists_chapters(trak, &named))
             .collect();
         assert_eq!(chapters, [false, true, false]);
     }

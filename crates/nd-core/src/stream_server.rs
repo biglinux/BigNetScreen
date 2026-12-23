@@ -150,6 +150,16 @@ struct Connection {
     stream: std::net::TcpStream,
 }
 
+impl Connection {
+    /// Whether the socket takes more now, or never will.
+    fn takes_more(&self) -> Result<bool> {
+        let descriptor = self.stream.try_clone().map_err(NdError::network)?;
+        let socket = gio::Socket::from_fd(descriptor.into()).map_err(NdError::network)?;
+        let ready = SocketExt::condition_check(&socket, gio::glib::IOCondition::OUT);
+        Ok(!ready.is_empty())
+    }
+}
+
 /// The attendance, whatever a panicking holder left behind: it is only
 /// timestamps.
 fn lock(attendance: &Mutex<Attendance>) -> MutexGuard<'_, Attendance> {
@@ -215,19 +225,30 @@ impl StreamServer {
     /// Ends each receiver's connection once `sink` has written what it still
     /// queues: the end of a file, which the stream itself does not mark.
     pub async fn finish(&self, sink: &gst::Element) {
-        // A healthy reader queues nothing, so the count soon stands still; one
-        // that stopped reading loses what it did not take.
         let written = || sink.property::<u64>("bytes-served");
         loop {
             let before = written();
             tokio::time::sleep(FLUSH_PAUSE).await;
-            if written() == before {
-                break;
+            if written() != before {
+                continue;
             }
-        }
-        for connection in lock(&self.attendance).open.values() {
-            if let Err(err) = connection.stream.shutdown(std::net::Shutdown::Write) {
-                tracing::debug!(%err, "the receiver had already left");
+            // The sink writes to a socket as soon as it takes more, so one that
+            // does while the count stands still has nothing queued. One that
+            // does not belongs to a receiver that reads in bursts.
+            let mut flushed = true;
+            for connection in lock(&self.attendance).open.values() {
+                match connection.takes_more() {
+                    Ok(true) => {
+                        if let Err(err) = connection.stream.shutdown(std::net::Shutdown::Write) {
+                            tracing::debug!(%err, "the receiver had already left");
+                        }
+                    }
+                    Ok(false) => flushed = false,
+                    Err(err) => tracing::warn!(%err, "could not end a receiver's stream"),
+                }
+            }
+            if flushed {
+                return;
             }
         }
     }
@@ -856,6 +877,76 @@ mod tests {
             assert!(backlog < 2 * FLOOR, "{backlog} bytes queued");
             client.close().unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn bursty_reader_gets_the_whole_end() {
+        use crate::pipeline::PipelineGuard;
+
+        const SENT: usize = 4 * 1024 * 1024;
+        gst::init().unwrap();
+        let built = gst::parse::launch(
+            "fakesrc num-buffers=64 sizetype=fixed sizemax=65536 filltype=zero ! \
+             multisocketsink name=out sync=false",
+        )
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let guard = PipelineGuard::new(built);
+        let sink = guard.pipeline().by_name("out").unwrap();
+        guard.pipeline().set_state(gst::State::Ready).unwrap();
+        let server = StreamServer {
+            listener: TcpListener::bind("127.0.0.1:0").await.unwrap(),
+            path: "/test".into(),
+            allowed: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            local_addr: "127.0.0.1:0".parse().unwrap(),
+            media: CAST_MEDIA,
+            attendance: Arc::default(),
+        };
+        let address = server.listener.local_addr().unwrap();
+        let (cancel, cancelled) = tokio::sync::watch::channel(false);
+        let serving = server.serve(
+            sink.clone(),
+            || {
+                let started = guard.pipeline().set_state(gst::State::Playing);
+                started.map(|_| ()).map_err(NdError::network)
+            },
+            cancelled,
+        );
+        let watching = async {
+            let socket = tokio::net::TcpSocket::new_v4().unwrap();
+            socket.set_recv_buffer_size(65536).unwrap();
+            let mut client = socket.connect(address).await.unwrap();
+            client
+                .write_all(b"GET /test HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .await
+                .unwrap();
+            let mut received = Vec::new();
+            loop {
+                let before = received.len();
+                let mut burst = (&mut client).take(1024 * 1024);
+                burst.read_to_end(&mut received).await.unwrap();
+                if received.len() == before {
+                    break;
+                }
+                // Longer than the sink's standstill that ends a stream.
+                tokio::time::sleep(2 * FLUSH_PAUSE).await;
+            }
+            cancel.send_replace(true);
+            http_body(&received).len()
+        };
+        let ending = async {
+            while sink.property::<u64>("bytes-to-serve") < SENT as u64 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            server.finish(&sink).await;
+        };
+        let all = async { tokio::join!(serving, watching, ending) };
+        let (served, received, ()) = tokio::time::timeout(Duration::from_secs(30), all)
+            .await
+            .expect("the stream ends");
+        served.unwrap();
+        assert_eq!(received, SENT);
     }
 
     /// The video elementary stream inside a transport stream: the payloads of

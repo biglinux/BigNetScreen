@@ -155,7 +155,7 @@ async fn request(endpoint: &Endpoint, extra: &str, body: &str) -> Result<String>
     if status != Some(200) {
         // A SOAP fault arrives as 500 with the reason in the body; the caller
         // gets the code, and the detail goes to the log where it belongs.
-        tracing::debug!(?status, url = %endpoint.url(), body = %truncated(body), "the device refused");
+        tracing::debug!(?status, url = %endpoint.url(), body = ?truncated(body), "the device refused");
         return Err(NdError::Protocol(format!(
             "the device answered {} to {}",
             status.map_or_else(|| "nothing".to_string(), |code| code.to_string()),
@@ -308,7 +308,11 @@ pub(crate) async fn soap(service: &Service, action: &str, arguments: &str) -> Re
     request(&service.endpoint, &extra, &body).await
 }
 
-/// The text of the first `<tag>` in `xml`, trimmed, its entities decoded.
+const CDATA_START: &str = "<![CDATA[";
+const CDATA_END: &str = "]]>";
+
+/// The text of the first `<tag>` in `xml`, trimmed, its entities decoded
+/// unless it is one CDATA section.
 ///
 /// Namespace prefixes are ignored on purpose: devices send `<friendlyName>`,
 /// `<dlna:friendlyName>` and worse, and matching the suffix is what makes the
@@ -318,6 +322,10 @@ pub fn tag_text<'a>(xml: &'a str, tag: &str) -> Option<Cow<'a, str>> {
     let mut body_start = None;
     while let Some(offset) = xml[cursor..].find('<') {
         let open = cursor + offset;
+        if xml[open..].starts_with(CDATA_START) {
+            cursor = open + xml[open..].find(CDATA_END)? + CDATA_END.len();
+            continue;
+        }
         let close = open + xml[open..].find('>')?;
         let inner = &xml[open + 1..close];
         let closing = inner.starts_with('/');
@@ -333,7 +341,14 @@ pub fn tag_text<'a>(xml: &'a str, tag: &str) -> Option<Cow<'a, str>> {
             match (closing, body_start) {
                 (false, None) => body_start = Some(close + 1),
                 (true, Some(start)) => {
-                    return Some(nd_core::xml::unescape(xml[start..open].trim()));
+                    let text = xml[start..open].trim();
+                    let section = text
+                        .strip_prefix(CDATA_START)
+                        .and_then(|text| text.strip_suffix(CDATA_END));
+                    return Some(match section {
+                        Some(section) => Cow::Borrowed(section.trim()),
+                        None => nd_core::xml::unescape(text),
+                    });
                 }
                 _ => {}
             }
@@ -515,7 +530,7 @@ mod tests {
         let (mut device, mut ours) = tokio::io::duplex(4096);
         device
             .write_all(
-                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n\
+                b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n\
                   5\r\n<name\r\nC;x=y\r\n>Living room\r\n0\r\n\r\n",
             )
             .await
@@ -748,6 +763,12 @@ mod tests {
             tag_text("<friendlyName>Maria&apos;s</friendlyName>", "friendlyName").as_deref(),
             Some("Maria's")
         );
+        let section =
+            "<friendlyName> <![CDATA[Bed & <b>room</friendlyName> &amp;]]>\n</friendlyName>";
+        assert_eq!(
+            tag_text(section, "friendlyName").as_deref(),
+            Some("Bed & <b>room</friendlyName> &amp;")
+        );
     }
 
     #[test]
@@ -767,6 +788,10 @@ mod tests {
     fn truncated_document_yields_nothing() {
         assert_eq!(
             tag_text("<friendlyName>no closing tag", "friendlyName"),
+            None
+        );
+        assert_eq!(
+            tag_text("<friendlyName><![CDATA[x</friendlyName>", "friendlyName"),
             None
         );
         assert_eq!(tag_text("", "friendlyName"), None);
