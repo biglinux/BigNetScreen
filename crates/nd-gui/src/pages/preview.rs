@@ -173,32 +173,9 @@ fn decode(path: &Path, kind: MediaKind) -> Result<Preview, String> {
             ..Default::default()
         });
     }
-    gst::init().map_err(|err| err.to_string())?;
     let path = std::fs::canonicalize(path).map_err(|err| err.to_string())?;
-    let uri = glib::filename_to_uri(&path, None).map_err(|err| err.to_string())?;
-    let playbin = gst::ElementFactory::make("playbin")
-        .property("uri", uri.as_str())
-        .build()
-        .map_err(|err| err.to_string())?;
-    let pipeline = playbin
-        .downcast::<gst::Pipeline>()
-        .map_err(|_| "playbin is not a pipeline")?;
-    let _guard = nd_core::pipeline::PipelineGuard::new(pipeline.clone());
-    for property in ["video-sink", "audio-sink"] {
-        let sink = gst::ElementFactory::make("fakesink")
-            .build()
-            .map_err(|err| err.to_string())?;
-        pipeline.set_property(property, &sink);
-    }
-    pipeline.set_property_from_str("flags", "video+audio+force-sw-decoders");
-    pipeline
-        .set_state(gst::State::Paused)
-        .map_err(|err| err.to_string())?;
-    let (result, state, _) = pipeline.state(gst::ClockTime::from_seconds(3));
-    result.map_err(|err| err.to_string())?;
-    if state != gst::State::Paused {
-        return Err("preview preroll timed out".into());
-    }
+    let guard = prerolled(&path)?;
+    let pipeline = guard.pipeline();
     let duration = pipeline
         .query_duration::<gst::ClockTime>()
         .map(|duration| duration.seconds_f64());
@@ -216,20 +193,52 @@ fn decode(path: &Path, kind: MediaKind) -> Result<Preview, String> {
         })
         .and_then(|sample| Thumbnail::embedded(&sample));
     if kind == MediaKind::Video {
-        image = video_frame(&pipeline, duration).or(image);
+        image = video_frame(pipeline, duration).or(image);
     } else if image.is_none() {
-        // Conventional album artwork beside the track; never scan recursively.
-        if let Some(parent) = path.parent() {
-            image = ["cover.jpg", "cover.png", "folder.jpg", "front.jpg"]
-                .iter()
-                .find_map(|name| Thumbnail::decode(&parent.join(name)).ok());
-        }
+        image = path.parent().and_then(album_cover);
     }
     Ok(Preview {
         image,
         duration,
         artist,
     })
+}
+
+/// A `playbin` holding the file's first frame.
+fn prerolled(path: &Path) -> Result<nd_core::pipeline::PipelineGuard, String> {
+    gst::init().map_err(|err| err.to_string())?;
+    let uri = glib::filename_to_uri(path, None).map_err(|err| err.to_string())?;
+    let playbin = gst::ElementFactory::make("playbin")
+        .property("uri", uri.as_str())
+        .build()
+        .map_err(|err| err.to_string())?;
+    let pipeline = playbin
+        .downcast::<gst::Pipeline>()
+        .map_err(|_| "playbin is not a pipeline")?;
+    let guard = nd_core::pipeline::PipelineGuard::new(pipeline.clone());
+    for property in ["video-sink", "audio-sink"] {
+        let sink = gst::ElementFactory::make("fakesink")
+            .build()
+            .map_err(|err| err.to_string())?;
+        pipeline.set_property(property, &sink);
+    }
+    pipeline.set_property_from_str("flags", "video+audio+force-sw-decoders");
+    pipeline
+        .set_state(gst::State::Paused)
+        .map_err(|err| err.to_string())?;
+    let (result, state, _) = pipeline.state(gst::ClockTime::from_seconds(3));
+    result.map_err(|err| err.to_string())?;
+    if state != gst::State::Paused {
+        return Err("preview preroll timed out".into());
+    }
+    Ok(guard)
+}
+
+/// Conventional album artwork in the track's own folder.
+fn album_cover(folder: &Path) -> Option<Thumbnail> {
+    ["cover.jpg", "cover.png", "folder.jpg", "front.jpg"]
+        .iter()
+        .find_map(|name| Thumbnail::decode(&folder.join(name)).ok())
 }
 
 /// A frame from a prerolled `playbin`, at the preview size with square pixels.

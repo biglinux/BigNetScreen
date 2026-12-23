@@ -2,11 +2,13 @@ crates/nd-gui/src/app/dialogs.rs
 crates/nd-gui/src/app/mod.rs
 crates/nd-gui/src/app/service_link.rs
 crates/nd-gui/src/app/session.rs
+crates/nd-gui/src/app/window.rs
 crates/nd-gui/src/app/wording.rs
 crates/nd-gui/src/pages/device_row.rs
 crates/nd-gui/src/pages/media/library.rs
 crates/nd-gui/src/pages/media/mod.rs
 crates/nd-gui/src/pages/media/queue.rs
+crates/nd-gui/src/pages/media/tests.rs
 crates/nd-gui/src/pages/mod.rs
 crates/nd-gui/src/pages/options.rs
 crates/nd-gui/src/pages/settings.rs

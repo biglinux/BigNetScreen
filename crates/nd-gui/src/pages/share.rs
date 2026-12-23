@@ -313,12 +313,7 @@ impl Component for SharePage {
                             connect_activated => ShareMsg::Web,
                             set_title: &tr!("Web browser"),
                             set_subtitle: &tr!("Any phone, tablet or computer on this network opens an address and enters a PIN"),
-                            add_prefix = &gtk::Image {
-                                set_icon_name: Some(crate::pages::icon_for(SinkKind::WebRtc)),
-                                set_pixel_size: 22,
-                                set_valign: gtk::Align::Center,
-                                add_css_class: "device-icon",
-                            },
+                            add_prefix: &row_icon(SinkKind::WebRtc),
                             add_suffix = &gtk::Button {
                                 set_valign: gtk::Align::Center,
                                 #[watch]
@@ -336,12 +331,7 @@ impl Component for SharePage {
                             connect_activated => ShareMsg::Ndi,
                             set_title: &tr!("NDI"),
                             set_subtitle: &tr!("For OBS and other video production software on the network"),
-                            add_prefix = &gtk::Image {
-                                set_icon_name: Some(crate::pages::icon_for(SinkKind::Ndi)),
-                                set_pixel_size: 22,
-                                set_valign: gtk::Align::Center,
-                                add_css_class: "device-icon",
-                            },
+                            add_prefix: &row_icon(SinkKind::Ndi),
                             add_suffix = &gtk::Button {
                                 set_valign: gtk::Align::Center,
                                 #[watch]
@@ -410,24 +400,7 @@ impl Component for SharePage {
                     self.show_devices(widgets, &sender);
                 }
             }
-            ShareMsg::Session(session) => {
-                let url = session
-                    .as_ref()
-                    .and_then(|s| s.access.as_ref())
-                    .map(|a| a.url.clone());
-                if url != self.qr_for {
-                    let texture = url.as_deref().and_then(super::qr::texture);
-                    widgets.qr_picture.set_paintable(texture.as_ref());
-                    self.qr_for = url;
-                }
-                match &session {
-                    // A share started from below leaves its card out of sight.
-                    Some(_) if self.session.is_none() => root.vadjustment().set_value(0.0),
-                    Some(running) if !running.stopping => {}
-                    _ => self.leave_card(widgets, root),
-                }
-                self.session = session;
-            }
+            ShareMsg::Session(session) => self.show_session(session, widgets, root),
             ShareMsg::Discovery(discovery) => {
                 self.discovery = discovery;
                 self.devices
@@ -443,43 +416,12 @@ impl Component for SharePage {
             ShareMsg::Ndi => {
                 let _ = sender.output(ShareOutput::Ndi);
             }
-            ShareMsg::CopyUrl => {
-                if let Some(access) = self.access() {
-                    root.clipboard().set_text(&access.url);
-                    root.announce(
-                        &tr!("Address copied"),
-                        gtk::AccessibleAnnouncementPriority::Medium,
-                    );
-                    let input = sender.input_sender().clone();
-                    self.copied
-                        .arm(COPIED_SHOWN, move || input.emit(ShareMsg::CopyShown));
-                }
-            }
+            ShareMsg::CopyUrl => self.copy_url(root, &sender),
             ShareMsg::CopyShown => {}
             ShareMsg::Stop => {
                 let _ = sender.output(ShareOutput::Stop);
             }
-            ShareMsg::TrustAgain(id) => {
-                let dialog = big_gtk_kit::alert::Alert::new(
-                    Some(root),
-                    Some(&tr!("Trust this receiver again?")),
-                    Some(&tr!(
-                        "The next device that answers for this receiver will be trusted and \
-                         remembered. Do this only if you replaced or reset it and nobody else \
-                         can reach this network."
-                    )),
-                );
-                dialog.add_response("cancel", &tr!("Cancel"));
-                dialog.add_response("trust", &tr!("Trust again"));
-                dialog.set_response_appearance("trust", adw::ResponseAppearance::Destructive);
-                dialog.set_default_response(Some("cancel"));
-                dialog.set_close_response("cancel");
-                let input = sender.input_sender().clone();
-                dialog.connect_response(Some("trust"), move |_, _| {
-                    input.emit(ShareMsg::TrustConfirmed(id.clone()))
-                });
-                dialog.present();
-            }
+            ShareMsg::TrustAgain(id) => ask_to_trust_again(id, root, sender.input_sender().clone()),
             ShareMsg::TrustConfirmed(id) => {
                 sender.oneshot_command(async move {
                     let forget = id.clone();
@@ -521,7 +463,75 @@ impl Component for SharePage {
     }
 }
 
+fn row_icon(kind: SinkKind) -> gtk::Image {
+    gtk::Image::builder()
+        .icon_name(crate::pages::icon_for(kind))
+        .pixel_size(22)
+        .valign(gtk::Align::Center)
+        .css_classes(["device-icon"])
+        .build()
+}
+
+/// Asks before forgetting the refused receiver's identity.
+fn ask_to_trust_again(id: String, root: &gtk::ScrolledWindow, input: relm4::Sender<ShareMsg>) {
+    let dialog = big_gtk_kit::alert::Alert::new(
+        Some(root),
+        Some(&tr!("Trust this receiver again?")),
+        Some(&tr!(
+            "The next device that answers for this receiver will be trusted and \
+             remembered. Do this only if you replaced or reset it and nobody else \
+             can reach this network."
+        )),
+    );
+    dialog.add_response("cancel", &tr!("Cancel"));
+    dialog.add_response("trust", &tr!("Trust again"));
+    dialog.set_response_appearance("trust", adw::ResponseAppearance::Destructive);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+    dialog.connect_response(Some("trust"), move |_, _| {
+        input.emit(ShareMsg::TrustConfirmed(id.clone()))
+    });
+    dialog.present();
+}
+
 impl SharePage {
+    fn show_session(
+        &mut self,
+        session: Option<SessionInfo>,
+        widgets: &SharePageWidgets,
+        root: &gtk::ScrolledWindow,
+    ) {
+        let url = session
+            .as_ref()
+            .and_then(|s| s.access.as_ref())
+            .map(|a| a.url.clone());
+        if url != self.qr_for {
+            let texture = url.as_deref().and_then(super::qr::texture);
+            widgets.qr_picture.set_paintable(texture.as_ref());
+            self.qr_for = url;
+        }
+        match &session {
+            // A share started from below leaves its card out of sight.
+            Some(_) if self.session.is_none() => root.vadjustment().set_value(0.0),
+            Some(running) if !running.stopping => {}
+            _ => self.leave_card(widgets, root),
+        }
+        self.session = session;
+    }
+
+    fn copy_url(&self, root: &gtk::ScrolledWindow, sender: &ComponentSender<Self>) {
+        if let Some(access) = self.access() {
+            root.clipboard().set_text(&access.url);
+            root.announce(
+                &tr!("Address copied"),
+                gtk::AccessibleAnnouncementPriority::Medium,
+            );
+            let input = sender.input_sender().clone();
+            self.copied
+                .arm(COPIED_SHOWN, move || input.emit(ShareMsg::CopyShown));
+        }
+    }
+
     /// Takes the focus out of the card before its button, or the card itself,
     /// goes away: to the row of the receiver, ready to share again.
     fn leave_card(&self, widgets: &SharePageWidgets, root: &gtk::ScrolledWindow) {

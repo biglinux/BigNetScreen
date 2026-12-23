@@ -77,6 +77,12 @@ impl LinkFailure {
     }
 }
 
+impl From<zbus::Error> for LinkFailure {
+    fn from(error: zbus::Error) -> Self {
+        Self::Lost(error.to_string())
+    }
+}
+
 impl From<String> for LinkFailure {
     fn from(reason: String) -> Self {
         Self::Lost(reason)
@@ -100,72 +106,103 @@ impl std::fmt::Debug for Connection {
     }
 }
 
-/// Subscribes before reading, then applies only the properties that changed.
+const FIRST_RETRY: Duration = Duration::from_secs(2);
+
+/// Keeps the window told about the service, reconnecting after each loss.
 pub(super) fn follow_the_service(sender: &ComponentSender<AppModel>) {
     sender.command(|out, shutdown| {
-        shutdown.register(async move {
-            let mut retry = Duration::from_secs(2);
-            loop {
-                // The session only ends in an error: the reason to show.
-                let result: Result<std::convert::Infallible, LinkFailure> = async {
-                    let connection = zbus::Connection::session().await.map_err(|e| e.to_string())?;
-                    let service = ServiceProxy::builder(&connection)
-                        .cache_properties(zbus::proxy::CacheProperties::No)
-                        .build().await.map_err(|e| e.to_string())?;
-                    let properties = zbus::fdo::PropertiesProxy::builder(&connection)
-                        .destination(nd_service::BUS_NAME)
-                        .path(nd_service::OBJECT_PATH)
-                        .build().await.map_err(|e| e.to_string())?;
-                    let mut changes = properties.receive_properties_changed().await.map_err(|e| e.to_string())?;
-                    let bus = zbus::fdo::DBusProxy::new(&connection).await.map_err(|e| e.to_string())?;
-                    let mut owners = bus.receive_name_owner_changed_with_args(&[(0, nd_service::BUS_NAME)])
-                        .await.map_err(|e| e.to_string())?;
-                    let mut state = read_state(&properties).await?;
-                    retry = Duration::from_secs(2);
-                    out.send(AppCmd::Connected(Box::new(Connection(service.clone())))).map_err(|_| "window closed")?;
-                    out.send(AppCmd::State(Box::new(state.clone()))).map_err(|_| "window closed")?;
-                    let mut heartbeat = tokio::time::interval(Duration::from_secs(60));
-                    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                    loop {
-                        tokio::select! {
-                            change = changes.next() => {
-                                let change = change.ok_or("service subscription ended")?;
-                                let args = change.args().map_err(|e| e.to_string())?;
-                                if args.interface_name().as_str() != nd_service::dbus::INTERFACE { continue; }
-                                if args.invalidated_properties().is_empty() {
-                                    for (name, value) in args.changed_properties() {
-                                        state.apply_property(name, value.try_to_owned().map_err(|e| e.to_string())?)?;
-                                    }
-                                } else {
-                                    state = read_state(&properties).await?;
-                                }
-                                out.send(AppCmd::State(Box::new(state.clone()))).map_err(|_| "window closed")?;
-                            }
-                            owner = owners.next() => {
-                                let owner = owner.ok_or("session bus subscription ended")?;
-                                let args = owner.args().map_err(|e| e.to_string())?;
-                                if args.new_owner().is_none() || args.old_owner().is_some() {
-                                    return Err(LinkFailure::from("sharing service disconnected"));
-                                }
-                            }
-                            _ = heartbeat.tick() => {
-                                tokio::time::timeout(Duration::from_secs(5), service.keep_alive()).await
-                                    .map_err(|_| "sharing service did not answer")?
-                                    .map_err(|e| e.to_string())?;
-                            }
-                        }
+        shutdown
+            .register(async move {
+                let mut retry = FIRST_RETRY;
+                loop {
+                    let Err(failure) = follow_connection(&out, &mut retry).await;
+                    if out.send(AppCmd::Unreachable(failure)).is_err() {
+                        return;
                     }
-                }.await;
-                let Err(failure) = result;
-                if out.send(AppCmd::Unreachable(failure)).is_err() { return; }
-                tokio::time::sleep(retry).await;
-                retry = (retry * 2).min(Duration::from_secs(30));
-            }
-        }).drop_on_shutdown()
+                    tokio::time::sleep(retry).await;
+                    retry = (retry * 2).min(Duration::from_secs(30));
+                }
+            })
+            .drop_on_shutdown()
     });
 }
 
+/// Follows the service over one connection until it is lost, and why. Resets
+/// `retry` once the service has answered.
+///
+/// Subscribes before reading, then applies only the properties that changed.
+async fn follow_connection(
+    out: &relm4::Sender<AppCmd>,
+    retry: &mut Duration,
+) -> Result<std::convert::Infallible, LinkFailure> {
+    let connection = zbus::Connection::session().await?;
+    let service = ServiceProxy::builder(&connection)
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await?;
+    let properties = zbus::fdo::PropertiesProxy::builder(&connection)
+        .destination(nd_service::BUS_NAME)
+        .path(nd_service::OBJECT_PATH)
+        .build()
+        .await?;
+    let mut changes = properties.receive_properties_changed().await?;
+    let bus = zbus::fdo::DBusProxy::new(&connection).await?;
+    let mut owners = bus
+        .receive_name_owner_changed_with_args(&[(0, nd_service::BUS_NAME)])
+        .await?;
+    let mut state = read_state(&properties).await?;
+    *retry = FIRST_RETRY;
+    let send = |command| out.send(command).map_err(|_| "window closed");
+    send(AppCmd::Connected(Box::new(Connection(service.clone()))))?;
+    send(AppCmd::State(Box::new(state.clone())))?;
+    let mut heartbeat = tokio::time::interval(Duration::from_secs(60));
+    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            change = changes.next() => {
+                let change = change.ok_or("service subscription ended")?;
+                if state.apply_change(&change, &properties).await? {
+                    send(AppCmd::State(Box::new(state.clone())))?;
+                }
+            }
+            owner = owners.next() => {
+                let owner = owner.ok_or("session bus subscription ended")?;
+                let args = owner.args()?;
+                if args.new_owner().is_none() || args.old_owner().is_some() {
+                    return Err("sharing service disconnected".into());
+                }
+            }
+            _ = heartbeat.tick() => {
+                tokio::time::timeout(Duration::from_secs(5), service.keep_alive())
+                    .await
+                    .map_err(|_| "sharing service did not answer")??;
+            }
+        }
+    }
+}
+
 impl ServiceState {
+    /// Takes in what `change` says; `false` when it is of another interface.
+    async fn apply_change(
+        &mut self,
+        change: &zbus::fdo::PropertiesChanged,
+        properties: &zbus::fdo::PropertiesProxy<'_>,
+    ) -> Result<bool, LinkFailure> {
+        let args = change.args()?;
+        if args.interface_name().as_str() != nd_service::dbus::INTERFACE {
+            return Ok(false);
+        }
+        if args.invalidated_properties().is_empty() {
+            for (name, value) in args.changed_properties() {
+                let value = value.try_to_owned().map_err(|err| err.to_string())?;
+                self.apply_property(name, value)?;
+            }
+        } else {
+            *self = read_state(properties).await?;
+        }
+        Ok(true)
+    }
+
     fn apply_property(&mut self, name: &str, value: zbus::OwnedVariant) -> Result<(), String> {
         use zbus::Error;
         match name {
@@ -323,6 +360,16 @@ mod tests {
             LinkFailure::from_call(failed),
             LinkFailure::Lost(_)
         ));
+    }
+
+    #[test]
+    fn logged_state_hides_the_access() {
+        let mut state = ServiceState::default();
+        state.session.url = "http://192.168.1.20:8080/secret".into();
+        state.session.pin = "4821".into();
+        let logged = format!("{:?}", AppCmd::State(Box::new(state)));
+        assert!(!logged.contains("secret"), "{logged}");
+        assert!(!logged.contains("4821"), "{logged}");
     }
 
     #[test]
