@@ -461,9 +461,11 @@ pub async fn select_backend_for(
                 "BIGNETSCREEN_CAPTURE=mutter, but org.gnome.Mutter.ScreenCast \
                  is not on the bus; using the portal"
             );
+            return Box::new(PortalBackend::new());
         }
         Some(other) => {
             tracing::warn!(%other, "unknown BIGNETSCREEN_CAPTURE value; using the portal");
+            return Box::new(PortalBackend::new());
         }
         None => {}
     }
@@ -618,6 +620,27 @@ mod tests {
             }
         }
         assert!(PortalBackend::new().restorable(SourceType::Monitor, Some(1)));
+    }
+
+    #[test]
+    fn unrestorable_selection_is_not_kept() {
+        let asked = |restorable, token| {
+            let mode = CursorMode::EMBEDDED;
+            format!(
+                "{:?}",
+                selection_options(SourceType::Window, mode, restorable, token)
+            )
+        };
+        let once = asked(false, None);
+        assert!(once.contains("persist_mode: Some(DoNot)"), "{once}");
+        assert!(once.contains("restore_token: None"), "{once}");
+        assert!(once.contains("multiple: Some(false)"), "{once}");
+        let kept = asked(true, Some("token"));
+        assert!(
+            kept.contains("persist_mode: Some(ExplicitlyRevoked)"),
+            "{kept}"
+        );
+        assert!(kept.contains("restore_token: Some(\"token\")"), "{kept}");
     }
 
     #[test]

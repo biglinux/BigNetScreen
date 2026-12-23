@@ -91,11 +91,6 @@ trait ScreenCastSession {
         properties: std::collections::HashMap<&str, Variant<'_>>,
     ) -> zbus::Result<OwnedObjectPath>;
 
-    fn record_window(
-        &self,
-        properties: std::collections::HashMap<&str, Variant<'_>>,
-    ) -> zbus::Result<OwnedObjectPath>;
-
     fn start(&self) -> zbus::Result<()>;
 
     fn stop(&self) -> zbus::Result<()>;
@@ -262,7 +257,7 @@ impl MutterBackend {
         // layout the moment the virtual monitor appears, and that default
         // replaces the user's chosen scale and refresh mode.
         let layout_before = crate::display_config::LayoutSnapshot::capture(&conn).await;
-        let connectors_before = crate::display_config::connectors(&conn).await;
+        let connectors_before = crate::display_config::connectors(&conn).await?;
 
         let (session_path, session) = create_session(&conn).await?;
         *self.active.lock().await = Some(ActiveSession::new(conn.clone(), session_path.clone()));
@@ -438,16 +433,24 @@ async fn keep_virtual_stream_alive(node_id: u32) -> Result<gstreamer::Pipeline> 
     let mut last = String::new();
     for attempt in 1..=KEEP_ALIVE_ATTEMPTS {
         let (pipeline, _events) = nd_core::pipeline::build_pipeline(&desc, 0)?;
-        match pipeline.set_state(gstreamer::State::Playing) {
+        let starting = pipeline.clone();
+        let started = tokio::task::spawn_blocking(move || {
             // `set_state` returning Ok only means the change was accepted;
             // asking for the state waits for it to happen, or to fail.
-            Ok(_) => match pipeline.state(gstreamer::ClockTime::from_seconds(3)).0 {
-                Ok(_) => return Ok(pipeline),
-                Err(err) => last = err.to_string(),
-            },
+            let started = starting
+                .set_state(gstreamer::State::Playing)
+                .and_then(|_| starting.state(gstreamer::ClockTime::from_seconds(3)).0);
+            if started.is_err() {
+                let _ = starting.set_state(gstreamer::State::Null);
+            }
+            started
+        })
+        .await
+        .map_err(cap_err)?;
+        match started {
+            Ok(_) => return Ok(pipeline),
             Err(err) => last = err.to_string(),
         }
-        let _ = pipeline.set_state(gstreamer::State::Null);
         tracing::debug!(attempt, %last, "the virtual stream is not connectable yet");
         tokio::time::sleep(KEEP_ALIVE_RETRY_DELAY).await;
     }
@@ -523,7 +526,7 @@ impl CaptureBackend for MutterBackend {
 
     async fn supported_sources(&self) -> Vec<SourceType> {
         if self.is_available().await {
-            vec![SourceType::Monitor, SourceType::Window, SourceType::Virtual]
+            vec![SourceType::Monitor, SourceType::Virtual]
         } else {
             Vec::new()
         }
@@ -552,12 +555,14 @@ impl CaptureBackend for MutterBackend {
         let Some(active) = self.active.lock().await.take() else {
             return Ok(());
         };
-        if let Some(connector) = &active.virtual_connector
-            && let Some(current) =
-                crate::display_config::LayoutSnapshot::capture(&active.conn).await
-        {
-            *self.layout.lock().await = current.without(connector);
-        }
+        let saved = self.layout.lock().await.take();
+        // What the person rearranged during the capture is kept.
+        let rearranged = match &active.virtual_connector {
+            Some(connector) => crate::display_config::LayoutSnapshot::capture(&active.conn)
+                .await
+                .and_then(|current| current.without(connector)),
+            None => None,
+        };
         if let Ok(session) = ScreenCastSessionProxy::builder(&active.conn)
             .path(active.session)
             .build()
@@ -588,12 +593,16 @@ impl CaptureBackend for MutterBackend {
         // Removing the monitor changes the set again, so Mutter regenerates a
         // default layout a second time. Restoring puts the user's own screen
         // back exactly as they had it.
-        let layout = self.layout.lock().await.take();
-        if let Some(layout) = layout {
-            if let Err(err) = layout.restore(&active.conn).await {
-                tracing::warn!(%err, "could not restore the previous desktop layout");
-            } else {
-                tracing::info!("desktop layout restored");
+        // The layout from before the capture is the one left when the
+        // compositor refuses what the rearranged one is without this screen,
+        // as when it stood between two others.
+        for layout in [rearranged, saved].into_iter().flatten() {
+            match layout.restore(&active.conn).await {
+                Ok(()) => {
+                    tracing::info!("desktop layout restored");
+                    break;
+                }
+                Err(err) => tracing::warn!(%err, "could not restore a desktop layout"),
             }
         }
         Ok(())
@@ -605,8 +614,12 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn stop_without_start_is_a_noop() {
+    async fn idle_stop_and_window_refused() {
         let backend = MutterBackend::new();
         assert!(backend.stop().await.is_ok());
+        assert!(matches!(
+            backend.start(SourceType::Window).await,
+            Err(NdError::Unsupported(_))
+        ));
     }
 }

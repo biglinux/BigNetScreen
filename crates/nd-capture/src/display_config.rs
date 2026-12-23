@@ -103,8 +103,9 @@ type LogicalMonitorConfig = (
 #[derive(Debug, Clone)]
 pub struct LayoutSnapshot {
     logical: Vec<LogicalMonitorConfig>,
-    /// The rightmost edge, in logical pixels: where a new screen goes.
-    right_edge: i32,
+    /// The top right corner of the monitor furthest right, in logical pixels:
+    /// where a new screen goes, since it has to touch another one.
+    right_corner: (i32, i32),
     layout_mode: u32,
     supports_layout_mode: bool,
     global_scale: Option<f64>,
@@ -139,7 +140,7 @@ impl LayoutSnapshot {
             .collect();
 
         let mut config = Vec::new();
-        let mut right_edge = 0;
+        let mut right_corner = (0, 0);
         for (x, y, scale, transform, primary, assigned, _) in logical {
             let mut connectors = Vec::new();
             for (connector, _, _, _) in &assigned {
@@ -155,15 +156,16 @@ impl LayoutSnapshot {
                 continue;
             }
             if let Some(width) = logical_width(&monitors, &assigned, scale, transform, layout_mode)
+                && x + width > right_corner.0
             {
-                right_edge = right_edge.max(x + width);
+                right_corner = (x + width, y);
             }
             config.push((x, y, scale, transform, primary, connectors));
         }
 
         (!config.is_empty()).then_some(Self {
             logical: config,
-            right_edge,
+            right_corner,
             layout_mode,
             supports_layout_mode,
             global_scale,
@@ -190,6 +192,14 @@ impl LayoutSnapshot {
             && let Some(first) = self.logical.first_mut()
         {
             first.4 = true;
+        }
+        // A layout starts at the origin: it moves there when the screen that
+        // left was the first.
+        let left = self.logical.iter().map(|logical| logical.0).min()?;
+        let top = self.logical.iter().map(|logical| logical.1).min()?;
+        for logical in &mut self.logical {
+            logical.0 -= left;
+            logical.1 -= top;
         }
         (!self.logical.is_empty()).then_some(self)
     }
@@ -224,8 +234,8 @@ impl LayoutSnapshot {
 
         let mut logical = self.logical.clone();
         logical.push((
-            self.right_edge,
-            0,
+            self.right_corner.0,
+            self.right_corner.1,
             self.global_scale.unwrap_or(1.0),
             0,
             false,
@@ -306,7 +316,8 @@ impl LayoutSnapshot {
 }
 
 /// The monitor properties `ApplyMonitorsConfig` takes back, as `GetCurrentState`
-/// reported them, so reapplying a layout keeps underscanning and color mode.
+/// reported them, so reapplying a layout keeps underscanning, color mode and
+/// RGB range.
 fn applied_properties(
     monitors: &[MonitorInfo],
     connector: &str,
@@ -321,11 +332,10 @@ fn applied_properties(
     {
         properties.insert("underscanning".into(), Variant::from(value));
     }
-    if let Some(value) = current
-        .get("color-mode")
-        .and_then(|v| u32::try_from(v).ok())
-    {
-        properties.insert("color-mode".into(), Variant::from(value));
+    for name in ["color-mode", "rgb-range"] {
+        if let Some(value) = current.get(name).and_then(|v| u32::try_from(v).ok()) {
+            properties.insert(name.into(), Variant::from(value));
+        }
     }
     properties
 }
@@ -389,10 +399,10 @@ pub async fn wait_for_virtual_connector(
 
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
-        if let Some(found) = connectors(conn)
-            .await
-            .into_iter()
-            .find(|connector| !before.contains(connector))
+        if let Ok(connected) = connectors(conn).await
+            && let Some(found) = connected
+                .into_iter()
+                .find(|connector| !before.contains(connector))
         {
             return Some(found);
         }
@@ -435,17 +445,22 @@ pub async fn primary_connector(conn: &Connection) -> Option<String> {
 }
 
 /// The connectors currently attached.
-pub async fn connectors(conn: &Connection) -> Vec<String> {
-    let Ok(proxy) = DisplayConfigProxy::new(conn).await else {
-        return Vec::new();
+///
+/// # Errors
+///
+/// [`NdError::Capture`] when the display configuration cannot be read.
+pub async fn connectors(conn: &Connection) -> Result<Vec<String>> {
+    let state = async {
+        DisplayConfigProxy::new(conn)
+            .await?
+            .get_current_state()
+            .await
     };
-    let Ok((_, monitors, ..)) = proxy.get_current_state().await else {
-        return Vec::new();
-    };
-    monitors
-        .iter()
-        .map(|((connector, ..), ..)| connector.clone())
-        .collect()
+    let (_, monitors, ..) = state.await.map_err(crate::cap_err)?;
+    Ok(monitors
+        .into_iter()
+        .map(|((connector, ..), ..)| connector)
+        .collect())
 }
 
 /// How many logical monitors the desktop has: the screens the portal's picker
@@ -504,5 +519,29 @@ mod tests {
         assert_eq!(logical_width(&monitors, &assigned, 2.0, 1, 2), Some(1080));
         assert_eq!(logical_width(&monitors, &assigned, 2.0, 0, 1), Some(960));
         assert_eq!(logical_width(&monitors, &assigned, 0.0, 0, 1), None);
+    }
+
+    #[test]
+    fn layout_starts_at_origin_without_virtual_screen() {
+        let screen = |x, name: &str, primary| {
+            let assigned = vec![(name.to_string(), "mode".to_string(), HashMap::new())];
+            (x, 0, 1.0, 0, primary, assigned)
+        };
+        let snapshot = LayoutSnapshot {
+            logical: vec![
+                screen(0, "Meta-0", true),
+                screen(1920, "DP-1", false),
+                screen(4480, "DP-2", false),
+            ],
+            right_corner: (6400, 0),
+            layout_mode: 1,
+            supports_layout_mode: false,
+            global_scale: None,
+            connectors: vec!["Meta-0".into(), "DP-1".into(), "DP-2".into()],
+        };
+        let left = snapshot.without("Meta-0").unwrap();
+        let positions: Vec<_> = left.logical.iter().map(|l| (l.0, l.4)).collect();
+        assert_eq!(positions, [(0, true), (2560, false)]);
+        assert_eq!(left.connectors, ["DP-1", "DP-2"]);
     }
 }
