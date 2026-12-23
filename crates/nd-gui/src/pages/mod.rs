@@ -115,8 +115,9 @@ impl DeviceEntry {
 /// "1280 × 720 · 60 Hz", with the audience when the protocol can count it.
 ///
 /// `receivers` is negative for the protocols that cannot tell, which is every
-/// one but NDI: on a point-to-point link "streaming" already means one, while
-/// NDI publishes to whoever asks, so zero means sharing with nobody.
+/// one but NDI and the web page: on a point-to-point link "streaming" already
+/// means one, while those two publish to whoever asks, so zero means sharing
+/// with nobody.
 pub fn describe_mode(width: u32, height: u32, fps: u32, receivers: i32) -> String {
     if width == 0 {
         return String::new();

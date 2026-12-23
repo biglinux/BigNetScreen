@@ -201,6 +201,7 @@ impl Component for SharePage {
                                 set_margin_top: 8,
                                 #[name = "qr_picture"]
                                 gtk::Picture {
+                                    set_alternative_text: Some(&tr!("QR code that opens the address")),
                                     set_size_request: (168, 168),
                                     set_can_shrink: true,
                                 },
@@ -228,6 +229,7 @@ impl Component for SharePage {
                         set_selection_mode: gtk::SelectionMode::None,
                         add_css_class: "boxed-list",
                         add_css_class: "device-list",
+                        add_css_class: "receiver-list",
                     },
                     gtk::ListBox {
                         #[watch]

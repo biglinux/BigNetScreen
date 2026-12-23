@@ -29,9 +29,15 @@
 .hero-card button.hero-stop:active { background-color: color-mix(in srgb, @destructive_bg_color 80%, black); }
 .hero-card .hero-chip { background-color: color-mix(in srgb, var(--hero-ground) 25%, transparent); border-radius: 999px; padding: 3px 12px; color: @accent_fg_color; }
 .device-list { border-radius: 16px; }
-.device-row { padding: 10px 14px; }
-.device-row .title { font-weight: 600; }
-.device-row .subtitle { margin-top: 5px; }
+/* GTK keeps a list's placeholder as its last child, so the theme never finds
+   the last receiver's row. */
+.receiver-list > row:nth-last-child(2) {
+  border-bottom-width: 0;
+  border-bottom-left-radius: 16px; border-bottom-right-radius: 16px;
+}
+.device-row, .device-list row.header { padding: 10px 14px; }
+.device-row .title, .device-list row.header .title { font-weight: 600; }
+.device-row .subtitle, .device-list row.header .subtitle { margin-top: 5px; }
 /* Every icon tile in the window is the same tile: the receiver list, the
    sidebar options and the settings rows. One size, one radius, one tint, so
    they read as one family wherever they sit. The image itself is 22 px and

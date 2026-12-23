@@ -151,7 +151,7 @@ pub(super) fn web_page_text() -> Vec<(String, String)> {
         ),
         (
             "locked",
-            tr!("Too many attempts. Wait half a minute and try again."),
+            tr!("Too many attempts. Wait a while and try again."),
         ),
         ("connecting", tr!("Connecting…")),
         (
