@@ -22,6 +22,10 @@ pub fn escape(text: &str) -> String {
     out
 }
 
+/// The digits of the longest reference decoded, `&#x10FFFF;` or `&#1114111;`,
+/// with leading zeros to spare.
+const MAX_REFERENCE_BYTES: usize = 16;
+
 /// Text read out of XML or HTML markup, its predefined entities and character
 /// references decoded once; what is neither stays as it is.
 pub fn unescape(text: &str) -> Cow<'_, str> {
@@ -33,12 +37,16 @@ pub fn unescape(text: &str) -> Cow<'_, str> {
     while let Some(at) = rest.find('&') {
         let (before, reference) = rest.split_at(at);
         out.push_str(before);
-        let decoded = reference
-            .split_once(';')
-            .and_then(|(name, after)| Some((character(&name[1..])?, after)));
-        if let Some((character, after)) = decoded {
+        // Searched this far only, or text full of `&` would cost its length squared.
+        let end = reference
+            .bytes()
+            .take(MAX_REFERENCE_BYTES)
+            .position(|byte| byte == b';');
+        if let Some((character, end)) =
+            end.and_then(|end| Some((character(&reference[1..end])?, end)))
+        {
             out.push(character);
-            rest = after;
+            rest = &reference[end + 1..];
         } else {
             out.push('&');
             rest = &reference[1..];
@@ -62,6 +70,10 @@ fn character(name: &str) -> Option<char> {
         Some(digits) => (digits, 16),
         None => (code, 10),
     };
+    // `from_str_radix` takes a sign, which a reference may not have.
+    if digits.starts_with('+') {
+        return None;
+    }
     char::from_u32(u32::from_str_radix(digits, radix).ok()?)
 }
 
@@ -77,11 +89,22 @@ mod tests {
             ("&#77;&#x61;ria", "Maria"),
             ("&amp;lt;", "&lt;"),
             ("R&B; &#xD800; &", "R&B; &#xD800; &"),
+            ("&#+65; &#x+41; é&é;", "&#+65; &#x+41; é&é;"),
         ] {
             assert_eq!(unescape(text), read);
         }
         let markup = "<a href=\"x\">&'";
         assert_eq!(unescape(&escape(markup)), markup);
+    }
+
+    /// Guards: hostile input: a device on the network sends this text.
+    #[test]
+    fn ampersands_cost_their_length() {
+        let text = "&".repeat(512 * 1024);
+        let started = std::time::Instant::now();
+        assert_eq!(unescape(&text), text);
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(2), "took {took:?}");
     }
 
     #[test]
