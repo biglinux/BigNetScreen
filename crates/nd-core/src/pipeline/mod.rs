@@ -107,6 +107,20 @@ pub async fn play(pipeline: &gst::Pipeline) -> Result<()> {
     Ok(())
 }
 
+/// The next error on `bus`, as one of reading `path`, and the element it
+/// came from.
+pub(crate) fn file_error(
+    bus: &gst::Bus,
+    path: &std::path::Path,
+) -> Option<(NdError, Option<gst::Object>)> {
+    let message = bus.pop_filtered(&[gst::MessageType::Error])?;
+    let gst::MessageView::Error(error) = message.view() else {
+        return None;
+    };
+    let text = format!("{}: {}", path.display(), error.error());
+    Some((NdError::Gst(text), message.src().cloned()))
+}
+
 /// Takes the branch from `queue` to the file mixer out of `pipeline` and
 /// releases its mixer input. An input nothing feeds would never end, and a
 /// seek through the mixer would wait on it for a flush that never comes.
