@@ -312,7 +312,7 @@ const CDATA_START: &str = "<![CDATA[";
 const CDATA_END: &str = "]]>";
 
 /// The text of the first `<tag>` in `xml`, trimmed, its entities decoded
-/// unless it is one CDATA section.
+/// outside of CDATA sections.
 ///
 /// Namespace prefixes are ignored on purpose: devices send `<friendlyName>`,
 /// `<dlna:friendlyName>` and worse, and matching the suffix is what makes the
@@ -341,14 +341,7 @@ pub fn tag_text<'a>(xml: &'a str, tag: &str) -> Option<Cow<'a, str>> {
             match (closing, body_start) {
                 (false, None) => body_start = Some(close + 1),
                 (true, Some(start)) => {
-                    let text = xml[start..open].trim();
-                    let section = text
-                        .strip_prefix(CDATA_START)
-                        .and_then(|text| text.strip_suffix(CDATA_END));
-                    return Some(match section {
-                        Some(section) => Cow::Borrowed(section.trim()),
-                        None => nd_core::xml::unescape(text),
-                    });
+                    return Some(character_data(xml[start..open].trim()));
                 }
                 _ => {}
             }
@@ -356,6 +349,24 @@ pub fn tag_text<'a>(xml: &'a str, tag: &str) -> Option<Cow<'a, str>> {
         cursor = close + 1;
     }
     None
+}
+
+/// The text `body` stands for: a CDATA section as it is, references decoded
+/// outside of one.
+fn character_data(body: &str) -> Cow<'_, str> {
+    if !body.contains(CDATA_START) {
+        return nd_core::xml::unescape(body);
+    }
+    let mut text = String::new();
+    let mut rest = body;
+    while let Some((before, after)) = rest.split_once(CDATA_START) {
+        let (section, tail) = after.split_once(CDATA_END).unwrap_or((after, ""));
+        text.push_str(&nd_core::xml::unescape(before));
+        text.push_str(section);
+        rest = tail;
+    }
+    text.push_str(&nd_core::xml::unescape(rest));
+    Cow::Owned(text.trim().to_owned())
 }
 
 /// The prefix of every service type the UPnP Forum standardised.
@@ -769,6 +780,9 @@ mod tests {
             tag_text(section, "friendlyName").as_deref(),
             Some("Bed & <b>room</friendlyName> &amp;")
         );
+        // A `]]>` inside a section is written by splitting it in two.
+        let split = "<n>Sala &lt;<![CDATA[a]]]]><![CDATA[>&]]> TV</n>";
+        assert_eq!(tag_text(split, "n").as_deref(), Some("Sala <a]]>& TV"));
     }
 
     #[test]
