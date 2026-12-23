@@ -318,7 +318,7 @@ async fn borrowed_tls_certificate_is_refused() {
     let key = rustls::crypto::ring::sign::any_supported_type(&key).unwrap();
     let certified = Arc::new(rustls::sign::CertifiedKey::new(test_chain(), key));
     for version in [&rustls::version::TLS13, &rustls::version::TLS12] {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = super::tls_provider();
         let config = rustls::ServerConfig::builder_with_provider(provider)
             .with_protocol_versions(&[version])
             .unwrap()
