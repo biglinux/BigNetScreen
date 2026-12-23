@@ -607,13 +607,18 @@ impl MediaSession {
 fn read_subtitles(file: &MediaFile) -> Option<cast_queue::PendingSubtitles> {
     let subtitle = file.tracks.subtitle.clone()?;
     let path = file.path.clone();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let cancelled = cancel.clone();
     let reading = tokio::task::spawn_blocking(move || match subtitle {
         nd_core::media::Subtitle::File(lines) => nd_core::subtitles::webvtt(&lines),
-        nd_core::media::Subtitle::Track(place) => nd_core::subtitles::embedded_webvtt(&path, place),
+        nd_core::media::Subtitle::Track(place) => {
+            nd_core::subtitles::embedded_webvtt(&path, place, &cancelled)
+        }
     });
     Some(cast_queue::PendingSubtitles {
         style: file.tracks.subtitle_style.clone(),
         reading,
+        cancel,
     })
 }
 

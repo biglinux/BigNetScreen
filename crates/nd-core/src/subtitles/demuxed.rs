@@ -2,6 +2,8 @@
 //! does not lead to its blocks. The pictures and sounds are demuxed and
 //! dropped, never decoded, so the cost is reading the file once.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use gst::prelude::*;
 use gstreamer as gst;
 
@@ -14,6 +16,7 @@ pub(super) fn demuxed_cues(
     path: &std::path::Path,
     container: Container,
     place: u32,
+    cancel: &AtomicBool,
 ) -> crate::Result<Vec<Cue>> {
     crate::pipeline::init()?;
     if !std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
@@ -30,6 +33,12 @@ pub(super) fn demuxed_cues(
         .bus()
         .ok_or_else(|| crate::NdError::Gst("the pipeline has no bus".into()))?;
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(crate::NdError::Unsupported(format!(
+                "{}: the subtitles are not wanted any more",
+                path.display()
+            )));
+        }
         let sample = lines.emit_by_name::<Option<gst::Sample>>(
             "try-pull-sample",
             &[&gst::ClockTime::from_mseconds(500)],

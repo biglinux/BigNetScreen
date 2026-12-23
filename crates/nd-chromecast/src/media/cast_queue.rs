@@ -2,7 +2,8 @@
 //! the Default Media Receiver, which fetches it from the [`FileServer`] or
 //! from the web, and reports position and state in `MEDIA_STATUS`.
 
-use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -258,6 +259,14 @@ impl Position {
 pub(super) struct PendingSubtitles {
     pub style: nd_core::subtitles::SubtitleStyle,
     pub reading: tokio::task::JoinHandle<Result<String>>,
+    /// Ends the reading, which nobody waits for once the session is over.
+    pub cancel: Arc<AtomicBool>,
+}
+
+impl Drop for PendingSubtitles {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
 }
 
 impl PendingSubtitles {
@@ -783,6 +792,7 @@ mod tests {
                 tokio::time::sleep(reading).await;
                 Ok("WEBVTT".to_string())
             }),
+            cancel: Arc::default(),
         };
         let (_commands, incoming) = mpsc::channel(1);
         let queue = play_queue(
