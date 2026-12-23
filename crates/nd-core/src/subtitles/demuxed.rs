@@ -5,8 +5,8 @@
 use gst::prelude::*;
 use gstreamer as gst;
 
-use super::Container;
-use super::cues::{Cue, MAX_CUES, ass_text, plain_text};
+use super::cues::{Cue, Lines, MAX_CUES, ass_text, plain_text};
+use super::{Container, MAX_SUBTITLE_BYTES};
 
 /// The lines of the `place`-th subtitle track of a Matroska or MP4 file.
 /// Blocking: it reads the whole file.
@@ -86,7 +86,7 @@ pub(super) fn demuxed_cues(
         .pipeline()
         .set_state(gst::State::Playing)
         .map_err(|err| gst_error(&err))?;
-    let mut cues = Vec::new();
+    let mut cues = Lines::default();
     let bus = guard
         .pipeline()
         .bus()
@@ -114,9 +114,15 @@ pub(super) fn demuxed_cues(
         let (Some(buffer), Some(caps)) = (sample.buffer(), sample.caps()) else {
             continue;
         };
-        let (Some(start), Ok(map)) = (buffer.pts(), buffer.map_readable()) else {
+        let (Some(pts), Ok(map)) = (buffer.pts(), buffer.map_readable()) else {
             continue;
         };
+        // An MP4 edit list moves a track's lines through its segments.
+        let start = sample
+            .segment()
+            .and_then(|segment| segment.downcast_ref::<gst::ClockTime>())
+            .and_then(|segment| segment.to_stream_time(pts))
+            .unwrap_or(pts);
         let text = String::from_utf8_lossy(&map);
         let caps = caps.structure(0);
         let text = match caps.map(|s| s.name().as_str()) {
@@ -126,21 +132,21 @@ pub(super) fn demuxed_cues(
             }
             _ => plain_text(&text),
         };
-        cues.push(Cue {
+        let taken = cues.push(Cue {
             start: start.nseconds(),
             end: buffer
                 .duration()
                 .map(|duration| start.nseconds().saturating_add(duration.nseconds())),
             text,
         });
-        if cues.len() > MAX_CUES {
+        if taken.is_none() {
             return Err(crate::NdError::Unsupported(format!(
-                "{}: over {MAX_CUES} subtitle lines",
+                "{}: over {MAX_CUES} subtitle lines or {MAX_SUBTITLE_BYTES} bytes",
                 path.display()
             )));
         }
     }
-    Ok(cues)
+    Ok(cues.into_cues())
 }
 
 /// Pango markup's text with its entities read back; the tags stay for

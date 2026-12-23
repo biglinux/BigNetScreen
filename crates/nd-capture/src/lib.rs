@@ -571,7 +571,6 @@ pub(crate) fn pipeline_source(node_id: u32) -> String {
         fd: None,
         node_id,
         serial: None,
-        size: None,
         min_buffers: None,
     }
     .description()

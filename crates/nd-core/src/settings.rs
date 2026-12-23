@@ -17,7 +17,7 @@
 //! application from starting.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, RwLock};
+use std::sync::{Mutex, PoisonError, RwLock};
 
 /// Which protocol to prefer when a receiver offers more than one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -295,10 +295,26 @@ impl Settings {
                         settings.fps = fps.clamp(1, 60);
                     }
                 }
-                "hardware_encoding" => settings.hardware_encoding = value == "true",
-                "system_audio" => settings.system_audio = value == "true",
-                "virtual_audio" => settings.virtual_audio = value == "true",
-                "microphone" => settings.microphone = value == "true",
+                "hardware_encoding" => {
+                    if let Ok(on) = value.parse() {
+                        settings.hardware_encoding = on;
+                    }
+                }
+                "system_audio" => {
+                    if let Ok(on) = value.parse() {
+                        settings.system_audio = on;
+                    }
+                }
+                "virtual_audio" => {
+                    if let Ok(on) = value.parse() {
+                        settings.virtual_audio = on;
+                    }
+                }
+                "microphone" => {
+                    if let Ok(on) = value.parse() {
+                        settings.microphone = on;
+                    }
+                }
                 // Parsed wide and then clamped, not parsed as `u8`: as a `u8`,
                 // 150 would be accepted and clamped while 900 was rejected and
                 // silently kept the default. Same kind of mistake, two
@@ -308,7 +324,11 @@ impl Settings {
                         settings.mic_volume = volume.min(100) as u8;
                     }
                 }
-                "auto_discovery" => settings.auto_discovery = value == "true",
+                "auto_discovery" => {
+                    if let Ok(on) = value.parse() {
+                        settings.auto_discovery = on;
+                    }
+                }
                 "latency" => {
                     if let Some(profile) = parse_latency(value) {
                         settings.latency = profile;
@@ -369,6 +389,8 @@ struct Loaded {
     /// Set when the file exists but could not be read: [`persist`] leaves it
     /// alone, since the settings in force are defaults, not what it holds.
     read_error: Option<std::io::ErrorKind>,
+    /// Set while the settings in force hold a change the file does not.
+    unsaved: bool,
 }
 
 static CURRENT: RwLock<Option<Loaded>> = RwLock::new(None);
@@ -384,6 +406,7 @@ fn load(path: &Path) -> Loaded {
         Ok(text) => Loaded {
             settings: Settings::from_file(&text),
             read_error: None,
+            unsaved: false,
         },
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Loaded::default(),
         Err(err) => {
@@ -395,6 +418,7 @@ fn load(path: &Path) -> Loaded {
             Loaded {
                 settings: Settings::default(),
                 read_error: Some(err.kind()),
+                unsaved: false,
             }
         }
     }
@@ -414,16 +438,24 @@ fn save(path: &Path, loaded: &Loaded) -> std::io::Result<()> {
 }
 
 fn current_loaded() -> Loaded {
-    if let Some(loaded) = CURRENT.read().ok().and_then(|s| s.clone()) {
-        return loaded;
+    if let Some(loaded) = CURRENT
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+    {
+        return loaded.clone();
     }
+    // Read under the lock, so a change made meanwhile is not replaced by what
+    // the file held before it.
+    let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
+    current.get_or_insert_with(load_current).clone()
+}
+
+/// The file as it is, with the latency profile, which the pipeline reads from
+/// a module of its own, brought in step.
+fn load_current() -> Loaded {
     let loaded = path().map_or_else(Loaded::default, |path| load(&path));
-    // The profile lives in its own module because the pipeline reads it on
-    // every session; keep the two in step from the moment the file is read.
     crate::latency::set(loaded.settings.latency);
-    if let Ok(mut guard) = CURRENT.write() {
-        *guard = Some(loaded.clone());
-    }
     loaded
 }
 
@@ -442,10 +474,21 @@ pub fn current() -> Settings {
 /// when the window changed them, and reloads with this, latency profile
 /// included.
 pub fn reload() -> Settings {
-    if let Ok(mut guard) = CURRENT.write() {
-        *guard = None;
+    let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
+    current.insert(load_current()).settings.clone()
+}
+
+/// [`reload`], keeping a change made here that is still to be saved: for a
+/// process that shows the settings while another may edit the file.
+///
+/// A file that could not be read before and can be now wins over the changes
+/// made meanwhile, which [`persist`] refused to save.
+pub fn refresh() -> Settings {
+    let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
+    match current.as_ref() {
+        Some(loaded) if loaded.unsaved && loaded.read_error.is_none() => loaded.settings.clone(),
+        _ => current.insert(load_current()).settings.clone(),
     }
-    current()
 }
 
 /// Applies new settings and writes them to disk.
@@ -454,8 +497,7 @@ pub fn reload() -> Settings {
 ///
 /// # Errors
 ///
-/// The file cannot be written, or could not be read earlier and is left as it
-/// is.
+/// Those of [`persist`].
 pub fn set(settings: Settings) -> std::io::Result<()> {
     set_in_memory(&settings);
     persist()
@@ -467,14 +509,11 @@ pub fn set(settings: Settings) -> std::io::Result<()> {
 /// coalesces a slider's stream of values into one [`persist`] instead of a
 /// write per pixel of movement. [`set`] does both at once.
 pub fn set_in_memory(settings: &Settings) {
-    let read_error = current_loaded().read_error;
+    let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
+    let loaded = current.get_or_insert_with(load_current);
+    loaded.unsaved |= loaded.settings != *settings;
+    loaded.settings = settings.clone();
     crate::latency::set(settings.latency);
-    if let Ok(mut guard) = CURRENT.write() {
-        *guard = Some(Loaded {
-            settings: settings.clone(),
-            read_error,
-        });
-    }
 }
 
 /// Saves the latest in-memory settings. Blocking: call off the GUI thread.
@@ -488,7 +527,16 @@ pub fn persist() -> std::io::Result<()> {
     static WRITER: Mutex<()> = Mutex::new(());
     let _writer = WRITER.lock().unwrap_or_else(|err| err.into_inner());
     let path = path().ok_or_else(|| std::io::Error::other("no configuration directory"))?;
-    save(&path, &current_loaded())
+    let written = current_loaded();
+    save(&path, &written)?;
+    if let Some(loaded) = CURRENT
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_mut()
+    {
+        loaded.unsaved = loaded.settings != written.settings;
+    }
+    Ok(())
 }
 
 /// Resets everything to the defaults, on disk as well.
@@ -517,6 +565,7 @@ mod tests {
             ..restore
         });
         assert_eq!(current().device_name, SENTINEL);
+        assert_eq!(refresh().device_name, SENTINEL, "unsaved, so kept");
         assert_ne!(reload().device_name, SENTINEL);
         set_in_memory(&restore);
     }
@@ -663,6 +712,12 @@ mod tests {
             Quality::High,
             Quality::Medium,
             Quality::Low,
+            Quality::HdPlus,
+            Quality::Wxga,
+            Quality::Wuxga,
+            Quality::Wqxga,
+            Quality::Ultrawide,
+            Quality::Custom,
         ] {
             let written = Settings {
                 quality,
@@ -670,6 +725,46 @@ mod tests {
             };
             assert_eq!(Settings::from_file(&written.to_file()).quality, quality);
         }
+    }
+
+    #[test]
+    fn unreadable_switch_keeps_default() {
+        let settings = Settings::from_file(
+            "system_audio = yes\nhardware_encoding = on\nauto_discovery = TRUE\nmicrophone = 1\nvirtual_audio = true",
+        );
+        assert_eq!(
+            settings,
+            Settings {
+                virtual_audio: true,
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
+    fn name_writes_no_other_key() {
+        let settings = Settings {
+            device_name: "TV\r\nport = 1".to_string(),
+            ..Default::default()
+        };
+        let read = Settings::from_file(&settings.to_file());
+        assert_eq!(read.port, 0);
+        assert_eq!(read.device_name, "TV  port = 1");
+    }
+
+    #[test]
+    fn change_keeps_unread_file_protected() {
+        let _exclusive = crate::latency::exclusive();
+        let restore = CURRENT.read().unwrap().clone();
+        *CURRENT.write().unwrap() = Some(Loaded {
+            settings: Settings::default(),
+            read_error: Some(std::io::ErrorKind::PermissionDenied),
+            unsaved: false,
+        });
+        set_in_memory(&Settings::default());
+        let kept = current_loaded().read_error;
+        *CURRENT.write().unwrap() = restore;
+        assert_eq!(kept, Some(std::io::ErrorKind::PermissionDenied));
     }
 
     #[test]

@@ -19,6 +19,31 @@ pub(crate) struct Cue {
     pub text: String,
 }
 
+/// The lines read from one track, bounded: an index may point thousands of
+/// lines at the same bytes, so the file's size bounds nothing.
+#[derive(Default)]
+pub(crate) struct Lines {
+    cues: Vec<Cue>,
+    bytes: usize,
+}
+
+impl Lines {
+    /// Takes a line, or refuses the track with `None` past [`MAX_CUES`] lines
+    /// or [`MAX_SUBTITLE_BYTES`](super::MAX_SUBTITLE_BYTES) of text.
+    pub(crate) fn push(&mut self, cue: Cue) -> Option<()> {
+        self.bytes = self.bytes.saturating_add(cue.text.len());
+        if self.cues.len() >= MAX_CUES || self.bytes as u64 > super::MAX_SUBTITLE_BYTES {
+            return None;
+        }
+        self.cues.push(cue);
+        Some(())
+    }
+
+    pub(crate) fn into_cues(self) -> Vec<Cue> {
+        self.cues
+    }
+}
+
 /// The lines in WebVTT, in time order. A line without an end lasts until the
 /// next one starts, at most [`DEFAULT_SECONDS`].
 pub(crate) fn webvtt(mut cues: Vec<Cue>) -> String {
@@ -66,7 +91,12 @@ pub(crate) fn plain_text(text: &str) -> String {
         let width = c.len_utf8();
         match c {
             '<' => {
-                let tag = rest.find('>').and_then(|end| rest.get(..=end));
+                // Up to the next `<` at most, so a run of them is read once.
+                let tag = rest
+                    .get(1..)
+                    .and_then(|after| after.find(['<', '>']))
+                    .and_then(|end| rest.get(..end + 2))
+                    .filter(|tag| tag.ends_with('>'));
                 let skip = match tag {
                     Some(tag @ ("<i>" | "</i>" | "<b>" | "</b>" | "<u>" | "</u>")) => {
                         out.push_str(tag);
@@ -106,17 +136,26 @@ fn is_markup(tag: &str) -> bool {
 }
 
 /// The text of an ASS or SSA event: the field after the eighth comma, with
-/// override blocks (`{\i1}`) dropped and `\N` as a line break.
+/// override blocks (`{\i1}`) and the drawings they start (`{\p1}m 0 0 …`)
+/// dropped, and `\N` as a line break.
 pub(crate) fn ass_text(event: &str) -> String {
     let text = event.splitn(9, ',').nth(8).unwrap_or(event);
     let mut out = String::with_capacity(text.len());
     let mut in_override = false;
+    let mut drawing = false;
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
             '{' => in_override = true,
             '}' if in_override => in_override = false,
-            _ if in_override => {}
+            // `\p` and a digit is the drawing scale, 0 for text; `\pos` and
+            // `\pbo` are other tags.
+            '\\' if in_override && chars.next_if_eq(&'p').is_some() => {
+                if let Some(scale) = chars.next_if(char::is_ascii_digit) {
+                    drawing = scale != '0';
+                }
+            }
+            _ if in_override || drawing => {}
             '\\' if matches!(chars.peek(), Some('N' | 'n')) => {
                 chars.next();
                 out.push('\n');
@@ -163,12 +202,29 @@ mod tests {
     }
 
     #[test]
+    fn track_text_is_bounded() {
+        let cue = |bytes: usize| Cue {
+            start: 0,
+            end: None,
+            text: "x".repeat(bytes),
+        };
+        let limit = usize::try_from(crate::subtitles::MAX_SUBTITLE_BYTES).unwrap();
+        let mut lines = Lines::default();
+        assert_eq!(lines.push(cue(limit)), Some(()));
+        assert_eq!(lines.push(cue(1)), None);
+        let mut lines = Lines::default();
+        assert!((0..MAX_CUES).all(|_| lines.push(cue(0)).is_some()));
+        assert_eq!(lines.push(cue(0)), None);
+    }
+
+    #[test]
     fn markup_is_kept_or_escaped() {
         assert_eq!(
             plain_text("<i>Hi</i> & <font color=\"red\">you</font> 1 < 2 -->"),
             "<i>Hi</i> &amp; you 1 &lt; 2 --&gt;"
         );
         assert_eq!(plain_text("a\r\n\r\nb"), "a\nb");
+        assert_eq!(plain_text("<<i>a</i><b"), "&lt;<i>a</i>&lt;b");
     }
 
     #[test]
@@ -176,6 +232,10 @@ mod tests {
         assert_eq!(
             ass_text("12,0,Default,,0,0,0,,{\\i1}Hello{\\i0}\\Nworld, again"),
             "Hello\nworld, again"
+        );
+        assert_eq!(
+            ass_text("0,0,Default,,0,0,0,,{\\pos(1,2)}a{\\an7\\p1}m 0 0 l 100 0{\\p0}b"),
+            "ab"
         );
     }
 }

@@ -237,8 +237,8 @@ impl StreamServer {
     ///
     /// # Errors
     ///
-    /// [`NdError::Network`] when no client connects in time, and whatever
-    /// `on_first_client` returns.
+    /// [`NdError::Network`] when the receiver reads too slowly for the sink's
+    /// queue limit, and whatever `on_first_client` returns.
     pub async fn serve<F>(
         &self,
         sink: gst::Element,
@@ -296,12 +296,13 @@ impl StreamServer {
             }
 
             let fd = stream.as_raw_fd();
+            // Before the sink has the socket: it may remove the client at once,
+            // which must find the entry it ends.
+            lock(&self.attendance).open.insert(fd, Instant::now());
             match hand_socket_to_sink(stream, &sink) {
-                Ok(()) => {
-                    lock(&self.attendance).open.insert(fd, Instant::now());
-                    tracing::info!(%peer, "receiver connected to the stream");
-                }
+                Ok(()) => tracing::info!(%peer, "receiver connected to the stream"),
                 Err(err) => {
+                    lock(&self.attendance).open.remove(&fd);
                     tracing::error!(%peer, %err, "could not hand the socket to the pipeline");
                     continue;
                 }
@@ -656,6 +657,11 @@ mod tests {
         };
         let url = server.url();
         assert!(url.starts_with("http://"), "{url}");
+        assert_eq!(
+            server.local_addr().ip(),
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            "the stream is offered only on the receiver's side"
+        );
         assert!(
             url.contains(&server.local_addr().port().to_string()),
             "{url}"
@@ -698,86 +704,123 @@ mod tests {
         assert!(response.starts_with("HTTP/1.1 404"), "{response}");
     }
     #[tokio::test]
-    async fn stalled_dlna_reader_hits_queue_bound() {
-        use crate::pipeline::{self, PipelineGuard, StreamConfig, VideoSource, VideoTarget};
-        use gst::prelude::*;
-
-        let cfg = StreamConfig {
-            width: 320,
-            height: 240,
-            ..Default::default()
-        };
-        let description = pipeline::ts_http_pipeline_description(
-            &cfg,
-            &VideoSource::Test,
-            VideoTarget::Exact((320, 240)),
-            Some(8_000_000),
-        );
-        let (built, _events) = pipeline::build_pipeline(&description, cfg.latency_ms()).unwrap();
-        let guard = PipelineGuard::new(built);
-        let sink = guard
-            .pipeline()
-            .by_name(pipeline::TS_HTTP_SINK_NAME)
-            .unwrap();
-        // Eight seconds at the target rate; the stall runs against the 1 MiB
-        // floor instead, which the multiplex fills in about a second.
-        const FLOOR: u64 = 1_048_576;
-        assert_eq!(sink.property::<i64>("units-max"), 8_000_000);
-        sink.set_property("units-max", FLOOR as i64);
-        // A small OS receive window makes a stopped TV deterministic on loopback.
+    async fn stranger_is_closed_unread() {
+        gst::init().unwrap();
         let server = StreamServer {
             listener: TcpListener::bind("127.0.0.1:0").await.unwrap(),
             path: "/test".into(),
-            allowed: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            allowed: IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2)),
             local_addr: "127.0.0.1:0".parse().unwrap(),
-            media: DLNA_MEDIA,
+            media: CAST_MEDIA,
             attendance: Arc::default(),
         };
-        let client = gio::Socket::new(
-            gio::SocketFamily::Ipv4,
-            gio::SocketType::Stream,
-            gio::SocketProtocol::Tcp,
-        )
-        .unwrap();
-        // SOL_SOCKET/SO_RCVBUF on Linux; production socket options stay untouched.
-        client.set_option(1, 8, 4096).unwrap();
         let address = server.listener.local_addr().unwrap();
-        gio::prelude::SocketExt::connect(
-            &client,
-            &gio::InetSocketAddress::from_string("127.0.0.1", address.port().into()).unwrap(),
-            gio::Cancellable::NONE,
-        )
-        .unwrap();
-        client
-            .send(
-                b"GET /test HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        let sink = gst::ElementFactory::make("multisocketsink")
+            .build()
+            .unwrap();
+        let (cancel, cancelled) = tokio::sync::watch::channel(false);
+        let serving = tokio::spawn(async move { server.serve(sink, || Ok(()), cancelled).await });
+        // A stranger that says nothing would hold the receiver's place for the
+        // whole request timeout.
+        let mut stranger = TcpStream::connect(address).await.unwrap();
+        let mut answer = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), stranger.read_to_end(&mut answer))
+            .await
+            .expect("closed at once")
+            .unwrap();
+        assert!(answer.is_empty());
+        cancel.send_replace(true);
+        serving.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn stalled_reader_hits_queue_bound() {
+        use crate::pipeline::{self, PipelineGuard, StreamConfig, VideoSource, VideoTarget};
+        use gst::prelude::*;
+
+        for (mux_bitrate_bps, media, bound) in [
+            (Some(8_000_000), DLNA_MEDIA, 8_000_000),
+            (None, CAST_MEDIA, 33_554_432),
+        ] {
+            let cfg = StreamConfig {
+                width: 320,
+                height: 240,
+                ..Default::default()
+            };
+            let description = pipeline::ts_http_pipeline_description(
+                &cfg,
+                &VideoSource::Test,
+                VideoTarget::Exact((320, 240)),
+                mux_bitrate_bps,
+            );
+            let (built, _events) =
+                pipeline::build_pipeline(&description, cfg.latency_ms()).unwrap();
+            let guard = PipelineGuard::new(built);
+            let sink = guard
+                .pipeline()
+                .by_name(pipeline::TS_HTTP_SINK_NAME)
+                .unwrap();
+            // The stall runs against the 1 MiB floor instead, which the multiplex
+            // fills in seconds.
+            const FLOOR: u64 = 1_048_576;
+            assert_eq!(sink.property::<i64>("units-max"), bound);
+            sink.set_property("units-max", FLOOR as i64);
+            // A small OS receive window makes a stopped TV deterministic on loopback.
+            let server = StreamServer {
+                listener: TcpListener::bind("127.0.0.1:0").await.unwrap(),
+                path: "/test".into(),
+                allowed: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                local_addr: "127.0.0.1:0".parse().unwrap(),
+                media,
+                attendance: Arc::default(),
+            };
+            let client = gio::Socket::new(
+                gio::SocketFamily::Ipv4,
+                gio::SocketType::Stream,
+                gio::SocketProtocol::Tcp,
+            )
+            .unwrap();
+            // SOL_SOCKET/SO_RCVBUF on Linux; production socket options stay untouched.
+            client.set_option(1, 8, 4096).unwrap();
+            let address = server.listener.local_addr().unwrap();
+            gio::prelude::SocketExt::connect(
+                &client,
+                &gio::InetSocketAddress::from_string("127.0.0.1", address.port().into()).unwrap(),
                 gio::Cancellable::NONE,
             )
             .unwrap();
-        let (_cancel, cancelled) = tokio::sync::watch::channel(false);
-        let result = tokio::time::timeout(
-            Duration::from_secs(20),
-            server.serve(
-                sink.clone(),
-                || {
-                    guard
-                        .pipeline()
-                        .set_state(gst::State::Playing)
-                        .map(|_| ())
-                        .map_err(|err| NdError::Gst(err.to_string()))
-                },
-                cancelled,
-            ),
-        )
-        .await
-        .expect("a stalled receiver must be disconnected");
-        assert!(result.unwrap_err().to_string().contains("queue limit"));
-        // The one reader's backlog: what reached the sink less what it sent.
-        // The buffer that crosses the bound is queued whole, and a starved
-        // multiplex sends its padding in large ones.
-        let backlog = sink.property::<u64>("bytes-to-serve") - sink.property::<u64>("bytes-served");
-        assert!(backlog < 2 * FLOOR, "{backlog} bytes queued");
-        client.close().unwrap();
+            client
+                .send(
+                    b"GET /test HTTP/1.1\r\nHost: localhost\r\n\r\n",
+                    gio::Cancellable::NONE,
+                )
+                .unwrap();
+            let (_cancel, cancelled) = tokio::sync::watch::channel(false);
+            let result = tokio::time::timeout(
+                Duration::from_secs(20),
+                server.serve(
+                    sink.clone(),
+                    || {
+                        guard
+                            .pipeline()
+                            .set_state(gst::State::Playing)
+                            .map(|_| ())
+                            .map_err(|err| NdError::Gst(err.to_string()))
+                    },
+                    cancelled,
+                ),
+            )
+            .await
+            .expect("a stalled receiver must be disconnected");
+            assert!(result.unwrap_err().to_string().contains("queue limit"));
+            // The one reader's backlog: what reached the sink less what it sent.
+            // The buffer that crosses the bound is queued whole, and a starved
+            // multiplex sends its padding in large ones.
+            let backlog =
+                sink.property::<u64>("bytes-to-serve") - sink.property::<u64>("bytes-served");
+            assert!(backlog < 2 * FLOOR, "{backlog} bytes queued");
+            client.close().unwrap();
+        }
     }
 
     /// The video elementary stream inside a transport stream: the payloads of
