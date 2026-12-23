@@ -30,6 +30,9 @@ use crate::rate;
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often each thread logs what it sent.
 const STATS_INTERVAL: Duration = Duration::from_secs(5);
+/// How often a track at its end looks for a seek back, and serves repairs of
+/// its last frames, while another track plays on.
+const ENDED_INTERVAL: Duration = Duration::from_millis(100);
 /// NACK entries taken from the inbox per turn.
 const MAX_NACKS_PER_TURN: usize = 256;
 
@@ -47,7 +50,7 @@ pub(super) struct SessionSignals {
     pub(super) picture_shown: watch::Sender<bool>,
     /// The session's outcome; the first thread to finish or fail sets it.
     outcome: Arc<Mutex<Option<oneshot::Sender<Result<()>>>>>,
-    /// Tracks still streaming; the last to end reports success.
+    /// Tracks not at their end; the last to reach it reports success.
     running: Arc<AtomicUsize>,
 }
 
@@ -76,6 +79,10 @@ impl SessionSignals {
         if self.running.fetch_sub(1, Ordering::AcqRel) == 1 {
             self.finish(Ok(()));
         }
+    }
+
+    fn track_resumed(&self) {
+        self.running.fetch_add(1, Ordering::AcqRel);
     }
 
     fn finish(&self, result: Result<()>) {
@@ -264,10 +271,13 @@ pub(super) struct Worker {
     nacks: Receiver<NackBatch>,
     signals: SessionSignals,
     video: Option<VideoControl>,
+    /// The stream is at its end, which a seek back undoes.
+    ended: bool,
     nacks_seen: u64,
     packets_resent: u64,
     /// Requested packets not resent: sent too recently for the request.
     nacks_stale: u64,
+    /// When it began to wait for frames: at the start, or after a seek back.
     started: Instant,
     last_stats: Instant,
     /// The receiver's sign of life as last read, and when it last moved.
@@ -287,6 +297,7 @@ impl Worker {
             nacks,
             signals,
             video,
+            ended: false,
             nacks_seen: 0,
             packets_resent: 0,
             nacks_stale: 0,
@@ -296,15 +307,19 @@ impl Worker {
         }
     }
 
-    /// Streams until the session stops, the track ends or something fails;
-    /// a failure becomes the session's outcome.
+    /// Streams until the session stops or something fails; a failure becomes
+    /// the session's outcome, and so does the end of the last track. A track
+    /// that ends before another waits for a seek back.
     pub(super) fn run(mut self) {
         while !self.signals.stop.load(Ordering::Acquire) {
             // Also while waiting for samples or ACKs, and before the first RTP
             // packet, as Open Screen's sender does.
             self.sender.send_report_if_due();
             self.sender.probe_stalled_receiver();
-            if self.sender.frame_id == 0 && self.started.elapsed() > FIRST_FRAME_TIMEOUT {
+            if !self.ended
+                && self.sender.frame_id == 0
+                && self.started.elapsed() > FIRST_FRAME_TIMEOUT
+            {
                 self.signals.fail(NdError::Gst(format!(
                     "no encoded frames arrived within {} seconds",
                     FIRST_FRAME_TIMEOUT.as_secs()
@@ -322,19 +337,33 @@ impl Worker {
                 video.request_key_frame(resync, &self.signals);
             }
             match self.sender.pump() {
-                Ok(true) => {}
-                Ok(false) => break,
+                Ok(playing) => self.set_ended(!playing),
                 Err(err) => {
                     self.signals.fail(err);
                     return;
                 }
+            }
+            if self.ended {
+                std::thread::sleep(ENDED_INTERVAL);
+                continue;
             }
             if let Some(video) = &mut self.video {
                 video.adapt_bitrate(&self.sender, self.packets_resent);
             }
             self.log_stats_if_due();
         }
-        self.signals.track_ended();
+    }
+
+    fn set_ended(&mut self, ended: bool) {
+        match (self.ended, ended) {
+            (false, true) => self.signals.track_ended(),
+            (true, false) => {
+                self.signals.track_resumed();
+                self.started = Instant::now();
+            }
+            _ => {}
+        }
+        self.ended = ended;
     }
 
     /// Takes the NACKs that arrived and resends one burst of repairs, queued
@@ -414,6 +443,29 @@ impl Worker {
 mod tests {
     use super::super::sender::tests::track_sender;
     use super::*;
+
+    /// A film may bring one track to its end with nothing in it.
+    #[test]
+    fn ended_track_waits_for_the_other() {
+        let (sender, frames, _peer, pipeline) = track_sender(true);
+        frames.end_of_stream().unwrap();
+        let (signals, mut finished) = SessionSignals::new(Arc::default(), 2);
+        let (_nacks, inbox) = std::sync::mpsc::sync_channel(1);
+        let mut worker = Worker::new(sender, inbox, signals.clone(), None);
+        // The first frame's limit passes once the end is known.
+        let known = Duration::from_millis(500);
+        worker.started = Instant::now()
+            .checked_sub(FIRST_FRAME_TIMEOUT - known)
+            .unwrap();
+        let thread = std::thread::spawn(move || worker.run());
+        std::thread::sleep(known * 2);
+        assert!(finished.try_recv().is_err(), "the other track plays on");
+        signals.track_ended();
+        assert!(matches!(finished.try_recv(), Ok(Ok(()))));
+        signals.stop.store(true, Ordering::Release);
+        thread.join().unwrap();
+        pipeline.set_state(gst::State::Null).unwrap();
+    }
 
     /// A receiver that never speaks, or an encoder that gives nothing, ends
     /// the session once its limit passes.

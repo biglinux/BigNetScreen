@@ -323,7 +323,8 @@ impl StreamSender {
         running + moved
     }
 
-    /// Pulls one frame and sends it. `Ok(false)` when the stream has ended.
+    /// Pulls one frame and sends it. `Ok(false)` at the end of the stream, which
+    /// a flushing seek moves away from.
     pub(super) fn pump(&mut self) -> Result<bool> {
         let sample = match self.sink.try_pull_sample(gst::ClockTime::from_mseconds(
             PULL_TIMEOUT.as_millis() as u64,
