@@ -7,6 +7,7 @@
 //! A photo has no sound, a song has no picture, and a film may lack either,
 //! each of which stalls a pipeline built for the other.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use gstreamer::{self as gst, prelude::*};
@@ -363,29 +364,43 @@ pub(crate) fn mp3_or_aac(stream: &gst::StructureRef) -> bool {
     }
 }
 
-/// What GStreamer can tell of a file without playing it; up to five seconds.
+/// What GStreamer can tell of a file without playing it; up to five seconds,
+/// twice for one that only the graphics card decodes.
 pub(crate) fn discover(source: &MediaSource) -> Option<gstreamer_pbutils::DiscovererInfo> {
     crate::pipeline::init().ok()?;
     let uri = match source {
         MediaSource::File(path) => gst::glib::filename_to_uri(path, None).ok()?.to_string(),
         MediaSource::Url(uri) => uri.clone(),
     };
-    let discoverer = gstreamer_pbutils::Discoverer::new(gst::ClockTime::from_seconds(5)).ok()?;
-    discoverer.connect_source_setup(|_, source| {
+    let timeout = gst::ClockTime::from_seconds(5);
+    let discoverer = gstreamer_pbutils::Discoverer::new(timeout).ok()?;
+    let skipped = Arc::new(AtomicBool::new(false));
+    let in_setup = skipped.clone();
+    discoverer.connect_source_setup(move |_, source| {
         if let Some(decoder) = source.parent() {
-            skip_hardware_decoders(&decoder);
+            skip_hardware_decoders(&decoder, in_setup.clone());
         }
     });
+    let described = discoverer.discover_uri(&uri).ok();
+    let complete = described
+        .as_ref()
+        .is_some_and(|info| info.result() == gstreamer_pbutils::DiscovererResult::Ok);
+    if complete || !skipped.load(Ordering::Relaxed) {
+        return described;
+    }
+    let discoverer = gstreamer_pbutils::Discoverer::new(timeout).ok()?;
     discoverer.discover_uri(&uri).ok()
 }
 
 /// Leaves the graphics card alone while a file is only described: opening its
 /// decoder takes longer than reading the file, and one file waits for another.
-fn skip_hardware_decoders(uridecodebin: &gst::Object) {
-    uridecodebin.connect("autoplug-select", false, |arguments| {
+/// `skipped` tells whether there was one.
+fn skip_hardware_decoders(uridecodebin: &gst::Object, skipped: Arc<AtomicBool>) {
+    uridecodebin.connect("autoplug-select", false, move |arguments| {
         let hardware = arguments[3]
             .get::<gst::ElementFactory>()
             .is_ok_and(|factory| factory.has_type(gst::ElementFactoryType::HARDWARE));
+        skipped.fetch_or(hardware, Ordering::Relaxed);
         let answers = gst::glib::Type::from_name("GstAutoplugSelectResult")
             .and_then(gst::glib::EnumClass::with_type)?;
         answers.to_value_by_nick(if hardware { "skip" } else { "try" })
