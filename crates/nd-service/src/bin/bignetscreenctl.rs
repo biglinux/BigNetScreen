@@ -7,17 +7,21 @@
 //! activation), so `bignetscreenctl cast …` from a keyboard shortcut works on a
 //! machine where nothing of ours is running yet.
 
+use std::io::Write;
 use std::process::ExitCode;
 
 use futures::StreamExt;
 
+use nd_core::capture::SourceType;
 use nd_service::dbus::ServiceProxy;
-use nd_service::wire::StatusKind;
+use nd_service::wire::{Session, Status, StatusKind, refusal, source_from_name};
 
 const USAGE: &str = "\
-bignetscreenctl — share a screen from the command line
+bignetscreenctl: share a screen from the command line
 
-  list                     receivers found, one per line, tab separated
+  list                     receivers found, one per line, tab separated:
+                           id, name, kind, state, address, and whether it
+                           can be shared to (yes or no)
   status                   what the service is doing
   watch                    follow the status until interrupted
   rescan                   look for receivers again
@@ -27,7 +31,10 @@ bignetscreenctl — share a screen from the command line
   cast <id> [source]       start sharing; source is screen (default), window
                            or virtual. The desktop's screen-sharing dialog
                            asks what to share every time; a virtual screen
-                           is what that dialog offers, if it offers one
+                           is what that dialog offers, if it offers one.
+                           Besides a receiver from the list, the id can be
+                           local:webrtc-publisher (web browsers) or
+                           local:ndi-publisher (NDI)
   stop                     end whatever is running
   restart                  restart the service once nothing is shared,
                            to use a runtime installed since it started (NDI)
@@ -39,6 +46,8 @@ bignetscreenctl — share a screen from the command line
                              volume <level>      from 0 to 1
                              mute, unmute
                              remove <file>       take a file off the queue
+  -h, --help               show this help
+  -V, --version            show the version
 
 The service starts on demand and exits a few minutes after the last
 session ends, so the screen keeps being shared with no window open.";
@@ -53,9 +62,20 @@ async fn main() -> ExitCode {
         .with_writer(std::io::stderr)
         .init();
 
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match run(&args).await {
-        Ok(()) => ExitCode::SUCCESS,
+    let args: Result<Vec<String>, _> = std::env::args_os()
+        .skip(1)
+        .map(std::ffi::OsString::into_string)
+        .collect();
+    let outcome = match args {
+        Ok(args) => run(&args).await,
+        // D-Bus carries text, so a file name that is not cannot be sent.
+        Err(raw) => Err(Failure::Usage(format!(
+            "`{}` is not valid UTF-8",
+            raw.to_string_lossy().escape_debug()
+        ))),
+    };
+    match outcome {
+        Ok(()) | Err(Failure::ReaderLeft) => ExitCode::SUCCESS,
         Err(Failure::Usage(message)) => {
             eprintln!("{message}");
             ExitCode::from(2)
@@ -73,6 +93,8 @@ enum Failure {
     Usage(String),
     /// The bus, the service or the receiver said no: exit status 1.
     Service(String),
+    /// Whoever read standard output closed it, as `| head` does.
+    ReaderLeft,
 }
 
 impl From<String> for Failure {
@@ -84,6 +106,29 @@ impl From<String> for Failure {
 impl From<&str> for Failure {
     fn from(message: &str) -> Self {
         Failure::Usage(message.to_owned())
+    }
+}
+
+/// Prints one line, without the panic `println!` raises on a closed pipe.
+fn say(line: &str) -> Result<(), Failure> {
+    writeln!(std::io::stdout(), "{line}").map_err(|err| {
+        if err.kind() == std::io::ErrorKind::BrokenPipe {
+            Failure::ReaderLeft
+        } else {
+            Failure::Service(format!("could not write the output: {err}"))
+        }
+    })
+}
+
+/// Refuses words after the first `taken`, which a command would ignore.
+fn no_more(args: &[String], taken: usize) -> Result<(), String> {
+    match args.get(taken) {
+        None => Ok(()),
+        Some(extra) => Err(format!(
+            "unexpected `{}` after `{}`",
+            extra.escape_debug(),
+            args[..taken].join(" ")
+        )),
     }
 }
 
@@ -100,22 +145,30 @@ async fn connect() -> Result<ServiceProxy<'static>, Failure> {
 
 async fn run(args: &[String]) -> Result<(), Failure> {
     let Some(command) = args.first().map(String::as_str) else {
-        println!("{USAGE}");
-        return Ok(());
+        return say(USAGE);
     };
-    if matches!(command, "-h" | "--help" | "help") {
-        println!("{USAGE}");
-        return Ok(());
+    if command == "help" || args.iter().any(|arg| arg == "-h" || arg == "--help") {
+        return say(USAGE);
+    }
+    if let "list" | "screens" | "status" | "watch" | "rescan" | "stop" | "restart" | "-V"
+    | "--version" = command
+    {
+        no_more(args, 1)?;
     }
 
     match command {
+        "-V" | "--version" => say(&format!("bignetscreenctl {}", nd_service::VERSION))?,
         "list" => print_receivers(&connect().await?).await?,
         "screens" => {
             for (name, description) in connect().await?.screens().await.map_err(bus)? {
-                println!("{}\t{}", printable(&name), printable(&description));
+                say(&format!(
+                    "{}\t{}",
+                    printable(&name),
+                    printable(&description)
+                ))?;
             }
         }
-        "status" => println!("{}", describe(&connect().await?).await?),
+        "status" => say(&read_status(&connect().await?).await?)?,
         "watch" => watch(&connect().await?).await?,
         "rescan" => connect().await?.rescan().await.map_err(bus)?,
         "discovery" => {
@@ -124,10 +177,12 @@ async fn run(args: &[String]) -> Result<(), Failure> {
                 Some("off") => false,
                 _ => return Err("discovery takes on or off".into()),
             };
+            no_more(args, 2)?;
             connect().await?.set_auto_discovery(on).await.map_err(bus)?;
         }
         "cast" => {
             let (id, source) = cast_arguments(&args[1..])?;
+            no_more(args, 3)?;
             connect().await?.cast(id, source, &[]).await.map_err(bus)?;
         }
         "stop" => connect().await?.stop().await.map_err(bus)?,
@@ -138,8 +193,13 @@ async fn run(args: &[String]) -> Result<(), Failure> {
         }
         "media" => {
             let (what, value, path) = media_arguments(&args[1..])?;
-            connect()
-                .await?
+            let service = connect().await?;
+            // The service only queues a control: with nothing playing, nobody
+            // would say that it did nothing.
+            if !service.media().await.map_err(bus)?.active {
+                return Err(Failure::Service("nothing is playing".into()));
+            }
+            service
                 .control_media(what, value, &path)
                 .await
                 .map_err(bus)?;
@@ -185,26 +245,45 @@ fn send_arguments(args: &[String]) -> Result<(&str, Vec<String>), String> {
 /// The receivers, one per line, tab separated.
 async fn print_receivers(service: &ServiceProxy<'_>) -> Result<(), Failure> {
     for receiver in service.receivers().await.map_err(bus)? {
-        println!(
-            "{}\t{}\t{}\t{}\t{}",
+        say(&format!(
+            "{}\t{}\t{}\t{}\t{}\t{}",
             printable(&receiver.id),
             printable(&receiver.display_name),
             printable(&receiver.kind),
             printable(&receiver.state),
-            printable(&receiver.address)
-        );
+            printable(&receiver.address),
+            if receiver.castable { "yes" } else { "no" }
+        ))?;
     }
     Ok(())
 }
 
-/// The status now and again at every change, until the service goes away.
+/// The status now and again at every change. A service that leaves is said,
+/// not started again, and followed once another client starts it.
 async fn watch(service: &ServiceProxy<'_>) -> Result<(), Failure> {
-    println!("{}", describe(service).await?);
-    let mut changes = service.receive_status_changed().await;
-    while changes.next().await.is_some() {
-        println!("{}", describe(service).await?);
+    let mut statuses = service.receive_status_changed().await;
+    let mut sessions = service.receive_session_changed().await;
+    let mut owners = service.inner().receive_owner_changed().await.map_err(bus)?;
+    let mut shown = read_status(service).await?;
+    say(&shown)?;
+    let mut running = true;
+    loop {
+        tokio::select! {
+            Some(_) = statuses.next() => {}
+            Some(_) = sessions.next() => {}
+            Some(owner) = owners.next() => running = owner.is_some(),
+            else => return Ok(()),
+        }
+        let line = if running {
+            read_status(service).await?
+        } else {
+            "the session service is not running".to_owned()
+        };
+        if line != shown {
+            say(&line)?;
+            shown = line;
+        }
     }
-    Ok(())
 }
 
 /// The command, number and path `ControlMedia` takes, from the words after
@@ -246,13 +325,17 @@ fn media_arguments(args: &[String]) -> Result<(&str, f64, String), String> {
     })
 }
 
+async fn read_status(service: &ServiceProxy<'_>) -> Result<String, Failure> {
+    let status = service.status().await.map_err(bus)?;
+    let session = service.session().await.map_err(bus)?;
+    Ok(describe(&status, &session))
+}
+
 /// The status in one line.
 ///
 /// The service reports a shape, never a sentence: it has no locale worth
 /// trusting and its clients may each have a different one.
-async fn describe(service: &ServiceProxy<'_>) -> Result<String, Failure> {
-    let status = service.status().await.map_err(bus)?;
-    let session = service.session().await.map_err(bus)?;
+fn describe(status: &Status, session: &Session) -> String {
     let line = match status.kind() {
         Some(StatusKind::Searching) => "searching for receivers".to_string(),
         Some(StatusKind::Found) => format!("{} receiver(s) found", status.count),
@@ -262,15 +345,18 @@ async fn describe(service: &ServiceProxy<'_>) -> Result<String, Failure> {
         Some(StatusKind::Stopping) => "stopping".to_string(),
         Some(StatusKind::Sending) => "sending files".to_string(),
         Some(StatusKind::NdiRuntimeMissing) => "the NDI runtime is not installed".to_string(),
-        Some(StatusKind::Error) => format!("error: {}", status.detail),
+        Some(StatusKind::Error) => format!("error: {}", explain(&status.detail)),
         Some(StatusKind::Streaming) => {
-            let mut line = format!(
-                "sharing the {} with {}",
-                session.source, status.display_name
-            );
+            let source = match source_from_name(&session.source) {
+                Some(SourceType::Monitor) => "the screen",
+                Some(SourceType::Window) => "a window",
+                Some(SourceType::Virtual) => "a virtual screen",
+                None => &session.source,
+            };
+            let mut line = format!("sharing {source} with {}", status.display_name);
             if session.width > 0 {
                 line.push_str(&format!(
-                    " at {}x{} {} Hz",
+                    " at {}x{}, {} FPS",
                     session.width, session.height, session.fps
                 ));
             }
@@ -278,20 +364,43 @@ async fn describe(service: &ServiceProxy<'_>) -> Result<String, Failure> {
                 line.push_str(&format!(" ({} ms away)", session.round_trip_ms));
             }
             if !session.url.is_empty() {
-                line.push_str(&format!(" — open {} with PIN {}", session.url, session.pin));
+                line.push_str(&format!(", open {} with PIN {}", session.url, session.pin));
             }
             line
         }
         Some(StatusKind::Idle) | None => status.kind.clone(),
     };
-    Ok(printable(&line))
+    printable(&line)
 }
 
 fn bus(err: zbus::Error) -> Failure {
-    Failure::Service(format!(
-        "the session service refused: {}",
-        printable(&err.to_string())
-    ))
+    let refused = match &err {
+        zbus::Error::MethodError(_, detail, _) => detail.as_deref(),
+        zbus::Error::FDO(error) => zbus::DBusError::description(error.as_ref()),
+        _ => None,
+    };
+    Failure::Service(match refused {
+        Some(reason) => format!(
+            "the session service refused: {}",
+            printable(explain(reason))
+        ),
+        None => format!(
+            "the session service did not answer: {}",
+            printable(&err.to_string())
+        ),
+    })
+}
+
+/// A refusal tag as a sentence, any other reason as it is.
+fn explain(reason: &str) -> &str {
+    match reason.rsplit(": ").next().unwrap_or(reason) {
+        refusal::UNKNOWN_RECEIVER => "no receiver with that id is on the network now",
+        refusal::NOT_CASTABLE => "this receiver can be found, but not shared to",
+        refusal::NDI_UNAVAILABLE => "NDI support could not be loaded",
+        refusal::NDI_CPU_UNSUPPORTED => "the NDI runtime does not support this processor",
+        refusal::WEBRTC_UNAVAILABLE => "GStreamer's WebRTC plugins are not installed",
+        _ => reason,
+    }
 }
 
 /// `text` with every control character, tab and newline included, and every
@@ -328,6 +437,23 @@ mod tests {
         assert_eq!(printable("a\tb\nc"), "a\\u{9}b\\u{a}c");
         assert_eq!(printable("\u{9b}2J"), "\\u{9b}2J");
         assert_eq!(printable("x\u{202e}y"), "x\\u{202e}y");
+    }
+
+    #[test]
+    fn status_words_match_commands() {
+        let mut session = Session::idle();
+        session.source = SourceType::Monitor.as_str().into();
+        (session.width, session.height, session.fps) = (1920, 1080, 30);
+        let status = Status::about(StatusKind::Streaming, "TV".into());
+        assert_eq!(
+            describe(&status, &session),
+            "sharing the screen with TV at 1920x1080, 30 FPS"
+        );
+        let refused = Status::error(format!("protocol: {}", refusal::UNKNOWN_RECEIVER));
+        assert_eq!(
+            describe(&refused, &Session::idle()),
+            "error: no receiver with that id is on the network now"
+        );
     }
 
     #[test]
