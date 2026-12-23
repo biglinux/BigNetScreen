@@ -56,10 +56,11 @@ impl AppModel {
         });
     }
 
-    pub(super) fn begin_cast(&mut self, id: String, sender: &ComponentSender<Self>) {
+    /// Starts what was asked for, or asks first whether it replaces what runs.
+    pub(super) fn begin(&mut self, request: Request, sender: &ComponentSender<Self>) {
         self.failure = None;
         if self.is_busy() {
-            self.switch_to = Some(id);
+            self.switch_to = Some(request);
             if let Some(root) = self
                 .share_page
                 .widget()
@@ -70,6 +71,35 @@ impl AppModel {
             }
             return;
         }
+        match request {
+            Request::Cast(id) => self.begin_cast(id, sender),
+            Request::Files(files, target) => self.send_files(&files, target, sender),
+        }
+    }
+
+    /// Starts the share that waited for another one to stop, if any.
+    pub(super) fn begin_pending(&mut self, sender: &ComponentSender<Self>) {
+        let Some(request) = self.pending.take() else {
+            return;
+        };
+        if let Request::Files(files, _) = &request {
+            // The playback that stopped emptied the queue it was playing.
+            self.media.emit(MediaMsg::Requeue(files.clone()));
+        }
+        self.begin(request, sender);
+    }
+
+    fn send_files(&self, files: &[MediaFile], target: String, sender: &ComponentSender<Self>) {
+        let paths: Vec<String> = files
+            .iter()
+            .map(|file| file.path.display().to_string())
+            .collect();
+        self.call_with_settings(sender, move |service| async move {
+            service.send_media(&target, &paths).await
+        });
+    }
+
+    fn begin_cast(&mut self, id: String, sender: &ComponentSender<Self>) {
         // Which screen, when the compositor streams them directly, is asked
         // here; where it does not, the portal asks once the cast starts.
         if self.source_type == SourceType::Monitor
@@ -148,10 +178,8 @@ impl AppModel {
         if was_streaming && self.state.session.is_idle() {
             tracing::info!("the session ended");
         }
-        if !self.is_busy()
-            && let Some(id) = self.pending_cast.take()
-        {
-            self.begin_cast(id, sender);
+        if !self.is_busy() {
+            self.begin_pending(sender);
         }
     }
 

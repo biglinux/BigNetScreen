@@ -64,11 +64,11 @@ pub struct AppModel {
     /// The sentence under the window title, in the person's language.
     status: String,
     failure: Option<String>,
-    /// The receiver picked while another session ran, until the person says
+    /// What was asked for while something else ran, until the person says
     /// whether to switch.
-    switch_to: Option<String>,
-    /// The receiver to start once the running session has stopped.
-    pending_cast: Option<String>,
+    switch_to: Option<Request>,
+    /// What to start once the running share has stopped.
+    pending: Option<Request>,
     settings_changed: bool,
     /// Issues the person has dismissed, so the banner does not come back for
     /// something they have already read.
@@ -84,6 +84,15 @@ pub struct AppModel {
     ndi_install_dialog: Option<Alert>,
     /// Lets the next close request through; set once nothing is left to save.
     allow_close: Rc<Cell<bool>>,
+}
+
+/// A share the person asked for.
+#[derive(Debug)]
+enum Request {
+    /// The chosen source, to the receiver with this id.
+    Cast(String),
+    /// These files, to the receiver with this id.
+    Files(Vec<MediaFile>, String),
 }
 
 #[derive(Debug)]
@@ -301,7 +310,7 @@ impl Component for AppModel {
         let model = AppModel {
             failure: None,
             switch_to: None,
-            pending_cast: None,
+            pending: None,
             settings_changed: false,
             options,
             share_page,
@@ -496,10 +505,10 @@ impl Component for AppModel {
             // status line explains.
             AppMsg::PublishNdi => {
                 if !self.ndi_installing.get() {
-                    self.begin_cast(nd_ndi::ID.into(), &sender);
+                    self.begin(Request::Cast(nd_ndi::ID.into()), &sender);
                 }
             }
-            AppMsg::PublishWeb => self.begin_cast(nd_webrtc::ID.into(), &sender),
+            AppMsg::PublishWeb => self.begin(Request::Cast(nd_webrtc::ID.into()), &sender),
             AppMsg::InstallNdi => {
                 if self.ndi_installing.get() {
                     return;
@@ -515,7 +524,7 @@ impl Component for AppModel {
             }
             AppMsg::Cast(id) => {
                 tracing::info!(source = ?self.source_type, "capture source chosen");
-                self.begin_cast(id, &sender);
+                self.begin(Request::Cast(id), &sender);
             }
             AppMsg::FilesChosen(chosen) => {
                 self.files_chosen = chosen;
@@ -527,8 +536,13 @@ impl Component for AppModel {
                 self.cast(id, format!("{monitor}:{screen}"), &sender);
             }
             AppMsg::SwitchStream => {
-                self.pending_cast = self.switch_to.take();
-                sender.input(AppMsg::Stop);
+                self.pending = self.switch_to.take();
+                if self.is_busy() {
+                    sender.input(AppMsg::Stop);
+                } else {
+                    // The other share ended while the question was on screen.
+                    self.begin_pending(&sender);
+                }
             }
             AppMsg::Stop | AppMsg::CancelMedia => {
                 self.failure = None;
@@ -574,13 +588,7 @@ impl Component for AppModel {
                 }
             },
             AppMsg::SendMedia(files, target) => {
-                let paths: Vec<String> = files
-                    .iter()
-                    .map(|file| file.path.display().to_string())
-                    .collect();
-                self.call_with_settings(&sender, move |service| async move {
-                    service.send_media(&target, &paths).await
-                });
+                self.begin(Request::Files(files, target), &sender);
             }
             AppMsg::ControlMedia(command) => {
                 let (name, value, path) = wire::media_command_args(&command);
@@ -655,6 +663,7 @@ impl Component for AppModel {
             AppCmd::Unreachable(failure) => {
                 tracing::error!(?failure, "the session service could not be reached");
                 self.service = None;
+                self.pending = None;
                 self.state = ServiceState::default();
                 self.options.emit(OptionsMsg::VirtualAvailable(false));
                 self.push_devices();
@@ -679,6 +688,9 @@ impl Component for AppModel {
                 }
             }
             AppCmd::Refused(reason) => {
+                // After a refused stop the other share goes on, and the one
+                // asked for must not start whenever it ends.
+                self.pending = None;
                 self.status = describe_refusal(&reason);
                 self.failure = Some(reason);
             }
