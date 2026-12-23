@@ -6,7 +6,7 @@ use std::time::Duration;
 use gst::prelude::*;
 use gstreamer as gst;
 
-use nd_core::pipeline::{self, StreamConfig, WfdTransport};
+use nd_core::pipeline::{self, AudioSource, StreamConfig, WfdTransport};
 use nd_core::sink::{SinkStatus, StreamLink};
 use nd_core::{NdError, Result};
 
@@ -60,7 +60,11 @@ pub(super) async fn start_pipeline(
         // healthy session.
         endpoint: None,
         receivers: None,
-        without_sound: false,
+        without_sound: !sound
+            && !matches!(
+                cfg.audio,
+                AudioSource::Silence | AudioSource::MediaFile { track: None }
+            ),
     });
 
     let mut failure = None;
@@ -232,13 +236,13 @@ mod tests {
             });
             let format = Format { mode: MODE, sound };
             let port = rtp.local_addr().unwrap().port();
-            let playing = start_pipeline(&cfg, format, port, &SinkStatus::new())
-                .await
-                .unwrap();
+            let status = SinkStatus::new();
+            let playing = start_pipeline(&cfg, format, port, &status).await.unwrap();
             let _playing = pipeline::PipelineGuard::new(playing.pipeline);
             let state = control.state();
             assert!(state.seconds >= 15.0, "sound {sound}: {state:?}");
             assert_eq!(state.volume, sound.then_some(0.5));
+            assert_eq!(status.link().unwrap().without_sound, !sound);
         }
         std::fs::remove_file(path).unwrap();
     }
