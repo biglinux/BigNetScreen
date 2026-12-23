@@ -42,7 +42,7 @@ msgstr "Um BigNetScreen"
 msgid "Add a folder"
 msgstr "Bæta við möppu"
 
-#: crates/nd-gui/src/pages/share.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/share.rs
 msgid "Address copied"
 msgstr "Vistfang afritað"
 
@@ -103,12 +103,10 @@ msgstr "Sjálfvirk uppgötvun er óvirk"
 msgid "Available"
 msgstr "Laus"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Back 10 seconds"
 msgstr "Aftur um 10 sekúndur"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Balanced"
 msgstr "Jafnvægi"
@@ -183,7 +181,6 @@ msgstr "Chromecast-, DLNA- og AirPlay-móttakarar eru á staðarnetinu"
 msgid "Clear queue"
 msgstr "Hreinsa biðröð"
 
-#: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/app/dialogs.rs
 #: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/pages/options.rs
 msgid "Close"
 msgstr "Loka"
@@ -201,8 +198,7 @@ msgid "Connecting to the sharing service…"
 msgstr "Tengist deiliþjónustunni…"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/session.rs
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Connecting…"
 msgstr "Tengist…"
 
@@ -273,7 +269,7 @@ msgstr "Uppgötvun og tæki"
 msgid "Discovery details"
 msgstr "Nánar um uppgötvun"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Discovery only"
 msgstr "Aðeins uppgötvun"
 
@@ -309,7 +305,7 @@ msgstr "Allt sem þessi tölva spilar, tilkynningar meðtaldar"
 msgid "Extra screen"
 msgstr "Aukaskjár"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Failed"
 msgstr "Mistókst"
 
@@ -317,7 +313,6 @@ msgstr "Mistókst"
 msgid "Files"
 msgstr "Skrár"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Film"
 msgstr "Kvikmynd"
@@ -350,8 +345,7 @@ msgstr ""
 "Gleyma tækinu sem er munað fyrir þennan móttakara og treysta því sem svarar "
 "næst"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Forward 10 seconds"
 msgstr "Áfram um 10 sekúndur"
 
@@ -424,7 +418,6 @@ msgid "Looking for receivers…"
 msgstr "Leita að móttakendum…"
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Low"
 msgstr "Lítil"
 
@@ -452,7 +445,6 @@ msgstr "Miðlungs (720p)"
 msgid "Microphone"
 msgstr "Hljóðnemi"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Microphone volume"
 msgstr "Hljóðstyrkur hljóðnema"
@@ -555,8 +547,7 @@ msgstr ""
 msgid "Network response: {} ms. This is not the picture delay."
 msgstr "Svartími netsins: {} ms. Þetta er ekki seinkun myndarinnar."
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Next file"
 msgstr "Næsta skrá"
 
@@ -570,8 +561,7 @@ msgid "No photos in {}. Use “Select files” to pick them elsewhere."
 msgstr ""
 "Engar myndir í {}. Notaðu „Veldu skrár“ til að velja skrár annars staðar."
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "No receivers found"
 msgstr "Engir móttakendur fundust"
 
@@ -589,7 +579,6 @@ msgstr ""
 "Engin myndbönd í {}. Notaðu „Veldu skrár“ til að velja skrár annars staðar."
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Not used for files"
 msgstr "Á ekki við um skrár"
 
@@ -597,8 +586,6 @@ msgstr "Á ekki við um skrár"
 msgid "Now playing"
 msgstr "Spilar nú"
 
-#: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Off"
 msgstr "Slökkt"
@@ -699,8 +686,7 @@ msgstr "Endurheimta sjálfgefnar stillingar?"
 msgid "Restore defaults"
 msgstr "Endursetja sjálfgefnar stillingar"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Resume"
 msgstr "Halda áfram"
 
@@ -743,8 +729,7 @@ msgstr "Sendi skrár…"
 msgid "Settings"
 msgstr "Stillingar"
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/options.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/share.rs
 msgid "Share"
 msgstr "Deila"
@@ -765,7 +750,7 @@ msgstr "Deildu skjánum þínum með sjónvörpum, skjávörpum og vöfrum"
 msgid "Sharing could not be completed"
 msgstr "Ekki tókst að ljúka deilingunni"
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/wording.rs
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr "Ekki tókst að ljúka deilingunni. Opnaðu „Nánar“ til að sjá ástæðuna."
 
@@ -826,7 +811,6 @@ msgid "Stop the current sharing?"
 msgstr "Stöðva núverandi deilingu?"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
-#: crates/nd-gui/src/app/service_link.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Stöðva…"
@@ -963,9 +947,10 @@ msgid ""
 "can also cause this, when another of its speakers answers."
 msgstr ""
 "Þessi móttakari sannaði ekki að hann sé sama tæki og áður, svo skjárinn var "
-"ekki sendur. Einhver á netinu gæti verið að þykjast vera hann. Ef þú skiptir "
-"um tækið eða endurstilltir það skaltu velja „Treysta aftur“ í línu þess. "
-"Hátalarahópur getur líka valdið þessu, þegar annar hátalari í honum svarar."
+"ekki sendur. Einhver á staðarnetinu gæti verið að þykjast vera hann. Ef þú "
+"skiptir um tækið eða endurstilltir það skaltu velja „Treysta aftur“ í línu "
+"þess. Hátalarahópur getur líka valdið þessu, þegar annar hátalari í honum "
+"svarar."
 
 #: crates/nd-gui/src/app/wording.rs
 msgid "This receiver may not be the device used before. Open Details."
@@ -976,8 +961,7 @@ msgstr ""
 msgid "Too many attempts. Wait a while and try again."
 msgstr "Of margar tilraunir. Bíddu aðeins og reyndu aftur."
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/share.rs
 msgid "Trust again"
 msgstr "Treysta aftur"
 

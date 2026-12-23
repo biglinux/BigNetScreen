@@ -42,7 +42,7 @@ msgstr "O aplikácii BigNetScreen"
 msgid "Add a folder"
 msgstr "Pridať priečinok"
 
-#: crates/nd-gui/src/pages/share.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/share.rs
 msgid "Address copied"
 msgstr "Adresa skopírovaná"
 
@@ -102,12 +102,10 @@ msgstr "Automatické zisťovanie je vypnuté"
 msgid "Available"
 msgstr "Dostupné"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Back 10 seconds"
 msgstr "Späť o 10 sekúnd"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Balanced"
 msgstr "Vyvážené"
@@ -182,7 +180,6 @@ msgstr "Prijímače Chromecast, DLNA a AirPlay sú v miestnej sieti"
 msgid "Clear queue"
 msgstr "Vymazať frontu"
 
-#: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/app/dialogs.rs
 #: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/pages/options.rs
 msgid "Close"
 msgstr "Zavrieť"
@@ -200,8 +197,7 @@ msgid "Connecting to the sharing service…"
 msgstr "Pripája sa k službe zdieľania…"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/session.rs
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Connecting…"
 msgstr "Pripájanie…"
 
@@ -262,7 +258,7 @@ msgstr "Zariadenia v okolí"
 
 #: crates/nd-gui/src/pages/device_row.rs
 msgid "Did not prove it is the same device used before"
-msgstr "Nepreukázal, že ide o rovnaké zariadenie ako predtým"
+msgstr "Nepreukázal, že ide o to isté zariadenie ako predtým"
 
 #: crates/nd-gui/src/pages/settings.rs
 msgid "Discovery and devices"
@@ -272,7 +268,7 @@ msgstr "Zisťovanie a zariadenia"
 msgid "Discovery details"
 msgstr "Podrobnosti o zisťovaní"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Discovery only"
 msgstr "Len zisťovanie"
 
@@ -308,7 +304,7 @@ msgstr "Všetko, čo tento počítač prehráva, vrátane upozornení"
 msgid "Extra screen"
 msgstr "Ďalšia obrazovka"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Failed"
 msgstr "Zlyhanie"
 
@@ -316,7 +312,6 @@ msgstr "Zlyhanie"
 msgid "Files"
 msgstr "Súbory"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Film"
 msgstr "Film"
@@ -349,8 +344,7 @@ msgstr ""
 "Zabudnúť zariadenie zapamätané pre tento prijímač a dôverovať tomu, ktoré "
 "odpovie ako ďalšie"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Forward 10 seconds"
 msgstr "Vpred o 10 sekúnd"
 
@@ -424,7 +418,6 @@ msgid "Looking for receivers…"
 msgstr "Hľadajú sa prijímače…"
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Low"
 msgstr "Nízke"
 
@@ -452,7 +445,6 @@ msgstr "Stredná (720p)"
 msgid "Microphone"
 msgstr "Mikrofón"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Microphone volume"
 msgstr "Hlasitosť mikrofónu"
@@ -556,8 +548,7 @@ msgstr ""
 msgid "Network response: {} ms. This is not the picture delay."
 msgstr "Odozva siete: {} ms. Nejde o oneskorenie obrazu."
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Next file"
 msgstr "Ďalší súbor"
 
@@ -573,8 +564,7 @@ msgstr ""
 "V priečinku {} nie sú žiadne fotky. Pomocou „Vybrať súbory“ ich vyberiete "
 "inde."
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "No receivers found"
 msgstr "Nenašli sa žiadne prijímače"
 
@@ -593,7 +583,6 @@ msgstr ""
 "inde."
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Not used for files"
 msgstr "Netýka sa súborov"
 
@@ -601,8 +590,6 @@ msgstr "Netýka sa súborov"
 msgid "Now playing"
 msgstr "Práve prehrávané"
 
-#: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Off"
 msgstr "Vypnuté"
@@ -704,8 +691,7 @@ msgstr "Obnoviť predvolené nastavenia?"
 msgid "Restore defaults"
 msgstr "Obnoviť predvolené"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Resume"
 msgstr "Pokračovať"
 
@@ -749,8 +735,7 @@ msgstr "Odosielanie súborov…"
 msgid "Settings"
 msgstr "Nastavenia"
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/options.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/share.rs
 msgid "Share"
 msgstr "Zdieľať"
@@ -772,7 +757,7 @@ msgstr ""
 msgid "Sharing could not be completed"
 msgstr "Zdieľanie sa nepodarilo dokončiť"
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/wording.rs
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr "Zdieľanie sa nepodarilo dokončiť. Dôvod zistíte v Podrobnostiach."
 
@@ -833,7 +818,6 @@ msgid "Stop the current sharing?"
 msgstr "Zastaviť aktuálne zdieľanie?"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
-#: crates/nd-gui/src/app/service_link.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Zastavovanie…"
@@ -971,7 +955,7 @@ msgid ""
 "replaced or reset the device, choose Trust again on its row. A speaker group "
 "can also cause this, when another of its speakers answers."
 msgstr ""
-"Tento prijímač nepreukázal, že ide o rovnaké zariadenie ako predtým, takže "
+"Tento prijímač nepreukázal, že ide o to isté zariadenie ako predtým, takže "
 "obrazovka nebola odoslaná. Niekto v sieti sa zaň môže vydávať. Ak ste "
 "zariadenie vymenili alebo resetovali, vyberte v jeho riadku Znova dôverovať. "
 "Môže to spôsobiť aj skupina reproduktorov, keď odpovie iný z nich."
@@ -985,8 +969,7 @@ msgstr ""
 msgid "Too many attempts. Wait a while and try again."
 msgstr "Príliš veľa pokusov. Chvíľu počkajte a skúste to znova."
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/share.rs
 msgid "Trust again"
 msgstr "Znova dôverovať"
 

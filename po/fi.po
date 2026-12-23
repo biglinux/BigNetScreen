@@ -42,7 +42,7 @@ msgstr "Tietoja BigNetScreenistä"
 msgid "Add a folder"
 msgstr "Lisää kansio"
 
-#: crates/nd-gui/src/pages/share.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/share.rs
 msgid "Address copied"
 msgstr "Osoite kopioitu"
 
@@ -102,12 +102,10 @@ msgstr "Automaattinen etsintä on pois päältä"
 msgid "Available"
 msgstr "Saatavilla"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Back 10 seconds"
 msgstr "10 sekuntia taaksepäin"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Balanced"
 msgstr "Tasapainoinen"
@@ -182,7 +180,6 @@ msgstr "Chromecast-, DLNA- ja AirPlay-vastaanottimet ovat lähiverkossa"
 msgid "Clear queue"
 msgstr "Tyhjennä jono"
 
-#: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/app/dialogs.rs
 #: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/pages/options.rs
 msgid "Close"
 msgstr "Sulje"
@@ -200,8 +197,7 @@ msgid "Connecting to the sharing service…"
 msgstr "Yhdistetään jakopalveluun…"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/session.rs
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Connecting…"
 msgstr "Yhdistetään…"
 
@@ -273,7 +269,7 @@ msgstr "Löytäminen ja laitteet"
 msgid "Discovery details"
 msgstr "Etsinnän tiedot"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Discovery only"
 msgstr "Vain etsintä"
 
@@ -310,7 +306,7 @@ msgstr "Kaikki, mitä tämä tietokone toistaa, myös ilmoitukset"
 msgid "Extra screen"
 msgstr "Lisänäyttö"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Failed"
 msgstr "Epäonnistui"
 
@@ -318,7 +314,6 @@ msgstr "Epäonnistui"
 msgid "Files"
 msgstr "Tiedostot"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Film"
 msgstr "Elokuva"
@@ -350,8 +345,7 @@ msgid ""
 msgstr ""
 "Unohda tälle vastaanottimelle muistettu laite ja luota seuraavaksi vastaavaan"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Forward 10 seconds"
 msgstr "10 sekuntia eteenpäin"
 
@@ -424,7 +418,6 @@ msgid "Looking for receivers…"
 msgstr "Etsitään vastaanottimia…"
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Low"
 msgstr "Matala"
 
@@ -452,7 +445,6 @@ msgstr "Keskitaso (720p)"
 msgid "Microphone"
 msgstr "Mikrofoni"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Microphone volume"
 msgstr "Mikrofonin äänenvoimakkuus"
@@ -556,8 +548,7 @@ msgstr ""
 msgid "Network response: {} ms. This is not the picture delay."
 msgstr "Verkon vasteaika: {} ms. Tämä ei ole kuvan viive."
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Next file"
 msgstr "Seuraava tiedosto"
 
@@ -573,8 +564,7 @@ msgstr ""
 "Kansiossa {} ei ole kuvia. Valitse tiedostoja muualta painikkeella ”Valitse "
 "tiedostot”."
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "No receivers found"
 msgstr "Ei löytynyt vastaanottimia"
 
@@ -593,7 +583,6 @@ msgstr ""
 "”Valitse tiedostot”."
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Not used for files"
 msgstr "Ei käytössä tiedostoille"
 
@@ -601,8 +590,6 @@ msgstr "Ei käytössä tiedostoille"
 msgid "Now playing"
 msgstr "Toistetaan nyt"
 
-#: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Off"
 msgstr "Pois"
@@ -703,8 +690,7 @@ msgstr "Palautetaanko oletusasetukset?"
 msgid "Restore defaults"
 msgstr "Palauta oletusasetukset"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Resume"
 msgstr "Jatka"
 
@@ -747,8 +733,7 @@ msgstr "Lähetetään tiedostoja…"
 msgid "Settings"
 msgstr "Asetukset"
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/options.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/share.rs
 msgid "Share"
 msgstr "Jaa"
@@ -769,7 +754,7 @@ msgstr "Jaa näyttösi televisioihin, projektoreihin ja verkkoselaimiin"
 msgid "Sharing could not be completed"
 msgstr "Jakamista ei voitu suorittaa loppuun"
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/wording.rs
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr "Jakamista ei voitu suorittaa loppuun. Avaa Tiedot nähdäksesi syyn."
 
@@ -830,7 +815,6 @@ msgid "Stop the current sharing?"
 msgstr "Lopetetaanko nykyinen jakaminen?"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
-#: crates/nd-gui/src/app/service_link.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Pysäytetään…"
@@ -966,7 +950,7 @@ msgid ""
 "can also cause this, when another of its speakers answers."
 msgstr ""
 "Tämä vastaanotin ei osoittanut olevansa sama laite kuin aiemmin, joten "
-"näyttöä ei lähetetty. Joku verkossa saattaa esiintyä sinä laitteena. Jos "
+"näyttöä ei lähetetty. Joku verkossa saattaa tekeytyä täksi laitteeksi. Jos "
 "vaihdoit tai nollasit laitteen, valitse sen riviltä Luota uudelleen. Syynä "
 "voi olla myös kaiutinryhmä, jos jokin muu sen kaiuttimista vastaa."
 
@@ -978,8 +962,7 @@ msgstr "Tämä vastaanotin ei ehkä ole aiemmin käytetty laite. Avaa Tiedot."
 msgid "Too many attempts. Wait a while and try again."
 msgstr "Liian monta yritystä. Odota hetki ja yritä uudelleen."
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/share.rs
 msgid "Trust again"
 msgstr "Luota uudelleen"
 

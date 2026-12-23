@@ -42,7 +42,7 @@ msgstr "Om BigNetScreen"
 msgid "Add a folder"
 msgstr "Tilføj en mappe"
 
-#: crates/nd-gui/src/pages/share.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/share.rs
 msgid "Address copied"
 msgstr "Adressen er kopieret"
 
@@ -103,12 +103,10 @@ msgstr "Automatisk registrering er slået fra"
 msgid "Available"
 msgstr "Tilgængelig"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Back 10 seconds"
 msgstr "10 sekunder tilbage"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Balanced"
 msgstr "Afbalanceret"
@@ -183,7 +181,6 @@ msgstr "Chromecast-, DLNA- og AirPlay-modtagere er på det lokale netværk"
 msgid "Clear queue"
 msgstr "Tøm køen"
 
-#: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/app/dialogs.rs
 #: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/pages/options.rs
 msgid "Close"
 msgstr "Luk"
@@ -201,8 +198,7 @@ msgid "Connecting to the sharing service…"
 msgstr "Opretter forbindelse til delingstjenesten…"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/session.rs
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Connecting…"
 msgstr "Forbinder…"
 
@@ -274,7 +270,7 @@ msgstr "Registrering og enheder"
 msgid "Discovery details"
 msgstr "Detaljer om registrering"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Discovery only"
 msgstr "Kun opdagelse"
 
@@ -311,7 +307,7 @@ msgstr "Alt, hvad denne computer afspiller, også notifikationer"
 msgid "Extra screen"
 msgstr "Ekstra skærm"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Failed"
 msgstr "Mislykkedes"
 
@@ -319,7 +315,6 @@ msgstr "Mislykkedes"
 msgid "Files"
 msgstr "Filer"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Film"
 msgstr "Film"
@@ -352,8 +347,7 @@ msgstr ""
 "Glem den enhed, der er husket for denne modtager, og stol på den, der svarer "
 "næste gang"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Forward 10 seconds"
 msgstr "10 sekunder frem"
 
@@ -428,7 +422,6 @@ msgid "Looking for receivers…"
 msgstr "Søger efter modtagere…"
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Low"
 msgstr "Lav"
 
@@ -456,7 +449,6 @@ msgstr "Mellem (720p)"
 msgid "Microphone"
 msgstr "Mikrofon"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Microphone volume"
 msgstr "Mikrofonens lydstyrke"
@@ -540,8 +532,8 @@ msgid ""
 "again. Other sharing methods work without it."
 msgstr ""
 "NDI kræver et proprietært bibliotek, som ikke er inkluderet i BigNetScreen. "
-"Installer NDI 5- eller 6-runtime til din distribution, og del derefter med "
-"NDI igen. Andre delingsmetoder fungerer også uden dette bibliotek."
+"Installer NDI-kørselsmiljøet 5 eller 6 til din distribution, og del derefter "
+"med NDI igen. Andre delingsmetoder fungerer også uden dette bibliotek."
 
 #: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/app/wording.rs
 msgid "NDI runtime required"
@@ -561,8 +553,7 @@ msgstr ""
 msgid "Network response: {} ms. This is not the picture delay."
 msgstr "Netværkssvar: {} ms. Dette er ikke billedets forsinkelse."
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Next file"
 msgstr "Næste fil"
 
@@ -575,8 +566,7 @@ msgid "No photos in {}. Use “Select files” to pick them elsewhere."
 msgstr ""
 "Ingen billeder i {}. Brug »Vælg filer« for at vælge filer et andet sted."
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "No receivers found"
 msgstr "Ingen modtagere fundet"
 
@@ -594,7 +584,6 @@ msgstr ""
 "Ingen videoer i {}. Brug »Vælg filer« for at vælge filer et andet sted."
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Not used for files"
 msgstr "Bruges ikke til filer"
 
@@ -602,8 +591,6 @@ msgstr "Bruges ikke til filer"
 msgid "Now playing"
 msgstr "Afspilles nu"
 
-#: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Off"
 msgstr "Fra"
@@ -704,8 +691,7 @@ msgstr "Gendan standardindstillinger?"
 msgid "Restore defaults"
 msgstr "Gendan standardindstillinger"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Resume"
 msgstr "Genoptag"
 
@@ -748,8 +734,7 @@ msgstr "Sender filer…"
 msgid "Settings"
 msgstr "Indstillinger"
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/options.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/share.rs
 msgid "Share"
 msgstr "Del"
@@ -770,7 +755,7 @@ msgstr "Del din skærm med tv'er, projektorer og webbrowsere"
 msgid "Sharing could not be completed"
 msgstr "Delingen kunne ikke gennemføres"
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/wording.rs
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr "Delingen kunne ikke gennemføres. Åbn »Detaljer« for at se hvorfor."
 
@@ -831,7 +816,6 @@ msgid "Stop the current sharing?"
 msgstr "Stop den aktuelle deling?"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
-#: crates/nd-gui/src/app/service_link.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Stopper…"
@@ -981,8 +965,7 @@ msgstr ""
 msgid "Too many attempts. Wait a while and try again."
 msgstr "For mange forsøg. Vent lidt, og prøv igen."
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/share.rs
 msgid "Trust again"
 msgstr "Stol på igen"
 
