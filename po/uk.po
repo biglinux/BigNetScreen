@@ -23,12 +23,12 @@ msgstr ""
 "0 означає, що порт обере система. Вкажіть значення, лише якщо ви вручну "
 "відкрили порт у брандмауері."
 
-#: crates/nd-gui/src/pages/options.rs:511
+#: crates/nd-gui/src/pages/options.rs:509
 msgid "A new screen beside yours, to use as a second monitor"
 msgstr ""
 "Новий екран поруч із вашим, який можна використовувати як другий монітор"
 
-#: crates/nd-gui/src/app/wording.rs:88
+#: crates/nd-gui/src/app/wording.rs:100
 msgid "A stream is already running"
 msgstr "Потік уже запущено"
 
@@ -36,15 +36,20 @@ msgstr "Потік уже запущено"
 msgid "A window"
 msgstr "Вікно"
 
-#: crates/nd-gui/src/app/mod.rs:696
+#: crates/nd-gui/src/app/mod.rs:733
 msgid "About BigNetScreen"
 msgstr "Про BigNetScreen"
 
-#: crates/nd-gui/src/pages/media/mod.rs:121
+#: crates/nd-gui/src/pages/media/mod.rs:124
 msgid "Add a folder"
 msgstr "Додати теку"
 
-#: crates/nd-gui/src/pages/options.rs:565
+#: crates/nd-gui/src/pages/share.rs:181 crates/nd-gui/src/pages/share.rs:448
+#, fuzzy
+msgid "Address copied"
+msgstr "Адреса"
+
+#: crates/nd-gui/src/pages/options.rs:563
 msgid "Adds a “BigNetScreen” output: only what you send to it is shared"
 msgstr ""
 "Додає вихід «BigNetScreen»: транслюється лише те, що ви на нього спрямуєте"
@@ -57,15 +62,15 @@ msgstr "Додатково"
 msgid "AirPlay"
 msgstr "AirPlay"
 
-#: crates/nd-gui/src/pages/options.rs:589
+#: crates/nd-gui/src/pages/options.rs:587
 msgid "All"
 msgstr "Усе"
 
-#: crates/nd-gui/src/pages/options.rs:559
+#: crates/nd-gui/src/pages/options.rs:557
 msgid "All computer sound"
 msgstr "Увесь звук комп’ютера"
 
-#: crates/nd-gui/src/pages/share.rs:282
+#: crates/nd-gui/src/pages/share.rs:313
 msgid ""
 "Any phone, tablet or computer on this network opens an address and enters a "
 "PIN"
@@ -77,7 +82,7 @@ msgstr ""
 msgid "Audio"
 msgstr "Аудіо"
 
-#: crates/nd-gui/src/app/dialogs.rs:198
+#: crates/nd-gui/src/app/dialogs.rs:249
 msgid ""
 "Authenticate when prompted. Downloading and building the package may take a "
 "few minutes. Keep the app open until installation finishes."
@@ -94,7 +99,7 @@ msgstr "Автоматично"
 msgid "Automatic discovery"
 msgstr "Автоматичне виявлення"
 
-#: crates/nd-gui/src/app/wording.rs:24 crates/nd-gui/src/pages/mod.rs:305
+#: crates/nd-gui/src/app/wording.rs:27 crates/nd-gui/src/pages/mod.rs:336
 msgid "Automatic discovery is off"
 msgstr "Автоматичне виявлення вимкнено"
 
@@ -102,17 +107,23 @@ msgstr "Автоматичне виявлення вимкнено"
 msgid "Available"
 msgstr "Доступно"
 
-#: crates/nd-gui/src/pages/media/mod.rs:227
+#: crates/nd-gui/src/pages/media/mod.rs:230
 #: crates/nd-gui/src/pages/media/mod.rs:735
 msgid "Back 10 seconds"
 msgstr "Назад на 10 секунд"
 
 #: crates/nd-gui/src/pages/options.rs:263
-#: crates/nd-gui/src/pages/options.rs:449
+#: crates/nd-gui/src/pages/options.rs:447
 msgid "Balanced"
 msgstr "Збалансована"
 
-#: crates/nd-gui/src/pages/mod.rs:311
+#: crates/nd-gui/src/app/dialogs.rs:195
+msgid ""
+"BigNetScreen could not change the file where it remembers receivers. Check "
+"that its data folder can be read and written, then choose Trust again."
+msgstr ""
+
+#: crates/nd-gui/src/pages/mod.rs:342
 msgid ""
 "BigNetScreen finds receivers and shares through its service, bignetscreend. "
 "Reinstall BigNetScreen to restore it."
@@ -128,28 +139,28 @@ msgstr ""
 "Буферизація згладжує нерівномірне відтворення, але затримує все, зокрема "
 "вказівник миші. Chromecast може її ігнорувати."
 
-#: crates/nd-gui/src/app/dialogs.rs:106 crates/nd-gui/src/pages/settings.rs:223
-#: crates/nd-gui/src/pages/share.rs:420
+#: crates/nd-gui/src/app/dialogs.rs:126 crates/nd-gui/src/pages/settings.rs:222
+#: crates/nd-gui/src/pages/share.rs:470
 msgid "Cancel"
 msgstr "Скасувати"
 
-#: crates/nd-gui/src/pages/settings.rs:165
+#: crates/nd-gui/src/pages/settings.rs:164
 msgid "Changes are saved automatically"
 msgstr "Зміни зберігаються автоматично"
 
-#: crates/nd-gui/src/pages/mod.rs:306
+#: crates/nd-gui/src/pages/mod.rs:337
 msgid "Choose Search to look once."
 msgstr "Натисніть «Шукати», щоб виконати одноразовий пошук."
 
-#: crates/nd-gui/src/pages/media/library.rs:123
+#: crates/nd-gui/src/pages/media/library.rs:140
 msgid "Choose a folder"
 msgstr "Виберіть теку"
 
-#: crates/nd-gui/src/pages/media/library.rs:125
+#: crates/nd-gui/src/pages/media/library.rs:142
 msgid "Choose files"
 msgstr "Виберіть файли"
 
-#: crates/nd-gui/src/pages/options.rs:590
+#: crates/nd-gui/src/pages/options.rs:588
 msgid "Chosen apps"
 msgstr "Вибрані застосунки"
 
@@ -157,7 +168,7 @@ msgstr "Вибрані застосунки"
 msgid "Chromecast"
 msgstr "Chromecast"
 
-#: crates/nd-gui/src/pages/share.rs:238
+#: crates/nd-gui/src/pages/share.rs:265
 msgid ""
 "Chromecast and DLNA receivers must be on the same network. For Miracast, "
 "open screen mirroring on the TV, then search again."
@@ -165,52 +176,51 @@ msgstr ""
 "Приймачі Chromecast і DLNA мають бути в тій самій мережі. Для Miracast "
 "увімкніть дублювання екрана на телевізорі й повторіть пошук."
 
-#: crates/nd-gui/src/pages/media/mod.rs:167
+#: crates/nd-gui/src/pages/media/mod.rs:170
 msgid "Clear queue"
 msgstr "Очистити чергу"
 
-#: crates/nd-gui/src/app/dialogs.rs:65 crates/nd-gui/src/app/dialogs.rs:250
-#: crates/nd-gui/src/app/dialogs.rs:272 crates/nd-gui/src/pages/options.rs:892
-#: crates/nd-gui/src/pages/share.rs:469
+#: crates/nd-gui/src/app/dialogs.rs:50 crates/nd-gui/src/app/dialogs.rs:301
+#: crates/nd-gui/src/app/dialogs.rs:323 crates/nd-gui/src/pages/options.rs:890
 msgid "Close"
 msgstr "Закрити"
 
-#: crates/nd-gui/src/app/dialogs.rs:179
+#: crates/nd-gui/src/app/dialogs.rs:229
 msgid "Close without saving"
 msgstr "Закрити без збереження"
 
-#: crates/nd-gui/src/app/wording.rs:37 crates/nd-gui/src/pages/mod.rs:92
+#: crates/nd-gui/src/app/wording.rs:40 crates/nd-gui/src/pages/mod.rs:92
 msgid "Connected"
 msgstr "Підключено"
 
-#: crates/nd-gui/src/pages/mod.rs:296
+#: crates/nd-gui/src/pages/mod.rs:327
 msgid "Connecting to the sharing service…"
 msgstr "Підключення до служби трансляції…"
 
-#: crates/nd-gui/src/app/mod.rs:316 crates/nd-gui/src/app/session.rs:95
-#: crates/nd-gui/src/app/wording.rs:25 crates/nd-gui/src/app/wording.rs:144
+#: crates/nd-gui/src/app/mod.rs:336 crates/nd-gui/src/app/session.rs:125
+#: crates/nd-gui/src/app/wording.rs:28 crates/nd-gui/src/app/wording.rs:156
 #: crates/nd-gui/src/pages/mod.rs:168
 msgid "Connecting…"
 msgstr "Підключення…"
 
-#: crates/nd-gui/src/app/dialogs.rs:66
+#: crates/nd-gui/src/app/dialogs.rs:73
 msgid "Copy details"
 msgstr "Копіювати подробиці"
 
-#: crates/nd-gui/src/pages/share.rs:162
+#: crates/nd-gui/src/pages/share.rs:183
 msgid "Copy the address"
 msgstr "Копіювати адресу"
 
-#: crates/nd-gui/src/app/wording.rs:147
+#: crates/nd-gui/src/app/wording.rs:159
 msgid "Could not connect. Make sure both devices are on the same network."
 msgstr ""
 "Не вдалося підключитися. Переконайтеся, що обидва пристрої в одній мережі."
 
-#: crates/nd-gui/src/pages/share.rs:466
+#: crates/nd-gui/src/app/dialogs.rs:194
 msgid "Could not forget this receiver's identity"
 msgstr "Не вдалося забути ідентифікаційні дані цього приймача"
 
-#: crates/nd-gui/src/app/wording.rs:63
+#: crates/nd-gui/src/app/wording.rs:75
 msgid ""
 "Could not prepare the BigNetScreen sound output. Check the Sound option and "
 "try again."
@@ -218,12 +228,11 @@ msgstr ""
 "Не вдалося підготувати звуковий вихід BigNetScreen. Перевірте параметр "
 "«Звук» і спробуйте ще раз."
 
-#: crates/nd-gui/src/app/dialogs.rs:141 crates/nd-gui/src/app/dialogs.rs:175
-#: crates/nd-gui/src/app/mod.rs:573 crates/nd-gui/src/app/wording.rs:68
+#: crates/nd-gui/src/app/dialogs.rs:182 crates/nd-gui/src/app/wording.rs:80
 msgid "Could not save settings"
 msgstr "Не вдалося зберегти параметри"
 
-#: crates/nd-gui/src/pages/options.rs:857
+#: crates/nd-gui/src/pages/options.rs:855
 msgid "Custom size"
 msgstr "Власний розмір"
 
@@ -231,12 +240,13 @@ msgstr "Власний розмір"
 msgid "Delay"
 msgstr "Затримка"
 
-#: crates/nd-gui/src/app/mod.rs:232 crates/nd-gui/src/app/mod.rs:242
+#: crates/nd-gui/src/app/mod.rs:259
 msgid "Details"
 msgstr "Подробиці"
 
-#: crates/nd-gui/src/app/wording.rs:125
-msgid "Device discovery is unavailable. Open Details to see why."
+#: crates/nd-gui/src/app/wording.rs:137
+#, fuzzy
+msgid "Device discovery is unavailable. Open Discovery details to see why."
 msgstr ""
 "Виявлення пристроїв недоступне. Відкрийте «Подробиці», щоб дізнатися причину."
 
@@ -244,11 +254,11 @@ msgstr ""
 msgid "Device discovery problems"
 msgstr "Проблеми з виявленням пристроїв"
 
-#: crates/nd-gui/src/pages/share.rs:197
+#: crates/nd-gui/src/pages/share.rs:221
 msgid "Devices nearby"
 msgstr "Пристрої поблизу"
 
-#: crates/nd-gui/src/pages/device_row.rs:155
+#: crates/nd-gui/src/pages/device_row.rs:164
 msgid "Did not prove it is the same device used before"
 msgstr "Не підтвердив, що це той самий пристрій, що й раніше"
 
@@ -256,7 +266,12 @@ msgstr "Не підтвердив, що це той самий пристрій,
 msgid "Discovery and devices"
 msgstr "Виявлення та пристрої"
 
-#: crates/nd-gui/src/pages/mod.rs:96 crates/nd-gui/src/pages/mod.rs:264
+#: crates/nd-gui/src/app/mod.rs:249
+#, fuzzy
+msgid "Discovery details"
+msgstr "Виявлення та пристрої"
+
+#: crates/nd-gui/src/pages/mod.rs:96 crates/nd-gui/src/pages/mod.rs:295
 msgid "Discovery only"
 msgstr "Лише виявлення"
 
@@ -269,11 +284,11 @@ msgstr ""
 "Вимкніть його, якщо зображення надходить спотвореним, пошкодженим або не "
 "надходить зовсім."
 
-#: crates/nd-gui/src/app/wording.rs:133
+#: crates/nd-gui/src/app/wording.rs:145
 msgid "Enter the PIN shown on the computer that is sharing."
 msgstr "Введіть PIN-код, показаний на комп’ютері, який веде трансляцію."
 
-#: crates/nd-gui/src/pages/settings.rs:219
+#: crates/nd-gui/src/pages/settings.rs:218
 msgid ""
 "Every setting returns to its default, including this computer's name and the "
 "fixed port."
@@ -281,11 +296,11 @@ msgstr ""
 "Усі параметри повернуться до типових значень, зокрема назва цього комп’ютера "
 "й фіксований порт."
 
-#: crates/nd-gui/src/pages/options.rs:503
+#: crates/nd-gui/src/pages/options.rs:501
 msgid "Everything on your screen, as you see it"
 msgstr "Усе, що на екрані, так, як ви це бачите"
 
-#: crates/nd-gui/src/pages/options.rs:560
+#: crates/nd-gui/src/pages/options.rs:558
 msgid "Everything this computer plays, notifications included"
 msgstr "Усе, що відтворює цей комп’ютер, зокрема сповіщення"
 
@@ -297,12 +312,12 @@ msgstr "Додатковий екран"
 msgid "Failed"
 msgstr "Не вдалося"
 
-#: crates/nd-gui/src/pages/options.rs:48 crates/nd-gui/src/pages/share.rs:250
+#: crates/nd-gui/src/pages/options.rs:48 crates/nd-gui/src/pages/share.rs:277
 msgid "Files"
 msgstr "Файли"
 
 #: crates/nd-gui/src/pages/options.rs:264
-#: crates/nd-gui/src/pages/options.rs:450
+#: crates/nd-gui/src/pages/options.rs:448
 msgid "Film"
 msgstr "Фільм"
 
@@ -315,7 +330,7 @@ msgstr "Завершено"
 msgid "Fixed port"
 msgstr "Фіксований порт"
 
-#: crates/nd-gui/src/pages/share.rs:301
+#: crates/nd-gui/src/pages/share.rs:336
 msgid "For OBS and other video production software on the network"
 msgstr "Для OBS та інших програм відеовиробництва в мережі"
 
@@ -323,7 +338,7 @@ msgstr "Для OBS та інших програм відеовиробництв
 msgid "For using the computer on the big screen"
 msgstr "Для роботи з комп’ютером на великому екрані"
 
-#: crates/nd-gui/src/pages/device_row.rs:90
+#: crates/nd-gui/src/pages/device_row.rs:94
 msgid ""
 "Forget the device remembered for this receiver and trust the one that "
 "answers next"
@@ -331,36 +346,36 @@ msgstr ""
 "Забути пристрій, запам’ятований для цього приймача, і довіряти тому, який "
 "відповість наступним"
 
-#: crates/nd-gui/src/pages/media/mod.rs:243
+#: crates/nd-gui/src/pages/media/mod.rs:246
 #: crates/nd-gui/src/pages/media/mod.rs:736
 msgid "Forward 10 seconds"
 msgstr "Вперед на 10 секунд"
 
-#: crates/nd-gui/src/pages/options.rs:688
+#: crates/nd-gui/src/pages/options.rs:686
 msgid "Frames per second"
 msgstr "Кадрів за секунду"
-
-#: crates/nd-gui/src/app/dialogs.rs:39
-msgid "Got it"
-msgstr "Зрозуміло"
 
 #: crates/nd-gui/src/pages/settings.rs:121
 msgid "Hardware acceleration"
 msgstr "Апаратне прискорення"
 
-#: crates/nd-gui/src/pages/options.rs:671
+#: crates/nd-gui/src/pages/options.rs:669
 msgid "Height (pixels)"
 msgstr "Висота (у пікселях)"
 
-#: crates/nd-gui/src/pages/options.rs:854
+#: crates/nd-gui/src/app/dialogs.rs:40
+msgid "Hide this warning"
+msgstr ""
+
+#: crates/nd-gui/src/pages/options.rs:852
 msgid "High (1080p)"
 msgstr "Висока (1080p)"
 
-#: crates/nd-gui/src/app/dialogs.rs:275
+#: crates/nd-gui/src/app/dialogs.rs:326
 msgid "Install"
 msgstr "Установити"
 
-#: crates/nd-gui/src/app/dialogs.rs:229
+#: crates/nd-gui/src/app/dialogs.rs:280
 msgid ""
 "Installation failed or authentication was cancelled. You can try again or "
 "install the library manually."
@@ -368,23 +383,24 @@ msgstr ""
 "Не вдалося встановити програму або автентифікацію було скасовано. Можна "
 "спробувати ще раз або встановити бібліотеку вручну."
 
-#: crates/nd-gui/src/app/dialogs.rs:197
+#: crates/nd-gui/src/app/dialogs.rs:248
 msgid "Installing NDI…"
 msgstr "Встановлення NDI…"
 
-#: crates/nd-gui/src/pages/media/mod.rs:539
+#: crates/nd-gui/src/pages/media/mod.rs:539 crates/nd-gui/src/pages/mod.rs:227
 msgid "Item {position} of {total}"
 msgstr "Елемент {position} з {total}"
 
-#: crates/nd-gui/src/app/dialogs.rs:157
-msgid "Keep Sharing"
-msgstr "Продовжити трансляцію"
-
-#: crates/nd-gui/src/app/dialogs.rs:178
+#: crates/nd-gui/src/app/dialogs.rs:228
 msgid "Keep open"
 msgstr "Залишити відкритим"
 
-#: crates/nd-gui/src/app/wording.rs:123
+#: crates/nd-gui/src/app/dialogs.rs:211
+#, fuzzy
+msgid "Keep sharing"
+msgstr "Продовжити трансляцію"
+
+#: crates/nd-gui/src/app/wording.rs:135
 msgid "Local network discovery is unavailable. Check your network connection."
 msgstr "Виявлення в локальній мережі недоступне. Перевірте мережеве з’єднання."
 
@@ -400,32 +416,32 @@ msgstr "Шукати приймачі одразу після запуску з�
 msgid "Looking for files…"
 msgstr "Пошук файлів…"
 
-#: crates/nd-gui/src/pages/mod.rs:297
+#: crates/nd-gui/src/pages/mod.rs:328
 msgid "Looking for receivers…"
 msgstr "Пошук приймачів…"
 
 #: crates/nd-gui/src/pages/options.rs:260
-#: crates/nd-gui/src/pages/options.rs:448
+#: crates/nd-gui/src/pages/options.rs:446
 msgid "Low"
 msgstr "Низька"
 
-#: crates/nd-gui/src/pages/options.rs:856
+#: crates/nd-gui/src/pages/options.rs:854
 msgid "Low (480p)"
 msgstr "Низька (480p)"
 
-#: crates/nd-gui/src/app/mod.rs:204
+#: crates/nd-gui/src/app/mod.rs:220
 msgid "Main menu"
 msgstr "Головне меню"
 
-#: crates/nd-gui/src/pages/options.rs:852
+#: crates/nd-gui/src/pages/options.rs:850
 msgid "Maximum (2160p)"
 msgstr "Максимальна (2160p)"
 
-#: crates/nd-gui/src/pages/mod.rs:221
+#: crates/nd-gui/src/pages/mod.rs:252
 msgid "Measuring…"
 msgstr "Вимірювання…"
 
-#: crates/nd-gui/src/pages/options.rs:855
+#: crates/nd-gui/src/pages/options.rs:853
 msgid "Medium (720p)"
 msgstr "Середня (720p)"
 
@@ -433,8 +449,8 @@ msgstr "Середня (720p)"
 msgid "Microphone"
 msgstr "Мікрофон"
 
-#: crates/nd-gui/src/pages/options.rs:616
-#: crates/nd-gui/src/pages/options.rs:622
+#: crates/nd-gui/src/pages/options.rs:614
+#: crates/nd-gui/src/pages/options.rs:620
 msgid "Microphone volume"
 msgstr "Гучність мікрофона"
 
@@ -442,14 +458,14 @@ msgstr "Гучність мікрофона"
 msgid "Miracast"
 msgstr "Miracast"
 
-#: crates/nd-gui/src/app/wording.rs:103
+#: crates/nd-gui/src/app/wording.rs:115
 msgid ""
 "Miracast does not work in the Flatpak build (it needs the system "
 "NetworkManager)"
 msgstr ""
 "Miracast не працює у збірці Flatpak (потрібен системний NetworkManager)"
 
-#: crates/nd-gui/src/app/wording.rs:118
+#: crates/nd-gui/src/app/wording.rs:130
 msgid ""
 "Miracast is unavailable. Check that Wi-Fi is enabled, or share with a web "
 "browser."
@@ -457,7 +473,7 @@ msgstr ""
 "Miracast недоступний. Перевірте, чи ввімкнено Wi-Fi, або транслюйте у "
 "браузер."
 
-#: crates/nd-gui/src/app/wording.rs:110
+#: crates/nd-gui/src/app/wording.rs:122
 msgid ""
 "Miracast needs a Wi-Fi adapter, and this computer has none. Casting over the "
 "network still works."
@@ -469,36 +485,36 @@ msgstr ""
 msgid "Miracast only"
 msgstr "Лише Miracast"
 
-#: crates/nd-gui/src/app/wording.rs:116
+#: crates/nd-gui/src/app/wording.rs:128
 msgid "Miracast unavailable: this Wi-Fi card does not support Wi-Fi Direct"
 msgstr "Miracast недоступний: ця Wi-Fi картка не підтримує Wi-Fi Direct"
 
-#: crates/nd-gui/src/pages/options.rs:607
+#: crates/nd-gui/src/pages/options.rs:605
 msgid "Mix your voice into what is sent"
 msgstr "Додавати ваш голос до того, що надсилається"
 
-#: crates/nd-gui/src/app/dialogs.rs:90
+#: crates/nd-gui/src/app/dialogs.rs:95
 msgid ""
 "More than one screen is connected. The receiver shows the one you choose."
 msgstr "Під’єднано кілька екранів. Приймач покаже той, який ви виберете."
 
-#: crates/nd-gui/src/pages/media/mod.rs:295
+#: crates/nd-gui/src/pages/media/mod.rs:298
 msgid "Music"
 msgstr "Музика"
 
-#: crates/nd-gui/src/pages/share.rs:300
+#: crates/nd-gui/src/pages/share.rs:335
 msgid "NDI"
 msgstr "NDI"
 
-#: crates/nd-gui/src/app/dialogs.rs:228
+#: crates/nd-gui/src/app/dialogs.rs:279
 msgid "NDI installation did not finish"
 msgstr "Встановлення NDI не завершилося"
 
-#: crates/nd-gui/src/app/dialogs.rs:222
+#: crates/nd-gui/src/app/dialogs.rs:273
 msgid "NDI installed"
 msgstr "NDI встановлено"
 
-#: crates/nd-gui/src/app/dialogs.rs:263
+#: crates/nd-gui/src/app/dialogs.rs:314
 msgid ""
 "NDI needs a proprietary library that is not included with BigNetScreen. "
 "Install ndi-sdk from the AUR and the required build tools? Your system will "
@@ -509,36 +525,37 @@ msgstr ""
 "автентифікацію адміністратора. Інші способи спільного доступу працюють і без "
 "цієї бібліотеки."
 
-#: crates/nd-gui/src/app/dialogs.rs:267
+#: crates/nd-gui/src/app/dialogs.rs:318
+#, fuzzy
 msgid ""
 "NDI needs a proprietary library that is not included with BigNetScreen. "
-"Install the NDI 5 or 6 runtime for your distribution, then restart the app. "
-"Other sharing methods work without it."
+"Install the NDI 5 or 6 runtime for your distribution, then share with NDI "
+"again. Other sharing methods work without it."
 msgstr ""
 "NDI потребує пропрієтарної бібліотеки, якої немає в BigNetScreen. Установіть "
 "середовище виконання NDI 5 або 6 для свого дистрибутива, а потім "
 "перезапустіть програму. Інші способи спільного доступу працюють і без цієї "
 "бібліотеки."
 
-#: crates/nd-gui/src/app/dialogs.rs:271 crates/nd-gui/src/app/wording.rs:28
+#: crates/nd-gui/src/app/dialogs.rs:322 crates/nd-gui/src/app/wording.rs:31
 msgid "NDI runtime required"
 msgstr "Потрібне середовище виконання NDI"
 
-#: crates/nd-gui/src/app/dialogs.rs:282
+#: crates/nd-gui/src/app/dialogs.rs:336
 msgid "NDI setup"
 msgstr "Налаштування NDI"
 
-#: crates/nd-gui/src/app/wording.rs:79
+#: crates/nd-gui/src/app/wording.rs:91
 msgid "NDI support could not be loaded. Reinstall BigNetScreen to restore it."
 msgstr ""
 "Не вдалося завантажити підтримку NDI. Перевстановіть BigNetScreen, щоб "
 "відновити її."
 
-#: crates/nd-gui/src/pages/mod.rs:219
+#: crates/nd-gui/src/pages/mod.rs:250
 msgid "Network response: {} ms. This is not the picture delay."
 msgstr "Відгук мережі: {} мс. Це не затримка зображення."
 
-#: crates/nd-gui/src/pages/media/mod.rs:250
+#: crates/nd-gui/src/pages/media/mod.rs:253
 #: crates/nd-gui/src/pages/media/mod.rs:737
 msgid "Next file"
 msgstr "Наступний файл"
@@ -554,7 +571,8 @@ msgstr ""
 "У теці {} немає фотографій. Натисніть «Виберіть файли», щоб вибрати їх "
 "деінде."
 
-#: crates/nd-gui/src/app/wording.rs:23 crates/nd-gui/src/pages/mod.rs:299
+#: crates/nd-gui/src/app/wording.rs:26 crates/nd-gui/src/app/wording.rs:222
+#: crates/nd-gui/src/pages/mod.rs:330
 msgid "No receivers found"
 msgstr "Приймачів не знайдено"
 
@@ -562,7 +580,7 @@ msgstr "Приймачів не знайдено"
 msgid "No receivers yet"
 msgstr "Приймачів поки немає"
 
-#: crates/nd-gui/src/pages/options.rs:556
+#: crates/nd-gui/src/pages/options.rs:554
 msgid "No sound"
 msgstr "Без звуку"
 
@@ -571,34 +589,34 @@ msgid "No videos in {}. Use “Select files” to pick them elsewhere."
 msgstr ""
 "У теці {} немає відео. Натисніть «Виберіть файли», щоб вибрати їх деінде."
 
-#: crates/nd-gui/src/pages/options.rs:458
-#: crates/nd-gui/src/pages/options.rs:742
+#: crates/nd-gui/src/pages/options.rs:456
+#: crates/nd-gui/src/pages/options.rs:740
 msgid "Not used for files"
 msgstr "Не використовується для файлів"
 
-#: crates/nd-gui/src/pages/media/mod.rs:213
+#: crates/nd-gui/src/pages/media/mod.rs:216
 msgid "Now playing"
 msgstr "Зараз відтворюється"
 
-#: crates/nd-gui/src/pages/options.rs:588
-#: crates/nd-gui/src/pages/options.rs:606
-#: crates/nd-gui/src/pages/options.rs:640
+#: crates/nd-gui/src/pages/options.rs:586
+#: crates/nd-gui/src/pages/options.rs:604
+#: crates/nd-gui/src/pages/options.rs:638
 msgid "Off"
 msgstr "Вимкнено"
 
-#: crates/nd-gui/src/pages/options.rs:607
+#: crates/nd-gui/src/pages/options.rs:605
 msgid "On"
 msgstr "Увімкнено"
 
-#: crates/nd-gui/src/pages/share.rs:142
+#: crates/nd-gui/src/pages/share.rs:154
 msgid "On the TV, phone or computer, open:"
 msgstr "На телевізорі, телефоні або комп’ютері відкрийте:"
 
-#: crates/nd-gui/src/pages/options.rs:564
+#: crates/nd-gui/src/pages/options.rs:562
 msgid "Only chosen applications"
 msgstr "Лише вибрані застосунки"
 
-#: crates/nd-gui/src/pages/share.rs:236
+#: crates/nd-gui/src/pages/share.rs:263
 msgid ""
 "Only receivers that play files are listed: Chromecast, DLNA televisions and "
 "Miracast."
@@ -606,15 +624,15 @@ msgstr ""
 "Показано лише приймачі, які відтворюють файли: Chromecast, телевізори DLNA і "
 "Miracast."
 
-#: crates/nd-gui/src/pages/options.rs:507
+#: crates/nd-gui/src/pages/options.rs:505
 msgid "Only the window you pick; the rest stays private"
 msgstr "Лише вибране вами вікно; решта залишається прихованою"
 
-#: crates/nd-gui/src/pages/options.rs:571
+#: crates/nd-gui/src/pages/options.rs:569
 msgid "Open sound settings"
 msgstr "Відкрити параметри звуку"
 
-#: crates/nd-gui/src/pages/options.rs:877
+#: crates/nd-gui/src/pages/options.rs:875
 msgid "Open your desktop's sound settings to choose the BigNetScreen output."
 msgstr ""
 "Відкрийте параметри звуку робочого середовища й виберіть вихід BigNetScreen."
@@ -623,19 +641,19 @@ msgstr ""
 msgid "Opening the firewall port…"
 msgstr "Відкриття порту брандмауера…"
 
-#: crates/nd-gui/src/pages/share.rs:265
+#: crates/nd-gui/src/pages/share.rs:292
 msgid "Other ways to share"
 msgstr "Інші способи трансляції"
 
-#: crates/nd-gui/src/pages/media/mod.rs:236
+#: crates/nd-gui/src/pages/media/mod.rs:239
 msgid "Pause"
 msgstr "Пауза"
 
-#: crates/nd-gui/src/pages/media/mod.rs:295
+#: crates/nd-gui/src/pages/media/mod.rs:298
 msgid "Photos"
 msgstr "Фото"
 
-#: crates/nd-gui/src/pages/options.rs:515
+#: crates/nd-gui/src/pages/options.rs:513
 msgid "Photos, videos and music, played by the receiver"
 msgstr "Фото, відео й музика, які відтворює приймач"
 
@@ -647,7 +665,7 @@ msgstr "Бажаний протокол"
 msgid "Preparing the video…"
 msgstr "Підготовка відео…"
 
-#: crates/nd-gui/src/pages/share.rs:313
+#: crates/nd-gui/src/pages/share.rs:348
 msgid "Publish with NDI"
 msgstr "Публікувати через NDI"
 
@@ -655,11 +673,11 @@ msgstr "Публікувати через NDI"
 msgid "Quality"
 msgstr "Якість"
 
-#: crates/nd-gui/src/pages/media/mod.rs:157
+#: crates/nd-gui/src/pages/media/mod.rs:160
 msgid "Queue"
 msgstr "Черга"
 
-#: crates/nd-gui/src/app/mod.rs:667 crates/nd-gui/src/pages/mod.rs:308
+#: crates/nd-gui/src/app/mod.rs:697 crates/nd-gui/src/pages/mod.rs:339
 msgid "Reconnecting to the sharing service…"
 msgstr "Повторне підключення до служби трансляції…"
 
@@ -667,40 +685,40 @@ msgstr "Повторне підключення до служби трансля
 msgid "Remove from queue"
 msgstr "Видалити з черги"
 
-#: crates/nd-gui/src/pages/settings.rs:224
+#: crates/nd-gui/src/pages/settings.rs:223
 msgid "Restore"
 msgstr "Відновити"
 
-#: crates/nd-gui/src/pages/settings.rs:218
+#: crates/nd-gui/src/pages/settings.rs:217
 msgid "Restore default settings?"
 msgstr "Відновити типові параметри?"
 
-#: crates/nd-gui/src/pages/settings.rs:175
+#: crates/nd-gui/src/pages/settings.rs:174
 msgid "Restore defaults"
 msgstr "Відновити типові"
 
-#: crates/nd-gui/src/pages/media/mod.rs:236
+#: crates/nd-gui/src/pages/media/mod.rs:239
 #: crates/nd-gui/src/pages/media/mod.rs:734
 msgid "Resume"
 msgstr "Продовжити"
 
-#: crates/nd-gui/src/app/mod.rs:216
+#: crates/nd-gui/src/app/mod.rs:232
 msgid "Search"
 msgstr "Шукати"
 
-#: crates/nd-gui/src/app/mod.rs:212
+#: crates/nd-gui/src/app/mod.rs:228
 msgid "Search for devices again (F5)"
 msgstr "Повторити пошук пристроїв (F5)"
 
-#: crates/nd-gui/src/app/mod.rs:543 crates/nd-gui/src/app/wording.rs:16
+#: crates/nd-gui/src/app/mod.rs:579 crates/nd-gui/src/app/wording.rs:21
 msgid "Searching…"
 msgstr "Пошук…"
 
-#: crates/nd-gui/src/pages/media/mod.rs:112
+#: crates/nd-gui/src/pages/media/mod.rs:115
 msgid "Select files"
 msgstr "Виберіть файли"
 
-#: crates/nd-gui/src/pages/share.rs:485
+#: crates/nd-gui/src/pages/share.rs:555
 msgid "Select files below first"
 msgstr "Спочатку виберіть файли нижче"
 
@@ -708,59 +726,59 @@ msgstr "Спочатку виберіть файли нижче"
 msgid "Select files, then choose Share on a device above."
 msgstr "Виберіть файли, потім натисніть «Транслювати» біля пристрою вище."
 
-#: crates/nd-gui/src/pages/media/library.rs:57
+#: crates/nd-gui/src/pages/media/library.rs:74
 msgid "Select up to {} file at a time."
 msgid_plural "Select up to {} files at a time."
 msgstr[0] "За раз можна вибрати не більше {} файлу."
 msgstr[1] "За раз можна вибрати не більше {} файлів."
 msgstr[2] "За раз можна вибрати не більше {} файлів."
 
-#: crates/nd-gui/src/app/wording.rs:27
+#: crates/nd-gui/src/app/wording.rs:30 crates/nd-gui/src/pages/mod.rs:233
 msgid "Sending files…"
 msgstr "Надсилання файлів…"
 
-#: crates/nd-gui/src/app/dialogs.rs:130 crates/nd-gui/src/app/mod.rs:487
-#: crates/nd-gui/src/app/mod.rs:695
+#: crates/nd-gui/src/app/dialogs.rs:164 crates/nd-gui/src/app/mod.rs:507
+#: crates/nd-gui/src/app/mod.rs:732
 msgid "Settings"
 msgstr "Параметри"
 
-#: crates/nd-gui/src/pages/device_row.rs:83
-#: crates/nd-gui/src/pages/options.rs:273 crates/nd-gui/src/pages/share.rs:293
-#: crates/nd-gui/src/pages/share.rs:312
+#: crates/nd-gui/src/pages/device_row.rs:87
+#: crates/nd-gui/src/pages/options.rs:273 crates/nd-gui/src/pages/share.rs:324
+#: crates/nd-gui/src/pages/share.rs:347
 msgid "Share"
 msgstr "Транслювати"
 
-#: crates/nd-gui/src/pages/device_row.rs:98
+#: crates/nd-gui/src/pages/device_row.rs:102
 msgid "Share to {}"
 msgstr "Транслювати на {}"
 
-#: crates/nd-gui/src/pages/share.rs:294
+#: crates/nd-gui/src/pages/share.rs:325
 msgid "Share with a web browser"
 msgstr "Транслювати у браузер"
 
-#: crates/nd-gui/src/app/dialogs.rs:296
+#: crates/nd-gui/src/app/dialogs.rs:350
 msgid "Share your screen with TVs, projectors and web browsers"
 msgstr "Транслюйте екран на телевізори, проєктори й у браузери"
 
-#: crates/nd-gui/src/app/dialogs.rs:126
+#: crates/nd-gui/src/app/dialogs.rs:159
 msgid "Sharing could not be completed"
 msgstr "Не вдалося завершити трансляцію"
 
-#: crates/nd-gui/src/app/wording.rs:57 crates/nd-gui/src/app/wording.rs:229
+#: crates/nd-gui/src/app/wording.rs:60 crates/nd-gui/src/app/wording.rs:253
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr ""
 "Не вдалося завершити трансляцію. Відкрийте «Подробиці», щоб дізнатися "
 "причину."
 
-#: crates/nd-gui/src/app/wording.rs:29
+#: crates/nd-gui/src/app/session.rs:244 crates/nd-gui/src/app/wording.rs:32
 msgid "Sharing failed"
 msgstr "Помилка трансляції"
 
-#: crates/nd-gui/src/app/mod.rs:664
+#: crates/nd-gui/src/app/mod.rs:694
 msgid "Sharing service not installed"
 msgstr "Службу трансляції не встановлено"
 
-#: crates/nd-gui/src/app/wording.rs:84
+#: crates/nd-gui/src/app/wording.rs:96
 msgid ""
 "Sharing with a web browser needs GStreamer's WebRTC plugins, which this "
 "system does not have."
@@ -768,7 +786,7 @@ msgstr ""
 "Для трансляції у браузер потрібні модулі WebRTC для GStreamer, яких у цій "
 "системі немає."
 
-#: crates/nd-gui/src/app/mod.rs:192
+#: crates/nd-gui/src/app/mod.rs:208
 msgid "Show the options"
 msgstr "Показати опції"
 
@@ -780,43 +798,46 @@ msgstr "Найплавніше, для перегляду"
 msgid "Sound"
 msgstr "Звук"
 
-#: crates/nd-gui/src/pages/options.rs:891
+#: crates/nd-gui/src/pages/options.rs:889
 msgid "Sound settings"
 msgstr "Параметри звуку"
 
-#: crates/nd-gui/src/app/dialogs.rs:158
-msgid "Stop and Switch"
-msgstr "Зупинити й перемкнути"
-
-#: crates/nd-gui/src/pages/media/mod.rs:165
+#: crates/nd-gui/src/pages/media/mod.rs:168
 msgid "Stop and clear queue"
 msgstr "Зупинити й очистити чергу"
 
-#: crates/nd-gui/src/pages/media/mod.rs:258
+#: crates/nd-gui/src/app/dialogs.rs:212
+#, fuzzy
+msgid "Stop and switch"
+msgstr "Зупинити й перемкнути"
+
+#: crates/nd-gui/src/pages/media/mod.rs:261
 msgid "Stop sending"
 msgstr "Зупинити надсилання"
 
-#: crates/nd-gui/src/pages/share.rs:188
+#: crates/nd-gui/src/pages/share.rs:210
 msgid "Stop sharing"
 msgstr "Зупинити трансляцію"
 
-#: crates/nd-gui/src/pages/options.rs:457
+#: crates/nd-gui/src/pages/options.rs:455
 msgid "Stop sharing to change it"
 msgstr "Зупиніть трансляцію, щоб змінити"
 
-#: crates/nd-gui/src/app/dialogs.rs:154
+#: crates/nd-gui/src/app/dialogs.rs:208
 msgid "Stop the current sharing?"
 msgstr "Зупинити поточну трансляцію?"
 
-#: crates/nd-gui/src/app/mod.rs:535 crates/nd-gui/src/app/wording.rs:26
+#: crates/nd-gui/src/app/mod.rs:571 crates/nd-gui/src/app/service_link.rs:210
+#: crates/nd-gui/src/app/service_link.rs:333
+#: crates/nd-gui/src/app/wording.rs:29 crates/nd-gui/src/pages/mod.rs:231
 msgid "Stopping…"
 msgstr "Зупинка…"
 
-#: crates/nd-gui/src/pages/mod.rs:172
+#: crates/nd-gui/src/app/service_link.rs:330 crates/nd-gui/src/pages/mod.rs:172
 msgid "Streaming"
 msgstr "Трансляція"
 
-#: crates/nd-gui/src/app/wording.rs:152
+#: crates/nd-gui/src/app/wording.rs:164
 msgid "Tap or click the picture for full screen."
 msgstr "Торкніться зображення або клацніть його, щоб розгорнути на весь екран."
 
@@ -824,17 +845,17 @@ msgstr "Торкніться зображення або клацніть йог
 msgid "Test"
 msgstr "Тест"
 
-#: crates/nd-gui/src/app/wording.rs:138
+#: crates/nd-gui/src/app/wording.rs:150
 msgid "That PIN is not right. Check the computer's screen."
 msgstr "Неправильний PIN-код. Перевірте екран комп’ютера."
 
-#: crates/nd-gui/src/app/wording.rs:73
+#: crates/nd-gui/src/app/wording.rs:85
 msgid ""
 "That device is no longer available. Search for devices and pick it again."
 msgstr ""
 "Цей пристрій більше недоступний. Знайдіть пристрої та виберіть його знову."
 
-#: crates/nd-gui/src/app/wording.rs:81
+#: crates/nd-gui/src/app/wording.rs:93
 msgid ""
 "The NDI runtime does not support this processor, so installing it again will "
 "not help."
@@ -842,7 +863,7 @@ msgstr ""
 "Середовище виконання NDI не підтримує цей процесор, тому повторне "
 "встановлення не допоможе."
 
-#: crates/nd-gui/src/app/dialogs.rs:142
+#: crates/nd-gui/src/app/dialogs.rs:183
 msgid ""
 "The changes apply until BigNetScreen closes. Check that your configuration "
 "folder can be written."
@@ -850,7 +871,7 @@ msgstr ""
 "Зміни діють до закриття BigNetScreen. Перевірте, чи можна записувати до теки "
 "конфігурації."
 
-#: crates/nd-gui/src/app/dialogs.rs:155
+#: crates/nd-gui/src/app/dialogs.rs:209
 msgid "The current sharing stops before the new one starts."
 msgstr "Поточна трансляція зупиниться до початку нової."
 
@@ -858,11 +879,11 @@ msgstr "Поточна трансляція зупиниться до почат
 msgid "The default"
 msgstr "Типова"
 
-#: crates/nd-gui/src/app/mod.rs:557
+#: crates/nd-gui/src/app/mod.rs:594
 msgid "The details below say what went wrong."
 msgstr "Нижче наведено подробиці про те, що пішло не так."
 
-#: crates/nd-gui/src/pages/share.rs:458
+#: crates/nd-gui/src/pages/share.rs:509
 msgid "The device that answers on the next connection will be trusted"
 msgstr ""
 "Пристрій, який відповість під час наступного підключення, вважатиметься "
@@ -876,7 +897,7 @@ msgstr ""
 "Найбільший розмір зображення, яке надсилається; менший екран надсилається як "
 "є. Багато моделей Chromecast обмежені 1080p і 30 кадрами за секунду."
 
-#: crates/nd-gui/src/pages/share.rs:414
+#: crates/nd-gui/src/pages/share.rs:464
 msgid ""
 "The next device that answers for this receiver will be trusted and "
 "remembered. Do this only if you replaced or reset it and nobody else can "
@@ -886,15 +907,15 @@ msgstr ""
 "довіреним і буде запам’ятаний. Робіть це, лише якщо ви замінили або скинули "
 "пристрій і ніхто інший не має доступу до цієї мережі."
 
-#: crates/nd-gui/src/pages/mod.rs:216
+#: crates/nd-gui/src/pages/mod.rs:247
 msgid "The receiver did not answer the connection check"
 msgstr "Приймач не відповів на перевірку з’єднання"
 
-#: crates/nd-gui/src/app/wording.rs:149
+#: crates/nd-gui/src/app/wording.rs:161
 msgid "The sharing has ended."
 msgstr "Трансляцію завершено."
 
-#: crates/nd-gui/src/pages/mod.rs:310
+#: crates/nd-gui/src/pages/mod.rs:341
 msgid "The sharing service is not installed"
 msgstr "Службу трансляції не встановлено"
 
@@ -906,17 +927,17 @@ msgstr "Звук, що супроводжує зображення."
 msgid "This computer's name"
 msgstr "Назва цього комп’ютера"
 
-#: crates/nd-gui/src/pages/options.rs:522
+#: crates/nd-gui/src/pages/options.rs:520
 msgid "This desktop cannot create an extra screen."
 msgstr "Це робоче середовище не може створити додатковий екран."
 
-#: crates/nd-gui/src/app/wording.rs:76
+#: crates/nd-gui/src/app/wording.rs:88
 msgid ""
 "This device can be found on the network, but BigNetScreen cannot share to it."
 msgstr ""
 "Цей пристрій видно в мережі, але BigNetScreen не може транслювати на нього."
 
-#: crates/nd-gui/src/app/wording.rs:89
+#: crates/nd-gui/src/app/wording.rs:101
 msgid ""
 "This receiver did not prove it is the same device used before, so the screen "
 "was not sent. Someone on the network may be impersonating it. If you "
@@ -926,24 +947,28 @@ msgstr ""
 "не було надіслано. Можливо, хтось у мережі видає себе за нього. Якщо ви "
 "замінили або скинули пристрій, натисніть «Довіряти знову» в його рядку."
 
-#: crates/nd-gui/src/app/wording.rs:142
+#: crates/nd-gui/src/app/wording.rs:67
+msgid "This receiver may not be the device used before. Open Details."
+msgstr ""
+
+#: crates/nd-gui/src/app/wording.rs:154
 msgid "Too many attempts. Wait half a minute and try again."
 msgstr "Забагато спроб. Зачекайте пів хвилини й спробуйте ще раз."
 
-#: crates/nd-gui/src/pages/device_row.rs:82
-#: crates/nd-gui/src/pages/share.rs:421
+#: crates/nd-gui/src/pages/device_row.rs:86
+#: crates/nd-gui/src/pages/share.rs:471
 msgid "Trust again"
 msgstr "Довіряти знову"
 
-#: crates/nd-gui/src/pages/share.rs:413
+#: crates/nd-gui/src/pages/share.rs:463
 msgid "Trust this receiver again?"
 msgstr "Знову довіряти цьому приймачу?"
 
-#: crates/nd-gui/src/pages/device_row.rs:97
+#: crates/nd-gui/src/pages/device_row.rs:101
 msgid "Trust {} again"
 msgstr "Знову довіряти приймачу {}"
 
-#: crates/nd-gui/src/pages/mod.rs:300
+#: crates/nd-gui/src/pages/mod.rs:331
 msgid ""
 "Turn on your TV or projector and open screen mirroring, or share with a web "
 "browser."
@@ -951,15 +976,15 @@ msgstr ""
 "Увімкніть телевізор або проєктор і запустіть дублювання екрана чи транслюйте "
 "у браузер."
 
-#: crates/nd-gui/src/pages/options.rs:853
+#: crates/nd-gui/src/pages/options.rs:851
 msgid "Very high (1440p)"
 msgstr "Дуже висока (1440p)"
 
-#: crates/nd-gui/src/pages/media/mod.rs:295
+#: crates/nd-gui/src/pages/media/mod.rs:298
 msgid "Videos"
 msgstr "Відео"
 
-#: crates/nd-gui/src/app/dialogs.rs:280
+#: crates/nd-gui/src/app/dialogs.rs:331
 msgid "View ndi-sdk in the AUR"
 msgstr "Переглянути ndi-sdk в AUR"
 
@@ -967,11 +992,11 @@ msgstr "Переглянути ndi-sdk в AUR"
 msgid "Waiting for the receiver…"
 msgstr "Очікування приймача…"
 
-#: crates/nd-gui/src/app/wording.rs:135
+#: crates/nd-gui/src/app/wording.rs:147
 msgid "Watch"
 msgstr "Дивитися"
 
-#: crates/nd-gui/src/pages/mod.rs:143 crates/nd-gui/src/pages/share.rs:281
+#: crates/nd-gui/src/pages/mod.rs:143 crates/nd-gui/src/pages/share.rs:312
 msgid "Web browser"
 msgstr "Браузер"
 
@@ -983,7 +1008,7 @@ msgstr "Що показує приймач. Виберіть, перш ніж в
 msgid "Which kind of receiver to look for"
 msgstr "Який тип приймача шукати"
 
-#: crates/nd-gui/src/app/dialogs.rs:89
+#: crates/nd-gui/src/app/dialogs.rs:94
 msgid "Which screen do you want to share?"
 msgstr "Який екран ви хочете транслювати?"
 
@@ -991,15 +1016,15 @@ msgstr "Який екран ви хочете транслювати?"
 msgid "Whole screen"
 msgstr "Весь екран"
 
-#: crates/nd-gui/src/pages/options.rs:670
+#: crates/nd-gui/src/pages/options.rs:668
 msgid "Width (pixels)"
 msgstr "Ширина (у пікселях)"
 
-#: crates/nd-gui/src/app/dialogs.rs:220
+#: crates/nd-gui/src/app/dialogs.rs:271
 msgid "You can now publish with NDI."
 msgstr "Тепер можна публікувати через NDI."
 
-#: crates/nd-gui/src/app/dialogs.rs:218
+#: crates/nd-gui/src/app/dialogs.rs:269
 msgid "You can publish with NDI as soon as the current sharing ends."
 msgstr ""
 "Публікувати через NDI можна буде одразу після завершення поточної трансляції."
@@ -1008,13 +1033,18 @@ msgstr ""
 msgid "Your voice, mixed into the sound that is sent."
 msgstr "Ваш голос, підмішаний до звуку, що надсилається."
 
-#: crates/nd-gui/src/pages/share.rs:167
+#: crates/nd-gui/src/pages/share.rs:189
 msgid "and enter the PIN"
 msgstr "і введіть PIN-код"
 
 #: crates/nd-gui/src/pages/mod.rs:182
 msgid "delayed a few seconds"
 msgstr "затримка в кілька секунд"
+
+#: crates/nd-gui/src/pages/device_row.rs:167
+#, fuzzy
+msgid "the last sharing failed"
+msgstr "Помилка трансляції"
 
 #: crates/nd-gui/src/pages/media/mod.rs:512
 msgid "{} file selected"
@@ -1030,12 +1060,25 @@ msgstr[0] "{} приймач"
 msgstr[1] "{} приймачі"
 msgstr[2] "{} приймачів"
 
-#: crates/nd-gui/src/app/wording.rs:17 crates/nd-gui/src/pages/share.rs:219
+#: crates/nd-gui/src/app/wording.rs:23 crates/nd-gui/src/pages/share.rs:243
 msgid "{} receiver found"
 msgid_plural "{} receivers found"
 msgstr[0] "Знайдено {} приймач"
 msgstr[1] "Знайдено {} приймачі"
 msgstr[2] "Знайдено {} приймачів"
+
+#: crates/nd-gui/src/pages/media/library.rs:57
+msgid "{}: a file with this name cannot be sent. Rename it and try again."
+msgstr ""
+
+#: crates/nd-gui/src/pages/media/library.rs:29
+msgid ""
+"{}: this folder could not be opened. Check that you have permission to read "
+"it."
+msgstr ""
+
+#~ msgid "Got it"
+#~ msgstr "Зрозуміло"
 
 #~ msgid "Restart BigNetScreen to use NDI."
 #~ msgstr "Перезапустіть BigNetScreen, щоб користуватися NDI."
@@ -1090,9 +1133,6 @@ msgstr[2] "Знайдено {} приймачів"
 #~ msgstr ""
 #~ "Обмеження: менший екран передається як є. Понад 1080p не кожен приймач "
 #~ "його прийме."
-
-#~ msgid "Address"
-#~ msgstr "Адреса"
 
 #~ msgid "All protocols"
 #~ msgstr "Усі протоколи"
