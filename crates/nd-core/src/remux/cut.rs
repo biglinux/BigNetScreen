@@ -405,12 +405,9 @@ pub(super) fn settle_gap_filler(gaps: &gst::Element) -> Arc<AtomicBool> {
     started
 }
 
-/// Drops what a track sends before the cut's flushing seek. `opening` gets the
-/// film's first timestamp.
-///
-/// A seek before the demuxer has read the header lands wrong in some films, and
-/// the AAC encoder cannot be flushed of what comes meanwhile. `drop_gaps` is
-/// for `vorbisdec`, which fails on a gap before its first sound.
+/// Drops what a track sends before the cut's seek, which must wait for the
+/// header; `opening` gets the film's first timestamp. `drop_gaps` is for
+/// `vorbisdec`, which fails on a gap before its first sound.
 pub(super) fn drop_until_flushed(
     pad: &gst::Pad,
     opening: &mpsc::SyncSender<gst::ClockTime>,
@@ -514,10 +511,8 @@ pub(super) fn align_sound_frames(converter: &gst::Element, format: SoundFormat) 
 }
 
 /// Makes the demuxer's segments count from the film's start, so the muxer
-/// stamps the film's timestamps and not ones counted from the seek. They stop
-/// at `to` and start no later than `from`, in nanoseconds: the demuxer holds
-/// them to the film's first timestamp and the length the file states, and the
-/// gap filler puts silence only inside them.
+/// stamps the film's timestamps. They start no later than `from` and stop at
+/// `to`, in nanoseconds: the gap filler puts silence only inside them.
 pub(super) fn keep_film_time(pad: &gst::Pad, from: u64, to: u64) {
     pad.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, move |_, info| {
         let Some(gst::PadProbeData::Event(event)) = &mut info.data else {
