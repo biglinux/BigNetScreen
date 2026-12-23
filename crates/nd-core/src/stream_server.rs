@@ -305,7 +305,7 @@ impl StreamServer {
         &self,
         sink: gst::Element,
         mut on_first_client: F,
-        cancel: tokio::sync::watch::Receiver<bool>,
+        mut cancel: tokio::sync::watch::Receiver<bool>,
     ) -> Result<()>
     where
         F: FnMut() -> Result<()> + Send,
@@ -315,7 +315,6 @@ impl StreamServer {
         if self.media != CAST_MEDIA {
             mark_join_points(&sink);
         }
-        let mut cancel = cancel;
         let mut served_any = false;
         let mut admitting = FuturesUnordered::new();
 

@@ -642,6 +642,9 @@ mod tests {
                     .set_data("bns-save-finalization", Finalized(finalized.clone()));
             }
             controller.widget().present();
+            let mut changed = settings::current();
+            changed.system_audio = !changed.system_audio;
+            settings::set_in_memory(&changed);
             controller.state().get_mut().model.settings_changed = true;
             controller.emit(AppMsg::CloseRequested);
             for _ in 0..20 {
