@@ -339,7 +339,7 @@ fn subtitle_text_takes_the_style() {
 /// key frame on the film's own timeline.
 #[test]
 fn matroska_film_is_cut_into_segments() {
-    use nd_core::remux::{RemuxPlan, RemuxSound};
+    use nd_core::remux::{RemuxPlan, RemuxSound, SoundFormat};
     pipeline::init().unwrap();
     let film = std::env::temp_dir().join(format!("nd-remux-{}.mkv", std::process::id()));
     write_fixture(&format!(
@@ -368,7 +368,11 @@ fn matroska_film_is_cut_into_segments() {
         copied.sound(),
         Some(&RemuxSound::Copied {
             place: 1,
-            parser: "aacparse"
+            parser: "aacparse",
+            format: SoundFormat {
+                rate: 48_000,
+                channels: 2
+            }
         })
     );
     assert_eq!(
@@ -432,7 +436,7 @@ fn ticks_after_first_picture(file: &std::path::Path, demuxer: &str, decoder: &st
     let description = format!(
         "filesrc location=\"{}\" ! {demuxer} name=demux \
          demux. ! queue ! h264parse ! appsink name=picture sync=false \
-         demux. ! queue ! {decoder} audioconvert \
+         demux. ! queue ! {decoder} audioconvert ! audioresample \
          ! audio/x-raw,format=F32LE,channels=1,rate=48000 ! appsink name=sound sync=false",
         file.display()
     );
@@ -642,11 +646,68 @@ fn sound_shorter_than_film_is_cut() {
             );
         }
     }
-    // A receiver would wait on the empty stretch before the picture.
-    write(3_000_000_000, encoded);
-    let late = RemuxPlan::new(&film, Some(0));
-    std::fs::remove_file(&film).unwrap();
-    assert_eq!(late, None);
+    // Too late for the first segment, of four seconds, to hold a picture.
+    let planned = [3_000_000_000, 4_000_000_000].map(|film_start| {
+        write(film_start, encoded);
+        let plan = RemuxPlan::new(&film, Some(0));
+        std::fs::remove_file(&film).unwrap();
+        plan.is_some()
+    });
+    assert_eq!(planned, [true, false]);
+}
+
+/// Every segment a late track sounds in has its sound, not the silence of
+/// the others, and that silence is of the track's own format.
+#[test]
+fn late_sound_is_heard() {
+    use nd_core::remux::RemuxPlan;
+    pipeline::init().unwrap();
+    let film = std::env::temp_dir().join(format!("nd-remux-late-{}.mkv", std::process::id()));
+    let cut = std::env::temp_dir().join(format!("nd-remux-late-{}.ts", std::process::id()));
+    for (sound, header) in [
+        ("rate=48000,channels=2 ! vorbisenc", None),
+        ("rate=48000,channels=2 ! avenc_ac3 ! ac3parse", None),
+        // ISO/IEC 14496-3: AAC-LC, frequency index 4 (44100 Hz), one channel.
+        (
+            "rate=44100,channels=1 ! avenc_aac ! aacparse",
+            Some([0x50, 0x40]),
+        ),
+    ] {
+        write_fixture(&format!(
+            "matroskamux name=mux ! filesink location=\"{}\" \
+             videotestsrc num-buffers=250 ! video/x-raw,width=64,height=64,framerate=10/1,format=I420 \
+             ! x264enc key-int-max=50 bframes=2 ! h264parse ! mux. \
+             audiotestsrc num-buffers=300 timestamp-offset=11000000000 \
+             ! audio/x-raw,{sound} ! mux.",
+            film.display(),
+        ));
+        let plan = RemuxPlan::new(&film, Some(0)).expect("an H.264 film has a plan");
+        // Five seconds each; the sound goes from 11 s to over 17 s.
+        for (index, sounds) in [(0, false), (2, true), (3, true), (2, true), (3, true)] {
+            let segment = plan
+                .segment(&film, index, &AtomicBool::new(false))
+                .unwrap_or_else(|err| panic!("{sound}, segment {index}: {err}"));
+            std::fs::write(&cut, &segment).unwrap();
+            let heard = ticks_after_first_picture(&cut, "tsdemux", "aacparse ! avdec_aac !");
+            std::fs::remove_file(&cut).unwrap();
+            assert_eq!(!heard.is_empty(), sounds, "{sound}, segment {index}");
+            if let Some([profile_and_rate, channels]) = header {
+                let packet = segment
+                    .windows(4)
+                    .position(|bytes| bytes == [0, 0, 1, 0xC0])
+                    .expect("the segment has sound");
+                // The PES header ends as many bytes past its ninth as that says.
+                let adts = &segment[packet + 9 + usize::from(segment[packet + 8])..];
+                assert_eq!((adts[0], adts[1] & 0xF6), (0xFF, 0xF0), "an ADTS header");
+                assert_eq!(
+                    [adts[2] & 0xFD, adts[3] & 0xC0],
+                    [profile_and_rate, channels],
+                    "segment {index}"
+                );
+            }
+        }
+        std::fs::remove_file(&film).unwrap();
+    }
 }
 
 /// The presentation times of the PES packets of `stream_id` in an MPEG-TS
