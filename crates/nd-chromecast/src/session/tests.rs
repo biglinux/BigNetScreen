@@ -191,9 +191,18 @@ fn film_source(
 /// The person may pause a resumed film before the receiver fetches it.
 #[tokio::test(flavor = "multi_thread")]
 async fn early_pause_holds_the_stream() {
+    pause_before_the_fetch("http-early", false).await;
+}
+
+/// Some receivers may say that they play before they fetch anything.
+#[tokio::test(flavor = "multi_thread")]
+async fn early_playing_lets_the_pause_in() {
+    pause_before_the_fetch("http-eager", true).await;
+}
+
+async fn pause_before_the_fetch(identity: &'static str, says_so_first: bool) {
     use nd_core::media::{MediaCommand, PlaybackStart};
-    let film = test_film("http-early-film", 6, 6);
-    let identity = "http-early";
+    let film = test_film(&format!("{identity}-film"), 6, 6);
     let receiver = TestReceiver::start(identity, |_| Some(json!({"type": "MEDIA_STATUS"}))).await;
     let control = FilePlaybackControl::default();
     let start = PlaybackStart {
@@ -216,6 +225,16 @@ async fn early_pause_holds_the_stream() {
         let waiting = control.state();
         assert_eq!((waiting.seconds, waiting.paused), (1.0, false));
         control.command(&MediaCommand::TogglePause).unwrap();
+        let plays = || {
+            receiver.say(
+                NS_MEDIA,
+                json!({"type": "MEDIA_STATUS", "status": [{"playerState": "PLAYING"}]}),
+            );
+        };
+        if says_so_first {
+            plays();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
         let mut stream = open_stream(&receiver).await;
         let mut shown = tokio::io::sink();
         let watching = tokio::io::copy(&mut stream, &mut shown);
@@ -223,10 +242,9 @@ async fn early_pause_holds_the_stream() {
             while status.state() != SinkState::Streaming {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
-            receiver.say(
-                NS_MEDIA,
-                json!({"type": "MEDIA_STATUS", "status": [{"playerState": "PLAYING"}]}),
-            );
+            if !says_so_first {
+                plays();
+            }
             tokio::time::sleep(Duration::from_millis(500)).await;
             let held = control.state();
             tokio::time::sleep(Duration::from_millis(500)).await;
@@ -364,6 +382,7 @@ fn load_failure_is_an_error() {
     let mut media = LoadedStream {
         url: "http://192.0.2.1/stream".into(),
         session_id: None,
+        plays: false,
     };
     let outcome = receiver_event(Some(event), &app, &mut media, None);
     let err = outcome.expect("it ends the session").unwrap_err();
@@ -386,6 +405,7 @@ fn only_our_app_ends_the_session() {
     let mut media = LoadedStream {
         url: "http://192.0.2.1/stream".into(),
         session_id: Some(7),
+        plays: false,
     };
     let outcome = receiver_event(Some(failed("ours", NS_MEDIA)), &app, &mut media, None);
     assert!(matches!(outcome, Some(Err(_))), "{outcome:?}");
@@ -414,6 +434,7 @@ fn dropped_stream_ends_the_session() {
     let media = |session_id| LoadedStream {
         url: "http://192.0.2.1/stream".into(),
         session_id,
+        plays: false,
     };
     let idle = |reason: &str| {
         json!({"type": "MEDIA_STATUS", "status": [{
