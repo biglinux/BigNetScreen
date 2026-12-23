@@ -623,7 +623,23 @@ async fn film_plays_out_before_stop() {
 /// long after its end is still told to play it.
 #[tokio::test]
 async fn clip_shorter_than_the_handshake_plays() {
-    let path = test_film("clip", 1);
+    let actions = play_clip("200 OK").await;
+    assert!(actions.iter().any(|action| action == "Play"), "{actions:?}");
+}
+
+/// A set that asks for the ended clip again, and gets nothing, refuses the
+/// hand-over: the queue goes on to the next item.
+#[tokio::test]
+async fn refused_ended_clip_is_passed_over() {
+    let actions = play_clip("500 Internal Server Error").await;
+    assert!(actions.iter().all(|action| action != "Play"), "{actions:?}");
+}
+
+/// Plays a one second clip on a set that fetches it at once and answers
+/// `SetAVTransportURI` with `answer_to_uri` after its end, and returns what the set
+/// was asked.
+async fn play_clip(answer_to_uri: &'static str) -> Vec<String> {
+    let path = test_film(&format!("clip-{}", &answer_to_uri[..3]), 1);
     let source = CaptureSource::media_file(
         nd_core::capture::MediaPlayback {
             control: None,
@@ -657,6 +673,7 @@ async fn clip_shorter_than_the_handshake_plays() {
             .unwrap();
         actions.lock().unwrap().push(action.clone());
         let mut reply = String::new();
+        let mut outcome = "200 OK";
         match action.as_str() {
             "SetAVTransportURI" => {
                 let url = crate::upnp::tag_text(&body, "CurrentURI").unwrap();
@@ -666,13 +683,17 @@ async fn clip_shorter_than_the_handshake_plays() {
                     while matches!(client.read(&mut buffer).await, Ok(n) if n > 0) {}
                 });
                 tokio::time::sleep(Duration::from_secs(4)).await;
+                outcome = answer_to_uri;
             }
             "GetTransportInfo" => {
                 reply = "<CurrentTransportState>STOPPED</CurrentTransportState>".into();
             }
             _ => {}
         }
-        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", reply.len());
+        let head = format!(
+            "HTTP/1.1 {outcome}\r\nContent-Length: {}\r\n\r\n",
+            reply.len()
+        );
         // The sender may have given up on the answer.
         let _ = socket.write_all((head + &reply).as_bytes()).await;
     };
@@ -703,6 +724,5 @@ async fn clip_shorter_than_the_handshake_plays() {
     nd_core::settings::set_in_memory(&previous);
     std::fs::remove_file(path).unwrap();
     result.expect("the session ends with the clip").unwrap();
-    let actions = actions.into_inner().unwrap();
-    assert!(actions.iter().any(|action| action == "Play"), "{actions:?}");
+    actions.into_inner().unwrap()
 }
