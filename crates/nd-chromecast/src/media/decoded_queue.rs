@@ -180,18 +180,21 @@ impl<'a> DecodedQueue<'a> {
     }
 
     /// The item as the sink captures it, at the frame the television shows it
-    /// in.
-    async fn source(&self, file: &MediaItem, control: &FilePlaybackControl) -> CaptureSource {
-        let frame = {
-            let source = file.source();
-            let height = self.start.map_or(0, |start| start.height);
-            tokio::task::spawn_blocking(move || nd_core::media::tv_frame(&source, height))
-                .await
-                .ok()
-                .flatten()
-                .unwrap_or((1920, 1080))
+    /// in. `None` once stopped.
+    async fn source(
+        &mut self,
+        file: &MediaItem,
+        control: &FilePlaybackControl,
+    ) -> Option<CaptureSource> {
+        let source = file.source();
+        let height = self.start.map_or(0, |start| start.height);
+        let reading =
+            tokio::task::spawn_blocking(move || nd_core::media::tv_frame(&source, height));
+        let frame = tokio::select! {
+            frame = reading => frame.ok().flatten().unwrap_or((1920, 1080)),
+            () = stopped(&mut self.cancelled) => return None,
         };
-        CaptureSource::media_file(
+        Some(CaptureSource::media_file(
             MediaPlayback {
                 source: file.source(),
                 kind: file.kind(),
@@ -201,7 +204,7 @@ impl<'a> DecodedQueue<'a> {
                 tracks: file.tracks(),
             },
             frame,
-        )
+        ))
     }
 
     /// Streams one item until it ends, is skipped, sought or cancelled. The
@@ -211,10 +214,8 @@ impl<'a> DecodedQueue<'a> {
         if !self.read_tv_volume().await {
             return Ok(ItemEnd::Stop);
         }
-        let mut cancelled = self.cancelled.clone();
-        let source = tokio::select! {
-            source = self.source(file, &control) => source,
-            () = stopped(&mut cancelled) => return Ok(ItemEnd::Stop),
+        let Some(source) = self.source(file, &control).await else {
+            return Ok(ItemEnd::Stop);
         };
         let sink = self.sink.clone();
         let playing = sink.start_stream(source);

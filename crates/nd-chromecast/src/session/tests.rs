@@ -200,19 +200,22 @@ async fn early_playing_lets_the_pause_in() {
     pause_before_the_fetch("http-eager", true).await;
 }
 
-async fn pause_before_the_fetch(identity: &'static str, says_so_first: bool) {
-    use nd_core::media::{MediaCommand, PlaybackStart};
-    let film = test_film(&format!("{identity}-film"), 6, 6);
-    let receiver = TestReceiver::start(identity, |_| Some(json!({"type": "MEDIA_STATUS"}))).await;
-    let control = FilePlaybackControl::default();
-    let start = PlaybackStart {
+fn from_its_first_second() -> nd_core::media::PlaybackStart {
+    nd_core::media::PlaybackStart {
         seconds: 1.0,
         paused: false,
         volume: 1.0,
         muted: false,
         height: 0,
-    };
-    let source = film_source(&film, &control, Some(start));
+    }
+}
+
+async fn pause_before_the_fetch(identity: &'static str, says_so_first: bool) {
+    use nd_core::media::MediaCommand;
+    let film = test_film(&format!("{identity}-film"), 6, 6);
+    let receiver = TestReceiver::start(identity, |_| Some(json!({"type": "MEDIA_STATUS"}))).await;
+    let control = FilePlaybackControl::default();
+    let source = film_source(&film, &control, Some(from_its_first_second()));
     let status = SinkStatus::new();
     let (handle, cancelled) = cancellation();
     let (ip, port) = (receiver.address.ip(), receiver.address.port());

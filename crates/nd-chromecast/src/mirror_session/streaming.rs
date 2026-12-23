@@ -310,7 +310,27 @@ pub(super) async fn stream(
         &playout_delay_ms,
     )?;
 
-    let mut picture_shown = signals.picture_shown.subscribe();
+    follow(
+        signals.picture_shown.subscribe(),
+        finished,
+        events,
+        controls,
+        status,
+        cancel,
+    )
+    .await
+}
+
+/// Lets the pauses in once the receiver shows the picture, and gives the
+/// session's [`outcome`].
+async fn follow(
+    mut picture_shown: tokio::sync::watch::Receiver<bool>,
+    finished: tokio::sync::oneshot::Receiver<Result<()>>,
+    events: pipeline::PipelineEvents,
+    controls: Option<&FilePlaybackControl>,
+    status: &SinkStatus,
+    cancel: &mut tokio::sync::watch::Receiver<bool>,
+) -> Result<()> {
     let outcome = outcome(finished, events, cancel);
     tokio::pin!(outcome);
     tokio::select! {
@@ -384,7 +404,7 @@ mod tests {
 
     /// The pipeline ends before the receiver has shown all of it.
     #[tokio::test]
-    async fn end_of_stream_waits_for_the_tracks() {
+    async fn end_of_stream_awaits_tracks() {
         let (signals, finished) = tokio::sync::oneshot::channel();
         let (mut bus, events) = futures::channel::mpsc::channel(1);
         let (_stop, mut cancel) = tokio::sync::watch::channel(false);
