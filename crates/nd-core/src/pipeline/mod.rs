@@ -47,8 +47,8 @@ pub use encoder_selection::{
 };
 pub use mirror::{MIRROR_AUDIO_SINK, MIRROR_VIDEO_SINK, mirror_pipeline_description};
 pub use scale::{
-    SCALE_CAPS, VideoTarget, delivered_capture_size, gpu_path_requested, negotiated_video_size,
-    pin_video_size,
+    SCALE_CAPS, VideoTarget, delivered_capture_size, gpu_path_requested, measured_video_size,
+    negotiated_video_size, pin_video_size,
 };
 pub use source::{
     AudioSource, CAPTURE_SOURCE_NAME, FILE_AUDIO_QUEUE_NAME, FILE_DECODER_NAME, FILE_MIXER_NAME,
@@ -111,6 +111,9 @@ pub async fn play(pipeline: &gst::Pipeline) -> Result<()> {
         .map_err(|err| NdError::Gst(err.to_string()))?;
     Ok(())
 }
+
+/// How long the picture of a share waits for its sound to begin.
+const SOUND_LIMIT_SECONDS: u32 = 10;
 
 /// How long [`stop`] waits for the elements to let go.
 const STOP_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -251,22 +254,28 @@ fn finish_file_sources(pipeline: &gst::Pipeline) {
 ///
 /// Every multiplexed path needs it (DLNA, the Cast fallback, Miracast): a
 /// file's tracks are decoded at their own pace, and a 60 Hz screen's picture
-/// reaches the muxer before its sound.
-fn start_mux_with_every_track(pipeline: &gst::Pipeline) {
+/// reaches the muxer before its sound. A picture whose sound does not come
+/// within `sound_limit` seconds of playing ends the pipeline with an error.
+fn start_mux_with_every_track(pipeline: &gst::Pipeline, sound_limit: u32) {
     let Some(mux) = pipeline.by_name("mux") else {
         return;
     };
     let held = Arc::new(Mutex::new(Vec::new()));
+    let waiting = Arc::new(AtomicBool::new(false));
     for pad in mux.sink_pads() {
         let release = held.clone();
+        let waiting = waiting.clone();
         let mux = mux.downgrade();
         let id = pad.add_probe(
             gst::PadProbeType::BLOCK | gst::PadProbeType::BUFFER | gst::PadProbeType::BUFFER_LIST,
             move |pad, _| {
-                if !mux
-                    .upgrade()
-                    .is_some_and(|mux| mux.sink_pads().iter().all(|pad| pad.has_current_caps()))
-                {
+                let Some(mux) = mux.upgrade() else {
+                    return gst::PadProbeReturn::Ok;
+                };
+                if !has_every_track(&mux) {
+                    if is_picture(pad) && !waiting.swap(true, Ordering::Relaxed) {
+                        report_missing_sound(&mux, sound_limit);
+                    }
                     return gst::PadProbeReturn::Ok;
                 }
                 let held: Vec<(gst::glib::WeakRef<gst::Pad>, gst::PadProbeId)> =
@@ -286,6 +295,42 @@ fn start_mux_with_every_track(pipeline: &gst::Pipeline) {
                 .unwrap_or_else(PoisonError::into_inner)
                 .push((pad.downgrade(), id));
         }
+    }
+}
+
+fn has_every_track(mux: &gst::Element) -> bool {
+    mux.sink_pads().iter().all(|pad| pad.has_current_caps())
+}
+
+fn is_picture(pad: &gst::Pad) -> bool {
+    pad.current_caps()
+        .and_then(|caps| Some(caps.structure(0)?.name().starts_with("video/")))
+        .unwrap_or(false)
+}
+
+/// Posts an error on `mux` once it has played `seconds` without its sound
+/// track. Paused time does not count: a live sound source gives nothing then.
+fn report_missing_sound(mux: &gst::Element, seconds: u32) {
+    let clock = gst::SystemClock::obtain();
+    let next = clock.new_single_shot_id(clock.time() + gst::ClockTime::SECOND);
+    let mux = mux.downgrade();
+    let scheduled = next.wait_async(move |_, _, _| {
+        let Some(mux) = mux.upgrade().filter(|mux| !has_every_track(mux)) else {
+            return;
+        };
+        let left = seconds - u32::from(mux.current_state() == gst::State::Playing);
+        if left > 0 {
+            report_missing_sound(&mux, left);
+        } else {
+            gst::element_error!(
+                mux,
+                gst::StreamError::Failed,
+                ("the sound source of this share gives no sound")
+            );
+        }
+    });
+    if let Err(err) = scheduled {
+        tracing::warn!(%err, "a missing sound source would go unnoticed");
     }
 }
 
@@ -350,7 +395,7 @@ pub fn build_configured_pipeline(
     }
     source::hold_to_virtual_card(&pipeline);
     finish_file_sources(&pipeline);
-    start_mux_with_every_track(&pipeline);
+    start_mux_with_every_track(&pipeline, SOUND_LIMIT_SECONDS);
 
     // Bounded: a pipeline nobody drains must not grow without limit, and
     // `try_send` drops what does not fit rather than block a streaming thread.
@@ -379,6 +424,16 @@ pub fn build_configured_pipeline(
     Ok((pipeline, rx))
 }
 
+/// What kind of error it is, without its text: one from an HTTP source can
+/// repeat credentials or redirected URLs.
+fn error_category(error: &gst::glib::Error) -> String {
+    format!(
+        "resource={:?}; stream={:?}",
+        error.kind::<gst::ResourceError>(),
+        error.kind::<gst::StreamError>()
+    )
+}
+
 /// Turns one bus message into a [`PipelineEvent`], from a streaming thread.
 fn forward_bus_message(
     message: &gst::Message,
@@ -398,17 +453,11 @@ fn forward_bus_message(
     };
     match message.view() {
         gst::MessageView::Error(err) => {
-            // Errors from an HTTP source can repeat credentials or redirected
-            // URLs, so online media reports error categories only.
             let (message, details) = if remote_media {
                 (
                     "Could not read or decode the online media. Check the link and connection."
                         .to_string(),
-                    format!(
-                        "resource={:?}; stream={:?}",
-                        err.error().kind::<gst::ResourceError>(),
-                        err.error().kind::<gst::StreamError>()
-                    ),
+                    error_category(&err.error()),
                 )
             } else {
                 (
@@ -426,11 +475,7 @@ fn forward_bus_message(
         // out of the bounded channel.
         gst::MessageView::Warning(warning) => {
             let message = if remote_media {
-                format!(
-                    "online media warning (resource={:?}; stream={:?})",
-                    warning.error().kind::<gst::ResourceError>(),
-                    warning.error().kind::<gst::StreamError>()
-                )
+                format!("online media: {}", error_category(&warning.error()))
             } else {
                 warning.error().to_string()
             };
@@ -438,27 +483,33 @@ fn forward_bus_message(
         }
         gst::MessageView::Eos(_) => send(PipelineEvent::Eos),
         gst::MessageView::Latency(_) => {
-            // A bin does not redistribute latency by itself. Hardware encoders
-            // often learn their delay from the first caps, after PLAYING, and
-            // without a recalculation the synchronised sinks drop every frame
-            // as late. The query walks the whole graph, so it leaves this
-            // streaming thread; a burst of messages shares one thread, and
-            // one arriving mid-query runs it again.
-            if let Some(pipeline) = pipeline.upgrade()
-                && !recalculating.swap(true, Ordering::AcqRel)
-            {
-                let recalculating = recalculating.clone();
-                std::thread::spawn(move || {
-                    recalculating.store(false, Ordering::Release);
-                    match pipeline.recalculate_latency() {
-                        Ok(()) => tracing::debug!("pipeline latency recalculated"),
-                        Err(err) => tracing::debug!(%err, "latency could not be recalculated"),
-                    }
-                });
+            if let Some(pipeline) = pipeline.upgrade() {
+                recalculate_latency(pipeline, recalculating);
             }
         }
         _ => {}
     }
+}
+
+/// Spreads a changed latency over the pipeline, which a bin does not do by
+/// itself. Hardware encoders often learn their delay from the first caps,
+/// after PLAYING, and the synchronised sinks would drop every frame as late.
+///
+/// The query walks the whole graph, so it leaves the caller's streaming
+/// thread; a burst of messages shares one thread, and one arriving mid-query
+/// runs it again.
+fn recalculate_latency(pipeline: gst::Pipeline, recalculating: &Arc<AtomicBool>) {
+    if recalculating.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let recalculating = recalculating.clone();
+    std::thread::spawn(move || {
+        recalculating.store(false, Ordering::Release);
+        match pipeline.recalculate_latency() {
+            Ok(()) => tracing::debug!("pipeline latency recalculated"),
+            Err(err) => tracing::debug!(%err, "latency could not be recalculated"),
+        }
+    });
 }
 
 /// Takes the pipeline to `Null` when it goes out of scope.
@@ -542,6 +593,39 @@ mod tests {
         assert!(start.elapsed() < STOP_LIMIT * 3 / 2);
     }
 
+    #[test]
+    fn silent_sound_source_is_reported() {
+        init().unwrap();
+        let guard = PipelineGuard::new(
+            gst::parse::launch(
+                "mpegtsmux name=mux ! fakesink \
+                 videotestsrc is-live=true ! video/x-raw,width=320,height=240 \
+                 ! x264enc tune=zerolatency speed-preset=ultrafast ! h264parse ! mux. \
+                 audiotestsrc is-live=true ! valve drop=true ! avenc_aac ! aacparse ! mux.",
+            )
+            .unwrap()
+            .downcast::<gst::Pipeline>()
+            .unwrap(),
+        );
+        let pipeline = guard.pipeline();
+        start_mux_with_every_track(pipeline, 1);
+        let bus = pipeline.bus().unwrap();
+        let next_error = |seconds| {
+            bus.timed_pop_filtered(
+                gst::ClockTime::from_seconds(seconds),
+                &[gst::MessageType::Error],
+            )
+        };
+        pipeline.set_state(gst::State::Paused).unwrap();
+        assert!(next_error(2).is_none(), "nothing plays while paused");
+        pipeline.set_state(gst::State::Playing).unwrap();
+        let error = next_error(5).expect("the picture would wait for ever");
+        assert_eq!(
+            error.src(),
+            pipeline.by_name("mux").as_ref().map(|m| m.upcast_ref())
+        );
+    }
+
     /// Freed while its queue still runs, a branch takes the process with it.
     #[test]
     fn unfed_sound_stays_stopped() {
@@ -619,25 +703,30 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
+    /// Half a second of film at 30 pictures a second.
+    fn short_film(with_audio: bool) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "nd-video-eos-{}-{with_audio}.mkv",
+            std::process::id()
+        ));
+        let audio = if with_audio {
+            "audiotestsrc num-buffers=22 ! audio/x-raw,rate=48000 ! vorbisenc ! mux."
+        } else {
+            ""
+        };
+        write_test_media(&format!(
+            "videotestsrc num-buffers=15 ! video/x-raw,width=320,height=240,framerate=30/1 ! vp8enc deadline=1 ! matroskamux name=mux ! filesink location={} {audio}",
+            quoted(&path)
+        ));
+        path
+    }
+
     #[tokio::test]
     async fn finite_video_keeps_frames_and_ends() {
         use futures::StreamExt;
         init().unwrap();
         for with_audio in [false, true] {
-            let path = std::env::temp_dir().join(format!(
-                "nd-video-eos-{}-{with_audio}.mkv",
-                std::process::id()
-            ));
-            let audio = if with_audio {
-                "audiotestsrc num-buffers=22 ! audio/x-raw,rate=48000 ! vorbisenc ! mux."
-            } else {
-                ""
-            };
-            let description = format!(
-                "videotestsrc num-buffers=15 ! video/x-raw,width=320,height=240,framerate=30/1 ! vp8enc deadline=1 ! matroskamux name=mux ! filesink location={} {audio}",
-                quoted(&path)
-            );
-            crate::pipeline::write_test_media(&description);
+            let path = short_film(with_audio);
             let video = VideoSource::Media {
                 source: crate::media::MediaSource::File(path.clone()),
                 kind: crate::media::MediaKind::Video,
@@ -748,18 +837,14 @@ mod tests {
                 encoder,
                 ..Default::default()
             };
-            assert!(
-                encoder.encoder_description(&base).contains("cabac=false"),
-                "{encoder:?} must not use CABAC on constrained baseline"
-            );
             let high = StreamConfig {
                 profile: H264Profile::High,
                 ..base
             };
-            assert!(
-                encoder.encoder_description(&high).contains("cabac=true"),
-                "{encoder:?} should use CABAC once the profile allows it"
-            );
+            for (cfg, setting) in [(base, "cabac=false"), (high, "cabac=true")] {
+                let description = encoder.encoder_description(&cfg);
+                assert!(description.contains(setting), "{encoder:?}: {description}");
+            }
         }
 
         // Miracast pins the profile itself: the Wi-Fi Display specification
@@ -777,27 +862,18 @@ mod tests {
         assert!(wfd.contains("cabac=false"), "{wfd}");
 
         // Cast mirroring takes whatever the session decided.
-        assert!(
-            mirror_pipeline_description(
-                &high,
+        for (cfg, profile) in [
+            (high, "profile=high"),
+            (StreamConfig::default(), "profile=constrained-baseline"),
+        ] {
+            let mirrored = mirror_pipeline_description(
+                &cfg,
                 &VideoSource::Test,
                 CHROMECAST_MAX_RESOLUTION,
-                false
-            )
-            .contains("profile=high"),
-            "the mirroring caps have to follow the configuration"
-        );
-        let base = StreamConfig::default();
-        assert!(
-            mirror_pipeline_description(
-                &base,
-                &VideoSource::Test,
-                CHROMECAST_MAX_RESOLUTION,
-                false
-            )
-            .contains("profile=constrained-baseline"),
-            "and default to what every path assumed before there was a choice"
-        );
+                false,
+            );
+            assert!(mirrored.contains(profile), "{mirrored}");
+        }
     }
 
     #[test]

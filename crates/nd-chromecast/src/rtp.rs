@@ -387,7 +387,7 @@ mod tests {
     /// Laid out as Open Screen's `RtpPacketParser` reads it: the count in the
     /// low bits of byte 12, the extension after the reference frame id.
     #[test]
-    fn first_packet_carries_the_new_playout_delay() {
+    fn first_packet_carries_new_delay() {
         let mut p = Packetizer::new(1, 101);
         let payload = vec![0x5A; 5_000];
         let packets = p.packetize(&Frame {

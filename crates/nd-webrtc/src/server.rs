@@ -189,65 +189,71 @@ pub fn serve(listener: TcpListener, config: FrontDoorConfig) -> Result<FrontDoor
     let local_addr = listener
         .local_addr()
         .map_err(|e| nd_core::NdError::Network(e.to_string()))?;
-    let (stop, mut stopped) = tokio::sync::watch::channel(false);
+    let (stop, stopped) = tokio::sync::watch::channel(false);
     let shared = Arc::new(Shared {
         config,
         guards: Mutex::new(PinGuards::default()),
         connections: Mutex::new(HashMap::new()),
     });
-    tokio::spawn(async move {
-        // Dropping the front door must close existing HTTP sessions too, not
-        // leave token-bearing keep-alive tasks alive after publication ends.
-        let mut clients = tokio::task::JoinSet::new();
-        loop {
-            if *stopped.borrow() {
-                break;
-            }
-            let accepted = tokio::select! {
-                biased;
-                _ = stopped.changed() => break,
-                _ = clients.join_next(), if !clients.is_empty() => continue,
-                accepted = listener.accept() => accepted,
-            };
-            let (stream, peer) = match accepted {
-                Ok(pair) => pair,
-                Err(err) => {
-                    nd_core::stream_server::after_accept_error(&err).await;
-                    continue;
-                }
-            };
-            if clients.len() >= MAX_CLIENTS {
-                drop(stream);
-                continue;
-            }
-            let Some(connection) = PeerConnection::admit(&shared, peer.ip()) else {
-                drop(stream);
-                continue;
-            };
-            let shared = shared.clone();
-            clients.spawn(async move {
-                let _connection = connection;
-                let service = service_fn(move |request| handle(shared.clone(), peer, request));
-                let mut http = hyper::server::conn::http1::Builder::new();
-                http.keep_alive(false)
-                    .max_buf_size(16 * 1024)
-                    .timer(TokioTimer::new())
-                    .header_read_timeout(REQUEST_READ_TIMEOUT);
-                let result = tokio::time::timeout(
-                    CONNECTION_TIMEOUT,
-                    http.serve_connection(TokioIo::new(stream), service),
-                )
-                .await;
-                match result {
-                    Ok(Ok(())) => {}
-                    Ok(Err(err)) => tracing::debug!(%peer, %err, "front door connection failed"),
-                    Err(_) => tracing::debug!(%peer, "front door connection timed out"),
-                }
-            });
-        }
-        tracing::debug!("front door closed");
-    });
+    tokio::spawn(admit_clients(listener, shared, stopped));
     Ok(FrontDoor { local_addr, stop })
+}
+
+/// Answers clients until the front door is dropped. That closes the open HTTP
+/// sessions too: a keep-alive task would outlive the token it carries.
+async fn admit_clients(
+    listener: TcpListener,
+    shared: Arc<Shared>,
+    mut stopped: tokio::sync::watch::Receiver<bool>,
+) {
+    let mut clients = tokio::task::JoinSet::new();
+    loop {
+        if *stopped.borrow() {
+            break;
+        }
+        let accepted = tokio::select! {
+            biased;
+            _ = stopped.changed() => break,
+            _ = clients.join_next(), if !clients.is_empty() => continue,
+            accepted = listener.accept() => accepted,
+        };
+        let (stream, peer) = match accepted {
+            Ok(pair) => pair,
+            Err(err) => {
+                nd_core::stream_server::after_accept_error(&err).await;
+                continue;
+            }
+        };
+        if clients.len() >= MAX_CLIENTS {
+            drop(stream);
+            continue;
+        }
+        let Some(connection) = PeerConnection::admit(&shared, peer.ip()) else {
+            drop(stream);
+            continue;
+        };
+        clients.spawn(serve_client(stream, peer, connection));
+    }
+    tracing::debug!("front door closed");
+}
+
+async fn serve_client(stream: TcpStream, peer: SocketAddr, connection: PeerConnection) {
+    let service = service_fn(|request| handle(connection.shared.clone(), peer, request));
+    let mut http = hyper::server::conn::http1::Builder::new();
+    http.keep_alive(false)
+        .max_buf_size(16 * 1024)
+        .timer(TokioTimer::new())
+        .header_read_timeout(REQUEST_READ_TIMEOUT);
+    let result = tokio::time::timeout(
+        CONNECTION_TIMEOUT,
+        http.serve_connection(TokioIo::new(stream), service),
+    )
+    .await;
+    match result {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => tracing::debug!(%peer, %err, "front door connection failed"),
+        Err(_) => tracing::debug!(%peer, "front door connection timed out"),
+    }
 }
 
 type Reply = Response<Full<Bytes>>;
@@ -411,81 +417,22 @@ fn record_pin_attempt(
 /// trickle ICE, and back the content type and the resource `Location`, which
 /// is rewritten to carry the token so the browser can `PATCH`/`DELETE` it.
 async fn forward(shared: &Shared, request: Request<Incoming>, upstream_path: &str) -> Reply {
-    let method = request.method().clone();
-    let content_type = request.headers().get(http::header::CONTENT_TYPE).cloned();
-    let if_match = request.headers().get(http::header::IF_MATCH).cloned();
+    let mut builder = Request::builder()
+        .method(request.method().clone())
+        .uri(upstream_path)
+        .header(http::header::HOST, "127.0.0.1");
+    for name in [http::header::CONTENT_TYPE, http::header::IF_MATCH] {
+        if let Some(value) = request.headers().get(&name) {
+            builder = builder.header(name, value);
+        }
+    }
     let Some(body) = read_body(request).await else {
         return reply(StatusCode::BAD_REQUEST, "");
     };
 
-    let upstream = async {
-        let stream = connect_upstream(shared.config.whep_port).await?;
-        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
-            .await
-            .map_err(|e| format!("handshake: {e}"))?;
-        tokio::spawn(async move {
-            let _ = connection.await;
-        });
-        let mut builder = Request::builder()
-            .method(method)
-            .uri(upstream_path)
-            .header(http::header::HOST, "127.0.0.1");
-        if let Some(value) = content_type {
-            builder = builder.header(http::header::CONTENT_TYPE, value);
-        }
-        if let Some(value) = if_match {
-            builder = builder.header(http::header::IF_MATCH, value);
-        }
-        let request = builder
-            .body(Full::new(body))
-            .map_err(|e| format!("request: {e}"))?;
-        let response = sender
-            .send_request(request)
-            .await
-            .map_err(|e| format!("send: {e}"))?;
-        let status = response.status();
-        let content_type = response.headers().get(http::header::CONTENT_TYPE).cloned();
-        let location = response.headers().get(http::header::LOCATION).cloned();
-        let body = http_body_util::Limited::new(response.into_body(), MAX_BODY_BYTES)
-            .collect()
-            .await
-            .map_err(|e| format!("body: {e}"))?
-            .to_bytes();
-        Ok::<_, String>((status, content_type, location, body))
-    };
-
+    let upstream = ask_upstream(shared.config.whep_port, builder, body);
     match tokio::time::timeout(UPSTREAM_TIMEOUT, upstream).await {
-        Ok(Ok((status, content_type, location, body))) => {
-            let mut response = reply(status, body);
-            if let Some(value) = content_type {
-                response
-                    .headers_mut()
-                    .insert(http::header::CONTENT_TYPE, value);
-            }
-            if let Some(value) = location {
-                // `/whep/resource/<id>` → `/whep/resource/<id>?token=…`; anything
-                // else would leave the browser a resource it cannot reach.
-                let with_token = value
-                    .to_str()
-                    .ok()
-                    .filter(|path| {
-                        path.starts_with('/')
-                            && !path.starts_with("//")
-                            && !path.contains(['?', '#'])
-                    })
-                    .and_then(|path| {
-                        HeaderValue::from_str(&format!("{path}?token={}", shared.config.token)).ok()
-                    });
-                let Some(with_token) = with_token else {
-                    tracing::warn!(location = ?value, "the WHEP element answered an unusual Location");
-                    return reply(StatusCode::BAD_GATEWAY, "");
-                };
-                response
-                    .headers_mut()
-                    .insert(http::header::LOCATION, with_token);
-            }
-            response
-        }
+        Ok(Ok(answer)) => reply_from_upstream(answer, &shared.config.token),
         Ok(Err(err)) => {
             tracing::warn!(%err, "the WHEP element did not answer");
             reply(StatusCode::BAD_GATEWAY, "")
@@ -495,6 +442,65 @@ async fn forward(shared: &Shared, request: Request<Incoming>, upstream_path: &st
             reply(StatusCode::GATEWAY_TIMEOUT, "")
         }
     }
+}
+
+/// Sends `body` to the element on loopback `port` and reads its whole answer.
+async fn ask_upstream(
+    port: u16,
+    builder: http::request::Builder,
+    body: Bytes,
+) -> std::result::Result<Response<Bytes>, String> {
+    let stream = connect_upstream(port).await?;
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+        .await
+        .map_err(|e| format!("handshake: {e}"))?;
+    tokio::spawn(async move {
+        let _ = connection.await;
+    });
+    let request = builder
+        .body(Full::new(body))
+        .map_err(|e| format!("request: {e}"))?;
+    let (head, body) = sender
+        .send_request(request)
+        .await
+        .map_err(|e| format!("send: {e}"))?
+        .into_parts();
+    let body = http_body_util::Limited::new(body, MAX_BODY_BYTES)
+        .collect()
+        .await
+        .map_err(|e| format!("body: {e}"))?
+        .to_bytes();
+    Ok(Response::from_parts(head, body))
+}
+
+/// What the receiver is told of the element's `answer`.
+fn reply_from_upstream(answer: Response<Bytes>, token: &str) -> Reply {
+    let (head, body) = answer.into_parts();
+    let mut response = reply(head.status, body);
+    if let Some(value) = head.headers.get(http::header::CONTENT_TYPE) {
+        response
+            .headers_mut()
+            .insert(http::header::CONTENT_TYPE, value.clone());
+    }
+    if let Some(value) = head.headers.get(http::header::LOCATION) {
+        // `/whep/resource/<id>` → `/whep/resource/<id>?token=…`; anything
+        // else would leave the browser a resource it cannot reach.
+        let with_token = value
+            .to_str()
+            .ok()
+            .filter(|path| {
+                path.starts_with('/') && !path.starts_with("//") && !path.contains(['?', '#'])
+            })
+            .and_then(|path| HeaderValue::from_str(&format!("{path}?token={token}")).ok());
+        let Some(with_token) = with_token else {
+            tracing::warn!(location = ?value, "the WHEP element answered an unusual Location");
+            return reply(StatusCode::BAD_GATEWAY, "");
+        };
+        response
+            .headers_mut()
+            .insert(http::header::LOCATION, with_token);
+    }
+    response
 }
 
 /// Connects to the element, retrying while it is still coming up.

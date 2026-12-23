@@ -14,6 +14,7 @@
 mod dialogs;
 mod service_link;
 mod session;
+mod window;
 mod wording;
 
 use std::cell::Cell;
@@ -362,74 +363,10 @@ impl Component for AppModel {
             .widgets()
             .files_slot
             .append(model.media.widget());
-        let compact = adw::Breakpoint::new(
-            adw::BreakpointCondition::parse("max-width: 860px").expect("valid breakpoint"),
-        );
-        compact.add_setter(&widgets.split, "collapsed", Some(&true.to_value()));
-        compact.add_setter(&widgets.split, "show-sidebar", Some(&false.to_value()));
-        compact.add_setter(&widgets.sidebar_button, "visible", Some(&true.to_value()));
-        big_gtk_kit::breakpoint::add(&root, compact);
-        let split = widgets.split.downgrade();
-        widgets.sidebar_button.connect_clicked(move |_| {
-            if let Some(split) = split.upgrade() {
-                split.set_show_sidebar(true);
-            }
-        });
-
-        for (name, message) in [
-            ("settings", (|| AppMsg::ShowSettings) as fn() -> AppMsg),
-            ("about", || AppMsg::About),
-        ] {
-            let action = gtk::gio::SimpleAction::new(name, None);
-            let input = sender.input_sender().clone();
-            action.connect_activate(move |_, _| input.emit(message()));
-            root.add_action(&action);
-        }
-
-        let ndi_installing = model.ndi_installing.clone();
-        let allow_close = model.allow_close.clone();
-        let close_input = sender.input_sender().clone();
-        root.connect_close_request(move |_| {
-            if allow_close.get() {
-                return gtk::glib::Propagation::Proceed;
-            }
-            if !ndi_installing.get() {
-                close_input.emit(AppMsg::CloseRequested);
-            }
-            gtk::glib::Propagation::Stop
-        });
-
-        // Ctrl+Q closes through the window, so the close request still
-        // flushes preferences; F5 searches again; Ctrl+, opens the settings.
-        let shortcuts = gtk::ShortcutController::new();
-        shortcuts.set_scope(gtk::ShortcutScope::Managed);
-        let add = |trigger: &str, action: gtk::CallbackAction| {
-            shortcuts.add_shortcut(gtk::Shortcut::new(
-                gtk::ShortcutTrigger::parse_string(trigger),
-                Some(action),
-            ));
-        };
-        let emit = |message: fn() -> AppMsg| {
-            let input = sender.input_sender().clone();
-            gtk::CallbackAction::new(move |_, _| {
-                input.emit(message());
-                gtk::glib::Propagation::Stop
-            })
-        };
-        let window = root.downgrade();
-        add(
-            "<Control>q",
-            gtk::CallbackAction::new(move |_, _| {
-                if let Some(window) = window.upgrade() {
-                    window.close();
-                }
-                gtk::glib::Propagation::Stop
-            }),
-        );
-        add("F5", emit(|| AppMsg::Rescan));
-        add("<Control>comma", emit(|| AppMsg::ShowSettings));
-        root.add_controller(shortcuts);
-
+        window::hide_sidebar_when_narrow(&root, &widgets.split, &widgets.sidebar_button);
+        window::add_actions(&root, &sender);
+        window::add_shortcuts(&root, &sender);
+        model.close_through_the_app(&root, &sender);
         // The file may have been edited while another window was in front.
         let settings_input = model.settings_page.sender().clone();
         root.connect_is_active_notify(move |window| {
@@ -437,34 +374,7 @@ impl Component for AppModel {
                 settings_input.emit(SettingsMsg::Refresh);
             }
         });
-
-        let mapped = std::cell::Cell::new(false);
-        root.connect_map(move |window| {
-            if mapped.replace(true) {
-                return;
-            }
-            tracing::info!(
-                elapsed_ms = crate::STARTED.elapsed().as_millis() as u64,
-                renderer = ?window.renderer().map(|renderer| renderer.type_().name()),
-                "main window mapped"
-            );
-            if let Some(clock) = window.frame_clock() {
-                let handler = std::rc::Rc::new(std::cell::Cell::new(None));
-                let id = clock.connect_after_paint({
-                    let handler = handler.clone();
-                    move |clock| {
-                        tracing::info!(
-                            elapsed_ms = crate::STARTED.elapsed().as_millis() as u64,
-                            "first window frame rendered"
-                        );
-                        if let Some(id) = handler.take() {
-                            clock.disconnect(id);
-                        }
-                    }
-                });
-                handler.set(Some(id));
-            }
-        });
+        window::log_first_frame(&root);
 
         follow_the_service(&sender);
 
@@ -479,31 +389,7 @@ impl Component for AppModel {
         root: &Self::Root,
     ) {
         match message {
-            AppMsg::CloseRequested => {
-                if !self.settings_changed {
-                    self.allow_close.set(true);
-                    root.close();
-                    return;
-                }
-                let service = self.service.clone();
-                sender.oneshot_command(async move {
-                    let result = relm4::spawn_blocking(settings::persist)
-                        .await
-                        .map_err(|err| err.to_string())
-                        .and_then(|result| result.map_err(|err| err.to_string()));
-                    if result.is_ok()
-                        && let Some(service) = service
-                    {
-                        // Closing before the debounce fires must still notify the service.
-                        let _ = tokio::time::timeout(
-                            Duration::from_secs(10),
-                            service.reload_settings(),
-                        )
-                        .await;
-                    }
-                    AppCmd::PreferencesFlushed(result)
-                });
-            }
+            AppMsg::CloseRequested => self.close_requested(root, &sender),
             AppMsg::Share(share) => {
                 self.share = share;
                 if let Some(source) = share.source() {
@@ -517,21 +403,7 @@ impl Component for AppModel {
             AppMsg::OptionsChanged(settings) => {
                 self.settings_page.emit(SettingsMsg::Replace(settings));
             }
-            AppMsg::ShowSettings => {
-                let dialog = self
-                    .settings_dialog
-                    .as_ref()
-                    .and_then(WeakDialog::upgrade)
-                    .unwrap_or_else(|| {
-                        Dialog::builder(Some(root))
-                            .title(tr!("Settings"))
-                            .content_width(560)
-                            .child(&self.settings_view)
-                            .build()
-                    });
-                self.settings_dialog = Some(dialog.downgrade());
-                dialog.present();
-            }
+            AppMsg::ShowSettings => self.show_settings(root),
             // The service checks the plugins and refuses with a reason the
             // status line explains.
             AppMsg::PublishNdi => {
@@ -604,17 +476,7 @@ impl Component for AppModel {
             AppMsg::ShowIssues => {
                 dialogs::issues(root, &self.state.issues, sender.input_sender().clone())
             }
-            AppMsg::ShowFailure => {
-                // The banner may be closing over a refusal that is already gone.
-                let detail = self.refusal().unwrap_or(&self.state.status.detail);
-                if let Some(reason) = detail.strip_prefix(SAVE_FAILED) {
-                    dialogs::settings_failure(root, reason.trim_start_matches(": "));
-                } else {
-                    let summary = known_refusal(detail)
-                        .unwrap_or_else(|| tr!("The details below say what went wrong."));
-                    dialogs::failure(root, &summary, detail, sender.input_sender().clone());
-                }
-            }
+            AppMsg::ShowFailure => self.show_failure(root, &sender),
             AppMsg::SettingsChanged(new) => {
                 self.settings_changed = true;
                 self.failure = None;
@@ -656,21 +518,7 @@ impl Component for AppModel {
         // relm4 prints its `update_cmd_with_view` span only when an event
         // happens inside it, so a variant that logs nothing would leave no
         // trace that it arrived.
-        tracing::debug!(
-            kind = match &message {
-                AppCmd::NdiInstalled(_) => "ndi-installed",
-                AppCmd::NdiInstallOffer(_) => "ndi-install-offer",
-                AppCmd::Connected(_) => "connected",
-                AppCmd::Unreachable(_) => "unreachable",
-                AppCmd::State(_) => "state",
-                AppCmd::Screens { .. } => "screens",
-                AppCmd::Refused(_) | AppCmd::ShareRefused(_) => "refused",
-                AppCmd::Started => "started",
-                AppCmd::Done => "done",
-                AppCmd::PreferencesFlushed(_) => "preferences-flushed",
-            },
-            "command output arrived"
-        );
+        tracing::debug!(kind = message.kind(), "command output arrived");
         match message {
             AppCmd::Done => return,
             AppCmd::Started => self.starting = false,
@@ -703,47 +551,32 @@ impl Component for AppModel {
                 tracing::info!("connected to the session service");
                 self.service = Some(connection.0);
             }
-            AppCmd::Unreachable(failure) => {
-                tracing::error!(?failure, "the session service could not be reached");
-                self.service = None;
-                self.pending = None;
-                self.starting = false;
-                self.state = ServiceState::default();
-                self.options.emit(OptionsMsg::VirtualAvailable(false));
-                self.push_devices();
-                self.push_session();
-                self.push_media_status();
-                if failure == LinkFailure::NotInstalled {
-                    self.push_discovery(Discovery::NotInstalled);
-                    self.status = tr!("Sharing service not installed");
-                } else {
-                    self.push_discovery(Discovery::Unreachable);
-                    self.status = tr!("Reconnecting to the sharing service…");
-                }
-            }
-            AppCmd::Screens { id, mut screens } => {
-                let monitor = SourceType::Monitor.as_str();
-                match screens.len() {
-                    0 => self.cast(id, monitor.to_string(), &sender),
-                    1 => {
-                        let (name, _) = screens.remove(0);
-                        self.cast(id, format!("{monitor}:{name}"), &sender);
-                    }
-                    _ => {
-                        self.starting = false;
-                        dialogs::choose_screen(root, id, &screens, sender.input_sender().clone());
-                    }
-                }
-            }
+            AppCmd::Unreachable(failure) => self.service_lost(&failure),
+            AppCmd::Screens { id, screens } => self.screens_found(id, &screens, root, &sender),
             AppCmd::Refused(reason) => self.refused(reason, root),
-            AppCmd::ShareRefused(reason) => {
-                self.starting = false;
-                self.refused(reason, root);
-            }
+            AppCmd::ShareRefused(reason) => self.share_refused(reason, root),
             AppCmd::State(state) => self.apply_state(*state, &sender),
         }
 
         self.update_view(widgets, sender);
+    }
+}
+
+impl AppCmd {
+    /// The variant's name, for the log.
+    fn kind(&self) -> &'static str {
+        match self {
+            AppCmd::NdiInstalled(_) => "ndi-installed",
+            AppCmd::NdiInstallOffer(_) => "ndi-install-offer",
+            AppCmd::Connected(_) => "connected",
+            AppCmd::Unreachable(_) => "unreachable",
+            AppCmd::State(_) => "state",
+            AppCmd::Screens { .. } => "screens",
+            AppCmd::Refused(_) | AppCmd::ShareRefused(_) => "refused",
+            AppCmd::Started => "started",
+            AppCmd::Done => "done",
+            AppCmd::PreferencesFlushed(_) => "preferences-flushed",
+        }
     }
 }
 

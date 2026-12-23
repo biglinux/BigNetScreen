@@ -31,16 +31,26 @@ pub(super) fn describe_status(
         Some(StatusKind::NdiRuntimeMissing) => tr!("NDI runtime required"),
         Some(StatusKind::Error) => tr!("Sharing failed"),
         Some(StatusKind::Streaming) => {
-            if session.width > 0 {
+            let line = if session.width > 0 {
                 format!(
                     "{} · {} × {} · {} Hz",
                     status.display_name, session.width, session.height, session.fps
                 )
             } else {
                 format!("{} · {}", status.display_name, tr!("Connected"))
-            }
+            };
+            with_shortfall(line, status)
         }
         Some(StatusKind::Idle) | None => status.kind.clone(),
+    }
+}
+
+/// `line` about the running session, with what the receiver leaves out of it.
+pub(super) fn with_shortfall(line: String, status: &wire::Status) -> String {
+    if status.is(StatusKind::Streaming) && status.detail == wire::WITHOUT_SOUND {
+        format!("{line} · {}", tr!("No sound"))
+    } else {
+        line
     }
 }
 
@@ -98,6 +108,9 @@ pub(super) fn known_refusal(reason: &str) -> Option<String> {
              does not have."
         ),
         refusal::STREAM_RUNNING => tr!("A stream is already running"),
+        refusal::SETTINGS_UNREADABLE => tr!(
+            "The settings file could not be read, so nothing was shared. Open Details to see why."
+        ),
         nd_chromecast::identity::IDENTITY_CHANGED => tr!(
             "This receiver did not prove it is the same device used before, so the screen was \
              not sent. Someone on the network may be impersonating it. If you replaced or reset \
@@ -252,6 +265,10 @@ mod tests {
         session.fps = 60;
         let described = describe_status(&streaming, &session, 1);
         assert!(described.contains("1280 × 720"), "{described}");
+
+        streaming.detail = wire::WITHOUT_SOUND.into();
+        let silent = describe_status(&streaming, &session, 1);
+        assert_eq!(silent, format!("{described} · {}", tr!("No sound")));
     }
 
     #[test]

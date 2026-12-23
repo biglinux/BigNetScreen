@@ -552,27 +552,110 @@ mod tests {
         );
     }
 
-    #[test]
-    fn layout_starts_at_origin() {
-        let screen = |x, name: &str, primary| {
+    /// Screens 1080 lines high side by side, from `(x, connector, primary)`.
+    fn snapshot(screens: &[(i32, &str, bool)]) -> LayoutSnapshot {
+        let logical = screens.iter().map(|(x, name, primary)| {
             let assigned = vec![(name.to_string(), "mode".to_string(), HashMap::new())];
-            (x, 0, 1.0, 0, primary, assigned)
-        };
-        let snapshot = LayoutSnapshot {
-            logical: vec![
-                screen(0, "Meta-0", true),
-                screen(1920, "DP-1", false),
-                screen(4480, "DP-2", false),
-            ],
+            (*x, 0, 1.0, 0, *primary, assigned)
+        });
+        LayoutSnapshot {
+            logical: logical.collect(),
             right_corner: (6400, 0),
             layout_mode: 1,
             supports_layout_mode: false,
             global_scale: None,
-            connectors: vec!["Meta-0".into(), "DP-1".into(), "DP-2".into()],
-        };
-        let left = snapshot.without("Meta-0").unwrap();
+            connectors: screens
+                .iter()
+                .map(|(_, name, _)| name.to_string())
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn layout_starts_at_origin() {
+        let screens = [
+            (0, "Meta-0", true),
+            (1920, "DP-1", false),
+            (4480, "DP-2", false),
+        ];
+        let left = snapshot(&screens).without("Meta-0").unwrap();
         let positions: Vec<_> = left.logical.iter().map(|l| (l.0, l.4)).collect();
         assert_eq!(positions, [(0, true), (2560, false)]);
         assert_eq!(left.connectors, ["DP-1", "DP-2"]);
+    }
+
+    /// [`LogicalMonitorConfig`] on the receiving side.
+    type ReceivedMonitor = (
+        i32,
+        i32,
+        f64,
+        u32,
+        bool,
+        Vec<(String, String, HashMap<String, OwnedVariant>)>,
+    );
+
+    /// A compositor with one screen that lists another in its first `extra`
+    /// answers, and how many it had given when a layout was applied.
+    struct Compositor {
+        extra: u32,
+        answers: u32,
+        applied: Option<u32>,
+    }
+
+    #[zbus::interface(name = "org.gnome.Mutter.DisplayConfig")]
+    impl Compositor {
+        fn get_current_state(
+            &mut self,
+        ) -> (
+            u32,
+            Vec<MonitorInfo>,
+            Vec<LogicalMonitorState>,
+            HashMap<String, OwnedVariant>,
+        ) {
+            self.answers += 1;
+            let shown = 1 + usize::from(self.answers <= self.extra);
+            let monitors = ["DP-1", "Meta-1"][..shown].iter().map(|name| {
+                let identity = (
+                    name.to_string(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                );
+                (identity, Vec::new(), HashMap::new())
+            });
+            (self.answers, monitors.collect(), Vec::new(), HashMap::new())
+        }
+
+        fn apply_monitors_config(
+            &mut self,
+            _serial: u32,
+            _method: u32,
+            _logical: Vec<ReceivedMonitor>,
+            _properties: HashMap<String, OwnedVariant>,
+        ) {
+            self.applied = Some(self.answers);
+        }
+    }
+
+    /// A screen plugged in while the virtual one was up makes the saved layout
+    /// someone else's.
+    #[tokio::test]
+    async fn restore_waits_for_the_same_screens() {
+        const PATH: &str = "/org/gnome/Mutter/DisplayConfig";
+        for (extra, applied) in [(0, Some(1)), (2, Some(3)), (u32::MAX, None)] {
+            let (conn, mutter) = crate::tests::stand_in_bus(|bus| {
+                let compositor = Compositor {
+                    extra,
+                    answers: 0,
+                    applied: None,
+                };
+                bus.serve_at(PATH, compositor)
+            })
+            .await;
+            snapshot(&[(0, "DP-1", true)]).restore(&conn).await.unwrap();
+            let objects = mutter.object_server();
+            let compositor = objects.interface::<_, Compositor>(PATH).await.unwrap();
+            assert_eq!(compositor.get().await.applied, applied, "{extra}");
+        }
     }
 }

@@ -168,7 +168,7 @@ mod tests {
     }
 
     #[test]
-    fn a_clean_link_comes_down_to_what_it_needs() {
+    fn clean_link_lowers_the_delay() {
         let mut now = Instant::now();
         let mut control = PlayoutControl::new(100, None, now);
         let moves = run(&mut control, &mut now, 120, 15);
@@ -189,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    fn a_slow_frame_raises_the_delay_at_once() {
+    fn slow_frame_raises_the_delay() {
         let mut now = Instant::now();
         let mut control = PlayoutControl::new(40, None, now);
         now += WINDOW;
@@ -219,7 +219,7 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_step_down_doubles_the_wait() {
+    fn refused_step_doubles_the_wait() {
         let mut now = Instant::now();
         let mut control = PlayoutControl::new(100, None, now);
         assert_eq!(run(&mut control, &mut now, HOLD_WINDOWS, 40), vec![70]);
@@ -234,7 +234,7 @@ mod tests {
     }
 
     #[test]
-    fn a_step_down_that_holds_resets_the_wait() {
+    fn lasting_step_resets_the_wait() {
         let mut now = Instant::now();
         let mut control = PlayoutControl::new(200, None, now);
         control.hold = HOLD * 4;
@@ -254,7 +254,7 @@ mod tests {
     }
 
     #[test]
-    fn a_receiver_limit_below_the_floor_keeps_the_floor() {
+    fn floor_outranks_the_receivers_limit() {
         let mut now = Instant::now();
         let mut control = PlayoutControl::new(100, Some(5), now);
         now += WINDOW;

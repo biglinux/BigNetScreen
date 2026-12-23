@@ -17,6 +17,8 @@
 //! `docs/dlna.md` for the transport choices and their validation limits.
 
 pub mod avtransport;
+#[cfg(test)]
+mod fake_renderer;
 pub mod renderer;
 pub mod session;
 pub mod ssdp;

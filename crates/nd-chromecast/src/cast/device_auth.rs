@@ -114,29 +114,7 @@ pub(super) async fn authenticate_device(stream: &mut TlsStream<TcpStream>) -> Re
         .ok_or_else(|| NdError::Protocol("the receiver presented no TLS certificate".into()))?
         .to_vec();
     let nonce = crate::mirror::random_bytes()?;
-    let challenge = DeviceAuthMessage {
-        challenge: Some(AuthChallenge {
-            signature_algorithm: Some(RSASSA_PKCS1V15),
-            sender_nonce: Some(nonce.to_vec()),
-            hash_algorithm: Some(SHA256),
-        }),
-        response: None,
-        error: None,
-    };
-    let frame = CastMessage::binary(
-        SOURCE_ID,
-        PLATFORM_DEST,
-        NS_DEVICE_AUTH,
-        challenge.encode_to_vec(),
-    )
-    .to_frame()?;
-    tokio::time::timeout(WRITE_TIMEOUT, async {
-        stream.write_all(&frame).await?;
-        stream.flush().await
-    })
-    .await
-    .map_err(|_| NdError::Network("the identity challenge could not be sent".into()))?
-    .map_err(NdError::network)?;
+    send_challenge(stream, &nonce).await?;
 
     let answer = tokio::time::timeout(AUTH_TIMEOUT, async {
         // Nothing else is expected before CONNECT; a few strays are skipped.
@@ -166,6 +144,33 @@ pub(super) async fn authenticate_device(stream: &mut TlsStream<TcpStream>) -> Re
         return Ok(Proof::Declined);
     };
     verify_auth_response(&nonce, &peer, &response).map(Proof::Key)
+}
+
+/// Asks for a proof over `nonce`.
+async fn send_challenge(stream: &mut TlsStream<TcpStream>, nonce: &[u8]) -> Result<()> {
+    let challenge = DeviceAuthMessage {
+        challenge: Some(AuthChallenge {
+            signature_algorithm: Some(RSASSA_PKCS1V15),
+            sender_nonce: Some(nonce.to_vec()),
+            hash_algorithm: Some(SHA256),
+        }),
+        response: None,
+        error: None,
+    };
+    let frame = CastMessage::binary(
+        SOURCE_ID,
+        PLATFORM_DEST,
+        NS_DEVICE_AUTH,
+        challenge.encode_to_vec(),
+    )
+    .to_frame()?;
+    tokio::time::timeout(WRITE_TIMEOUT, async {
+        stream.write_all(&frame).await?;
+        stream.flush().await
+    })
+    .await
+    .map_err(|_| NdError::Network("the identity challenge could not be sent".into()))?
+    .map_err(NdError::network)
 }
 
 /// Checks a DeviceAuth answer against our nonce and the session's TLS

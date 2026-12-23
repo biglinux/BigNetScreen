@@ -10,12 +10,12 @@ use std::time::Duration;
 
 use tokio::sync::{mpsc, watch};
 
-use nd_core::Result;
 use nd_core::capture::{CaptureSource, MediaPlayback};
 use nd_core::media::{
     FilePlaybackControl, MediaCommand, PlaybackStart, PlaybackState, seek_target,
 };
 use nd_core::sink::Sink;
+use nd_core::{NdError, Result};
 use nd_dlna::renderer::Renderer;
 
 use super::{MediaItem, PHOTO_SECONDS, Queue, Shared, next_command};
@@ -25,6 +25,8 @@ use crate::file_server::MediaKind;
 enum ItemEnd {
     /// Played out, skipped or removed: on to the next item.
     Next,
+    /// It could not be decoded: on to the next item.
+    Failed,
     /// A seek: the same item again from the new position.
     Restart,
     /// Cancelled, or nobody can send commands any more.
@@ -71,7 +73,7 @@ impl<'a> DecodedQueue<'a> {
         let mut queue = Queue::new(files);
         while let Some((_, file)) = queue.pending.front().cloned() {
             if *self.cancelled.borrow() {
-                break;
+                return Ok(());
             }
             queue.publish(self.shared, true);
             let end = match self.hold_while_paused(&mut queue).await {
@@ -83,11 +85,15 @@ impl<'a> DecodedQueue<'a> {
                     self.shared.next_start(&mut self.start);
                     self.sought = None;
                 }
+                ItemEnd::Failed => {
+                    self.shared.start_after_failure(&mut self.start);
+                    self.sought = None;
+                }
                 ItemEnd::Restart => {}
                 ItemEnd::Stop => return Ok(()),
             }
         }
-        Ok(())
+        queue.outcome()
     }
 
     /// Holds an item that starts paused until it is asked to play, keeping
@@ -136,35 +142,7 @@ impl<'a> DecodedQueue<'a> {
                 });
                 continue;
             }
-            let supported = match command {
-                MediaCommand::SeekTo(_) | MediaCommand::SeekRelative(_) => {
-                    let target = seek_restart(&command, &held, self.start);
-                    if let Some(target) = target {
-                        initial.seconds = target.seconds;
-                    }
-                    target.is_some()
-                }
-                MediaCommand::TogglePause => {
-                    initial.paused = false;
-                    true
-                }
-                MediaCommand::SetPaused(paused) => {
-                    initial.paused = paused;
-                    true
-                }
-                MediaCommand::SetVolume(volume)
-                    if volume.is_finite() && (0.0..=1.0).contains(&volume) =>
-                {
-                    initial.volume = volume;
-                    true
-                }
-                MediaCommand::SetMute(muted) => {
-                    initial.muted = muted;
-                    true
-                }
-                MediaCommand::Remove(_) => true,
-                _ => false,
-            };
+            let supported = command_held(&command, &held, &mut initial);
             self.start = Some(initial);
             self.shared.update(|status| {
                 status.control_error = (!supported)
@@ -174,10 +152,14 @@ impl<'a> DecodedQueue<'a> {
         None
     }
 
-    /// Streams one item until it ends, is skipped, sought or cancelled. The
-    /// sink's session is always waited for, so its cleanup completes.
-    async fn play_item(&mut self, file: &MediaItem, queue: &mut Queue) -> Result<ItemEnd> {
-        let control = FilePlaybackControl::with_subtitle_style(file.tracks().subtitle_style);
+    /// The item as the sink captures it, at the frame the television shows it
+    /// in.
+    async fn source(
+        &self,
+        file: &MediaItem,
+        control: &FilePlaybackControl,
+        tv_volume: bool,
+    ) -> CaptureSource {
         let frame = {
             let source = file.source();
             let height = self.start.map_or(0, |start| start.height);
@@ -187,21 +169,28 @@ impl<'a> DecodedQueue<'a> {
                 .flatten()
                 .unwrap_or((1920, 1080))
         };
-        let tv_volume = match self.tv {
-            Some(tv) => tv.volume().await,
-            None => None,
-        };
-        let source = CaptureSource::media_file(
+        CaptureSource::media_file(
             MediaPlayback {
                 source: file.source(),
                 kind: file.kind(),
                 title: file.title(),
                 control: Some(control.clone()),
-                start: stream_start(self.start, tv_volume.is_some()),
+                start: stream_start(self.start, tv_volume),
                 tracks: file.tracks(),
             },
             frame,
-        );
+        )
+    }
+
+    /// Streams one item until it ends, is skipped, sought or cancelled. The
+    /// sink's session is always waited for, so its cleanup completes.
+    async fn play_item(&mut self, file: &MediaItem, queue: &mut Queue) -> Result<ItemEnd> {
+        let control = FilePlaybackControl::with_subtitle_style(file.tracks().subtitle_style);
+        let tv_volume = match self.tv {
+            Some(tv) => tv.volume().await,
+            None => None,
+        };
+        let source = self.source(file, &control, tv_volume.is_some()).await;
         let sink = self.sink.clone();
         let playing = sink.start_stream(source);
         tokio::pin!(playing);
@@ -211,6 +200,8 @@ impl<'a> DecodedQueue<'a> {
             photo_started: None,
             tv_volume,
             polls: 0,
+            started_at: self.start.map_or(0.0, |start| start.seconds),
+            shown: false,
         };
         let mut poll = tokio::time::interval(Duration::from_millis(250));
         poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -218,14 +209,7 @@ impl<'a> DecodedQueue<'a> {
             tokio::select! {
                 biased;
                 result = &mut playing => {
-                    result?;
-                    // The viewer pressed Stop, or another sender took the
-                    // screen: the next item must not take it back.
-                    if !item.control.played_to_end() {
-                        return Ok(ItemEnd::Stop);
-                    }
-                    queue.advance();
-                    return Ok(ItemEnd::Next);
+                    return item.finished(result, file, queue);
                 }
                 _ = self.cancelled.changed() => break ItemEnd::Stop,
                 command = next_command(&mut self.commands, self.shared) => {
@@ -305,13 +289,38 @@ struct ItemPlayback {
     /// The television's own volume and mute, when there is one.
     tv_volume: Option<(f64, bool)>,
     polls: u32,
+    /// Where in the file it started, in seconds.
+    started_at: f64,
+    /// Whether a picture or sound of it has left.
+    shown: bool,
 }
 
 impl ItemPlayback {
+    /// What the sink's own end of the stream means for the queue.
+    fn finished(&self, result: Result<()>, file: &MediaItem, queue: &mut Queue) -> Result<ItemEnd> {
+        match result {
+            Ok(()) => {}
+            // The file's own fault, not the receiver's.
+            Err(NdError::Gst(reason)) if !self.shown => {
+                queue.fail(format!("{} could not be played: {reason}", file.title()));
+                return Ok(ItemEnd::Failed);
+            }
+            Err(err) => return Err(err),
+        }
+        // The viewer pressed Stop, or another sender took the screen: the next
+        // item must not take it back.
+        if !self.control.played_to_end() {
+            return Ok(ItemEnd::Stop);
+        }
+        queue.advance();
+        Ok(ItemEnd::Next)
+    }
+
     /// Publishes the playback state. True when a photo has been shown long
     /// enough to move on.
     async fn poll(&mut self, tv: Option<&Renderer>, shared: &Shared) -> bool {
         let mut playback = self.control.state();
+        self.shown |= playback.seconds > self.started_at;
         // Read back every few seconds: the remote moves it too.
         self.polls += 1;
         if let Some(tv) = tv.filter(|_| self.polls.is_multiple_of(12)) {
@@ -337,6 +346,38 @@ impl ItemPlayback {
         }
         shared.update(|status| status.playback = playback);
         false
+    }
+}
+
+/// Applies a command to the start of an item held paused before it plays.
+/// False when it is not available there.
+fn command_held(command: &MediaCommand, held: &PlaybackState, initial: &mut PlaybackStart) -> bool {
+    match command {
+        MediaCommand::SeekTo(_) | MediaCommand::SeekRelative(_) => {
+            let target = seek_restart(command, held, Some(*initial));
+            if let Some(target) = target {
+                initial.seconds = target.seconds;
+            }
+            target.is_some()
+        }
+        MediaCommand::TogglePause => {
+            initial.paused = false;
+            true
+        }
+        MediaCommand::SetPaused(paused) => {
+            initial.paused = *paused;
+            true
+        }
+        MediaCommand::SetVolume(volume) if volume.is_finite() && (0.0..=1.0).contains(volume) => {
+            initial.volume = *volume;
+            true
+        }
+        MediaCommand::SetMute(muted) => {
+            initial.muted = *muted;
+            true
+        }
+        MediaCommand::Remove(_) => true,
+        _ => false,
     }
 }
 
@@ -409,14 +450,14 @@ fn seek_restart(
 #[cfg(test)]
 mod tests {
     use super::super::MediaSession;
-    use super::super::recording_sink::RecordingSink;
+    use super::super::recording_sink::{RecordingSink, playing_film};
     use super::super::television::{Answer, Television};
     use super::super::tests::{finished, fixture, published};
     use super::*;
     use std::path::PathBuf;
 
     #[test]
-    fn set_with_its_own_volume_gets_full_stream() {
+    fn own_volume_gets_full_stream() {
         let start = PlaybackStart {
             seconds: 30.0,
             paused: false,
@@ -541,6 +582,48 @@ mod tests {
         );
     }
 
+    /// Whose fault an error is, and whether the item had begun, decide what
+    /// becomes of the queue.
+    #[tokio::test]
+    async fn undecodable_file_is_skipped() {
+        nd_core::pipeline::init().unwrap();
+        let undecodable = || NdError::Gst("no decoder".into());
+        let gone = NdError::Protocol("the receiver stopped responding".into());
+        let (never, a_second) = (Duration::ZERO, Duration::from_secs(1));
+        for (error, played_for, skipped) in [
+            (undecodable(), never, true),
+            (undecodable(), a_second, false),
+            (gone, never, false),
+        ] {
+            let case = format!("{error} after {played_for:?}");
+            let sink = RecordingSink::new();
+            *sink.failure.lock().unwrap() = Some((error, played_for));
+            let files = vec![fixture("odd.mp4"), fixture("good.mp4")];
+            let session = MediaSession::start_mirroring(sink.clone(), files, None).unwrap();
+            sink.play_out.notify_one();
+            let ended = finished(&session).await;
+            let started = sink.started.lock().unwrap().len();
+            assert_eq!(
+                (ended.error.is_none(), started > 1),
+                (skipped, skipped),
+                "{case}"
+            );
+            if skipped {
+                let reason = ended.control_error.unwrap();
+                assert!(
+                    reason.contains("odd") && reason.contains("no decoder"),
+                    "{reason}"
+                );
+            }
+        }
+
+        let sink = RecordingSink::new();
+        *sink.failure.lock().unwrap() = Some((undecodable(), never));
+        let session = MediaSession::start_mirroring(sink, vec![fixture("odd.mp4")], None).unwrap();
+        let error = finished(&session).await.error.unwrap();
+        assert!(error.contains("no decoder"), "{error}");
+    }
+
     #[tokio::test]
     async fn held_item_moves_the_sets_volume() {
         nd_core::pipeline::init().unwrap();
@@ -581,26 +664,17 @@ mod tests {
 
     #[tokio::test]
     async fn seek_restarts_unless_timeline_runs_on() {
-        use gstreamer::{self as gst, prelude::*};
         nd_core::pipeline::init().unwrap();
-        let film = gst::parse::launch(&format!(
-            "videotestsrc name={} num-buffers=600 ! fakesink sync=true",
-            nd_core::pipeline::FILE_DECODER_NAME
-        ))
-        .unwrap()
-        .downcast::<gst::Pipeline>()
-        .unwrap();
-        let _guard = nd_core::pipeline::PipelineGuard::new(film.clone());
         let control = FilePlaybackControl::default();
-        control.attach(&film);
-        film.set_state(gst::State::Playing).unwrap();
-        film.state(gst::ClockTime::from_seconds(5)).0.unwrap();
+        let _film = playing_film(&control);
         let mut item = ItemPlayback {
             control: control.clone(),
             photo: false,
             photo_started: None,
             tv_volume: None,
             polls: 0,
+            started_at: 0.0,
+            shown: false,
         };
         let shared = Shared::default();
         let (_commands, incoming) = mpsc::channel(1);

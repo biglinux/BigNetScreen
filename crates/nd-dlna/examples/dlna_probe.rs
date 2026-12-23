@@ -12,6 +12,15 @@
 use nd_core::sink::Sink;
 use nd_dlna::{DlnaSink, avtransport, ssdp, upnp};
 
+/// Runs one action and prints its answer and how long it took.
+async fn report<T: std::fmt::Debug>(name: &str, action: impl Future<Output = nd_core::Result<T>>) {
+    let at = std::time::Instant::now();
+    match action.await {
+        Ok(answer) => println!("{name}: {answer:?} in {:?}", at.elapsed()),
+        Err(err) => println!("{name}: FAILED — {err}"),
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
@@ -49,29 +58,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // conversation works, and a renderer will still accept and report on one.
     let url = "http://127.0.0.1:1/probe.ts";
 
-    for (name, result) in [
-        ("Stop", avtransport::stop(&control).await),
-        (
-            "SetAVTransportURI",
-            avtransport::set_uri(
-                &control,
-                url,
-                "BigNetScreen",
-                nd_core::stream_server::DLNA_MEDIA,
-            )
-            .await,
-        ),
-    ] {
-        let at = std::time::Instant::now();
-        match result {
-            Ok(()) => println!("{name}: ok in {:?}", at.elapsed()),
-            Err(err) => println!("{name}: FAILED — {err}"),
-        }
-    }
-    match avtransport::transport_state(&control).await {
-        Ok(state) => println!("GetTransportInfo: {state:?}"),
-        Err(err) => println!("GetTransportInfo: FAILED — {err}"),
-    }
+    report("Stop", avtransport::stop(&control)).await;
+    let media = nd_core::stream_server::DLNA_MEDIA;
+    report(
+        "SetAVTransportURI",
+        avtransport::set_uri(&control, url, "BigNetScreen", media),
+    )
+    .await;
+    report("GetTransportInfo", avtransport::transport_state(&control)).await;
     let _ = avtransport::stop(&control).await;
     Ok(())
 }

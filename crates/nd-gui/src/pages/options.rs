@@ -101,6 +101,31 @@ struct Row {
     card: adw::Clamp,
 }
 
+impl Row {
+    /// Shows `reason` in place of the value when the row does not apply, and
+    /// `notice` in the card.
+    fn explain(&self, reason: Option<&String>, notice: Option<&String>) {
+        if let Some(reason) = reason {
+            self.reason.set_label(reason);
+        }
+        if let Some(notice) = notice {
+            self.notice.set_label(notice);
+        }
+        // The row stays usable so its card still opens and says why; a
+        // disabled row would dim the reason past reading.
+        self.choices.set_sensitive(reason.is_none());
+        self.notice_focus.set_visible(notice.is_some());
+        self.value.set_visible(reason.is_none());
+        self.reason.set_visible(reason.is_some());
+        let description = match reason {
+            Some(reason) => reason.as_str().into(),
+            None => self.value.label(),
+        };
+        self.row
+            .update_property(&[gtk::accessible::Property::Description(&description)]);
+    }
+}
+
 /// A card's choices, each tile standing for one value.
 struct Tiles<T>(Vec<(T, gtk::CheckButton)>);
 
@@ -216,11 +241,7 @@ impl Component for OptionsPanel {
                     set_selection_mode: gtk::SelectionMode::None,
                     add_css_class: "boxed-list",
                     add_css_class: "options-list",
-                    connect_row_activated[sender] => move |_, row| {
-                        if let Ok(index) = row.widget_name().parse() {
-                            sender.input(OptionsMsg::Card(CardEvent::Activated(index)));
-                        }
-                    },
+                    connect_row_activated[sender] => move |_, row| open_card(row, &sender),
                 },
                 gtk::Label {
                     set_label: &tr!("Audio"),
@@ -234,11 +255,7 @@ impl Component for OptionsPanel {
                     set_selection_mode: gtk::SelectionMode::None,
                     add_css_class: "boxed-list",
                     add_css_class: "options-list",
-                    connect_row_activated[sender] => move |_, row| {
-                        if let Ok(index) = row.widget_name().parse() {
-                            sender.input(OptionsMsg::Card(CardEvent::Activated(index)));
-                        }
-                    },
+                    connect_row_activated[sender] => move |_, row| open_card(row, &sender),
                 },
             },
         }
@@ -469,33 +486,14 @@ impl OptionsPanel {
             } else {
                 None
             };
-            let applies = reason.is_none();
             let notice = reason.or((files && index != 0).then_some(&converted_files));
-            if let Some(reason) = reason {
-                row.reason.set_label(reason);
-            }
-            if let Some(notice) = notice {
-                row.notice.set_label(notice);
-            }
-            // The row stays usable so its card still opens and says why;
-            // a disabled row would dim the reason past reading.
-            row.choices.set_sensitive(applies);
-            row.notice_focus.set_visible(notice.is_some());
-            row.value.set_visible(applies);
-            row.reason.set_visible(!applies);
-            let description = if applies {
-                row.value.label()
-            } else {
-                row.reason.label()
-            };
-            row.row
-                .update_property(&[gtk::accessible::Property::Description(&description)]);
             let added = match index {
                 1 => current != Sound::Off,
                 2 => s.microphone,
                 _ => false,
             };
-            set_applied(row, added && applies);
+            row.explain(reason, notice);
+            set_applied(row, added && reason.is_none());
         }
     }
 }
@@ -736,6 +734,13 @@ impl QualityCard {
             _ => format!("{width} × {height}"),
         };
         format!("{size} · {} FPS", settings.fps)
+    }
+}
+
+/// Opens the card of a row, named after its place in [`OptionsPanel::rows`].
+fn open_card(row: &gtk::ListBoxRow, sender: &ComponentSender<OptionsPanel>) {
+    if let Ok(index) = row.widget_name().parse() {
+        sender.input(OptionsMsg::Card(CardEvent::Activated(index)));
     }
 }
 

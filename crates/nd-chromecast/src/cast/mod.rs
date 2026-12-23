@@ -22,7 +22,7 @@ mod writer;
 pub use media_receiver::TextTrack;
 
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -31,7 +31,7 @@ use rustls::pki_types::ServerName;
 use serde_json::{Value, json};
 use tokio::io::ReadHalf;
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
@@ -225,6 +225,35 @@ impl CastChannel {
             .await?;
         tracing::debug!(%ip, "Cast channel established");
         Ok(channel)
+    }
+
+    /// Connects as [`Self::connect_to`] does and starts `app_id`. `None` when
+    /// `cancel` changes before the app is asked for; the launch itself is not
+    /// cut short, since ending the app takes the session id it answers.
+    pub(crate) async fn open_app(
+        address: SocketAddr,
+        receiver: &str,
+        app_id: &str,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> Result<Option<(Self, LaunchedApp)>> {
+        if *cancel.borrow() {
+            return Ok(None);
+        }
+        let channel = tokio::select! {
+            channel = Self::connect_to(address.ip(), address.port(), receiver) => channel?,
+            _ = cancel.changed() => return Ok(None),
+        };
+        if *cancel.borrow() {
+            channel.close().await;
+            return Ok(None);
+        }
+        match channel.launch(app_id).await {
+            Ok(app) => Ok(Some((channel, app))),
+            Err(err) => {
+                channel.close().await;
+                Err(err)
+            }
+        }
     }
 
     async fn send(&self, namespace: &str, destination: &str, payload: &str) -> Result<()> {
@@ -713,6 +742,28 @@ mod tests {
         let close: Value = serde_json::from_str(CLOSE_PAYLOAD).unwrap();
         assert_eq!(close["type"], "CLOSE");
         assert_eq!(close["reasonCode"], 5, "closed by peer, on purpose");
+    }
+
+    #[test]
+    fn only_our_peers_close_the_session() {
+        let app = LaunchedApp {
+            transport_id: "ours".into(),
+            session_id: "session".into(),
+        };
+        for (source, namespace, kind, closes) in [
+            ("ours", NS_CONNECTION, "CLOSE", true),
+            (PLATFORM_DEST, NS_CONNECTION, "CLOSE", true),
+            ("another-app", NS_CONNECTION, "CLOSE", false),
+            ("ours", NS_MEDIA, "CLOSE", false),
+            ("ours", NS_CONNECTION, "CONNECT", false),
+        ] {
+            let event = CastEvent {
+                source_id: source.into(),
+                namespace: namespace.into(),
+                payload: json!({"type": kind}),
+            };
+            assert_eq!(event.closes(&app), closes, "{event:?}");
+        }
     }
 
     #[test]

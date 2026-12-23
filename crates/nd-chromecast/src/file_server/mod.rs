@@ -18,8 +18,14 @@
 //! index into the list the session was started with, never a path: there is
 //! no filename to normalise, so directory traversal cannot be expressed.
 
+mod media_file;
+mod request;
+
+pub use media_file::MediaFile;
+pub use nd_core::media::MediaKind;
+
 use std::net::{IpAddr, SocketAddr};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -35,6 +41,9 @@ use nd_core::stream_server::{
     after_accept_error, local_ip_towards, read_request, request_line, write_bounded,
 };
 use nd_dlna::avtransport::FILE_FEATURES;
+use request::{
+    SUBTITLES_PATH, SegmentPart, is_subtitles, parse_range, parse_segment_target, parse_target,
+};
 
 /// Copy buffer. Large enough that a film is not sent in tiny writes, small
 /// enough not to hold a megabyte per connection.
@@ -45,194 +54,6 @@ const MAX_CLIENTS: usize = 16;
 /// How long a receiver takes nothing before its connection may be closed to
 /// make room for another.
 const STALL: Duration = Duration::from_secs(5);
-
-pub use nd_core::media::MediaKind;
-
-/// A file that can be sent, with everything the receiver needs to know.
-#[derive(Clone, Debug)]
-pub struct MediaFile {
-    pub path: PathBuf,
-    pub kind: MediaKind,
-    pub content_type: &'static str,
-    /// Size in bytes when the file was chosen.
-    pub size: u64,
-    /// Whether a Chromecast can fetch this file as it is; otherwise it is
-    /// decoded here and streamed. See [`Self::check_streams`].
-    pub native: bool,
-    /// The tracks to send, as chosen in the player that sent the file.
-    pub tracks: nd_core::media::TrackChoice,
-    /// Whether a chosen subtitle track is text, which a Chromecast draws
-    /// itself; see [`Self::cast_fetches`].
-    pub text_subtitle: bool,
-    /// How a Matroska film a Chromecast decodes but cannot open goes as HLS
-    /// segments ([`Self::plan_remux`]).
-    pub remux: Option<Arc<nd_core::remux::RemuxPlan>>,
-}
-
-impl MediaFile {
-    /// Describes a file a receiver plays, or explains why none can.
-    ///
-    /// The extension decides only whether the file is media at all: formats
-    /// the Default Media Receiver fetches are marked native, and the rest
-    /// (`.mkv`, `.avi`…) go through the decoding path DLNA and screen
-    /// mirroring use. [`Self::check_streams`] reads the codecs.
-    ///
-    /// # Errors
-    ///
-    /// The message for the person when the extension is of no format this
-    /// computer plays.
-    pub fn inspect(path: &Path) -> std::result::Result<Self, String> {
-        let extension = extension(path);
-        let (format, native) = match native_format(&extension) {
-            Some(format) => (format, true),
-            None => (
-                decodable_format(&extension).ok_or_else(|| unplayable(&extension))?,
-                false,
-            ),
-        };
-        Self::describe(path, format, native)
-    }
-
-    /// Whether the name says a photo, video or music [`Self::inspect`] takes.
-    pub fn names_media(path: &Path) -> bool {
-        let extension = extension(path);
-        native_format(&extension).is_some() || decodable_format(&extension).is_some()
-    }
-
-    /// Marks the file for decoding when a stream inside is one a Chromecast
-    /// does not play, such as AV1 in a `.webm`. Blocking: it reads the
-    /// file's headers, for up to five seconds.
-    pub fn check_streams(mut self) -> Self {
-        if self.native
-            && self.kind != MediaKind::Photo
-            && nd_core::media::cast_plays_streams(&nd_core::media::MediaSource::File(
-                self.path.clone(),
-            )) == Some(false)
-        {
-            self.native = false;
-        }
-        self.plan_remux();
-        self
-    }
-
-    /// Plans sending a Matroska film as HLS segments with the chosen sound,
-    /// the picture copied: a Chromecast decodes its H.264 but cannot open
-    /// the container. Blocking: it reads the file's index.
-    pub fn plan_remux(&mut self) {
-        self.remux = (!self.native
-            && self.kind == MediaKind::Video
-            && matches!(extension(&self.path).as_str(), "mkv" | "mk3d"))
-        .then(|| nd_core::remux::RemuxPlan::new(&self.path, self.tracks.audio))
-        .flatten()
-        .map(Arc::new);
-    }
-
-    fn describe(
-        path: &Path,
-        (kind, content_type): (MediaKind, &'static str),
-        native: bool,
-    ) -> std::result::Result<Self, String> {
-        let metadata = std::fs::metadata(path).map_err(|e| e.to_string())?;
-        if !metadata.is_file() {
-            return Err("not a regular file".into());
-        }
-        Ok(Self {
-            path: path.to_path_buf(),
-            kind,
-            content_type,
-            size: metadata.len(),
-            native,
-            tracks: nd_core::media::TrackChoice::default(),
-            text_subtitle: false,
-            remux: None,
-        })
-    }
-
-    /// Whether a receiver can fetch this file as it is: it plays a file's
-    /// first audio track and no subtitle, so any other choice is decoded here.
-    pub fn plays_natively(&self) -> bool {
-        self.native && self.tracks.is_default()
-    }
-
-    /// Whether a Chromecast can fetch this file as it is: the first audio
-    /// track, and a subtitle only as text, which it is sent beside the file
-    /// and draws itself.
-    pub fn cast_fetches(&self) -> bool {
-        let subtitle_as_text = match &self.tracks.subtitle {
-            None | Some(nd_core::media::Subtitle::File(_)) => true,
-            Some(nd_core::media::Subtitle::Track(_)) => self.text_subtitle,
-        };
-        let as_it_is = self.native && self.tracks.audio == Some(0);
-        subtitle_as_text && (as_it_is || self.remux.is_some())
-    }
-
-    /// The content type a Chromecast is told: the file's, or HLS for a film
-    /// sent as segments.
-    pub fn cast_content_type(&self) -> &'static str {
-        if self.remux.is_some() {
-            "application/x-mpegURL"
-        } else {
-            self.content_type
-        }
-    }
-
-    /// The name to show on the receiver.
-    pub fn title(&self) -> String {
-        self.path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("File")
-            .to_string()
-    }
-}
-
-fn extension(path: &Path) -> String {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase()
-}
-
-/// The Default Media Receiver's supported formats. Anything outside them
-/// fails on the device, so it is decoded here instead.
-fn native_format(extension: &str) -> Option<(MediaKind, &'static str)> {
-    Some(match extension {
-        "jpg" | "jpeg" => (MediaKind::Photo, "image/jpeg"),
-        "png" => (MediaKind::Photo, "image/png"),
-        "gif" => (MediaKind::Photo, "image/gif"),
-        "webp" => (MediaKind::Photo, "image/webp"),
-        "bmp" => (MediaKind::Photo, "image/bmp"),
-        "mp4" | "m4v" => (MediaKind::Video, "video/mp4"),
-        "webm" => (MediaKind::Video, "video/webm"),
-        "mp3" => (MediaKind::Music, "audio/mpeg"),
-        "m4a" => (MediaKind::Music, "audio/mp4"),
-        "aac" => (MediaKind::Music, "audio/aac"),
-        "wav" => (MediaKind::Music, "audio/wav"),
-        "ogg" | "opus" => (MediaKind::Music, "audio/ogg"),
-        "flac" => (MediaKind::Music, "audio/flac"),
-        _ => return None,
-    })
-}
-
-/// Containers only the decoding path plays.
-fn decodable_format(extension: &str) -> Option<(MediaKind, &'static str)> {
-    Some(match extension {
-        "mkv" | "avi" | "mov" | "ts" | "m2ts" | "mts" | "wmv" | "flv" | "mpg" | "mpeg" | "3gp"
-        | "ogv" | "vob" => (MediaKind::Video, "video/x-matroska"),
-        "mka" | "wma" | "ape" | "aiff" | "aif" | "wv" | "ac3" | "dts" | "mp2" | "m4b" => {
-            (MediaKind::Music, "audio/x-matroska")
-        }
-        _ => return None,
-    })
-}
-
-fn unplayable(extension: &str) -> String {
-    if extension.is_empty() {
-        "a file with no extension".to_string()
-    } else {
-        format!(".{extension} is not a format this receiver plays")
-    }
-}
 
 /// An HTTP server for a fixed list of files, running until it is dropped.
 pub struct FileServer {
@@ -246,9 +67,6 @@ pub struct FileServer {
 }
 
 type Subtitles = Arc<std::sync::Mutex<Option<Arc<str>>>>;
-
-/// The path, after the token, of the first file's subtitles.
-const SUBTITLES_PATH: &str = "subtitles.vtt";
 
 impl Drop for FileServer {
     fn drop(&mut self) {
@@ -281,61 +99,13 @@ impl FileServer {
         let files = Arc::new(files);
         let subtitles = Subtitles::default();
 
-        let task = tokio::spawn({
-            let token = token.clone();
-            let subtitles = subtitles.clone();
-            let files = files.clone();
-            async move {
-                let mut clients = tokio::task::JoinSet::new();
-                let stalled = Arc::new(Notify::new());
-                let sound_pass = Arc::new(SoundPass::default());
-                let mut refused_any = false;
-                loop {
-                    let accepted = tokio::select! {
-                        result = listener.accept() => result,
-                        _ = clients.join_next(), if !clients.is_empty() => continue,
-                    };
-                    let (stream, peer) = match accepted {
-                        Ok(pair) => pair,
-                        Err(err) => {
-                            after_accept_error(&err).await;
-                            continue;
-                        }
-                    };
-                    // Only the receiver this session serves. Logged once at
-                    // warning level, so a LAN peer cannot flood the journal.
-                    if peer.ip() != receiver {
-                        if std::mem::replace(&mut refused_any, true) {
-                            tracing::debug!(%peer, "a request from outside the session was refused");
-                        } else {
-                            tracing::warn!(%peer, "a request from outside the session was refused");
-                        }
-                        continue;
-                    }
-                    while clients.try_join_next().is_some() {}
-                    if clients.len() >= MAX_CLIENTS {
-                        // Wakes the connection that stalled first, or the
-                        // next one to stall when none has.
-                        stalled.notify_one();
-                        clients.join_next().await;
-                        // Withdrawn when one ended by itself instead.
-                        let _ = futures::FutureExt::now_or_never(stalled.notified());
-                    }
-                    let files = files.clone();
-                    let token = token.clone();
-                    let subtitles = subtitles.clone();
-                    let stalled = stalled.clone();
-                    let sound_pass = sound_pass.clone();
-                    clients.spawn(async move {
-                        let served =
-                            serve_one(stream, &files, &token, &subtitles, &sound_pass, &stalled);
-                        if let Err(err) = served.await {
-                            tracing::debug!(%err, "a file request failed");
-                        }
-                    });
-                }
-            }
-        });
+        let task = tokio::spawn(serve_clients(
+            listener,
+            receiver,
+            token.clone(),
+            files.clone(),
+            subtitles.clone(),
+        ));
 
         Ok(Self {
             token,
@@ -369,6 +139,64 @@ impl FileServer {
             .subtitles
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(webvtt);
+    }
+}
+
+/// Answers `receiver`, [`MAX_CLIENTS`] requests at a time, until the task is
+/// aborted.
+async fn serve_clients(
+    listener: TcpListener,
+    receiver: IpAddr,
+    token: String,
+    files: Arc<Vec<MediaFile>>,
+    subtitles: Subtitles,
+) {
+    let mut clients = tokio::task::JoinSet::new();
+    let stalled = Arc::new(Notify::new());
+    let sound_pass = Arc::new(SoundPass::default());
+    let mut refused_any = false;
+    loop {
+        let accepted = tokio::select! {
+            result = listener.accept() => result,
+            _ = clients.join_next(), if !clients.is_empty() => continue,
+        };
+        let (stream, peer) = match accepted {
+            Ok(pair) => pair,
+            Err(err) => {
+                after_accept_error(&err).await;
+                continue;
+            }
+        };
+        // Only the receiver this session serves. Logged once at warning level,
+        // so a LAN peer cannot flood the journal.
+        if peer.ip() != receiver {
+            if std::mem::replace(&mut refused_any, true) {
+                tracing::debug!(%peer, "a request from outside the session was refused");
+            } else {
+                tracing::warn!(%peer, "a request from outside the session was refused");
+            }
+            continue;
+        }
+        while clients.try_join_next().is_some() {}
+        if clients.len() >= MAX_CLIENTS {
+            // Wakes the connection that stalled first, or the next one to
+            // stall when none has.
+            stalled.notify_one();
+            clients.join_next().await;
+            // Withdrawn when one ended by itself instead.
+            let _ = futures::FutureExt::now_or_never(stalled.notified());
+        }
+        let files = files.clone();
+        let token = token.clone();
+        let subtitles = subtitles.clone();
+        let stalled = stalled.clone();
+        let sound_pass = sound_pass.clone();
+        clients.spawn(async move {
+            let served = serve_one(stream, &files, &token, &subtitles, &sound_pass, &stalled);
+            if let Err(err) = served.await {
+                tracing::debug!(%err, "a file request failed");
+            }
+        });
     }
 }
 
@@ -447,9 +275,27 @@ async fn serve_one(
         return Ok(());
     };
     if method != "GET" && method != "HEAD" {
-        write_bounded(&mut stream, METHOD_NOT_ALLOWED).await?;
-        return Ok(());
+        return write_bounded(&mut stream, METHOD_NOT_ALLOWED).await;
     }
+    let range = request
+        .lines()
+        .skip(1)
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("range").then_some(value.trim())
+        })
+        .filter(|_| method == "GET");
+    serve_file(&mut stream, method, file, range, stalled).await
+}
+
+/// Answers a GET or HEAD of `file` as it is, whole or the `Range` asked for.
+async fn serve_file(
+    stream: &mut TcpStream,
+    method: &str,
+    file: &MediaFile,
+    range: Option<&str>,
+    stalled: &Notify,
+) -> Result<()> {
     // Non-blocking, so a file swapped for a FIFO since it was chosen opens at
     // once and is refused below instead of holding a blocking thread forever.
     let mut handle = tokio::fs::OpenOptions::new()
@@ -466,22 +312,13 @@ async fn serve_one(
         return Err(NdError::Network("not a regular file".into()));
     }
     let total = metadata.len();
-    let requested = request
-        .lines()
-        .skip(1)
-        .find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("range").then_some(value.trim())
-        })
-        .filter(|_| method == "GET");
-    let Ok(range) = requested.map_or(Ok(None), |value| parse_range(value, total)) else {
+    let Ok(range) = range.map_or(Ok(None), |value| parse_range(value, total)) else {
         let header = format!(
             "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{total}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
         );
-        write_bounded(&mut stream, header.as_bytes()).await?;
-        return Ok(());
+        return write_bounded(stream, header.as_bytes()).await;
     };
-    write_bounded(&mut stream, response_head(file, range, total).as_bytes()).await?;
+    write_bounded(stream, response_head(file, range, total).as_bytes()).await?;
     // A HEAD asks what the file is, not for the file. Some firmware sends one
     // before deciding whether it can play the item.
     if method == "HEAD" {
@@ -489,7 +326,7 @@ async fn serve_one(
     }
     let start = range.map_or(0, |(start, _)| start);
     let length = range.map_or(total, |(start, end)| end - start + 1);
-    send_bytes(&mut handle, &mut stream, start, length, stalled).await
+    send_bytes(&mut handle, stream, start, length, stalled).await
 }
 
 /// The status line and headers for the whole file or one range of it.
@@ -550,16 +387,6 @@ async fn send_bytes(
     Ok(())
 }
 
-/// Whether `target` asks for the subtitles, with the session's token.
-fn is_subtitles(target: &str, token: &str) -> bool {
-    let path = target.split('?').next().unwrap_or(target);
-    path.strip_prefix('/')
-        .and_then(|rest| rest.split_once('/'))
-        .is_some_and(|(given, name)| {
-            name == SUBTITLES_PATH && nd_core::secret::same_secret(given, token)
-        })
-}
-
 /// Answers a request for the subtitles. The receiver's player fetches them
 /// from its own web origin, so the answer allows any.
 async fn serve_subtitles(stream: &mut TcpStream, method: &str, webvtt: Option<&str>) -> Result<()> {
@@ -582,25 +409,35 @@ async fn serve_subtitles(stream: &mut TcpStream, method: &str, webvtt: Option<&s
     Ok(())
 }
 
-/// A part of a film sent as HLS segments.
-enum SegmentPart {
-    Playlist,
-    Segment(usize),
-}
-
-/// `/{token}/{index}/index.m3u8` or `/{token}/{index}/{n}.ts`.
-fn parse_segment_target(target: &str, token: &str) -> Option<(usize, SegmentPart)> {
-    let path = target.split('?').next().unwrap_or(target);
-    let mut parts = path.strip_prefix('/')?.split('/');
-    let (given, index, name) = (parts.next()?, parts.next()?, parts.next()?);
-    if parts.next().is_some() || !nd_core::secret::same_secret(given, token) {
-        return None;
-    }
-    let part = match name {
-        "index.m3u8" => SegmentPart::Playlist,
-        name => SegmentPart::Segment(name.strip_suffix(".ts")?.parse().ok()?),
+/// Cuts segment `index` of the film at `path`. `None` once the receiver gives
+/// up the request, as when it seeks: the cut stops with it.
+async fn cut_segment(
+    stream: &mut TcpStream,
+    path: &Path,
+    plan: &Arc<nd_core::remux::RemuxPlan>,
+    index: usize,
+    sound_pass: &Arc<SoundPass>,
+) -> Option<Result<Vec<u8>>> {
+    let (plan, path) = (plan.clone(), path.to_path_buf());
+    let sound_pass = sound_pass.clone();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let _cancel_on_drop = CancelOnDrop(cancel.clone());
+    let cutting = async {
+        let permit = SEGMENT_CUTS
+            .acquire()
+            .await
+            .map_err(|err| NdError::Protocol(err.to_string()))?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            plan.segment(&path, index, &sound_pass, &cancel)
+        })
+        .await
+        .map_err(|err| NdError::Protocol(err.to_string()))?
     };
-    Some((index.parse().ok()?, part))
+    tokio::select! {
+        cut = cutting => Some(cut),
+        () = peer_gone(stream) => None,
+    }
 }
 
 /// Answers for a film sent as HLS segments: its playlist, or a segment cut
@@ -621,27 +458,8 @@ async fn serve_remuxed(
     let (content_type, body) = match part {
         SegmentPart::Playlist => ("application/x-mpegURL", Ok(plan.playlist().into_bytes())),
         SegmentPart::Segment(index) => {
-            let (plan, path) = (plan.clone(), file.path.clone());
-            let sound_pass = sound_pass.clone();
-            // A receiver that seeks gives up the segment it asked for: the cut
-            // stops when this request does.
-            let cancel = Arc::new(AtomicBool::new(false));
-            let _cancel_on_drop = CancelOnDrop(cancel.clone());
-            let cutting = async {
-                let permit = SEGMENT_CUTS
-                    .acquire()
-                    .await
-                    .map_err(|err| NdError::Protocol(err.to_string()))?;
-                tokio::task::spawn_blocking(move || {
-                    let _permit = permit;
-                    plan.segment(&path, index, &sound_pass, &cancel)
-                })
-                .await
-                .map_err(|err| NdError::Protocol(err.to_string()))?
-            };
-            let cut = tokio::select! {
-                cut = cutting => cut,
-                () = peer_gone(stream) => return Ok(()),
+            let Some(cut) = cut_segment(stream, &file.path, plan, index, sound_pass).await else {
+                return Ok(());
             };
             ("video/mp2t", cut)
         }
@@ -672,89 +490,10 @@ async fn serve_remuxed(
     Ok(())
 }
 
-/// Extracts the file's index from `/<token>/<index>`.
-///
-/// Returns `None` for anything else, including a correct token with junk after
-/// it. There is no filename in this path by design: the index is looked up in a
-/// list fixed when the session started.
-fn parse_target(target: &str, token: &str) -> Option<usize> {
-    let path = target.split('?').next().unwrap_or(target);
-    let rest = path.strip_prefix('/')?;
-    let (given, index) = rest.split_once('/')?;
-    if !nd_core::secret::same_secret(given, token) {
-        return None;
-    }
-    index.parse().ok()
-}
-
-/// A valid byte range with nothing of the file in it.
-#[derive(Debug, PartialEq)]
-struct Unsatisfiable;
-
-/// The first and last byte a `Range` header asks for. `None` for one this
-/// server answers with the whole file, as RFC 9110 (14.2) has it for another
-/// unit, a malformed range and, by choice, several ranges at once.
-fn parse_range(value: &str, size: u64) -> std::result::Result<Option<(u64, u64)>, Unsatisfiable> {
-    let Some((unit, range)) = value.split_once('=') else {
-        return Ok(None);
-    };
-    let Some((start, end)) = range.split_once('-') else {
-        return Ok(None);
-    };
-    if !unit.trim().eq_ignore_ascii_case("bytes") {
-        return Ok(None);
-    }
-    let (start, end) = (start.trim(), end.trim());
-    let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
-    if !digits(start) || !digits(end) || (start.is_empty() && end.is_empty()) {
-        return Ok(None);
-    }
-    // Digits past `u64` are past the end of any file.
-    let number = |text: &str| text.parse::<u64>().unwrap_or(u64::MAX);
-    if start.is_empty() {
-        return match number(end) {
-            0 => Err(Unsatisfiable),
-            _ if size == 0 => Ok(None),
-            suffix => Ok(Some((size.saturating_sub(suffix), size - 1))),
-        };
-    }
-    let start = number(start);
-    let end = if end.is_empty() {
-        u64::MAX
-    } else {
-        number(end)
-    };
-    if start > end {
-        return Ok(None);
-    }
-    if start >= size {
-        return Err(Unsatisfiable);
-    }
-    Ok(Some((start, end.min(size - 1))))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn inspect_fixture(path: &Path) -> std::result::Result<MediaFile, String> {
-        static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let name = path.file_name().unwrap();
-        // One folder per call: the tests run in parallel in one process, and
-        // two of them may inspect the same name.
-        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "nd-file-test-{}-{call}-{}",
-            std::process::id(),
-            name.to_string_lossy()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(name);
-        std::fs::write(&path, []).unwrap();
-        let result = MediaFile::inspect(&path);
-        std::fs::remove_dir_all(&dir).unwrap();
-        result
-    }
+    use std::path::PathBuf;
 
     async fn fixture(bytes: &[u8], label: &str) -> (FileServer, String, String, PathBuf) {
         let path = std::env::temp_dir().join(format!("nd-http-{}-{label}.mp4", std::process::id()));
@@ -957,6 +696,99 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
+    /// A connection asked to give its place keeps it while it still moves.
+    #[tokio::test]
+    async fn short_pause_keeps_its_place() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut reader = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let stalled = Notify::new();
+        stalled.notify_one();
+        let bytes = vec![0; 32 * 1024 * 1024];
+        let watching = async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let mut taken = vec![0; bytes.len()];
+            reader.read_exact(&mut taken).await.unwrap();
+        };
+        let (written, ()) = tokio::time::timeout(Duration::from_secs(20), async {
+            tokio::join!(write_media(&mut stream, &bytes, &stalled), watching)
+        })
+        .await
+        .expect("the reader gets every byte");
+        written.unwrap();
+    }
+
+    /// A place that came free by itself costs no paused reader its own.
+    #[tokio::test]
+    async fn closed_connection_makes_the_room() {
+        let (_server, authority, target, path) = fixture(b"", "room").await;
+        let film = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        film.set_len(LONG_FILM).unwrap();
+        let mut paused = Vec::new();
+        for _ in 0..MAX_CLIENTS {
+            paused.push(stalled_client(&authority, &target).await);
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let request =
+            format!("GET /{target} HTTP/1.1\r\nHost: localhost\r\nRange: bytes=0-3\r\n\r\n");
+        let leaving = async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            drop(paused.pop());
+        };
+        let (answer, ()) = tokio::join!(fetch(&authority, &request), leaving);
+        assert!(answer.starts_with("HTTP/1.1 206 "), "{answer}");
+        tokio::time::sleep(STALL + Duration::from_secs(1)).await;
+        for taken in futures::future::join_all(paused.iter_mut().map(received)).await {
+            assert!(taken > LONG_FILM);
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn segments_refuse_other_methods() {
+        use gstreamer::prelude::*;
+        nd_core::pipeline::init().unwrap();
+        let folder = crate::identity::test_store("segments");
+        std::fs::create_dir_all(&folder).unwrap();
+        let film = folder.join("film.mkv");
+        let writer = gstreamer::parse::launch(&format!(
+            "videotestsrc num-buffers=150 \
+             ! video/x-raw,width=160,height=120,framerate=25/1,format=I420 \
+             ! x264enc key-int-max=50 ! h264parse ! matroskamux ! filesink location=\"{}\"",
+            film.display()
+        ))
+        .unwrap();
+        writer.set_state(gstreamer::State::Playing).unwrap();
+        writer
+            .bus()
+            .unwrap()
+            .timed_pop_filtered(
+                gstreamer::ClockTime::from_seconds(20),
+                &[gstreamer::MessageType::Eos],
+            )
+            .expect("the film is written");
+        writer.set_state(gstreamer::State::Null).unwrap();
+        let film = MediaFile::inspect(&film).unwrap().check_streams();
+        assert!(film.remux.is_some(), "the film goes as segments");
+        let server = FileServer::start("127.0.0.1".parse().unwrap(), 0, vec![film])
+            .await
+            .unwrap();
+        let url = server.url(0);
+        let (authority, playlist) = url
+            .strip_prefix("http://")
+            .unwrap()
+            .split_once('/')
+            .unwrap();
+        for part in [playlist, &playlist.replace("index.m3u8", "0.ts")] {
+            let request = format!("POST /{part} HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            let answer = fetch(authority, &request).await;
+            assert!(answer.starts_with("HTTP/1.1 405 "), "{part}: {answer}");
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     #[tokio::test]
     async fn other_hosts_get_nothing() {
         // The file is for the receiver of the session only: a request from
@@ -1004,168 +836,5 @@ mod tests {
             .expect("connection closes");
         assert!(!response.contains("PRIVATE"));
         std::fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn wrong_token_gets_no_file() {
-        assert_eq!(parse_target("/abc123/2", "abc123"), Some(2));
-        assert_eq!(parse_target("/wrong/2", "abc123"), None);
-        assert_eq!(parse_target("/abc123", "abc123"), None);
-        assert_eq!(parse_target("/", "abc123"), None);
-        // The parts of a film sent as segments.
-        assert!(parse_segment_target("/abc123/2/0.ts", "abc123").is_some());
-        for refused in [
-            "/wrong/2/0.ts",
-            "/wrong/2/index.m3u8",
-            "/abc123/2/0.ts/x",
-            "/abc123/2/0.mp4",
-        ] {
-            assert!(
-                parse_segment_target(refused, "abc123").is_none(),
-                "{refused}"
-            );
-        }
-    }
-
-    #[test]
-    fn only_indexes_are_served() {
-        // The point of indexing: there is no filename to escape from. Each of
-        // these is simply not a number, so it addresses nothing.
-        for attack in [
-            "/abc123/../../etc/passwd",
-            "/abc123/%2e%2e%2fetc%2fpasswd",
-            "/abc123//etc/passwd",
-            "/abc123/~/.ssh/id_rsa",
-        ] {
-            assert_eq!(
-                parse_target(attack, "abc123"),
-                None,
-                "{attack} must not address anything"
-            );
-        }
-    }
-
-    #[test]
-    fn query_string_keeps_the_index() {
-        // Receivers append cache-busting parameters.
-        assert_eq!(parse_target("/abc123/0?t=1699", "abc123"), Some(0));
-    }
-
-    #[test]
-    fn seek_requests_the_file_rest() {
-        let range = |start, end| Ok(Some((start, end)));
-        assert_eq!(parse_range("bytes=0-99", 1000), range(0, 99));
-        assert_eq!(parse_range("Bytes=500-", 1000), range(500, 999));
-        assert_eq!(parse_range("bytes=-100", 1000), range(900, 999));
-        assert_eq!(parse_range("bytes=-2000", 1000), range(0, 999));
-        // Clamped to the file rather than refused: a receiver asking for more
-        // than there is should get what there is.
-        assert_eq!(parse_range("bytes=0-9999", 1000), range(0, 999));
-        // RFC 9110, 14.1.2: nothing of the file is in these.
-        for beyond in [
-            "bytes=2000-3000",
-            "bytes=1000-",
-            "bytes=-0",
-            "bytes=99999999999999999999-",
-        ] {
-            assert_eq!(parse_range(beyond, 1000), Err(Unsatisfiable), "{beyond}");
-        }
-        assert_eq!(parse_range("bytes=0-10", 0), Err(Unsatisfiable));
-        // 14.2: ignored, the whole file is sent.
-        for ignored in [
-            "items=0-10",
-            "bytes=900-100",
-            "bytes=0-1,5-9",
-            "bytes=x-",
-            "bytes=-",
-            "bytes",
-        ] {
-            assert_eq!(parse_range(ignored, 1000), Ok(None), "{ignored}");
-        }
-    }
-
-    #[test]
-    fn files_classified_by_receiver_support() {
-        assert_eq!(
-            inspect_fixture(Path::new("/tmp/holiday.JPG")).unwrap().kind,
-            MediaKind::Photo,
-            "the extension's case must not matter"
-        );
-        assert_eq!(
-            inspect_fixture(Path::new("/tmp/film.mp4")).unwrap().kind,
-            MediaKind::Video
-        );
-        assert_eq!(
-            inspect_fixture(Path::new("/tmp/song.flac")).unwrap().kind,
-            MediaKind::Music
-        );
-        assert!(
-            inspect_fixture(Path::new("/tmp/film.mp4"))
-                .unwrap()
-                .plays_natively()
-        );
-        // Only the decoding path plays it.
-        let decoded = inspect_fixture(Path::new("/tmp/film.mkv")).unwrap();
-        assert_eq!(decoded.kind, MediaKind::Video);
-        assert!(!decoded.plays_natively());
-        let raw_aac = inspect_fixture(Path::new("/tmp/song.aac")).unwrap();
-        assert_eq!(raw_aac.content_type, "audio/aac");
-        assert!(inspect_fixture(Path::new("/tmp/notes.txt")).is_err());
-        assert!(inspect_fixture(Path::new("/tmp/notes")).is_err());
-    }
-
-    #[test]
-    fn folder_with_media_name_refused() {
-        let folder = crate::identity::test_store("folder").join("film.mp4");
-        std::fs::create_dir_all(&folder).unwrap();
-        let inspected = MediaFile::inspect(&folder);
-        std::fs::remove_dir_all(folder.parent().unwrap()).unwrap();
-        assert!(inspected.is_err(), "{inspected:?}");
-    }
-
-    /// A Chromecast plays a file's first audio track and no subtitle.
-    #[test]
-    fn chosen_tracks_are_decoded_here() {
-        let mut film = inspect_fixture(Path::new("/tmp/film.mp4")).unwrap();
-        film.tracks.audio = Some(1);
-        assert!(!film.plays_natively());
-        film.tracks = nd_core::media::TrackChoice {
-            subtitle: Some(nd_core::media::Subtitle::Track(0)),
-            ..Default::default()
-        };
-        assert!(!film.plays_natively());
-        film.tracks = nd_core::media::TrackChoice::default();
-        assert!(film.plays_natively());
-    }
-
-    /// A Chromecast draws a subtitle sent as text, never one of pictures,
-    /// and plays only a file's first sound.
-    #[test]
-    fn cast_fetches_text_subtitles() {
-        use nd_core::media::{Subtitle, TrackChoice};
-        let mut film = inspect_fixture(Path::new("/tmp/film.mp4")).unwrap();
-        film.tracks = TrackChoice {
-            subtitle: Some(Subtitle::File("/tmp/film.srt".into())),
-            ..TrackChoice::default()
-        };
-        assert!(film.cast_fetches());
-        assert!(
-            !film.plays_natively(),
-            "a DLNA television draws no text track"
-        );
-        film.tracks.subtitle = Some(Subtitle::Track(0));
-        assert!(!film.cast_fetches(), "a subtitle of pictures is drawn here");
-        film.text_subtitle = true;
-        assert!(film.cast_fetches());
-        film.tracks.audio = Some(1);
-        assert!(!film.cast_fetches());
-        let decoded = inspect_fixture(Path::new("/tmp/film.mkv")).unwrap();
-        assert!(!decoded.cast_fetches());
-    }
-
-    #[test]
-    fn title_drops_the_extension() {
-        let file = inspect_fixture(Path::new("/tmp/Sunset at the lake.jpg")).unwrap();
-        assert_eq!(file.title(), "Sunset at the lake");
     }
 }

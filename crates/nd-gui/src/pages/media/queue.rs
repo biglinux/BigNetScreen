@@ -46,48 +46,53 @@ impl QueueList {
         }
         self.thumbnails.clear();
         for file in chosen {
-            let row = adw::ActionRow::builder().use_markup(false).build();
-            // After the markup is off: a name may hold `&`.
-            row.set_title(&file.title());
-            row.set_subtitle(&file.path.to_string_lossy());
-            let picture = gtk::Image::builder()
-                .icon_name(kind_icon(file.kind))
-                .pixel_size(48)
-                .valign(gtk::Align::Center)
-                .css_classes(["queue-thumb"])
-                .build();
-            row.add_prefix(&picture);
-            self.thumbnails.insert(file.path.clone(), picture);
-            let path = file.path.clone();
-            let kind = file.kind;
-            let mut cancel = self.preview_cancel.subscribe();
-            sender.command(move |out, shutdown| {
-                shutdown
-                    .register(async move {
-                        tokio::select! {
-                            preview = preview::load(path.clone(), kind) => {
-                                let _ = out.send((path, preview));
-                            },
-                            _ = cancel.changed() => {},
-                        }
-                    })
-                    .drop_on_shutdown()
-            });
-            let remove = big_gtk_kit::tooltip::icon_button(
-                "list-remove-symbolic",
-                &tr!("Remove from queue"),
-                &["image-button"],
-            );
-            remove.set_valign(gtk::Align::Center);
-            let path = file.path.clone();
-            let input = sender.input_sender().clone();
-            remove.connect_clicked(move |_| {
-                let _ = input.send(MediaMsg::Remove(path.clone()));
-            });
-            row.add_suffix(&remove);
-            list.append(&row);
+            list.append(&self.row(file, sender));
         }
         self.rendered = paths;
+    }
+
+    /// A row for `file`, its preview loading in the background.
+    fn row(&mut self, file: &MediaFile, sender: &ComponentSender<MediaPage>) -> adw::ActionRow {
+        let row = adw::ActionRow::builder().use_markup(false).build();
+        // After the markup is off: a name may hold `&`.
+        row.set_title(&file.title());
+        row.set_subtitle(&file.path.to_string_lossy());
+        let picture = gtk::Image::builder()
+            .icon_name(kind_icon(file.kind))
+            .pixel_size(48)
+            .valign(gtk::Align::Center)
+            .css_classes(["queue-thumb"])
+            .build();
+        row.add_prefix(&picture);
+        self.thumbnails.insert(file.path.clone(), picture);
+        let path = file.path.clone();
+        let kind = file.kind;
+        let mut cancel = self.preview_cancel.subscribe();
+        sender.command(move |out, shutdown| {
+            shutdown
+                .register(async move {
+                    tokio::select! {
+                        preview = preview::load(path.clone(), kind) => {
+                            let _ = out.send((path, preview));
+                        },
+                        _ = cancel.changed() => {},
+                    }
+                })
+                .drop_on_shutdown()
+        });
+        let remove = big_gtk_kit::tooltip::icon_button(
+            "list-remove-symbolic",
+            &tr!("Remove from queue"),
+            &["image-button"],
+        );
+        remove.set_valign(gtk::Align::Center);
+        let path = file.path.clone();
+        let input = sender.input_sender().clone();
+        remove.connect_clicked(move |_| {
+            let _ = input.send(MediaMsg::Remove(path.clone()));
+        });
+        row.add_suffix(&remove);
+        row
     }
 
     /// Puts a loaded preview on its row, if the row is still there.

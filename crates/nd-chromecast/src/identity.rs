@@ -12,8 +12,9 @@
 //! chose from discovery, not by anything the device says about itself: an
 //! impostor at the same address may name itself anything.
 
+use std::fs::File;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 use nd_core::{NdError, Result};
 
@@ -32,8 +33,32 @@ pub fn refused_for_identity(error: &str) -> bool {
 /// Receivers remembered; past this the oldest are forgotten.
 const MAX_REMEMBERED: usize = 256;
 
-/// Serialises read-modify-write of the file between concurrent sessions.
-static STORE: Mutex<()> = Mutex::new(());
+/// Serialises read-modify-write of the store at `path` between sessions, and
+/// between the window that forgets a receiver and the service that remembers
+/// one, until the file returned is dropped. The store itself is replaced on each
+/// write, so the lock is on a file beside it. Blocks.
+fn hold_store(path: &Path) -> Result<File> {
+    let hold = || {
+        let folder = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(folder)?;
+        let beside = File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(path.with_added_extension("lock"))?;
+        beside.lock()?;
+        Ok::<_, std::io::Error>(beside)
+    };
+    hold().map_err(|err| {
+        NdError::Protocol(format!(
+            "the remembered receiver identities could not be locked: {err}"
+        ))
+    })
+}
 
 /// The test build's store for `receiver`: a folder of this process for each
 /// receiver, which the test that connects to it removes. Tests that connect to
@@ -113,9 +138,10 @@ pub fn forget(receiver: &str) -> Result<()> {
 }
 
 fn forget_in(path: &Path, receiver: &str) -> Result<()> {
-    let _held = STORE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if known_key(&read_store(path)?, receiver).is_none() {
+        return Ok(());
+    }
+    let _held = hold_store(path)?;
     let text = read_store(path)?;
     let name = nd_core::secret::hex(receiver.as_bytes());
     let kept: String = text
@@ -123,9 +149,6 @@ fn forget_in(path: &Path, receiver: &str) -> Result<()> {
         .filter(|line| line.split_once(' ').is_none_or(|(n, _)| n != name))
         .map(|line| format!("{line}\n"))
         .collect();
-    if kept.len() == text.len() {
-        return Ok(());
-    }
     nd_core::persistence::write_private(path, kept.as_bytes()).map_err(|err| {
         NdError::Protocol(format!(
             "the receiver's identity could not be forgotten: {err}"
@@ -151,9 +174,7 @@ fn check_in(path: &Path, receiver: &str, device_key: Option<&[u8]>) -> Result<()
     if remembered(&read_store(path)?, receiver, device_key)?.is_none() {
         return Ok(());
     }
-    let _held = STORE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _held = hold_store(path)?;
     let Some(contents) = remembered(&read_store(path)?, receiver, device_key)? else {
         return Ok(());
     };
@@ -238,7 +259,7 @@ mod tests {
         let (_store, path) = store("no-wait");
         check_in(&path, "tv", Some(b"key")).unwrap();
         // Another receiver is mid-write.
-        let _held = STORE.lock().unwrap();
+        let _held = hold_store(&path).unwrap();
         let (done, checked) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let _ = done.send((
@@ -250,6 +271,43 @@ mod tests {
             checked.recv_timeout(std::time::Duration::from_secs(5)),
             Ok((true, true))
         );
+    }
+
+    /// The window and the service each rewrite the store in a process of its
+    /// own: the one that waits must not write back what it read before.
+    #[test]
+    fn concurrent_writes_keep_every_receiver() {
+        use std::time::Duration;
+        let (_store, path) = store("two-writers");
+        check_in(&path, "forgotten", Some(b"key")).unwrap();
+        for forgetting in [false, true] {
+            let held = hold_store(&path).unwrap();
+            let (done, written) = std::sync::mpsc::channel();
+            let ours = path.clone();
+            std::thread::spawn(move || {
+                let _ = done.send(if forgetting {
+                    forget_in(&ours, "forgotten")
+                } else {
+                    check_in(&ours, "remembered", Some(b"key"))
+                });
+            });
+            let early = written.recv_timeout(Duration::from_millis(200));
+            assert!(early.is_err(), "wrote while the store was held");
+            // What the other process writes meanwhile.
+            let name = nd_core::secret::hex(format!("other-{forgetting}").as_bytes());
+            let text = read_store(&path).unwrap() + &format!("{name} 6b6579\n");
+            nd_core::persistence::write_private(&path, text.as_bytes()).unwrap();
+            drop(held);
+            written
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap();
+        }
+        let text = read_store(&path).unwrap();
+        for known in ["remembered", "other-false", "other-true"] {
+            assert!(known_key(&text, known).is_some(), "{known} was lost");
+        }
+        assert!(known_key(&text, "forgotten").is_none());
     }
 
     #[test]

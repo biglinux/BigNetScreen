@@ -53,6 +53,32 @@ pub(super) async fn reply<W: AsyncWrite + Unpin>(
     send(writer, message).await;
 }
 
+/// The answer to the LAUNCH `asked`: its app runs as `session_id`.
+pub(super) fn launched(asked: &Value, session_id: &str, transport_id: &str) -> Value {
+    json!({
+        "type": "RECEIVER_STATUS", "requestId": asked["requestId"],
+        "status": {"applications": [{
+            "appId": asked["appId"], "sessionId": session_id, "transportId": transport_id,
+        }]},
+    })
+}
+
+/// The messages that arrive on `reader`, read by a task of its own: reading a
+/// frame does not survive cancellation.
+fn incoming_messages(
+    mut reader: impl AsyncRead + Unpin + Send + 'static,
+) -> mpsc::UnboundedReceiver<CastMessage> {
+    let (messages, incoming) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Ok(length) = reader.read_u32().await {
+            let mut bytes = vec![0; length as usize];
+            reader.read_exact(&mut bytes).await.unwrap();
+            let _ = messages.send(CastMessage::decode(&bytes[..]).unwrap());
+        }
+    });
+    incoming
+}
+
 /// Answers the identity challenge the way a receiver without DeviceAuth does.
 pub(super) async fn decline_identity<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S) {
     let challenge = receive(stream).await;
@@ -153,7 +179,62 @@ pub(crate) struct TestReceiver {
     /// The app runs on whatever STOP asks.
     pub(crate) keeps_app: Arc<AtomicBool>,
     server: tokio::task::JoinHandle<()>,
-    _store: IdentityStore,
+    identity: IdentityStore,
+}
+
+/// Takes one connection and runs one app on it until the sender leaves.
+async fn serve_app(
+    listener: TcpListener,
+    mut unasked: mpsc::UnboundedReceiver<CastEvent>,
+    heard: Arc<Mutex<Vec<Value>>>,
+    keeps_app: Arc<AtomicBool>,
+    mut media: impl FnMut(&Value) -> Option<Value>,
+) {
+    let (socket, _) = listener.accept().await.unwrap();
+    let mut stream = tls_acceptor().accept(socket).await.unwrap();
+    decline_identity(&mut stream).await;
+    let (reader, mut writer) = tokio::io::split(stream);
+    let mut incoming = incoming_messages(reader);
+    loop {
+        let message = tokio::select! {
+            Some(event) = unasked.recv() => {
+                let CastEvent { source_id, namespace, payload } = event;
+                reply(&mut writer, &source_id, &namespace, payload).await;
+                continue;
+            }
+            Some(message) = incoming.recv() => message,
+            else => break,
+        };
+        let asked: Value = serde_json::from_str(message.payload_utf8.as_deref().unwrap()).unwrap();
+        let answer = match asked["type"].as_str().unwrap() {
+            _ if [NS_MEDIA, NS_WEBRTC].contains(&message.namespace.as_str()) => {
+                heard.lock().unwrap().push(asked.clone());
+                media(&asked)
+            }
+            "LAUNCH" => Some(launched(&asked, "ours", TEST_APP)),
+            "STOP" | "GET_STATUS" => {
+                heard.lock().unwrap().push(asked.clone());
+                let running = if keeps_app.load(Ordering::Relaxed) {
+                    json!([{"sessionId": "ours"}])
+                } else {
+                    json!([])
+                };
+                Some(json!({
+                    "type": "RECEIVER_STATUS", "status": {"applications": running},
+                }))
+            }
+            _ => None,
+        };
+        let Some(mut payload) = answer else { continue };
+        payload["requestId"] = asked["requestId"].clone();
+        reply(
+            &mut writer,
+            &message.destination_id,
+            &message.namespace,
+            payload,
+        )
+        .await;
+    }
 }
 
 /// The transport id of the app a [`TestReceiver`] runs.
@@ -164,84 +245,37 @@ impl TestReceiver {
     /// to the app, or leaves it unanswered with `None`.
     pub(crate) async fn start(
         identity: &'static str,
-        mut media: impl FnMut(&Value) -> Option<Value> + Send + 'static,
+        media: impl FnMut(&Value) -> Option<Value> + Send + 'static,
     ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let heard = Arc::new(Mutex::new(Vec::new()));
-        let (said, mut unasked) = mpsc::unbounded_channel::<CastEvent>();
-        let log = heard.clone();
+        let (said, unasked) = mpsc::unbounded_channel();
         let keeps_app = Arc::new(AtomicBool::new(false));
-        let app_kept = keeps_app.clone();
-        let server = tokio::spawn(async move {
-            let (socket, _) = listener.accept().await.unwrap();
-            let mut stream = tls_acceptor().accept(socket).await.unwrap();
-            decline_identity(&mut stream).await;
-            let (mut reader, mut writer) = tokio::io::split(stream);
-            let (messages, mut incoming) = mpsc::unbounded_channel();
-            // Its own task: reading a frame does not survive cancellation.
-            tokio::spawn(async move {
-                while let Ok(length) = reader.read_u32().await {
-                    let mut bytes = vec![0; length as usize];
-                    reader.read_exact(&mut bytes).await.unwrap();
-                    let _ = messages.send(CastMessage::decode(&bytes[..]).unwrap());
-                }
-            });
-            loop {
-                let message = tokio::select! {
-                    Some(event) = unasked.recv() => {
-                        let CastEvent { source_id, namespace, payload } = event;
-                        reply(&mut writer, &source_id, &namespace, payload).await;
-                        continue;
-                    }
-                    Some(message) = incoming.recv() => message,
-                    else => break,
-                };
-                let asked: Value =
-                    serde_json::from_str(message.payload_utf8.as_deref().unwrap()).unwrap();
-                let answer = match asked["type"].as_str().unwrap() {
-                    _ if [NS_MEDIA, NS_WEBRTC].contains(&message.namespace.as_str()) => {
-                        log.lock().unwrap().push(asked.clone());
-                        media(&asked)
-                    }
-                    "LAUNCH" => Some(json!({
-                        "type": "RECEIVER_STATUS",
-                        "status": {"applications": [{
-                            "appId": asked["appId"], "sessionId": "ours", "transportId": TEST_APP,
-                        }]},
-                    })),
-                    "STOP" | "GET_STATUS" => {
-                        log.lock().unwrap().push(asked.clone());
-                        let running = if app_kept.load(Ordering::Relaxed) {
-                            json!([{"sessionId": "ours"}])
-                        } else {
-                            json!([])
-                        };
-                        Some(json!({
-                            "type": "RECEIVER_STATUS", "status": {"applications": running},
-                        }))
-                    }
-                    _ => None,
-                };
-                let Some(mut payload) = answer else { continue };
-                payload["requestId"] = asked["requestId"].clone();
-                reply(
-                    &mut writer,
-                    &message.destination_id,
-                    &message.namespace,
-                    payload,
-                )
-                .await;
-            }
-        });
+        let server = tokio::spawn(serve_app(
+            listener,
+            unasked,
+            heard.clone(),
+            keeps_app.clone(),
+            media,
+        ));
         Self {
             address,
             heard,
             said,
             keeps_app,
             server,
-            _store: IdentityStore(identity),
+            identity: IdentityStore(identity),
         }
+    }
+
+    /// Connects to it, once, and starts `app_id`.
+    pub(crate) async fn open(&self, app_id: &str) -> (CastChannel, LaunchedApp) {
+        let (ip, port) = (self.address.ip(), self.address.port());
+        let connect = CastChannel::connect_to(ip, port, self.identity.0);
+        let channel = connect.await.unwrap();
+        let app = channel.launch(app_id).await.unwrap();
+        (channel, app)
     }
 
     /// Sends a message of the app nobody asked for.

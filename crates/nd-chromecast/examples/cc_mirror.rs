@@ -7,60 +7,35 @@
 //! no media player on the other end: the delay is the negotiated
 //! `targetDelay`.
 
+#[path = "terminal/logging.rs"]
+mod logging;
+#[path = "terminal/watched_session.rs"]
+mod watched_session;
+
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::time::Duration;
 
-use nd_chromecast::mirror_session;
+use nd_chromecast::{mirror_session, session};
 use nd_core::pipeline::VideoSource;
-use nd_core::sink::{SinkState, SinkStatus};
+use nd_core::sink::SinkStatus;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,nd_chromecast=debug")),
-        )
-        .init();
+    logging::start("info,nd_chromecast=debug");
 
     let mut args = std::env::args().skip(1);
     let ip: IpAddr = args
         .next()
-        .ok_or("uso: cc_mirror <IP> [screen] [segundos]")?
+        .ok_or("usage: cc_mirror <IP> [screen] [seconds]")?
         .parse()?;
     let rest: Vec<String> = args.collect();
     let use_screen = rest.iter().any(|a| a == "screen");
     let secs: u64 = rest.iter().find_map(|a| a.parse().ok()).unwrap_or(60);
 
     let status = Arc::new(SinkStatus::new());
-    let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
-
-    let stopper = cancel_tx.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(secs)).await;
-        eprintln!("\n>>> deadline reached; shutting down…");
-        let _ = stopper.send(true);
-    });
-    let on_signal = cancel_tx.clone();
-    tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            let _ = on_signal.send(true);
-        }
-    });
-
-    let watched = status.clone();
-    let reporter = tokio::spawn(async move {
-        let mut last: Option<SinkState> = None;
-        loop {
-            tokio::time::sleep(Duration::from_millis(250)).await;
-            let state = watched.state();
-            if last != Some(state) {
-                eprintln!("    estado: {state:?}");
-                last = Some(state);
-            }
-        }
-    });
+    let (handle, cancel) = session::cancellation();
+    watched_session::stop_later(handle, secs);
+    let reporter = watched_session::print_states(status.clone());
 
     let capture = if use_screen {
         let backend = nd_capture::select_backend().await;
@@ -97,7 +72,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         None,
         size,
         &status,
-        cancel_rx,
+        cancel,
     )
     .await;
     reporter.abort();
@@ -107,17 +82,5 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         drop(source);
     }
 
-    match result {
-        Ok(()) => {
-            eprintln!("session ended.");
-            Ok(())
-        }
-        Err(err) => {
-            eprintln!("failed: {err}");
-            if let Some(detail) = status.message() {
-                eprintln!("detalhe: {detail}");
-            }
-            Err(err.into())
-        }
-    }
+    watched_session::print_end(result, &status)
 }

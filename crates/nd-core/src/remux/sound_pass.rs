@@ -10,10 +10,11 @@ use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use gst::prelude::*;
 use gstreamer as gst;
 
-use super::{
-    AAC_FRAME, FILL_GAPS, SoundFormat, Span, align_sound_frames, drop_until_flushed,
-    keep_film_time, seek_from_opening, settle_gap_filler, tell_film_start,
+use super::cut::{
+    self, DECODE_SOUND, FILL_GAPS, Span, align_sound_frames, drop_until_flushed, keep_film_time,
+    seek_from_opening, settle_gap_filler, tell_film_start,
 };
+use super::{AAC_FRAME, SoundFormat};
 
 /// How long a pull waits before the pass is checked for a pause or an error.
 const FRAME_WAIT: gst::ClockTime = gst::ClockTime::from_mseconds(20);
@@ -35,6 +36,8 @@ enum Last {
     Run(Running),
     /// Its track had nothing there.
     Silent(Place),
+    /// It was the film's last, after which its run was let go of.
+    Ended(Place),
 }
 
 /// A segment of a film's sound.
@@ -82,8 +85,13 @@ impl SoundPass {
     /// further.
     pub(super) fn keep(&self, run: Running) {
         let mut last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let outrun = matches!(&*last, Some(Last::Run(other))
-            if other.place.same_track(&run.place) && other.place.index > run.place.index);
+        let further = match &*last {
+            Some(Last::Run(other)) => Some(&other.place),
+            Some(Last::Ended(place)) => Some(place),
+            _ => None,
+        };
+        let outrun = further
+            .is_some_and(|other| other.same_track(&run.place) && other.index > run.place.index);
         let left = if outrun {
             Some(Last::Run(run))
         } else {
@@ -95,11 +103,18 @@ impl SoundPass {
     }
 
     pub(super) fn note_silence(&self, place: Place) {
-        let left = self
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .replace(Last::Silent(place));
+        self.note(Last::Silent(place));
+    }
+
+    /// Lets go of the film once its last segment, at `place`, is served.
+    pub(super) fn end(&self, place: Place) {
+        self.note(Last::Ended(place));
+    }
+
+    fn note(&self, segment: Last) {
+        let mut last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let left = last.replace(segment);
+        drop(last);
         drop(left);
     }
 }
@@ -131,7 +146,7 @@ impl Running {
              demux.audio_{} ! queue name=sound ! {} ! {FILL_GAPS} ! {} \
              ! audio/mpeg,stream-format=raw ! appsink name=frames sync=false max-buffers=400",
             place.track,
-            super::DECODE_SOUND,
+            DECODE_SOUND,
             SoundFormat::ENCODED.to_aac(),
         ))
         .map_err(|err| gst_error(&err))?
@@ -139,7 +154,7 @@ impl Running {
         .map_err(|_| crate::NdError::Gst("a sound description is a pipeline".into()))?;
         let guard = crate::pipeline::PipelineGuard::new(pipeline);
         let pipeline = guard.pipeline();
-        let element = |name: &str| super::element(pipeline, name);
+        let element = |name: &str| cut::element(pipeline, name);
         element("source")?.set_property("location", &place.path);
         let (opening, film_start) = mpsc::sync_channel(1);
         let film_read = Arc::new(AtomicU64::new(0));
@@ -185,7 +200,7 @@ impl Running {
 
     /// Whether the film's sound is still read without an error.
     fn reads(&self) -> crate::Result<bool> {
-        let bus = super::bus(self.guard.pipeline())?;
+        let bus = cut::bus(self.guard.pipeline())?;
         let error = crate::pipeline::file_error(&bus, &self.place.path);
         if let Some((err, _)) = &error {
             tracing::debug!(%err, "the film's sound stopped");
@@ -298,4 +313,35 @@ fn note_pictures(pad: &gst::Pad, film_read: Arc<AtomicU64>) {
         film_read.store(time, Ordering::Release);
         gst::PadProbeReturn::Drop
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cut_beside_the_last_keeps_nothing() {
+        crate::pipeline::init().unwrap();
+        let path = std::env::temp_dir().join(format!("nd-sound-pass-{}.mkv", std::process::id()));
+        crate::pipeline::write_test_media(&format!(
+            "audiotestsrc num-buffers=10 ! avenc_ac3 ! ac3parse ! matroskamux \
+             ! filesink location=\"{}\"",
+            path.display()
+        ));
+        let place = |index| Place {
+            path: path.clone(),
+            track: 0,
+            index,
+        };
+        let run = |index| Running::start(&place(index), 0, 1_000_000_000).unwrap();
+        let holds = |pass: &SoundPass| matches!(&*pass.0.lock().unwrap(), Some(Last::Run(_)));
+        let pass = SoundPass::default();
+        pass.keep(run(2));
+        assert!(holds(&pass));
+        pass.end(place(3));
+        assert!(!holds(&pass), "the film's end lets go of the run");
+        pass.keep(run(2));
+        assert!(!holds(&pass), "a slower cut brings it back");
+        std::fs::remove_file(&path).unwrap();
+    }
 }

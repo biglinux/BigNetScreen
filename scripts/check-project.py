@@ -35,25 +35,8 @@ def markdown_errors(relative: Path) -> list[str]:
     return errors
 
 
-def main() -> int:
-    errors: list[str] = []
-    listed = subprocess.check_output(
-        [
-            "git",
-            "-C",
-            str(ROOT),
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-        ],
-        timeout=20,
-    )
-    paths = sorted({Path(os.fsdecode(name)) for name in listed.split(b"\0") if name})
-    version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))[
-        "workspace"
-    ]["package"]["version"]
+def release_errors(version: str) -> list[str]:
+    errors = []
     lock = tomllib.loads((ROOT / "Cargo.lock").read_text(encoding="utf-8"))
     for package in lock["package"]:
         if package["name"].startswith("nd-") and package["version"] != version:
@@ -80,28 +63,58 @@ def main() -> int:
     ):
         if not (ROOT / required).is_file():
             errors.append(f"required tracked source/document missing: {required}")
+    return errors
+
+
+def hygiene_errors(relative: Path) -> list[str]:
+    path = ROOT / relative
+    errors = []
+    if relative.suffix in (".rej", ".orig", ".pyc", ".swp"):
+        errors.append(f"development residue: {relative}")
+    if path.is_symlink() or not path.is_file():
+        return errors
+    if relative.suffix == ".py":
+        try:
+            ast.parse(path.read_text(encoding="utf-8"), filename=str(relative))
+        except (SyntaxError, UnicodeError) as error:
+            errors.append(str(error))
+    if relative.parts[0] == "vendor":
+        return errors  # upstream keeps its own formatting/documentation policy
+    if relative.suffix in (".rs", ".sh", ".py") and re.search(
+        r"/usr/lib/python3\.\d+/site-packages", path.read_text(encoding="utf-8")
+    ):
+        errors.append(f"version-pinned Python runtime path: {relative}")
+    return errors
+
+
+def main() -> int:
+    listed = subprocess.check_output(
+        [
+            "git",
+            "-C",
+            str(ROOT),
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ],
+        timeout=20,
+    )
+    paths = sorted({Path(os.fsdecode(name)) for name in listed.split(b"\0") if name})
+    version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))[
+        "workspace"
+    ]["package"]["version"]
+    errors = release_errors(version)
     checked_docs = 0
     for relative in paths:
         path = ROOT / relative
         if not path.exists():
             # A staged/tracked deletion is checked by Git, not read as a file.
             continue
-        if relative.suffix in (".rej", ".orig", ".pyc", ".swp"):
-            errors.append(f"development residue: {relative}")
-        if path.is_symlink() or not path.is_file():
-            continue
-        if relative.suffix == ".py":
-            try:
-                ast.parse(path.read_text(encoding="utf-8"), filename=str(relative))
-            except (SyntaxError, UnicodeError) as error:
-                errors.append(str(error))
-        if relative.parts[0] == "vendor":
-            continue  # upstream keeps its own formatting/documentation policy
-        if relative.suffix in (".rs", ".sh", ".py") and re.search(
-            r"/usr/lib/python3\.\d+/site-packages", path.read_text(encoding="utf-8")
-        ):
-            errors.append(f"version-pinned Python runtime path: {relative}")
-        if relative.suffix == ".md":
+        errors += hygiene_errors(relative)
+        maintained = relative.suffix == ".md" and relative.parts[0] != "vendor"
+        if maintained and path.is_file() and not path.is_symlink():
             checked_docs += 1
             errors += markdown_errors(relative)
     for error in errors:

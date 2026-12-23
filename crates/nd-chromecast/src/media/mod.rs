@@ -7,6 +7,7 @@
 
 mod cast_queue;
 mod decoded_queue;
+mod playing_item;
 mod upnp_queue;
 
 #[cfg(test)]
@@ -14,7 +15,7 @@ mod recording_sink;
 #[cfg(test)]
 mod television;
 
-pub(crate) use cast_queue::{active_status, idle_reason};
+pub(crate) use playing_item::{active_status, idle_reason};
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
@@ -32,6 +33,7 @@ use nd_dlna::renderer::{Accepted, Renderer, accepts, accepts_film};
 
 use crate::cast::{CastChannel, DEFAULT_MEDIA_RECEIVER, Held};
 use crate::file_server::{FileServer, MediaFile, MediaKind};
+use cast_queue::CastQueue;
 use decoded_queue::DecodedQueue;
 
 /// How long a photo stays on screen before the queue moves on.
@@ -260,8 +262,6 @@ impl Shared {
 struct Queue {
     pending: VecDeque<(usize, MediaItem)>,
     completed: usize,
-    /// Whether an item ended other than by failing.
-    played: bool,
     /// Why the item before the current one was skipped, until it is published.
     failure: Option<String>,
 }
@@ -279,7 +279,6 @@ impl Queue {
                 })
                 .collect(),
             completed: 0,
-            played: false,
             failure: None,
         }
     }
@@ -309,28 +308,23 @@ impl Queue {
     fn advance(&mut self) {
         if self.pending.pop_front().is_some() {
             self.completed += 1;
-            self.played = true;
         }
     }
 
-    /// Skips the current item, which the receiver cannot play for `reason`.
+    /// Skips the current item, which cannot be played for `reason`.
     fn fail(&mut self, reason: String) {
-        tracing::warn!("the receiver cannot play an item; skipping it");
+        tracing::warn!("an item cannot be played; skipping it");
         if self.pending.pop_front().is_some() {
             self.completed += 1;
         }
         self.failure = Some(reason);
     }
 
-    /// The end of a queue that ran out: an error only when nothing in it
-    /// played, otherwise the reason the last item was skipped is published.
-    fn outcome(self, shared: &Shared) -> Result<()> {
+    /// The end of a queue that ran out: an error when its last item was
+    /// skipped, since only the item after one tells why.
+    fn outcome(self) -> Result<()> {
         match self.failure {
-            Some(reason) if !self.played => Err(NdError::Protocol(reason)),
-            Some(reason) => {
-                shared.update(|status| status.control_error = Some(reason));
-                Ok(())
-            }
+            Some(reason) => Err(NdError::Protocol(reason)),
             None => Ok(()),
         }
     }
@@ -396,50 +390,42 @@ impl MediaSession {
                 // The receiver fetches over the air a Wi-Fi Direct scan leaves.
                 let _radio = nd_core::radio::quiet();
                 let outcome = async {
-                let local_files: Vec<_> =
-                    files.iter().filter_map(|item| item.file().cloned()).collect();
-                let subtitles = files.first().and_then(MediaItem::file).and_then(read_subtitles);
-                let server = if local_files.is_empty() {
-                    None
-                } else {
-                    Some(FileServer::start(receiver.ip(), port, local_files).await?)
-                };
-                let channel = tokio::select! {
-                    result = CastChannel::connect_to(receiver.ip(), receiver.port(), &identity) => result?,
-                    _ = cancelled.changed() => return Ok(()),
-                };
-                // LAUNCH is not raced with cancellation, so a cancelled launch
-                // still gets its explicit STOP.
-                let app = match channel.launch(DEFAULT_MEDIA_RECEIVER).await {
-                    Ok(app) => app,
-                    Err(err) => {
-                        channel.close().await;
-                        return Err(err);
-                    }
-                };
-                let outcome = if shared.stopping.load(Ordering::SeqCst) {
-                    Ok(Held::Ours)
-                } else {
-                    let queue = cast_queue::play_queue(
-                        &channel,
-                        &app,
-                        server.as_ref(),
-                        &shared,
-                        &sender_name,
-                        files,
-                        commands,
-                        start,
-                        subtitles,
+                    let subtitles = files
+                        .first()
+                        .and_then(MediaItem::file)
+                        .and_then(read_subtitles);
+                    let server = serve_files(receiver, port, &files).await?;
+                    let opened = CastChannel::open_app(
+                        receiver,
+                        &identity,
+                        DEFAULT_MEDIA_RECEIVER,
+                        &mut cancelled,
                     );
-                    tokio::select! {
-                        result = queue => result,
-                        _ = cancelled.changed() => Ok(Held::Ours),
-                    }
-                };
-                drop(server);
-                channel.finish_app(&app, outcome).await
-            }
-            .await;
+                    let Some((channel, app)) = opened.await? else {
+                        return Ok(());
+                    };
+                    let outcome = if shared.stopping.load(Ordering::SeqCst) {
+                        Ok(Held::Ours)
+                    } else {
+                        let queue = CastQueue {
+                            channel: &channel,
+                            app: &app,
+                            server: server.as_ref(),
+                            shared: &shared,
+                            sender_name: &sender_name,
+                            commands,
+                            start,
+                            subtitles,
+                        };
+                        tokio::select! {
+                            result = queue.play(files) => result,
+                            _ = cancelled.changed() => Ok(Held::Ours),
+                        }
+                    };
+                    drop(server);
+                    channel.finish_app(&app, outcome).await
+                }
+                .await;
                 shared.finish(outcome);
             },
         )
@@ -602,18 +588,42 @@ impl MediaSession {
     }
 }
 
+/// The server the receiver fetches the files of this computer from, when
+/// `items` has any.
+async fn serve_files(
+    receiver: SocketAddr,
+    port: u16,
+    items: &[MediaItem],
+) -> Result<Option<FileServer>> {
+    let local_files: Vec<_> = items
+        .iter()
+        .filter_map(|item| item.file().cloned())
+        .collect();
+    if local_files.is_empty() {
+        return Ok(None);
+    }
+    FileServer::start(receiver.ip(), port, local_files)
+        .await
+        .map(Some)
+}
+
 /// Starts reading the subtitle the player chose for `file` in WebVTT, for a
 /// Chromecast to draw: a subtitle file beside it, or a text track of its own.
 fn read_subtitles(file: &MediaFile) -> Option<cast_queue::PendingSubtitles> {
     let subtitle = file.tracks.subtitle.clone()?;
     let path = file.path.clone();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let cancelled = cancel.clone();
     let reading = tokio::task::spawn_blocking(move || match subtitle {
         nd_core::media::Subtitle::File(lines) => nd_core::subtitles::webvtt(&lines),
-        nd_core::media::Subtitle::Track(place) => nd_core::subtitles::embedded_webvtt(&path, place),
+        nd_core::media::Subtitle::Track(place) => {
+            nd_core::subtitles::embedded_webvtt(&path, place, &cancelled)
+        }
     });
     Some(cast_queue::PendingSubtitles {
         style: file.tracks.subtitle_style.clone(),
         reading,
+        cancel,
     })
 }
 
@@ -819,19 +829,18 @@ mod tests {
         assert_eq!(status.total, 3);
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn http_audio_obeys_playback_controls() {
+    /// Writes five seconds of a tone to `path`.
+    fn write_tone(path: &std::path::Path) {
         use gstreamer::{self as gst, prelude::*};
-        use nd_core::pipeline::{self, AudioSource, PipelineGuard, VideoSource};
+        use nd_core::pipeline::{self, PipelineGuard};
         pipeline::init().unwrap();
-        let path = std::env::temp_dir().join(format!("bns-url-audio-{}.wav", std::process::id()));
         let fixture = gst::parse::launch(
             "audiotestsrc num-buffers=240 ! audio/x-raw,rate=48000 ! wavenc ! filesink name=output",
         )
         .unwrap()
         .downcast::<gst::Pipeline>()
         .unwrap();
-        let guard = PipelineGuard::new(fixture.clone());
+        let _guard = PipelineGuard::new(fixture.clone());
         fixture
             .by_name("output")
             .unwrap()
@@ -846,7 +855,101 @@ mod tests {
             )
             .unwrap();
         assert_eq!(message.type_(), gst::MessageType::Eos, "{message:?}");
-        drop(guard);
+    }
+
+    /// The sound of `item` decoded into the appsink `samples`, its picture dropped.
+    fn decoded_audio(item: &MediaItem) -> gstreamer::Pipeline {
+        use nd_core::pipeline::{self, AudioSource, VideoSource};
+        let video = VideoSource::Media {
+            source: item.source(),
+            kind: item.kind(),
+            title: item.title(),
+            subtitle: None,
+        };
+        let description = format!(
+            "{} ! fakesink sync=false {} ! audioconvert \
+             ! audio/x-raw,format=F32LE,channels=1,rate=48000 \
+             ! appsink name=samples sync=false max-buffers=1 drop=true",
+            video.description(),
+            AudioSource::MediaFile { track: Some(0) }.description()
+        );
+        pipeline::build_pipeline(&description, 0).unwrap().0
+    }
+
+    /// How loud the next samples `sink` gets are.
+    fn rms_of_next(sink: &gstreamer::Element) -> f64 {
+        use gstreamer::{self as gst, prelude::*};
+        let sample = sink
+            .emit_by_name::<Option<gst::Sample>>(
+                "try-pull-sample",
+                &[&gst::ClockTime::from_seconds(2)],
+            )
+            .expect("decoded HTTP audio");
+        let bytes = sample.buffer().unwrap().map_readable().unwrap();
+        let samples = bytes.as_slice().as_chunks::<4>().0;
+        (samples
+            .iter()
+            .map(|b| f64::from(f32::from_le_bytes(*b)).powi(2))
+            .sum::<f64>()
+            / samples.len() as f64)
+            .sqrt()
+    }
+
+    /// Plays `item`, muted at first, through each control of its sound and
+    /// position.
+    fn check_audio_controls(item: &MediaItem) {
+        use gstreamer::{self as gst, prelude::*};
+        use nd_core::pipeline::PipelineGuard;
+        let pipeline = decoded_audio(item);
+        let _guard = PipelineGuard::new(pipeline.clone());
+        let control = FilePlaybackControl::default();
+        control.attach(&pipeline);
+        control
+            .prepare(nd_core::media::PlaybackStart {
+                seconds: 1.0,
+                paused: false,
+                volume: 0.25,
+                muted: true,
+                height: 0,
+            })
+            .unwrap();
+        pipeline.set_state(gst::State::Playing).unwrap();
+        let sink = pipeline.by_name("samples").unwrap();
+        let rms = || rms_of_next(&sink);
+        for _ in 0..8 {
+            assert!(
+                rms() < 0.000_001,
+                "initial mute must precede decoded samples"
+            );
+        }
+        assert_eq!(control.state().muted, Some(true));
+        assert!((control.state().volume.unwrap() - 0.25).abs() < 0.000_001);
+        assert!(control.state().seconds >= 0.9);
+        control.command(&MediaCommand::SetMute(false)).unwrap();
+        control.command(&MediaCommand::SetVolume(1.0)).unwrap();
+        let audible = || (0..80).any(|_| rms() > 0.1);
+        assert!(audible(), "URL decoder must supply the audio branch");
+        control.command(&MediaCommand::SetMute(true)).unwrap();
+        for _ in 0..8 {
+            rms();
+        }
+        assert!(rms() < 0.000_001);
+        control.command(&MediaCommand::SetMute(false)).unwrap();
+        assert!(audible(), "unmute must restore decoded HTTP audio");
+        assert!(control.state().can_seek);
+        control.command(&MediaCommand::SetPaused(true)).unwrap();
+        pipeline.state(gst::ClockTime::from_seconds(2)).0.unwrap();
+        assert!(control.state().paused);
+        control.command(&MediaCommand::SeekTo(1.0)).unwrap();
+        pipeline.state(gst::ClockTime::from_seconds(2)).0.unwrap();
+        control.command(&MediaCommand::SetPaused(false)).unwrap();
+        assert!(audible(), "seek and resume must preserve HTTP audio");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn http_audio_obeys_playback_controls() {
+        let path = std::env::temp_dir().join(format!("bns-url-audio-{}.wav", std::process::id()));
+        write_tone(&path);
         let server = FileServer::start(
             "127.0.0.1".parse().unwrap(),
             0,
@@ -856,51 +959,9 @@ mod tests {
         .unwrap();
         let item =
             MediaItem::url(server.url(0), "audio/wav".into(), "Test audio".into(), true).unwrap();
-        tokio::task::spawn_blocking(move || {
-            let source = VideoSource::Media { source: item.source(), kind: item.kind(), title: item.title(), subtitle: None };
-            let description = format!("{} ! fakesink sync=false {} ! audioconvert ! audio/x-raw,format=F32LE,channels=1,rate=48000 ! appsink name=samples sync=false max-buffers=1 drop=true", source.description(), AudioSource::MediaFile { track: Some(0) }.description());
-            let (pipeline, _) = pipeline::build_pipeline(&description, 0).unwrap();
-            let _guard = PipelineGuard::new(pipeline.clone());
-            let control = FilePlaybackControl::default();
-            control.attach(&pipeline);
-            control.prepare(nd_core::media::PlaybackStart {
-                seconds: 1.0, paused: false, volume: 0.25, muted: true, height: 0,
-            }).unwrap();
-            pipeline.set_state(gst::State::Playing).unwrap();
-            let sink = pipeline.by_name("samples").unwrap();
-            let rms = || {
-                let sample = sink.emit_by_name::<Option<gst::Sample>>("try-pull-sample", &[&gst::ClockTime::from_seconds(2)]).expect("decoded HTTP audio");
-                let bytes = sample.buffer().unwrap().map_readable().unwrap();
-                let samples = bytes.as_slice().as_chunks::<4>().0;
-                (samples.iter().map(|b| f64::from(f32::from_le_bytes(*b)).powi(2)).sum::<f64>() / samples.len() as f64).sqrt()
-            };
-            for _ in 0..8 { assert!(rms() < 0.000_001, "initial mute must precede decoded samples"); }
-            assert_eq!(control.state().muted, Some(true));
-            assert!((control.state().volume.unwrap() - 0.25).abs() < 0.000_001);
-            assert!(control.state().seconds >= 0.9);
-            control.command(&MediaCommand::SetMute(false)).unwrap();
-            control.command(&MediaCommand::SetVolume(1.0)).unwrap();
-            let mut audible = false;
-            for _ in 0..80 { if rms() > 0.1 { audible = true; break; } }
-            assert!(audible, "URL decoder must supply the audio branch");
-            control.command(&MediaCommand::SetMute(true)).unwrap();
-            for _ in 0..8 { rms(); }
-            assert!(rms() < 0.000_001);
-            control.command(&MediaCommand::SetMute(false)).unwrap();
-            let mut restored = false;
-            for _ in 0..40 { if rms() > 0.1 { restored = true; break; } }
-            assert!(restored, "unmute must restore decoded HTTP audio");
-            assert!(control.state().can_seek);
-            control.command(&MediaCommand::SetPaused(true)).unwrap();
-            pipeline.state(gst::ClockTime::from_seconds(2)).0.unwrap();
-            assert!(control.state().paused);
-            control.command(&MediaCommand::SeekTo(1.0)).unwrap();
-            pipeline.state(gst::ClockTime::from_seconds(2)).0.unwrap();
-            control.command(&MediaCommand::SetPaused(false)).unwrap();
-            let mut resumed = false;
-            for _ in 0..40 { if rms() > 0.1 { resumed = true; break; } }
-            assert!(resumed, "seek and resume must preserve HTTP audio");
-        }).await.unwrap();
+        tokio::task::spawn_blocking(move || check_audio_controls(&item))
+            .await
+            .unwrap();
         drop(server);
         std::fs::remove_file(path).unwrap();
     }

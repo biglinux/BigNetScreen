@@ -59,6 +59,11 @@ impl SinkKind {
         }
     }
 
+    /// Whether a player can seek, pause and set the volume on this receiver.
+    pub fn takes_player_controls(self) -> bool {
+        matches!(self, SinkKind::Chromecast | SinkKind::Dlna)
+    }
+
     /// The stable name of the kind, in logs and on the service's D-Bus
     /// interface.
     pub fn as_str(self) -> &'static str {
@@ -141,6 +146,8 @@ pub struct StreamLink {
     /// on the point-to-point protocols, where "streaming" already means one
     /// receiver is on the other end.
     pub receivers: Option<u32>,
+    /// There is sound to send and the receiver takes the picture alone.
+    pub without_sound: bool,
 }
 
 impl StreamLink {
@@ -350,6 +357,8 @@ pub struct UpnpService {
     /// The service type the renderer announced, version included. Actions
     /// are sent under this type, so its version is the one they use.
     pub service_type: String,
+    /// Where the renderer describes the service's values, when it says.
+    pub description_url: Option<String>,
 }
 
 /// Where a UPnP renderer is driven.

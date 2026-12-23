@@ -24,17 +24,8 @@ async fn stop_scoped_session<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, 
             "PING" => reply(stream, PLATFORM_DEST, NS_HEARTBEAT, json!({"type":"PONG"})).await,
             "LAUNCH" => {
                 assert_eq!(message.namespace, NS_RECEIVER);
-                reply(
-                    stream,
-                    PLATFORM_DEST,
-                    NS_RECEIVER,
-                    json!({
-                        "type":"RECEIVER_STATUS", "requestId":payload["requestId"],
-                        "status":{"applications":[{"appId":DEFAULT_MEDIA_RECEIVER,
-                            "sessionId":session_id,"transportId":transport_id}]}
-                    }),
-                )
-                .await;
+                let answer = launched(&payload, &session_id, &transport_id);
+                reply(stream, PLATFORM_DEST, NS_RECEIVER, answer).await;
             }
             "STOP" => {
                 assert_eq!(message.destination_id, PLATFORM_DEST);
@@ -48,16 +39,11 @@ async fn stop_scoped_session<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, 
             "PONG" => {
                 assert_eq!(message.namespace, NS_HEARTBEAT);
                 let request_id = stop_request.take().expect("unexpected PONG");
-                reply(
-                    stream,
-                    PLATFORM_DEST,
-                    NS_RECEIVER,
-                    json!({
-                        "type":"RECEIVER_STATUS", "requestId":request_id,
-                        "status":{"applications":[{"sessionId":"another-senders-session"}]}
-                    }),
-                )
-                .await;
+                let stopped = json!({
+                    "type":"RECEIVER_STATUS", "requestId":request_id,
+                    "status":{"applications":[{"sessionId":"another-senders-session"}]}
+                });
+                reply(stream, PLATFORM_DEST, NS_RECEIVER, stopped).await;
                 confirmed = true;
             }
             "CLOSE" => {
@@ -74,6 +60,43 @@ async fn stop_scoped_session<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, 
             kind => panic!("unexpected control message: {kind}"),
         }
     }
+}
+
+/// Checks a media command and its place after `commands`.
+fn check_command(kind: &str, payload: &Value, commands: &[String]) {
+    match kind {
+        "LOAD" => {
+            assert!(commands.is_empty());
+            assert_eq!(payload["autoplay"], false);
+            assert_eq!(payload["currentTime"], 12.0);
+            assert_eq!(
+                payload["media"]["contentId"],
+                "https://example.invalid/movie"
+            );
+        }
+        "SET_VOLUME" => {
+            assert_eq!(commands, ["LOAD"]);
+            assert_eq!(payload["mediaSessionId"], 7);
+            assert_eq!(payload["volume"], json!({"level":0.25, "muted":true}));
+        }
+        "PLAY" => {
+            assert_eq!(commands, ["LOAD", "SET_VOLUME"]);
+            assert_eq!(payload["mediaSessionId"], 7);
+        }
+        _ => unreachable!(),
+    }
+}
+
+/// The status that answers `asked`, a command of this `kind`.
+fn media_status(kind: &str, asked: &Value, volume: Value) -> Value {
+    json!({
+        "type": "MEDIA_STATUS", "requestId": asked["requestId"], "status": [{
+            "mediaSessionId": 7, "currentTime": 12.0, "volume": volume,
+            "playerState": if kind == "PLAY" { "PLAYING" } else { "PAUSED" },
+            "supportedMediaCommands": 15,
+            "media": {"contentId": "https://example.invalid/movie", "duration": 60.0},
+        }],
+    })
 }
 
 /// Plays one Default Media Receiver session for `load_item`: it checks the
@@ -94,42 +117,23 @@ async fn play_media_item<S: AsyncRead + AsyncWrite + Unpin>(
         match kind {
             "CONNECT" => {}
             "PING" => reply(stream, PLATFORM_DEST, NS_HEARTBEAT, json!({"type":"PONG"})).await,
-            "LAUNCH" => reply(stream, PLATFORM_DEST, NS_RECEIVER, json!({
-                "type":"RECEIVER_STATUS", "requestId":payload["requestId"],
-                "status":{"applications":[{"appId":DEFAULT_MEDIA_RECEIVER, "sessionId":"owned", "transportId":"media-transport"}]}
-            })).await,
+            "LAUNCH" => {
+                let answer = launched(&payload, "owned", "media-transport");
+                reply(stream, PLATFORM_DEST, NS_RECEIVER, answer).await;
+            }
             "LOAD" | "SET_VOLUME" | "PLAY" => {
                 assert_eq!(message.namespace, NS_MEDIA);
                 assert_eq!(message.destination_id, "media-transport");
-                match kind {
-                    "LOAD" => {
-                        assert!(commands.is_empty());
-                        assert_eq!(payload["autoplay"], false);
-                        assert_eq!(payload["currentTime"], 12.0);
-                        assert_eq!(payload["media"]["contentId"], "https://example.invalid/movie");
-                    }
-                    "SET_VOLUME" => {
-                        assert_eq!(commands, ["LOAD"]);
-                        assert_eq!(payload["mediaSessionId"], 7);
-                        assert_eq!(payload["volume"], json!({"level":0.25, "muted":true}));
-                    }
-                    "PLAY" => {
-                        assert!(!paused && confirmed_volume);
-                        assert_eq!(commands, ["LOAD", "SET_VOLUME"]);
-                        assert_eq!(payload["mediaSessionId"], 7);
-                    }
-                    _ => unreachable!(),
-                }
+                check_command(kind, &payload, &commands);
+                assert!(kind != "PLAY" || (!paused && confirmed_volume));
                 commands.push(kind.to_string());
-                let volume = if kind != "LOAD" && confirmed_volume { json!({"level":0.25,"muted":true}) } else { json!({"level":1.0,"muted":false}) };
-                reply(stream, "media-transport", NS_MEDIA, json!({
-                    "type":"MEDIA_STATUS", "requestId":payload["requestId"], "status":[{
-                        "mediaSessionId":7,"currentTime":12.0,"volume":volume,
-                        "playerState":if kind == "PLAY" {"PLAYING"} else {"PAUSED"},
-                        "supportedMediaCommands":15,
-                        "media":{"contentId":"https://example.invalid/movie","duration":60.0}
-                    }]
-                })).await;
+                let volume = if kind != "LOAD" && confirmed_volume {
+                    json!({"level":0.25,"muted":true})
+                } else {
+                    json!({"level":1.0,"muted":false})
+                };
+                let status = media_status(kind, &payload, volume);
+                reply(stream, "media-transport", NS_MEDIA, status).await;
             }
             "STOP" => {
                 assert_eq!(payload["sessionId"], "owned");
@@ -139,7 +143,10 @@ async fn play_media_item<S: AsyncRead + AsyncWrite + Unpin>(
             "CLOSE" => {
                 assert!(stopped);
                 if message.destination_id == PLATFORM_DEST {
-                    assert_eq!(commands.len(), if !paused && confirmed_volume { 3 } else { 2 });
+                    assert_eq!(
+                        commands.len(),
+                        if !paused && confirmed_volume { 3 } else { 2 }
+                    );
                     break;
                 }
             }
@@ -206,13 +213,7 @@ async fn media_load_applies_settings_before_play() {
                     .await
                     .unwrap();
             let app = channel.launch(DEFAULT_MEDIA_RECEIVER).await.unwrap();
-            let item = crate::media::MediaItem::url(
-                "https://example.invalid/movie".into(),
-                "video/mp4".into(),
-                "Movie".into(),
-                false,
-            )
-            .unwrap();
+            let item = film("https://example.invalid/movie");
             let result = channel
                 .load_item(
                     &app,
@@ -222,9 +223,7 @@ async fn media_load_applies_settings_before_play() {
                     Some(nd_core::media::PlaybackStart {
                         seconds: 12.0,
                         paused,
-                        volume: 0.25,
-                        muted: true,
-                        height: 0,
+                        ..quietly(true)
                     }),
                     None,
                 )
@@ -374,27 +373,35 @@ async fn silent_receiver_is_asked_again() {
 
 #[tokio::test]
 async fn unconfirmed_stop_is_an_error() {
-    let receiver = TestReceiver::start("kept-app", |_| None).await;
-    receiver.keeps_app.store(true, Ordering::Relaxed);
-    let connect =
-        CastChannel::connect_to(receiver.address.ip(), receiver.address.port(), "kept-app");
-    let channel = connect.await.unwrap();
-    let app = channel.launch(DEFAULT_MEDIA_RECEIVER).await.unwrap();
     // The HTTP path must not start over an app that still runs.
     let unsupported = Err(NdError::Unsupported("no mirroring".into()));
-    let result = channel.finish_app(&app, unsupported).await;
-    assert!(matches!(result, Err(NdError::Protocol(_))), "{result:?}");
+    for (identity, outcome) in [("kept-app", Ok(Held::Ours)), ("kept-refusal", unsupported)] {
+        let receiver = TestReceiver::start(identity, |_| None).await;
+        receiver.keeps_app.store(true, Ordering::Relaxed);
+        let (channel, app) = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
+        let result = channel.finish_app(&app, outcome).await;
+        assert!(matches!(result, Err(NdError::Protocol(_))), "{result:?}");
+    }
+}
+
+#[tokio::test]
+async fn live_load_needs_an_acknowledgment() {
+    let mut answers = ["MEDIA_STATUS", "LOAD_CANCELLED", "LOAD_FAILED"].into_iter();
+    let receiver = TestReceiver::start("live-load", move |_| {
+        answers.next().map(|kind| json!({"type": kind}))
+    })
+    .await;
+    let (channel, app) = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
+    let load = || channel.load_media(&app, "http://192.0.2.1/stream", "video/mp2t");
+    assert!(matches!(load().await, Ok(Some(_))));
+    assert!(matches!(load().await, Ok(None)), "another sender's LOAD");
+    assert!(matches!(load().await, Err(NdError::Protocol(_))));
 }
 
 #[tokio::test]
 async fn overrun_event_queue_closes_channel() {
     let receiver = TestReceiver::start("event-flood", |_| None).await;
-    let connect = CastChannel::connect_to(
-        receiver.address.ip(),
-        receiver.address.port(),
-        "event-flood",
-    );
-    let channel = connect.await.unwrap();
+    let (channel, _app) = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
     for _ in 0..200 {
         receiver.say(NS_MEDIA, json!({"type": "MEDIA_STATUS"}));
     }
@@ -409,6 +416,21 @@ async fn overrun_event_queue_closes_channel() {
     assert_eq!(events, 128, "what fits is still delivered");
 }
 
+/// A start at a quarter of the volume.
+fn quietly(muted: bool) -> nd_core::media::PlaybackStart {
+    nd_core::media::PlaybackStart {
+        seconds: 0.0,
+        paused: false,
+        volume: 0.25,
+        muted,
+        height: 0,
+    }
+}
+
+fn film(url: &str) -> crate::media::MediaItem {
+    crate::media::MediaItem::url(url.into(), "video/mp4".into(), "Film".into(), false).unwrap()
+}
+
 /// Each start of an item the receiver did not carry out in full.
 #[tokio::test]
 async fn unacknowledged_starts_are_errors() {
@@ -419,6 +441,7 @@ async fn unacknowledged_starts_are_errors() {
     };
     let refused = json!({"type": "INVALID_REQUEST"});
     let failed = json!({"type": "LOAD_FAILED"});
+    let gave_up = json!({"type": "INVALID_PLAYER_STATE"});
     let good = playing(0.25, false);
     // The answers to LOAD, SET_VOLUME and PLAY, and whether the item is at
     // fault.
@@ -434,12 +457,11 @@ async fn unacknowledged_starts_are_errors() {
             Some(false),
         ),
         ([good.clone(), good.clone(), refused], Some(false)),
+        ([good.clone(), gave_up.clone(), gave_up.clone()], Some(true)),
+        ([good.clone(), good.clone(), gave_up], Some(true)),
         ([good.clone(), good.clone(), good], None),
     ];
-    let mut answers = Vec::new();
-    for (replies, _) in &cases {
-        answers.push(replies.clone());
-    }
+    let answers = cases.clone().map(|(replies, _)| replies);
     let mut loads = 0;
     let receiver = TestReceiver::start("bad-starts", move |asked| {
         let step = ["LOAD", "SET_VOLUME", "PLAY"]
@@ -449,23 +471,12 @@ async fn unacknowledged_starts_are_errors() {
         answers.get(loads - 1).map(|replies| replies[step].clone())
     })
     .await;
-    let connect =
-        CastChannel::connect_to(receiver.address.ip(), receiver.address.port(), "bad-starts");
-    let channel = connect.await.unwrap();
-    let app = channel.launch(DEFAULT_MEDIA_RECEIVER).await.unwrap();
+    let (channel, app) = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
     let url = "https://example.invalid/film";
-    let item =
-        crate::media::MediaItem::url(url.into(), "video/mp4".into(), "Film".into(), false).unwrap();
-    let start = nd_core::media::PlaybackStart {
-        seconds: 0.0,
-        paused: false,
-        volume: 0.25,
-        muted: false,
-        height: 0,
-    };
+    let item = film(url);
     for (replies, items_fault) in cases {
         let loaded = channel
-            .load_item(&app, url, &item, "test", Some(start), None)
+            .load_item(&app, url, &item, "test", Some(quietly(false)), None)
             .await;
         let fault = loaded
             .err()

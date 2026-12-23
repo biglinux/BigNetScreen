@@ -80,11 +80,12 @@ impl Component for SettingsPage {
 
                     adw::PreferencesGroup {
                         set_title: &tr!("Discovery and devices"),
+                        // Not the row's subtitle, which would leave no room for its value.
+                        set_description: Some(&tr!("Chromecast, DLNA and AirPlay receivers are on the local network")),
 
                         #[name = "protocol"]
                         adw::ComboRow {
                             set_title: &tr!("Receivers to look for"),
-                            set_subtitle: &tr!("Chromecast, DLNA and AirPlay receivers are on the local network"),
                             add_prefix = &gtk::Image { set_icon_name: Some("video-display-symbolic"), set_pixel_size: 22, set_valign: gtk::Align::Center, add_css_class: "settings-icon" },
                             set_model: Some(&string_list(&[
                                 tr!("Automatic"),

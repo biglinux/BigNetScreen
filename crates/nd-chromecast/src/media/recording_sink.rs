@@ -8,10 +8,10 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 
-use nd_core::Result;
 use nd_core::capture::CaptureSource;
 use nd_core::media::{MediaSource, PlaybackStart};
 use nd_core::sink::Sink;
+use nd_core::{NdError, Result};
 
 pub(super) struct RecordingSink {
     pub(super) started: Mutex<Vec<PathBuf>>,
@@ -22,6 +22,8 @@ pub(super) struct RecordingSink {
     pub(super) stop_on_receiver: tokio::sync::Notify,
     /// The item reaches its end.
     pub(super) play_out: tokio::sync::Notify,
+    /// How the next item fails, and how long it plays before that.
+    pub(super) failure: Mutex<Option<(NdError, Duration)>>,
 }
 
 #[async_trait::async_trait]
@@ -47,6 +49,14 @@ impl Sink for RecordingSink {
         };
         self.started.lock().unwrap().push(path);
         self.ready.notify_one();
+        let failure = self.failure.lock().unwrap().take();
+        if let Some((error, played_for)) = failure {
+            if !played_for.is_zero() {
+                let _playing = playing_film(&media.control.unwrap());
+                tokio::time::sleep(played_for).await;
+            }
+            return Err(error);
+        }
         tokio::select! {
             changed = cancelled.changed() => {
                 changed.unwrap();
@@ -75,8 +85,28 @@ impl RecordingSink {
             ready: tokio::sync::Notify::new(),
             stop_on_receiver: tokio::sync::Notify::new(),
             play_out: tokio::sync::Notify::new(),
+            failure: Mutex::new(None),
         })
     }
+}
+
+/// A film playing under `control` until the guard is dropped.
+pub(super) fn playing_film(
+    control: &nd_core::media::FilePlaybackControl,
+) -> nd_core::pipeline::PipelineGuard {
+    use gstreamer::{self as gst, prelude::*};
+    let film = gst::parse::launch(&format!(
+        "videotestsrc name={} num-buffers=600 ! fakesink sync=true",
+        nd_core::pipeline::FILE_DECODER_NAME
+    ))
+    .unwrap()
+    .downcast::<gst::Pipeline>()
+    .unwrap();
+    let guard = nd_core::pipeline::PipelineGuard::new(film.clone());
+    control.attach(&film);
+    film.set_state(gst::State::Playing).unwrap();
+    film.state(gst::ClockTime::from_seconds(5)).0.unwrap();
+    guard
 }
 
 /// Runs a pipeline under `control` until its end of stream, as a protocol

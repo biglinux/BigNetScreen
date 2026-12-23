@@ -90,24 +90,17 @@ async fn bounded_line<R: AsyncBufReadExt + Unpin>(
     }
 }
 
-pub(super) async fn read_message<R>(reader: &mut R) -> Result<RtspMessage>
+/// The header lines up to the empty one, by lower-case name.
+async fn read_headers<R>(reader: &mut R, budget: &mut usize) -> Result<HashMap<String, String>>
 where
     R: AsyncBufReadExt + Unpin,
 {
-    let mut budget = MAX_HEAD_BYTES;
-    let start_line = bounded_line(reader, &mut budget)
-        .await?
-        .trim_end()
-        .to_string();
-    if start_line.is_empty() {
-        return Err(NdError::Protocol("empty RTSP start line".into()));
-    }
     let mut headers = HashMap::new();
     loop {
-        let line = bounded_line(reader, &mut budget).await?;
+        let line = bounded_line(reader, budget).await?;
         let line = line.trim_end();
         if line.is_empty() {
-            break;
+            return Ok(headers);
         }
         if headers.len() >= MAX_HEADERS {
             return Err(NdError::Protocol("too many RTSP headers".into()));
@@ -122,6 +115,21 @@ where
             return Err(NdError::Protocol("duplicate RTSP header".into()));
         }
     }
+}
+
+pub(super) async fn read_message<R>(reader: &mut R) -> Result<RtspMessage>
+where
+    R: AsyncBufReadExt + Unpin,
+{
+    let mut budget = MAX_HEAD_BYTES;
+    let start_line = bounded_line(reader, &mut budget)
+        .await?
+        .trim_end()
+        .to_string();
+    if start_line.is_empty() {
+        return Err(NdError::Protocol("empty RTSP start line".into()));
+    }
+    let headers = read_headers(reader, &mut budget).await?;
     let mut body = String::new();
     if let Some(value) = headers.get("content-length") {
         let len = value.parse::<usize>().map_err(NdError::protocol)?;

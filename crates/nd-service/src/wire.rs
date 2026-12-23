@@ -143,9 +143,13 @@ pub struct Status {
     pub count: u32,
     /// The receiver a `connecting`, `streaming` or `sending` refers to.
     pub display_name: String,
-    /// The cause of an `error`, from whichever layer produced it.
+    /// The cause of an `error`, from whichever layer produced it, or what a
+    /// `streaming` lacks: [`WITHOUT_SOUND`].
     pub detail: String,
 }
+
+/// The [`Status::detail`] of a session whose receiver takes the picture alone.
+pub const WITHOUT_SOUND: &str = "without-sound";
 
 /// The values of [`Status::kind`]. The names are the D-Bus contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,6 +219,12 @@ pub mod refusal {
     pub const NDI_UNAVAILABLE: &str = "ndi-unavailable";
     pub const NDI_CPU_UNSUPPORTED: &str = "ndi-cpu-unsupported";
     pub const WEBRTC_UNAVAILABLE: &str = "webrtc-unavailable";
+    /// The settings file was never read, so whether to send sound is unknown.
+    pub const SETTINGS_UNREADABLE: &str = "settings-unreadable";
+    /// A Stop came while the files were read: what the person asked for.
+    pub const STOPPED_READING: &str = "stopped before the files were ready";
+    /// For a player, which only these receivers let control the playback.
+    pub const NO_PLAYER_CONTROLS: &str = "player controls require a Chromecast or DLNA receiver";
     /// For a cast not started from the window, whose screen the desktop's
     /// dialog chooses.
     pub const SCREEN_NEEDS_WINDOW: &str = "a cast not started from the BigNetScreen window \

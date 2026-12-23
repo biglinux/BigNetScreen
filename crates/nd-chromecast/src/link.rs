@@ -109,7 +109,7 @@ mod tests {
     }
 
     #[test]
-    fn round_trip_leaves_out_the_receivers_hold() {
+    fn round_trip_excludes_the_receivers_hold() {
         let mut link = Link::default();
         let ntp = ntp_timestamp(UNIX_EPOCH + Duration::from_secs(1_800_000_000));
         let sent = Instant::now();

@@ -14,7 +14,7 @@ use futures::StreamExt;
 
 use nd_core::capture::SourceType;
 use nd_service::dbus::ServiceProxy;
-use nd_service::wire::{Session, Status, StatusKind, refusal, source_from_name};
+use nd_service::wire::{Session, Status, StatusKind, WITHOUT_SOUND, refusal, source_from_name};
 
 const USAGE: &str = "\
 bignetscreenctl: share a screen from the command line
@@ -193,20 +193,21 @@ async fn run(args: &[String]) -> Result<(), Failure> {
         }
         "media" => {
             let (what, value, path) = media_arguments(&args[1..])?;
-            let service = connect().await?;
-            // The service only queues a control: with nothing playing, nobody
-            // would say that it did nothing.
-            if !service.media().await.map_err(bus)?.active {
-                return Err(Failure::Service("nothing is playing".into()));
-            }
-            service
-                .control_media(what, value, &path)
-                .await
-                .map_err(bus)?;
+            control_media(what, value, &path).await?;
         }
         other => return Err(format!("unknown command `{other}`\n\n{USAGE}").into()),
     }
     Ok(())
+}
+
+/// The service only queues a control: with nothing playing, nobody would say
+/// that it did nothing.
+async fn control_media(what: &str, value: f64, path: &str) -> Result<(), Failure> {
+    let service = connect().await?;
+    if !service.media().await.map_err(bus)?.active {
+        return Err(Failure::Service("nothing is playing".into()));
+    }
+    service.control_media(what, value, path).await.map_err(bus)
 }
 
 /// The receiver and the source `Cast` takes, from the words after `cast`.
@@ -361,6 +362,9 @@ fn describe(status: &Status, session: &Session) -> String {
                     session.width, session.height, session.fps
                 ));
             }
+            if status.detail == WITHOUT_SOUND {
+                line.push_str(", without sound");
+            }
             if session.round_trip_ms > 0 {
                 line.push_str(&format!(" ({} ms away)", session.round_trip_ms));
             }
@@ -400,6 +404,7 @@ fn explain(reason: &str) -> &str {
         refusal::NDI_UNAVAILABLE => "NDI support could not be loaded",
         refusal::NDI_CPU_UNSUPPORTED => "the NDI runtime does not support this processor",
         refusal::WEBRTC_UNAVAILABLE => "GStreamer's WebRTC plugins are not installed",
+        refusal::SETTINGS_UNREADABLE => "the settings file could not be read",
         _ => reason,
     }
 }

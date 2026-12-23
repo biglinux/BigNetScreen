@@ -34,7 +34,7 @@ fn main() {
                     ServiceEvent::ServiceResolved(info) => {
                         count += 1;
                         println!(
-                            "[RESOLVED] {ty}\n    nome: {}\n    ip:   {:?}\n    porta: {}\n    fn:   {:?}",
+                            "[RESOLVED] {ty}\n    name: {}\n    ip:   {:?}\n    port: {}\n    fn:   {:?}",
                             info.get_fullname(),
                             info.get_addresses_v4(),
                             info.get_port(),
