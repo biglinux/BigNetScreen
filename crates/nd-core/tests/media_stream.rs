@@ -657,8 +657,8 @@ fn chosen_tracks_are_sent() {
 }
 
 /// Plays `film` with `tracks` from `seconds`: the pitch of the first half
-/// second of sound sent in hertz, `None` for three seconds of silence, and
-/// the subtitle shown.
+/// second of sound sent in hertz, `None` for silence (three seconds where the
+/// choice has no sound, thirty where it does), and the subtitle shown.
 fn play_tracks(
     film: &std::path::Path,
     tracks: nd_core::media::TrackChoice,
@@ -738,8 +738,9 @@ fn play_tracks(
     // The mixer sends silence until the file's sound arrives, later on a
     // loaded machine: the tone is measured from its first loud sample.
     let loud = |sample: &i16| sample.unsigned_abs() >= 1000;
+    let silent_seconds = if tracks.audio.is_some() { 30 } else { 3 };
     let mut samples = Vec::new();
-    while samples.len() < 48_000 * 3
+    while samples.len() < 48_000 * silent_seconds
         && samples
             .iter()
             .position(loud)

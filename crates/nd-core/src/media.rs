@@ -1109,8 +1109,16 @@ mod tests {
         pipeline.state(gst::ClockTime::from_seconds(3)).0.unwrap();
         let control = FilePlaybackControl::default();
         control.attach(&pipeline);
-        std::thread::sleep(Duration::from_millis(300));
-        assert!(control.state().can_seek, "{:?}", control.state());
+        // A loaded machine prerolls late: the file can be sought only then.
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !control.state().can_seek || control.state().paused {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{:?}",
+                control.state()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
         control.command(&MediaCommand::TogglePause).unwrap();
         pipeline.state(gst::ClockTime::from_seconds(2)).0.unwrap();
         assert!(control.state().paused);
