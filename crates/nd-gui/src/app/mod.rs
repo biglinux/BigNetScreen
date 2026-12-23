@@ -18,7 +18,7 @@ mod wording;
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use big_gtk_kit::alert::Alert;
 use big_gtk_kit::dialog::{Dialog, WeakDialog};
@@ -73,6 +73,8 @@ pub struct AppModel {
     /// A share was asked for and the service has not answered: another press
     /// on Share is the same request.
     starting: bool,
+    /// The last share asked for, in the words the service got, and when.
+    asked: Option<((String, Vec<String>), Instant)>,
     settings_changed: bool,
     /// Issues the person has dismissed, so the banner does not come back for
     /// something they have already read.
@@ -160,6 +162,7 @@ pub enum AppCmd {
     },
     /// A call the service refused.
     Refused(String),
+    ShareRefused(String),
     /// The share asked for has begun.
     Started,
     Done,
@@ -330,6 +333,7 @@ impl Component for AppModel {
             switch_to: None,
             pending: None,
             starting: false,
+            asked: None,
             settings_changed: false,
             options,
             share_page,
@@ -660,7 +664,7 @@ impl Component for AppModel {
                 AppCmd::Unreachable(_) => "unreachable",
                 AppCmd::State(_) => "state",
                 AppCmd::Screens { .. } => "screens",
-                AppCmd::Refused(_) => "refused",
+                AppCmd::Refused(_) | AppCmd::ShareRefused(_) => "refused",
                 AppCmd::Started => "started",
                 AppCmd::Done => "done",
                 AppCmd::PreferencesFlushed(_) => "preferences-flushed",
@@ -731,17 +735,10 @@ impl Component for AppModel {
                     }
                 }
             }
-            AppCmd::Refused(reason) => {
-                // After a refused stop the other share goes on, and the one
-                // asked for must not start whenever it ends.
-                self.pending = None;
+            AppCmd::Refused(reason) => self.refused(reason, root),
+            AppCmd::ShareRefused(reason) => {
                 self.starting = false;
-                self.status = self.state.describe();
-                root.announce(
-                    &banner_refusal(&reason),
-                    gtk::AccessibleAnnouncementPriority::Medium,
-                );
-                self.failure = Some(reason);
+                self.refused(reason, root);
             }
             AppCmd::State(state) => self.apply_state(*state, &sender),
         }

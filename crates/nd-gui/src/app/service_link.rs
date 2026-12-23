@@ -22,6 +22,9 @@ use super::{AppCmd, AppModel};
 use crate::pages::{DeviceEntry, SessionInfo};
 use crate::tr;
 
+/// How soon a second press on Share is the same one.
+const DOUBLE_PRESS: Duration = Duration::from_secs(2);
+
 /// What the service last told us. Everything drawn comes from here.
 #[derive(Clone, PartialEq)]
 pub(crate) struct ServiceState {
@@ -233,12 +236,12 @@ impl ServiceState {
         })
     }
 
-    /// Whether the session just asked for is the one of `id` still opening,
-    /// its source being chosen in the portal's dialog for example.
-    pub(super) fn opening(&self, id: &str, files: bool) -> bool {
-        self.status.is(StatusKind::Connecting)
-            && self.session.id == id
-            && self.session.source.is_empty() == files
+    /// Whether the share asked of `id` some time ago is still opening, its
+    /// source being chosen in the portal's dialog for example. A receiver that
+    /// fetches files says nothing of its own, so a moment counts too.
+    pub(super) fn opening(&self, id: &str, asked: Duration) -> bool {
+        let connecting = self.status.is(StatusKind::Connecting) && self.session.id == id;
+        connecting || (asked < DOUBLE_PRESS && !self.status.is(StatusKind::Stopping))
     }
 
     /// The status line under the window title.
@@ -341,16 +344,22 @@ mod tests {
     }
 
     #[test]
-    fn same_request_while_opening() {
+    fn share_opens_until_it_connects() {
+        let (soon, later) = (Duration::from_millis(300), Duration::from_secs(30));
         let mut state = ServiceState::default();
         state.session.id = "tv".into();
-        state.session.source = "monitor".into();
+        for (kind, just_pressed, waited) in [
+            (StatusKind::Connecting, true, true),
+            (StatusKind::Sending, true, false),
+            (StatusKind::Streaming, true, false),
+            (StatusKind::Stopping, false, false),
+        ] {
+            state.status = wire::Status::of(kind);
+            assert_eq!(state.opening("tv", soon), just_pressed, "{kind:?}");
+            assert_eq!(state.opening("tv", later), waited, "{kind:?}");
+        }
         state.status = wire::Status::of(StatusKind::Connecting);
-        assert!(state.opening("tv", false));
-        assert!(!state.opening("other", false));
-        assert!(!state.opening("tv", true));
-        state.status = wire::Status::of(StatusKind::Streaming);
-        assert!(!state.opening("tv", false));
+        assert!(!state.opening("other", later));
     }
 
     #[test]

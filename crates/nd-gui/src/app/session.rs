@@ -27,11 +27,16 @@ impl AppModel {
         F: FnOnce(ServiceProxy<'static>) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = zbus::Result<()>> + Send,
     {
-        self.call_then(sender, call, AppCmd::Done);
+        self.call_then(sender, call, AppCmd::Done, AppCmd::Refused);
     }
 
-    fn call_then<F, Fut>(&self, sender: &ComponentSender<Self>, call: F, done: AppCmd)
-    where
+    fn call_then<F, Fut>(
+        &self,
+        sender: &ComponentSender<Self>,
+        call: F,
+        done: AppCmd,
+        refused: fn(String) -> AppCmd,
+    ) where
         F: FnOnce(ServiceProxy<'static>) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = zbus::Result<()>> + Send,
     {
@@ -41,7 +46,7 @@ impl AppModel {
         sender.oneshot_command(async move {
             match call(service).await {
                 Ok(()) => done,
-                Err(err) => AppCmd::Refused(err.to_string()),
+                Err(err) => refused(err.to_string()),
             }
         });
     }
@@ -64,16 +69,32 @@ impl AppModel {
             service.reload_settings().await?;
             call(service).await
         };
-        self.call_then(sender, start, AppCmd::Started);
+        self.call_then(sender, start, AppCmd::Started, AppCmd::ShareRefused);
+    }
+
+    /// Says why the service refused a call. After a refused stop the other
+    /// share goes on, and the one asked for must not start whenever it ends.
+    pub(super) fn refused(&mut self, reason: String, root: &adw::ApplicationWindow) {
+        self.pending = None;
+        self.status = self.state.describe();
+        root.announce(
+            &banner_refusal(&reason),
+            gtk::AccessibleAnnouncementPriority::Medium,
+        );
+        self.failure = Some(reason);
     }
 
     /// Starts what was asked for, or asks first whether it replaces what runs.
     pub(super) fn begin(&mut self, request: Request, sender: &ComponentSender<Self>) {
-        let (target, files) = match &request {
-            Request::Cast(id) => (id, false),
-            Request::Files(_, target) => (target, true),
+        let asked = match &request {
+            Request::Cast(id) => (id.clone(), vec![self.source_type.as_str().to_string()]),
+            Request::Files(files, target) => (target.clone(), paths_of(files)),
         };
-        if self.starting || self.state.opening(target, files) {
+        let repeated = self.is_busy()
+            && self.asked.as_ref().is_some_and(|(last, at)| {
+                *last == asked && self.state.opening(&asked.0, at.elapsed())
+            });
+        if self.starting || repeated {
             return;
         }
         self.failure = None;
@@ -89,6 +110,7 @@ impl AppModel {
             }
             return;
         }
+        self.asked = Some((asked, Instant::now()));
         match request {
             Request::Cast(id) => self.begin_cast(id, sender),
             Request::Files(files, target) => self.send_files(&files, target, sender),
@@ -108,10 +130,7 @@ impl AppModel {
     }
 
     fn send_files(&mut self, files: &[MediaFile], target: String, sender: &ComponentSender<Self>) {
-        let paths: Vec<String> = files
-            .iter()
-            .map(|file| file.path.display().to_string())
-            .collect();
+        let paths = paths_of(files);
         self.start_share(sender, move |service| async move {
             service.send_media(&target, &paths).await
         });
@@ -127,7 +146,7 @@ impl AppModel {
             sender.oneshot_command(async move {
                 match service.screens().await {
                     Ok(screens) => AppCmd::Screens { id, screens },
-                    Err(err) => AppCmd::Refused(err.to_string()),
+                    Err(err) => AppCmd::ShareRefused(err.to_string()),
                 }
             });
             return;
@@ -291,6 +310,14 @@ impl AppModel {
             .collect::<Vec<_>>()
             .join(" · ")
     }
+}
+
+/// The files' paths, as the service takes them.
+fn paths_of(files: &[MediaFile]) -> Vec<String> {
+    files
+        .iter()
+        .map(|file| file.path.display().to_string())
+        .collect()
 }
 
 /// The running share: its receiver's id, and whether files play.
