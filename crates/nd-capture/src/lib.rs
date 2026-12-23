@@ -596,11 +596,6 @@ fn virtual_size(limit: Option<(u32, u32)>) -> (u32, u32) {
     }
 }
 
-/// A shortcut for the common case (monitor capture).
-pub async fn select_backend() -> Box<dyn CaptureBackend> {
-    select_backend_for(SourceType::Monitor, None, None, Requester::Window).await
-}
-
 /// Are we running inside a Flatpak sandbox?
 ///
 /// Inside the sandbox NetworkManager/firewalld do not exist: the app has to

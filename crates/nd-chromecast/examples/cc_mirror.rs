@@ -38,8 +38,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let reporter = watched_session::print_states(status.clone());
 
     let capture = if use_screen {
-        let backend = nd_capture::select_backend().await;
-        let source = backend.start(nd_core::capture::SourceType::Monitor).await?;
+        let monitor = nd_core::capture::SourceType::Monitor;
+        let window = nd_capture::Requester::Window;
+        let backend = nd_capture::select_backend_for(monitor, None, None, window).await;
+        let source = backend.start(monitor).await?;
         eprintln!("capture: node {} {:?}", source.node_id, source.size);
         Some((backend, source))
     } else {
