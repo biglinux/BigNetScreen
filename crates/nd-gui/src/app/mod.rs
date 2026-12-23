@@ -108,12 +108,16 @@ pub enum AppMsg {
     /// Share to web browsers on the network.
     PublishWeb,
     InstallNdi,
+    /// The guide to install NDI by hand was closed.
+    NdiGuideClosed,
     /// Start streaming the chosen source to this receiver.
     Cast(String),
     /// Stream the screen with this connector to this receiver.
     CastOnScreen(String, String),
     /// A refused receiver's identity was forgotten, so its refusal is dealt with.
     Retrusted,
+    /// A refused receiver's identity could not be forgotten, and why.
+    ForgetFailed(String),
     Stop,
     /// Stop the running session, then start the one asked for meanwhile.
     SwitchStream,
@@ -241,7 +245,8 @@ impl Component for AppModel {
                             set_revealed: !model.issues_summary().is_empty(),
                             #[watch]
                             set_title: &model.issues_summary(),
-                            set_button_label: Some(&tr!("Details")),
+                            // Named apart from the other banner's button.
+                            set_button_label: Some(&tr!("Discovery details")),
                             connect_button_clicked => AppMsg::ShowIssues,
                         },
 
@@ -287,6 +292,7 @@ impl Component for AppModel {
                 ShareOutput::Web => AppMsg::PublishWeb,
                 ShareOutput::Ndi => AppMsg::PublishNdi,
                 ShareOutput::Retrusted => AppMsg::Retrusted,
+                ShareOutput::ForgetFailed(reason) => AppMsg::ForgetFailed(reason),
                 ShareOutput::Stop => AppMsg::Stop,
             });
         let media = MediaPage::builder()
@@ -524,6 +530,13 @@ impl Component for AppModel {
                     AppCmd::NdiInstalled(crate::ndi_setup::install().await)
                 });
             }
+            // The service keeps a failed load of the runtime until it exits; the
+            // next one finds what was installed meanwhile.
+            AppMsg::NdiGuideClosed => {
+                self.call(&sender, |service| async move {
+                    service.restart_when_idle().await
+                });
+            }
             AppMsg::Cast(id) if self.share == Share::Files => {
                 self.media.emit(MediaMsg::SendTo(id));
             }
@@ -552,6 +565,7 @@ impl Component for AppModel {
             AppMsg::Retrusted => {
                 self.error_settled = refused_for_identity(&self.state.status.detail);
             }
+            AppMsg::ForgetFailed(reason) => dialogs::forget_failure(root, &reason),
             AppMsg::Stop | AppMsg::CancelMedia => {
                 self.failure = None;
                 self.status = tr!("Stopping…");

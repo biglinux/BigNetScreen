@@ -152,22 +152,21 @@ impl Component for SettingsPage {
                         },
                     },
 
-                    gtk::Box {
-                        set_spacing: 12,
+                    // The button moves under the text in a narrow window.
+                    adw::WrapBox {
+                        set_child_spacing: 12,
+                        set_line_spacing: 12,
+                        set_justify: adw::JustifyMode::Spread,
                         set_margin_top: 18,
                         add_css_class: "info-card",
 
-                        gtk::Box {
-                            set_orientation: gtk::Orientation::Vertical,
-                            set_hexpand: true,
-
-                            gtk::Label {
-                                set_label: &tr!("Changes are saved automatically"),
-                                set_xalign: 0.0,
-                                add_css_class: "heading",
-                            },
+                        append = &gtk::Label {
+                            set_label: &tr!("Changes are saved automatically"),
+                            set_wrap: true,
+                            set_xalign: 0.0,
+                            add_css_class: "heading",
                         },
-                        gtk::Button {
+                        append = &gtk::Button {
                             set_valign: gtk::Align::Center,
                             connect_clicked => SettingsMsg::Reset,
                             adw::ButtonContent {

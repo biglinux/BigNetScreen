@@ -77,6 +77,8 @@ pub enum ShareOutput {
     Ndi,
     /// A refused receiver's identity was forgotten.
     Retrusted,
+    /// It could not be forgotten, and why.
+    ForgetFailed(String),
     Stop,
 }
 
@@ -510,13 +512,7 @@ impl Component for SharePage {
             }
             Err(err) => {
                 tracing::warn!(%err, "could not forget the receiver's identity");
-                let dialog = big_gtk_kit::alert::Alert::new(
-                    Some(root),
-                    Some(&tr!("Could not forget this receiver's identity")),
-                    Some(&err),
-                );
-                dialog.add_response("close", &tr!("Close"));
-                dialog.present();
+                let _ = sender.output(ShareOutput::ForgetFailed(err));
             }
         }
         self.update_view(widgets, sender);

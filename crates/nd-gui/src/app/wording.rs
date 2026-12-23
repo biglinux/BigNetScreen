@@ -134,7 +134,7 @@ pub(super) fn friendly_reason(provider: &str, reason: &str) -> String {
     if provider == nd_core::provider::id::MDNS || provider == nd_core::provider::id::DLNA {
         return tr!("Local network discovery is unavailable. Check your network connection.");
     }
-    tr!("Device discovery is unavailable. Open Details to see why.")
+    tr!("Device discovery is unavailable. Open Discovery details to see why.")
 }
 
 /// What the web page says, in the application's language.
