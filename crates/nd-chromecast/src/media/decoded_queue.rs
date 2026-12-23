@@ -142,35 +142,7 @@ impl<'a> DecodedQueue<'a> {
                 });
                 continue;
             }
-            let supported = match command {
-                MediaCommand::SeekTo(_) | MediaCommand::SeekRelative(_) => {
-                    let target = seek_restart(&command, &held, self.start);
-                    if let Some(target) = target {
-                        initial.seconds = target.seconds;
-                    }
-                    target.is_some()
-                }
-                MediaCommand::TogglePause => {
-                    initial.paused = false;
-                    true
-                }
-                MediaCommand::SetPaused(paused) => {
-                    initial.paused = paused;
-                    true
-                }
-                MediaCommand::SetVolume(volume)
-                    if volume.is_finite() && (0.0..=1.0).contains(&volume) =>
-                {
-                    initial.volume = volume;
-                    true
-                }
-                MediaCommand::SetMute(muted) => {
-                    initial.muted = muted;
-                    true
-                }
-                MediaCommand::Remove(_) => true,
-                _ => false,
-            };
+            let supported = command_held(&command, &held, &mut initial);
             self.start = Some(initial);
             self.shared.update(|status| {
                 status.control_error = (!supported)
@@ -180,10 +152,14 @@ impl<'a> DecodedQueue<'a> {
         None
     }
 
-    /// Streams one item until it ends, is skipped, sought or cancelled. The
-    /// sink's session is always waited for, so its cleanup completes.
-    async fn play_item(&mut self, file: &MediaItem, queue: &mut Queue) -> Result<ItemEnd> {
-        let control = FilePlaybackControl::with_subtitle_style(file.tracks().subtitle_style);
+    /// The item as the sink captures it, at the frame the television shows it
+    /// in.
+    async fn source(
+        &self,
+        file: &MediaItem,
+        control: &FilePlaybackControl,
+        tv_volume: bool,
+    ) -> CaptureSource {
         let frame = {
             let source = file.source();
             let height = self.start.map_or(0, |start| start.height);
@@ -193,21 +169,28 @@ impl<'a> DecodedQueue<'a> {
                 .flatten()
                 .unwrap_or((1920, 1080))
         };
-        let tv_volume = match self.tv {
-            Some(tv) => tv.volume().await,
-            None => None,
-        };
-        let source = CaptureSource::media_file(
+        CaptureSource::media_file(
             MediaPlayback {
                 source: file.source(),
                 kind: file.kind(),
                 title: file.title(),
                 control: Some(control.clone()),
-                start: stream_start(self.start, tv_volume.is_some()),
+                start: stream_start(self.start, tv_volume),
                 tracks: file.tracks(),
             },
             frame,
-        );
+        )
+    }
+
+    /// Streams one item until it ends, is skipped, sought or cancelled. The
+    /// sink's session is always waited for, so its cleanup completes.
+    async fn play_item(&mut self, file: &MediaItem, queue: &mut Queue) -> Result<ItemEnd> {
+        let control = FilePlaybackControl::with_subtitle_style(file.tracks().subtitle_style);
+        let tv_volume = match self.tv {
+            Some(tv) => tv.volume().await,
+            None => None,
+        };
+        let source = self.source(file, &control, tv_volume.is_some()).await;
         let sink = self.sink.clone();
         let playing = sink.start_stream(source);
         tokio::pin!(playing);
@@ -226,22 +209,7 @@ impl<'a> DecodedQueue<'a> {
             tokio::select! {
                 biased;
                 result = &mut playing => {
-                    match result {
-                        Ok(()) => {}
-                        // The file's own fault, not the receiver's.
-                        Err(NdError::Gst(reason)) if !item.shown => {
-                            queue.fail(format!("{} could not be played: {reason}", file.title()));
-                            return Ok(ItemEnd::Failed);
-                        }
-                        Err(err) => return Err(err),
-                    }
-                    // The viewer pressed Stop, or another sender took the
-                    // screen: the next item must not take it back.
-                    if !item.control.played_to_end() {
-                        return Ok(ItemEnd::Stop);
-                    }
-                    queue.advance();
-                    return Ok(ItemEnd::Next);
+                    return item.finished(result, file, queue);
                 }
                 _ = self.cancelled.changed() => break ItemEnd::Stop,
                 command = next_command(&mut self.commands, self.shared) => {
@@ -328,6 +296,26 @@ struct ItemPlayback {
 }
 
 impl ItemPlayback {
+    /// What the sink's own end of the stream means for the queue.
+    fn finished(&self, result: Result<()>, file: &MediaItem, queue: &mut Queue) -> Result<ItemEnd> {
+        match result {
+            Ok(()) => {}
+            // The file's own fault, not the receiver's.
+            Err(NdError::Gst(reason)) if !self.shown => {
+                queue.fail(format!("{} could not be played: {reason}", file.title()));
+                return Ok(ItemEnd::Failed);
+            }
+            Err(err) => return Err(err),
+        }
+        // The viewer pressed Stop, or another sender took the screen: the next
+        // item must not take it back.
+        if !self.control.played_to_end() {
+            return Ok(ItemEnd::Stop);
+        }
+        queue.advance();
+        Ok(ItemEnd::Next)
+    }
+
     /// Publishes the playback state. True when a photo has been shown long
     /// enough to move on.
     async fn poll(&mut self, tv: Option<&Renderer>, shared: &Shared) -> bool {
@@ -358,6 +346,38 @@ impl ItemPlayback {
         }
         shared.update(|status| status.playback = playback);
         false
+    }
+}
+
+/// Applies a command to the start of an item held paused before it plays.
+/// False when it is not available there.
+fn command_held(command: &MediaCommand, held: &PlaybackState, initial: &mut PlaybackStart) -> bool {
+    match command {
+        MediaCommand::SeekTo(_) | MediaCommand::SeekRelative(_) => {
+            let target = seek_restart(command, held, Some(*initial));
+            if let Some(target) = target {
+                initial.seconds = target.seconds;
+            }
+            target.is_some()
+        }
+        MediaCommand::TogglePause => {
+            initial.paused = false;
+            true
+        }
+        MediaCommand::SetPaused(paused) => {
+            initial.paused = *paused;
+            true
+        }
+        MediaCommand::SetVolume(volume) if volume.is_finite() && (0.0..=1.0).contains(volume) => {
+            initial.volume = *volume;
+            true
+        }
+        MediaCommand::SetMute(muted) => {
+            initial.muted = *muted;
+            true
+        }
+        MediaCommand::Remove(_) => true,
+        _ => false,
     }
 }
 
