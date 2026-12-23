@@ -422,7 +422,8 @@ impl Start {
 /// Waits until the renderer has shown what it still held when the file ended:
 /// a `Stop` sent at once would cut it. A short clip can end before the
 /// renderer was `told_to_play`; one that refuses it then asks for a stream
-/// that is over, and the clip is passed over.
+/// that is over, and the clip is passed over. One that answers too late may be
+/// playing it all the same.
 async fn play_out(
     server: &StreamServer,
     sink: &gst::Element,
@@ -436,21 +437,32 @@ async fn play_out(
         std::future::pending().await
     };
     let stopped = async {
-        if let Err(err) = told_to_play.await {
-            tracing::warn!(%err, "the renderer refused a file that had already ended");
-            return;
+        match told_to_play.await {
+            Ok(()) => {}
+            Err(NdError::Network(err)) => {
+                tracing::warn!(%err, "the renderer did not confirm a file that had already ended");
+            }
+            Err(err) => {
+                tracing::warn!(%err, "the renderer refused a file that had already ended");
+                return;
+            }
         }
-        let mut idle_polls = 0;
+        let mut idle_since = None;
         loop {
             tokio::time::sleep(PLAY_OUT_POLL_INTERVAL).await;
             // A connection the renderer keeps and never reads is never
-            // flushed; its state then has to say the end twice.
+            // flushed; its state then has to say the end for longer than it
+            // may between loading and playing.
             let whole = flushed.load(Ordering::SeqCst);
-            match avtransport::transport_state(control).await {
-                Ok(TransportState::Idle) => idle_polls += 1,
-                _ => idle_polls = 0,
+            if !matches!(
+                avtransport::transport_state(control).await,
+                Ok(TransportState::Idle)
+            ) {
+                idle_since = None;
+                continue;
             }
-            if idle_polls >= IDLE_POLLS_BEFORE_ENDING || (whole && idle_polls > 0) {
+            let idle = idle_since.get_or_insert_with(tokio::time::Instant::now);
+            if whole || idle.elapsed() >= STATE_POLL_INTERVAL {
                 return;
             }
         }

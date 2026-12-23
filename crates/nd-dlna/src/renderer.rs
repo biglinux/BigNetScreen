@@ -117,11 +117,16 @@ impl Renderer {
         Ok(())
     }
 
-    /// The renderer's level for full volume, asked once. One whose description
-    /// cannot be read takes the usual scale for good.
+    /// The renderer's level for full volume, asked once, and again when that
+    /// answer is lost. One whose description cannot be read takes the usual
+    /// scale for good, or each volume request would wait for it.
     async fn volume_maximum(&self, control: &Service) -> u16 {
         let read = async || {
-            let description = upnp::describe(control.description.as_ref()?).await;
+            let location = control.description.as_ref()?;
+            let description = match upnp::describe(location).await {
+                Err(NdError::Network(_)) => upnp::describe(location).await,
+                answered => answered,
+            };
             described_volume_maximum(
                 &description
                     .inspect_err(|err| tracing::warn!(%err, "the volume scale could not be read"))
@@ -303,7 +308,11 @@ mod tests {
     #[tokio::test]
     async fn volume_follows_the_renderer_scale() {
         let scale_of_50 = Some(volume_description(&volume_range("50")));
-        for (description, half) in [(scale_of_50, "25"), (None, "50")] {
+        for (description, lost, half) in [
+            (scale_of_50.clone(), 0, "25"),
+            (scale_of_50, 1, "25"),
+            (None, 0, "50"),
+        ] {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let location = format!("http://{}/dmr.xml", listener.local_addr().unwrap());
             let announced = "<service>\
@@ -327,6 +336,9 @@ mod tests {
                     let (mut socket, headers, body) = next_request(&listener).await;
                     if headers.starts_with("GET /rc.xml ") {
                         described += 1;
+                        if described <= lost {
+                            continue;
+                        }
                         match &description {
                             Some(description) => answer(&mut socket, "200 OK", description).await,
                             None => answer(&mut socket, "404 Not Found", "").await,
@@ -348,7 +360,7 @@ mod tests {
             };
             let (volume, asked) = tokio::join!(sender, television);
             assert_eq!(volume, Some((0.5, false)));
-            assert_eq!(asked, (1, half.to_string()), "described once, level");
+            assert_eq!(asked, (1 + lost, half.to_string()), "descriptions, level");
         }
     }
 
