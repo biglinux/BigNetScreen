@@ -641,7 +641,7 @@ async fn probe_encoder(
     }
 
     let startup_guard = pipeline::PipelineGuard::new(monitored.pipeline.clone());
-    if let Err(err) = monitored.pipeline.set_state(gst::State::Playing) {
+    if let Err(err) = pipeline::play(&monitored.pipeline).await {
         monitored.shutdown();
         return Err(NdError::Gst(format!(
             "the {encoder:?} encoder refused to start: {err}"

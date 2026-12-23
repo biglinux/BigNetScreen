@@ -44,7 +44,8 @@ const CONNECTION_TIMEOUT: Duration = Duration::from_secs(60);
 const PIN_ATTEMPTS: u32 = 5;
 /// Wrong PINs tolerated from all addresses together before the door locks
 /// for everyone: per-address lockouts alone let many addresses guess in
-/// parallel, and one address cannot reach this by itself.
+/// parallel. One address that waits out its own lockouts reaches it too: the
+/// picture stays closed to a guesser at the cost of closing it to everyone.
 const PIN_ATTEMPTS_ALL: u32 = 4 * PIN_ATTEMPTS;
 /// Addresses whose attempts are remembered; past this, addresses that are
 /// not locked out are forgotten, and the shared limit still applies.
@@ -709,6 +710,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn clients_and_bodies_are_bounded() {
+        let door = door("1234", 1).await;
+        let from = |host: u8| {
+            let addr = door.local_addr();
+            async move {
+                let socket = tokio::net::TcpSocket::new_v4().unwrap();
+                socket
+                    .bind(SocketAddr::from(([127, 0, 0, host], 0)))
+                    .unwrap();
+                socket.connect(addr).await.unwrap()
+            }
+        };
+        let oversized = post("/pin", "text/plain", &" ".repeat(MAX_BODY_BYTES + 1));
+        let (status, _, _) = request(door.local_addr(), &oversized).await;
+        assert_eq!(status, 400);
+
+        let mut held = Vec::new();
+        for host in 0..MAX_CLIENTS / MAX_CLIENTS_PER_PEER {
+            for _ in 0..MAX_CLIENTS_PER_PEER {
+                let mut client = from(10 + host as u8).await;
+                client.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
+                held.push(client);
+            }
+        }
+        // Refused at accept: closed unread, so the client may see a reset.
+        let mut refused = from(200).await;
+        let _ = refused
+            .write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+            .await;
+        let mut answer = Vec::new();
+        let _ = refused.read_to_end(&mut answer).await;
+        assert!(answer.is_empty(), "a client past the limit was served");
+    }
+
+    #[tokio::test]
     async fn whep_needs_the_token() {
         // Without the token the PIN hands out, the stream is not there at all.
         let door = door("1234", free_port()).await;
@@ -769,7 +805,7 @@ mod tests {
     }
 
     #[test]
-    fn guesser_locks_only_itself() {
+    fn first_lockout_is_the_guessers_own() {
         let now = Instant::now();
         let mut guards = PinGuards::default();
         for _ in 0..PIN_ATTEMPTS {
@@ -797,6 +833,19 @@ mod tests {
             record_pin_attempt(&mut guards, PEER, "1234", "1234", now),
             StatusCode::TOO_MANY_REQUESTS
         );
+    }
+
+    #[test]
+    fn remembered_guessers_are_bounded() {
+        let now = Instant::now();
+        let mut guards = PinGuards::default();
+        for host in 0..2 * MAX_TRACKED_PEERS as u32 {
+            let from = IpAddr::V4(std::net::Ipv4Addr::from_bits(0x0a00_0000 + host));
+            // The shared lockout would refuse the attempt before it is counted.
+            guards.all = PinGuard::default();
+            record_pin_attempt(&mut guards, from, "0000", "1234", now);
+            assert!(guards.peers.len() <= MAX_TRACKED_PEERS);
+        }
     }
 
     #[test]

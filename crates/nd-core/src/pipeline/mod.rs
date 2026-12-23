@@ -92,6 +92,21 @@ pub enum PipelineEvent {
     Eos,
 }
 
+/// Takes `pipeline` to `Playing` on a blocking thread: `pipewiresrc` can hold
+/// the state change while it connects to its stream.
+///
+/// # Errors
+///
+/// [`NdError::Gst`] when an element refuses to start.
+pub async fn play(pipeline: &gst::Pipeline) -> Result<()> {
+    let starting = pipeline.clone();
+    tokio::task::spawn_blocking(move || starting.set_state(gst::State::Playing))
+        .await
+        .map_err(|err| NdError::Gst(err.to_string()))?
+        .map_err(|err| NdError::Gst(err.to_string()))?;
+    Ok(())
+}
+
 /// Takes the branch from `queue` to the file mixer out of `pipeline` and
 /// releases its mixer input. An input nothing feeds would never end, and a
 /// seek through the mixer would wait on it for a flush that never comes.

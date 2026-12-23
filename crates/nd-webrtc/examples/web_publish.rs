@@ -8,7 +8,7 @@
 //!
 //! Runs until Ctrl+C.
 
-use nd_core::pipeline::{AudioSource, GpuDriver, VideoSource};
+use nd_core::pipeline::{AudioSource, GpuDriver, VideoSource, VideoTarget};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -19,6 +19,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .init();
     let text = nd_webrtc::PageText {
+        lang: "en".into(),
         title: "BigNetScreen test pattern".into(),
         prompt: "Enter the PIN printed in the terminal.".into(),
         join: "Watch".into(),
@@ -32,7 +33,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut session = nd_webrtc::Session::start(
         &VideoSource::Test,
         Some(AudioSource::Silence),
-        (1280, 720),
+        VideoTarget::UpTo((1280, 720)),
         30,
         GpuDriver::Unknown,
         &text,

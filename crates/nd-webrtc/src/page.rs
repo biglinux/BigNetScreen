@@ -9,6 +9,8 @@ use nd_core::xml;
 /// Everything the page says, in the application's language.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PageText {
+    /// The language of the texts below, as `<html lang>` takes it (`pt-BR`).
+    pub lang: String,
     /// The window title and heading, e.g. the sharing computer's name.
     pub title: String,
     /// "Enter the PIN shown on the computer".
@@ -59,6 +61,7 @@ fn js_string(text: &str) -> String {
 /// the template, so a text that contains a placeholder stays text.
 pub fn render(text: &PageText) -> String {
     let texts = [
+        ("lang", &text.lang),
         ("title", &text.title),
         ("prompt", &text.prompt),
         ("join", &text.join),
@@ -94,7 +97,7 @@ pub fn render(text: &PageText) -> String {
 }
 
 const TEMPLATE: &str = r#"<!DOCTYPE html>
-<html>
+<html lang="{{lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -103,7 +106,7 @@ const TEMPLATE: &str = r#"<!DOCTYPE html>
   html, body { margin: 0; height: 100%; background: #000; color: #eee; font-family: sans-serif; }
   #gate { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.2em; padding: 1em; text-align: center; }
   h1 { font-size: 1.6em; font-weight: 600; margin: 0; }
-  p { font-size: 1.15em; margin: 0; max-width: 28em; }
+  p, label { font-size: 1.15em; margin: 0; max-width: 28em; }
   #pin { font-size: 2.6em; letter-spacing: 0.4em; text-align: center; width: 6.5em; padding: 0.2em 0 0.2em 0.4em; border: 2px solid #555; border-radius: 0.3em; background: #111; color: #fff; }
   #pin:focus { outline: none; border-color: #4a90e2; }
   button { font-size: 1.3em; padding: 0.55em 1.6em; border: none; border-radius: 0.4em; background: #3584e4; color: #fff; }
@@ -118,17 +121,17 @@ const TEMPLATE: &str = r#"<!DOCTYPE html>
 <body>
 <div id="gate">
   <h1>{{title}}</h1>
-  <p>{{prompt}}</p>
+  <label for="pin">{{prompt}}</label>
   <form id="form" autocomplete="off">
     <input id="pin" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="4" autofocus>
     <div style="height:1em"></div>
     <button id="join" type="submit">{{join}}</button>
   </form>
-  <div id="msg"></div>
+  <div id="msg" role="alert"></div>
 </div>
 <div id="stage">
   <video id="video" autoplay playsinline></video>
-  <div id="status">{{connecting}}</div>
+  <div id="status" role="status">{{connecting}}</div>
   <div id="hint">{{fullscreen_hint}}</div>
 </div>
 <script>
@@ -144,6 +147,8 @@ const TEMPLATE: &str = r#"<!DOCTYPE html>
   var resource = null;
   var token = null;
 
+  // A lost connection is a TypeError in the browser's own words.
+  function reason(e) { return e instanceof TypeError || !e.message ? {{js:failed}} : e.message; }
   function showStatus(text) { status.textContent = text; status.style.display = text ? 'block' : 'none'; }
 
   form.addEventListener('submit', function (ev) {
@@ -158,7 +163,7 @@ const TEMPLATE: &str = r#"<!DOCTYPE html>
         throw new Error({{js:wrong_pin}});
       })
       .then(function (t) { token = t.trim(); gate.style.display = 'none'; stage.style.display = 'block'; start(); })
-      .catch(function (e) { msg.textContent = e.message; pin.value = ''; pin.focus(); });
+      .catch(function (e) { msg.textContent = reason(e); pin.value = ''; pin.focus(); });
   });
 
   function lowLatency(pc) {
@@ -205,7 +210,7 @@ const TEMPLATE: &str = r#"<!DOCTYPE html>
       return r.text();
     }).then(function (answer) {
       return pc.setRemoteDescription({ type: 'answer', sdp: answer });
-    }).catch(function (e) { showStatus(e.message || {{js:failed}}); });
+    }).catch(function (e) { showStatus(reason(e)); });
 
     video.addEventListener('click', function () {
       var el = document.documentElement;
@@ -237,6 +242,7 @@ mod tests {
 
     fn text() -> PageText {
         PageText {
+            lang: "pt-BR".into(),
             title: "Tales <b>PC</b>".into(),
             prompt: "Enter the PIN".into(),
             join: "Join".into(),
@@ -252,6 +258,7 @@ mod tests {
     #[test]
     fn texts_are_escaped_and_filled() {
         let html = render(&text());
+        assert!(html.contains("<html lang=\"pt-BR\">"));
         assert!(html.contains("Tales &lt;b&gt;PC&lt;/b&gt;"));
         assert!(!html.contains("{{"), "unfilled placeholder in the page");
         assert!(html.contains("/whep?token="));

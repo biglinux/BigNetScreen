@@ -35,7 +35,7 @@ pub enum VideoTarget {
 
 impl VideoTarget {
     /// The `width`/`height` fields, fixed or as a range.
-    fn caps_dimensions(self) -> String {
+    pub fn caps_dimensions(self) -> String {
         match self {
             VideoTarget::Exact((w, h)) => format!("width={w},height={h}"),
             VideoTarget::UpTo((w, h)) => {
