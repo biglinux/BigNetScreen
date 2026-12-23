@@ -675,6 +675,28 @@ fn seek(
     let target = target.ok_or_else(|| crate::NdError::Gst("invalid seek position".into()))?;
     let position = gst::ClockTime::try_from_seconds_f64(target)
         .map_err(|err| crate::NdError::Gst(err.to_string()))?;
+    // A playing pipeline resumes by itself after a flush, and a second flush
+    // arriving meanwhile leaves its sink paused for good. So the pipeline is
+    // paused until every part has moved.
+    let (_, current, pending) = pipeline.state(gst::ClockTime::ZERO);
+    let playing = pending == gst::State::Playing
+        || (pending == gst::State::VoidPending && current == gst::State::Playing);
+    if playing {
+        set_paused(pipeline, true)?;
+    }
+    let sought = flush_to(pipeline, position, precision);
+    if playing {
+        set_paused(pipeline, false)?;
+    }
+    sought
+}
+
+/// Moves every part of the file's playback to `position`.
+fn flush_to(
+    pipeline: &gst::Pipeline,
+    position: gst::ClockTime,
+    precision: gst::SeekFlags,
+) -> crate::Result<()> {
     // The mixer is sought, not just the decoder: a mixer flushed through one
     // input keeps its running time while the picture starts again at zero,
     // which stamps the sound ahead of the picture. Through the file's sound
