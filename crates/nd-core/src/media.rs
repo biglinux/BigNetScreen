@@ -424,6 +424,8 @@ fn played_position(pipeline: &gst::Pipeline) -> Option<gst::ClockTime> {
 #[derive(Clone, Debug, Default)]
 pub struct FilePlaybackControl {
     pipeline: Arc<Mutex<gst::glib::WeakRef<gst::Pipeline>>>,
+    /// Whether the end of stream reached each input of the pipeline's sinks.
+    ended: Arc<Mutex<Vec<bool>>>,
     subtitle_style: Arc<crate::subtitles::SubtitleStyle>,
 }
 
@@ -438,10 +440,51 @@ impl FilePlaybackControl {
 
     pub fn attach(&self, pipeline: &gst::Pipeline) {
         style_subtitle_text(pipeline, &self.subtitle_style);
+        self.watch_end(pipeline);
         self.pipeline
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .set(Some(pipeline));
+    }
+
+    /// Whether the file played out, as opposed to a session ended by its
+    /// receiver. The answer outlives the pipeline.
+    pub fn played_to_end(&self) -> bool {
+        let ended = self.ended.lock().unwrap_or_else(PoisonError::into_inner);
+        !ended.is_empty() && ended.iter().all(|ended| *ended)
+    }
+
+    fn watch_end(&self, pipeline: &gst::Pipeline) {
+        let inputs: Vec<gst::Pad> = pipeline
+            .iterate_sinks()
+            .into_iter()
+            .flatten()
+            .filter_map(|sink| sink.static_pad("sink"))
+            .collect();
+        *self.ended.lock().unwrap_or_else(PoisonError::into_inner) = vec![false; inputs.len()];
+        for (place, input) in inputs.iter().enumerate() {
+            let shared = self.ended.clone();
+            let mark = move |ended| {
+                shared.lock().unwrap_or_else(PoisonError::into_inner)[place] = ended;
+            };
+            let on_event = mark.clone();
+            input.add_probe(
+                gst::PadProbeType::EVENT_DOWNSTREAM | gst::PadProbeType::EVENT_FLUSH,
+                move |_, info| {
+                    match info.event().map(|event| event.type_()) {
+                        Some(gst::EventType::Eos) => on_event(true),
+                        // A seek back from the end.
+                        Some(gst::EventType::FlushStop) => on_event(false),
+                        _ => {}
+                    }
+                    gst::PadProbeReturn::Ok
+                },
+            );
+            // Miracast attaches to a pipeline that already plays.
+            if input.sticky_event::<gst::event::Eos>(0).is_some() {
+                mark(true);
+            }
+        }
     }
 
     /// Attaches to `pipeline` and, given a start, applies it on a worker
