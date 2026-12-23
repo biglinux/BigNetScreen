@@ -111,8 +111,10 @@ pub(super) fn demuxed_cues(
         let (Some(pts), Ok(map)) = (buffer.pts(), buffer.map_readable()) else {
             continue;
         };
+        // Matroska's timestamps are the ones its index gives.
         let segment = sample
             .segment()
+            .filter(|_| matches!(container, Container::Mp4))
             .and_then(|segment| segment.downcast_ref::<gst::ClockTime>());
         let Some((start, end)) = shown(segment, pts, buffer.duration()) else {
             continue;
