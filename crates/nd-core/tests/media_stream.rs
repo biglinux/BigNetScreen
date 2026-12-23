@@ -710,6 +710,141 @@ fn late_sound_is_heard() {
     }
 }
 
+/// A recorder that stamps sound by the clock it was captured on writes times
+/// a few milliseconds off: the sound itself runs on.
+#[test]
+fn uneven_sound_times_do_not_click() {
+    use nd_core::remux::RemuxPlan;
+    pipeline::init().unwrap();
+    let film = std::env::temp_dir().join(format!("nd-remux-uneven-{}.mkv", std::process::id()));
+    let cut = film.with_extension("ts");
+    write_fixture_with(
+        &format!(
+            "matroskamux name=mux ! filesink location=\"{}\" \
+             videotestsrc num-buffers=100 ! video/x-raw,width=64,height=64,framerate=10/1,format=I420 \
+             ! x264enc key-int-max=50 bframes=2 ! h264parse ! mux. \
+             audiotestsrc num-buffers=469 ! audio/x-raw,rate=48000,channels=2 ! avenc_ac3 \
+             ! ac3parse name=sound ! mux.",
+            film.display()
+        ),
+        |writer| {
+            let sound = writer.by_name("sound").unwrap().static_pad("src").unwrap();
+            let late = AtomicBool::new(false);
+            sound.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+                if late.fetch_not(std::sync::atomic::Ordering::Relaxed)
+                    && let Some(buffer) = info.buffer_mut()
+                    && let Some(pts) = buffer.pts()
+                {
+                    let pts = pts + gst::ClockTime::from_mseconds(5);
+                    buffer.make_mut().set_pts(pts);
+                }
+                gst::PadProbeReturn::Ok
+            });
+        },
+    );
+    let plan = RemuxPlan::new(&film, Some(0)).expect("an H.264 film has a plan");
+    let segment = plan.segment(&film, 1, &AtomicBool::new(false)).unwrap();
+    std::fs::remove_file(&film).unwrap();
+    std::fs::write(&cut, segment).unwrap();
+    let samples = decoded_sound(&cut);
+    std::fs::remove_file(&cut).unwrap();
+    assert!(samples.len() > 48_000 * 4, "{} samples", samples.len());
+    // A 440 Hz tone bends by at most 0.003 from one sample to the next. The
+    // first frames are the decoder's own start.
+    let clicks = samples[4096..samples.len() - 2048]
+        .windows(3)
+        .filter(|three| (three[0] - 2.0 * three[1] + three[2]).abs() > 0.05)
+        .count();
+    assert_eq!(clicks, 0);
+}
+
+/// The sound of an MPEG-TS segment as a decoder plays it, in one channel.
+fn decoded_sound(cut: &std::path::Path) -> Vec<f32> {
+    let guard = PipelineGuard::new(
+        gst::parse::launch(&format!(
+            "filesrc location=\"{}\" ! tsdemux ! aacparse ! avdec_aac ! audioconvert \
+             ! audio/x-raw,format=F32LE,channels=1 ! appsink name=sound sync=false",
+            cut.display()
+        ))
+        .expect("the listening description must parse")
+        .downcast::<gst::Pipeline>()
+        .expect("a launch line with several elements is a pipeline"),
+    );
+    guard
+        .pipeline()
+        .set_state(gst::State::Playing)
+        .expect("the listening pipeline must start");
+    let sound = guard
+        .pipeline()
+        .by_name("sound")
+        .expect("the description names its sink");
+    let mut samples = Vec::new();
+    while let Some(sample) = sound.emit_by_name::<Option<gst::Sample>>(
+        "try-pull-sample",
+        &[&gst::ClockTime::from_seconds(10)],
+    ) {
+        let map = sample
+            .buffer()
+            .and_then(|buffer| buffer.map_readable().ok())
+            .expect("a sound sample is readable");
+        samples.extend(
+            map.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|value| f32::from_le_bytes(*value)),
+        );
+    }
+    samples
+}
+
+/// The first packet of a Vorbis track only primes its decoder: a cut that
+/// reads no other carries silence.
+#[test]
+fn lone_sound_packet_leaves_the_segment() {
+    use nd_core::remux::RemuxPlan;
+    pipeline::init().unwrap();
+    let film = std::env::temp_dir().join(format!("nd-remux-lone-{}.mkv", std::process::id()));
+    write_fixture(&format!(
+        "matroskamux name=mux ! filesink location=\"{}\" \
+         videotestsrc num-buffers=250 ! video/x-raw,width=64,height=64,framerate=10/1,format=I420 \
+         ! x264enc key-int-max=50 bframes=2 ! h264parse ! mux. \
+         audiotestsrc num-buffers=1501 samplesperbuffer=480 \
+         ! audio/x-raw,rate=48000,channels=2 ! vorbisenc ! mux.",
+        film.display(),
+    ));
+    let plan = RemuxPlan::new(&film, Some(0)).expect("an H.264 film has a plan");
+    // Five seconds each, read from the one before: the sound ends at 15.01 s.
+    let cut = plan.segment(&film, 4, &AtomicBool::new(false));
+    std::fs::remove_file(&film).unwrap();
+    let cut = cut.expect("the segment is cut");
+    assert_eq!(pes_times(&cut, 0xE0).len(), 50);
+    assert!(!pes_times(&cut, 0xC0).is_empty());
+}
+
+/// At 12 s the middle of an AAC frame falls on the key frame: it plays in one
+/// of the two segments.
+#[test]
+fn frame_on_a_bound_plays_once() {
+    use nd_core::remux::RemuxPlan;
+    pipeline::init().unwrap();
+    let film = std::env::temp_dir().join(format!("nd-remux-bound-{}.mkv", std::process::id()));
+    write_fixture(&format!(
+        "matroskamux name=mux ! filesink location=\"{}\" \
+         videotestsrc num-buffers=160 ! video/x-raw,width=64,height=64,framerate=10/1,format=I420 \
+         ! x264enc key-int-max=40 bframes=2 ! h264parse ! mux. \
+         audiotestsrc num-buffers=750 ! audio/x-raw,rate=48000,channels=2 ! avenc_ac3 ! ac3parse ! mux.",
+        film.display(),
+    ));
+    let plan = RemuxPlan::new(&film, Some(0)).expect("an H.264 film has a plan");
+    let [before, after] = [2, 3].map(|index| {
+        let cut = plan.segment(&film, index, &AtomicBool::new(false)).unwrap();
+        pes_times(&cut, 0xC0)
+    });
+    std::fs::remove_file(&film).unwrap();
+    let step = after[0] - before.last().unwrap();
+    assert!(step.abs_diff(1920) <= 1, "one AAC frame apart: {step}");
+}
+
 /// The presentation times of the PES packets of `stream_id` in an MPEG-TS
 /// segment, in 90 kHz ticks (ISO/IEC 13818-1, 2.4.3.7).
 fn pes_times(segment: &[u8], stream_id: u8) -> Vec<u64> {
@@ -996,10 +1131,16 @@ fn strength(samples: &[i16], hertz: f64) -> f64 {
 
 /// Writes a test media file with a `gst-launch` description, until it ends.
 fn write_fixture(description: &str) {
+    write_fixture_with(description, |_| {});
+}
+
+/// As [`write_fixture`], after `prepare` had the pipeline.
+fn write_fixture_with(description: &str, prepare: impl FnOnce(&gst::Pipeline)) {
     let fixture = gst::parse::launch(description)
         .expect("the fixture description must parse")
         .downcast::<gst::Pipeline>()
         .expect("a launch line with several elements is a pipeline");
+    prepare(&fixture);
     let guard = PipelineGuard::new(fixture);
     guard
         .pipeline()
