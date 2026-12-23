@@ -405,6 +405,32 @@ async fn living_room() -> (
     (service, incoming, publisher)
 }
 
+/// The call is read from the bus and handled after the service went idle.
+#[tokio::test]
+#[ignore = "requires BNS_TEST_PRIVATE_BUS=1 and a private dbus-run-session"]
+async fn late_call_keeps_the_service() {
+    let (service, mut incoming, _snapshots) = living_room().await;
+    let bus = zbus::fdo::DBusProxy::new(&service).await.unwrap();
+    let owner = async || bus.get_name_owner(BUS_NAME.try_into().unwrap()).await.ok();
+    let mut calls = Calls::on(&service);
+    let client = zbus::Connection::session().await.unwrap();
+    let proxy = ServiceProxy::new(&client).await.unwrap();
+    let idle_since = std::time::Instant::now();
+    proxy.keep_alive().await.unwrap();
+    assert!(matches!(incoming.recv().await, Some(Command::KeepAlive)));
+    let leaves = calls.release_name(&service, idle_since).await.unwrap();
+    assert!(!leaves);
+    assert_eq!(owner().await.as_ref(), service.unique_name());
+
+    // A service that took the name meanwhile keeps it.
+    let taken = calls.release_name(&service, std::time::Instant::now());
+    assert!(taken.await.unwrap(), "no call since");
+    assert_eq!(owner().await, None);
+    client.request_name(BUS_NAME).await.unwrap();
+    assert!(calls.release_name(&service, idle_since).await.unwrap());
+    assert_eq!(owner().await.as_ref(), client.unique_name());
+}
+
 const FILE_START: (f64, bool, f64, bool, u32) = (1.0, true, 0.25, true, 720);
 
 /// Tracks, styles and a receiver refused before the engine hears of them.

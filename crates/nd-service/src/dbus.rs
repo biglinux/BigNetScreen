@@ -11,7 +11,8 @@
 
 use std::collections::HashMap;
 
-use futures::{StreamExt, TryStreamExt};
+use futures::{FutureExt, StreamExt, TryStreamExt};
+use zbus::fdo::RequestNameFlags;
 
 use nd_capture::Requester;
 use nd_chromecast::file_server::MediaFile;
@@ -694,6 +695,77 @@ pub async fn serve(engine: engine::Handle) -> zbus::Result<zbus::Connection> {
     forward_disconnects(&connection, engine).await?;
     emit_property_changes(&connection).await?;
     Ok(connection)
+}
+
+/// How long a call may take to reach the engine: `Cast` first asks the bus who
+/// called.
+pub const CALL_ON_ITS_WAY: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The calls that arrive on the service's connection.
+pub struct Calls {
+    messages: zbus::MessageStream,
+    last: Option<std::time::Instant>,
+}
+
+impl Calls {
+    pub fn on(connection: &zbus::Connection) -> Self {
+        Self {
+            messages: connection.into(),
+            last: None,
+        }
+    }
+
+    /// Follows the calls until the bus disconnects. Cancel safe.
+    pub async fn follow(&mut self) {
+        while let Some(Ok(message)) = self.messages.next().await {
+            self.note(&message);
+        }
+    }
+
+    fn note(&mut self, message: &zbus::Message) {
+        if message.message_type() == zbus::message::Type::MethodCall {
+            self.last = Some(std::time::Instant::now());
+        }
+    }
+
+    /// Gives the bus name up, for the next call to start another service, and
+    /// tells whether this one can leave. One called from `since` on takes the
+    /// name back and stays: leaving would end what the call is starting.
+    ///
+    /// # Errors
+    ///
+    /// The bus's, when it can neither release the name nor give it back.
+    pub async fn release_name(
+        &mut self,
+        connection: &zbus::Connection,
+        since: std::time::Instant,
+    ) -> zbus::Result<bool> {
+        let mut release = std::pin::pin!(connection.release_name(BUS_NAME));
+        loop {
+            tokio::select! {
+                released = &mut release => {
+                    released?;
+                    break;
+                }
+                // A full queue would hold the bus's answer back.
+                Some(Ok(message)) = self.messages.next() => self.note(&message),
+            }
+        }
+        // The bus delivers in order: every call to the name is here by now.
+        while let Some(Some(Ok(message))) = self.messages.next().now_or_never() {
+            self.note(&message);
+        }
+        if self.last.is_none_or(|last| last < since) {
+            return Ok(true);
+        }
+        let flags = RequestNameFlags::ALLOW_REPLACEMENT | RequestNameFlags::DO_NOT_QUEUE;
+        match connection.request_name_with_flags(BUS_NAME, flags).await {
+            Ok(_) => Ok(false),
+            // A service just started has it, and clients reach only that one.
+            Err(zbus::Error::NameTaken) => Ok(true),
+            Err(err) => Err(err),
+        }
+    }
 }
 
 /// Tells the engine about every client connection that leaves the bus, so a
