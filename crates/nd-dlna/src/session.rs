@@ -420,10 +420,8 @@ impl Start {
 }
 
 /// Waits until the renderer has shown what it still held when the file ended:
-/// a `Stop` sent at once would cut it. A short clip can end before the
-/// renderer was `told_to_play`; one that refuses it then asks for a stream
-/// that is over, and the clip is passed over. One that answers too late may be
-/// playing it all the same.
+/// a `Stop` sent at once would cut it. A clip can end before the renderer was
+/// `told_to_play`; one that refuses it then is passed over.
 async fn play_out(
     server: &StreamServer,
     sink: &gst::Element,

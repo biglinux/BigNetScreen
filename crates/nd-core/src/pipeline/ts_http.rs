@@ -66,17 +66,9 @@ pub fn ts_http_pipeline_description(
     target: VideoTarget,
     mux_bitrate_bps: Option<u32>,
 ) -> String {
-    // A DLNA renderer joins at the last key frame, with its tables in front:
-    // the muxer writes each table and frame on its own (`alignment=0`),
-    // `crate::stream_server` flags the buffers a receiver may start at, and
-    // the queue keeps a key frame interval (`time-min`) to start from.
-    // MPEG-TS buffers carry no other H.264 DELTA_UNIT flags, so a resync would
-    // cut TS packets mid-stream: the backlog is bounded in bytes instead. A
-    // DLNA renderer gets what it reads for seconds after Pause, until the
-    // session's next poll notices (`dlna_backlog_bytes`); a Chromecast, whose
-    // bitrate is not known here, the most any stream may queue. A stalled
-    // reader is disconnected (`recover-policy=none` ends it with status
-    // "slow") rather than queued for without bound.
+    // A DLNA renderer starts at the last buffer `crate::stream_server` flags.
+    // Resyncing a slow reader would cut packets, so its backlog is bounded in
+    // bytes and `recover-policy=none` disconnects it past that.
     let (alignment, sink_policy) = match mux_bitrate_bps {
         Some(bps) => (
             0,

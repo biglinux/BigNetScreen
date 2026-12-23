@@ -188,10 +188,8 @@ struct Service {
 
 impl Service {
     /// Runs `send`, which reads files and hands them to the engine, with the
-    /// service kept from leaving meanwhile. A receiver that cannot take files
-    /// is refused before, since reading can take long; the engine decides
-    /// again when they are ready. A Stop meanwhile is for these files too.
-    /// `controlled` says a player will control the playback.
+    /// service kept from leaving and a Stop meanwhile obeyed. A receiver that
+    /// cannot take files is refused before the reading, which can take long.
     async fn with_files<T>(
         &self,
         target: &str,
