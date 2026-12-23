@@ -85,9 +85,9 @@ pub struct MediaOwner {
 }
 
 impl Engine {
-    pub(super) fn publish(&mut self) {
-        let receivers = self
-            .order
+    /// The receivers in the order they are shown, a refused one with its reason.
+    fn published_receivers(&self) -> Vec<Receiver> {
+        self.order
             .iter()
             .filter_map(|id| {
                 let sink = self.running_sink(id).or_else(|| self.registry.get(id))?;
@@ -100,8 +100,11 @@ impl Engine {
                 }
                 Some(receiver)
             })
-            .collect();
-        let session = match &self.active_sink {
+            .collect()
+    }
+
+    fn published_session(&self) -> Session {
+        match &self.active_sink {
             Some(sink) => wire::session_of(
                 sink.as_ref(),
                 // Files decoded here are no capture.
@@ -116,7 +119,10 @@ impl Engine {
                     .unwrap_or(0),
             ),
             None => Session::idle(),
-        };
+        }
+    }
+
+    pub(super) fn publish(&mut self) {
         let media_status = self.media_session.as_ref().map(|s| s.status());
         let media_volume = media_status
             .as_ref()
@@ -126,8 +132,8 @@ impl Engine {
             .and_then(|status| status.playback.muted);
         let media = media_status.map_or_else(Media::idle, published_media);
         let next = Snapshot {
-            receivers,
-            session,
+            receivers: self.published_receivers(),
+            session: self.published_session(),
             link_probe: match self.measured {
                 None => wire::link_probe::PENDING,
                 Some(None) => wire::link_probe::UNREACHABLE,

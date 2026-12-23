@@ -30,24 +30,7 @@ impl Engine {
         self.refused.take_if(|(refused, _)| *refused == id);
         self.media_owner = None;
 
-        let sink: Arc<dyn Sink> = if id == nd_ndi::ID {
-            if !nd_ndi::available() {
-                return Err(refusal::NDI_UNAVAILABLE.into());
-            }
-            Arc::new(nd_ndi::NdiPublisher::new(settings.display_name()))
-        } else if id == nd_webrtc::ID {
-            if !nd_webrtc::available() {
-                return Err(refusal::WEBRTC_UNAVAILABLE.into());
-            }
-            let name = settings.display_name();
-            Arc::new(nd_webrtc::WebRtcPublisher::new(
-                name.clone(),
-                nd_core::pipeline::GpuDriver::detect(),
-                crate::web_page_text(name, &page_text),
-            ))
-        } else {
-            self.castable_receiver(&id)?
-        };
+        let sink = self.cast_target(&id, settings.display_name(), &page_text)?;
         let sink_info = sink.info();
 
         tracing::info!(
@@ -67,7 +50,6 @@ impl Engine {
         let (cancel, cancelled) = watch::channel(false);
         self.cast_cancel = Some(cancel);
 
-        let events = self.events.clone();
         let cast = tokio::spawn(crate::cast::run(
             sink,
             id.clone(),
@@ -76,6 +58,37 @@ impl Engine {
             requester,
             cancelled,
         ));
+        self.report_when_finished(id, cast);
+        Ok(())
+    }
+
+    /// What `id` names: this computer's own NDI source or web page, shown as
+    /// `name`, or a receiver.
+    fn cast_target(
+        &self,
+        id: &str,
+        name: String,
+        page_text: &[(String, String)],
+    ) -> Result<Arc<dyn Sink>, String> {
+        match id {
+            nd_ndi::ID if !nd_ndi::available() => Err(refusal::NDI_UNAVAILABLE.into()),
+            nd_ndi::ID => Ok(Arc::new(nd_ndi::NdiPublisher::new(name))),
+            nd_webrtc::ID if !nd_webrtc::available() => Err(refusal::WEBRTC_UNAVAILABLE.into()),
+            nd_webrtc::ID => Ok(Arc::new(nd_webrtc::WebRtcPublisher::new(
+                name.clone(),
+                nd_core::pipeline::GpuDriver::detect(),
+                crate::web_page_text(name, page_text),
+            ))),
+            _ => self.castable_receiver(id),
+        }
+    }
+
+    fn report_when_finished(
+        &self,
+        id: String,
+        cast: tokio::task::JoinHandle<crate::cast::Outcome>,
+    ) {
+        let events = self.events.clone();
         tokio::spawn(async move {
             // Unreported, a panic would leave this cast running for good.
             let outcome = cast
@@ -89,7 +102,6 @@ impl Engine {
                 })
                 .await;
         });
-        Ok(())
     }
 
     fn castable_receiver(&self, id: &str) -> Result<Arc<dyn Sink>, String> {
@@ -144,10 +156,7 @@ impl Engine {
                 start,
             )
             .map_err(|err| err.to_string())?;
-            self.media_session = Some(session);
-            self.media_target = Some(sink);
-            self.status = Status::of(StatusKind::Sending);
-            self.refresh_status();
+            self.sending(session, sink);
             return Ok(());
         }
 
@@ -162,13 +171,17 @@ impl Engine {
             None => MediaSession::start_mirroring(sink.clone(), files, start),
         }
         .map_err(|err| err.to_string())?;
-        self.media_target = Some(sink.clone());
         self.active_cast = Some(target);
-        self.active_sink = Some(sink);
+        self.active_sink = Some(sink.clone());
+        self.sending(session, sink);
+        Ok(())
+    }
+
+    fn sending(&mut self, session: MediaSession, target: Arc<dyn Sink>) {
         self.media_session = Some(session);
+        self.media_target = Some(target);
         self.status = Status::of(StatusKind::Sending);
         self.refresh_status();
-        Ok(())
     }
 
     /// A finished queue clears itself: leaving "playing 3 of 3" published after

@@ -193,20 +193,21 @@ async fn run(args: &[String]) -> Result<(), Failure> {
         }
         "media" => {
             let (what, value, path) = media_arguments(&args[1..])?;
-            let service = connect().await?;
-            // The service only queues a control: with nothing playing, nobody
-            // would say that it did nothing.
-            if !service.media().await.map_err(bus)?.active {
-                return Err(Failure::Service("nothing is playing".into()));
-            }
-            service
-                .control_media(what, value, &path)
-                .await
-                .map_err(bus)?;
+            control_media(what, value, &path).await?;
         }
         other => return Err(format!("unknown command `{other}`\n\n{USAGE}").into()),
     }
     Ok(())
+}
+
+/// The service only queues a control: with nothing playing, nobody would say
+/// that it did nothing.
+async fn control_media(what: &str, value: f64, path: &str) -> Result<(), Failure> {
+    let service = connect().await?;
+    if !service.media().await.map_err(bus)?.active {
+        return Err(Failure::Service("nothing is playing".into()));
+    }
+    service.control_media(what, value, path).await.map_err(bus)
 }
 
 /// The receiver and the source `Cast` takes, from the words after `cast`.

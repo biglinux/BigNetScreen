@@ -136,8 +136,8 @@ async fn serve(foreground: bool) -> Result<(), Box<dyn std::error::Error>> {
         }
         _ = nd_service::dbus::idle_after(engine.subscribe(), IDLE_GRACE), if !foreground => {
             tracing::info!("idle; exiting until something asks again");
-            // From here on a call starts a new service instead of reaching one
-            // that no longer answers.
+            // Without the name, a call starts another service rather than wait
+            // on one that is leaving.
             if let Err(err) = connection.release_name(nd_service::BUS_NAME).await {
                 tracing::warn!(%err, "could not release the bus name");
             }
