@@ -38,7 +38,7 @@ pub(crate) struct ServiceState {
 impl std::fmt::Debug for ServiceState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ServiceState")
-            .field("status", &self.status)
+            .field("status", &self.status.kind)
             .finish_non_exhaustive()
     }
 }
@@ -233,6 +233,14 @@ impl ServiceState {
         })
     }
 
+    /// Whether the session just asked for is the one of `id` still opening,
+    /// its source being chosen in the portal's dialog for example.
+    pub(super) fn opening(&self, id: &str, files: bool) -> bool {
+        self.status.is(StatusKind::Connecting)
+            && self.session.id == id
+            && self.session.source.is_empty() == files
+    }
+
     /// The status line under the window title.
     pub(super) fn describe(&self) -> String {
         // The service counts the receivers it can only list, too.
@@ -330,6 +338,19 @@ mod tests {
         assert!(!playing.stopping);
         state.status = wire::Status::of(StatusKind::Stopping);
         assert!(state.session_info().is_some_and(|info| info.stopping));
+    }
+
+    #[test]
+    fn same_request_while_opening() {
+        let mut state = ServiceState::default();
+        state.session.id = "tv".into();
+        state.session.source = "monitor".into();
+        state.status = wire::Status::of(StatusKind::Connecting);
+        assert!(state.opening("tv", false));
+        assert!(!state.opening("other", false));
+        assert!(!state.opening("tv", true));
+        state.status = wire::Status::of(StatusKind::Streaming);
+        assert!(!state.opening("tv", false));
     }
 
     #[test]

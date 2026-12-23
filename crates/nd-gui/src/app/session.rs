@@ -69,7 +69,11 @@ impl AppModel {
 
     /// Starts what was asked for, or asks first whether it replaces what runs.
     pub(super) fn begin(&mut self, request: Request, sender: &ComponentSender<Self>) {
-        if self.starting {
+        let (target, files) = match &request {
+            Request::Cast(id) => (id, false),
+            Request::Files(_, target) => (target, true),
+        };
+        if self.starting || self.state.opening(target, files) {
             return;
         }
         self.failure = None;
