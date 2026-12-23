@@ -662,10 +662,15 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn failed_subtitle_reload_keeps_the_film() {
+    /// Plays a film whose subtitles come late and are refused; the receiver
+    /// drops the film `later` than that. How the queue ended, the LOADs asked
+    /// and the error shown.
+    async fn refused_subtitles(
+        identity: &'static str,
+        later: Duration,
+    ) -> (Held, Vec<Value>, String) {
         let mut loads = 0;
-        let receiver = TestReceiver::start("subtitles", move |asked| {
+        let receiver = TestReceiver::start(identity, move |asked| {
             loads += i64::from(asked["type"] == "LOAD");
             Some(match (asked["type"].as_str()?, loads) {
                 ("LOAD", 2) => json!({"type": "LOAD_FAILED"}),
@@ -674,7 +679,7 @@ mod tests {
             })
         })
         .await;
-        let folder = crate::identity::test_store("subtitles-film");
+        let folder = crate::identity::test_store(&format!("{identity}-film"));
         std::fs::create_dir_all(&folder).unwrap();
         let film = folder.join("film.mp4");
         std::fs::write(&film, b"film").unwrap();
@@ -683,7 +688,7 @@ mod tests {
             .await
             .unwrap();
         let channel =
-            CastChannel::connect_to(receiver.address.ip(), receiver.address.port(), "subtitles")
+            CastChannel::connect_to(receiver.address.ip(), receiver.address.port(), identity)
                 .await
                 .unwrap();
         let app = channel
@@ -713,22 +718,40 @@ mod tests {
         );
         let viewer = async {
             receiver.asked("LOAD", 2).await;
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            // Some receivers drop what they played for the load they refuse.
+            tokio::time::sleep(later).await;
             receiver.say(NS_MEDIA, status(1, "IDLE", Some("INTERRUPTED")));
             receiver.asked("PLAY", 1).await;
-            let heard = receiver.heard();
-            let again = heard.iter().rfind(|m| m["type"] == "LOAD").unwrap();
-            assert_eq!(again["currentTime"], 5.0);
-            assert!(again.get("activeTrackIds").is_none(), "{again}");
             tokio::time::sleep(Duration::from_millis(200)).await;
             receiver.say(NS_MEDIA, status(3, "IDLE", Some("FINISHED")));
         };
-        let (played, ()) = tokio::join!(queue, viewer);
-        played.unwrap();
+        tokio::pin!(queue, viewer);
+        let held = tokio::select! {
+            held = &mut queue => held,
+            () = viewer => queue.await,
+        };
+        let mut heard = receiver.heard();
+        heard.retain(|asked| asked["type"] == "LOAD");
         let error = shared.status.lock().unwrap().control_error.clone();
-        assert!(error.unwrap().contains("subtitles"));
         std::fs::remove_dir_all(folder).unwrap();
+        (held.unwrap(), heard, error.unwrap())
+    }
+
+    #[tokio::test]
+    async fn failed_subtitle_reload_keeps_the_film() {
+        // Some receivers drop what they played for the load they refuse.
+        let (_, loads, error) = refused_subtitles("subtitles", Duration::from_millis(200)).await;
+        assert_eq!(loads.len(), 3);
+        assert_eq!(loads[2]["currentTime"], 5.0);
+        assert!(loads[2].get("activeTrackIds").is_none(), "{}", loads[2]);
+        assert!(error.contains("subtitles"));
+    }
+
+    #[tokio::test]
+    async fn sender_long_after_a_refusal_ends_the_queue() {
+        let later = REFUSED_RELOAD_LIMIT + Duration::from_millis(500);
+        let (held, loads, _) = refused_subtitles("subtitles-later", later).await;
+        assert!(matches!(held, Held::Another));
+        assert_eq!(loads.len(), 2);
     }
 
     #[test]

@@ -31,6 +31,7 @@ use gstreamer as gst;
 use serde_json::Value;
 
 use nd_core::capture::{CaptureSource, MediaPlayback};
+use nd_core::media::FilePlaybackControl;
 use nd_core::pipeline::{self, PipelineGuard, StreamConfig, TS_HTTP_SINK_NAME};
 use nd_core::sink::{SinkState, SinkStatus};
 use nd_core::stream_server::{CAST_MEDIA, StreamServer};
@@ -147,6 +148,7 @@ pub async fn run_with_video(
     {
         return Ok(());
     }
+    stream.control = media.and_then(|media| media.control.clone());
 
     status.set(SinkState::WaitSocket);
     if *cancel.borrow() {
@@ -235,6 +237,8 @@ struct TsPipeline {
     guard: PipelineGuard,
     sink: gst::Element,
     events: pipeline::PipelineEvents,
+    /// The player's hold on the file it plays, if one.
+    control: Option<FilePlaybackControl>,
 }
 
 impl TsPipeline {
@@ -259,6 +263,7 @@ impl TsPipeline {
             guard,
             sink,
             events,
+            control: None,
         })
     }
 }
@@ -280,7 +285,7 @@ async fn serve_receiver(
     let loaded = channel
         .load_media(app, &server.url(), CAST_MEDIA.content_type)
         .await?;
-    let media = LoadedStream {
+    let mut media = LoadedStream {
         url: server.url(),
         session_id: loaded
             .pointer("/status/0/mediaSessionId")
@@ -347,10 +352,16 @@ async fn serve_receiver(
                     if drain.is_some() {
                         break Ok(Held::Ours);
                     }
-                    tokio::select! {
-                        held = play_out(channel, app, server, &stream.sink, &media) => break Ok(held),
+                    let let_go = tokio::select! {
+                        let_go = play_out(channel, app, server, &stream.sink, &mut media) => let_go,
                         _ = cancel.changed() => break Ok(Held::Ours),
+                    };
+                    if let_go.is_some()
+                        && let Some(control) = &stream.control
+                    {
+                        control.cut_short();
                     }
+                    break Ok(let_go.unwrap_or(Held::Ours));
                 }
                 None => {
                     break Err(NdError::Gst("the Chromecast pipeline event stream closed".into()));
@@ -360,7 +371,7 @@ async fn serve_receiver(
             // A receiver that refuses the media says so here and keeps the
             // connection open, parked on its home screen.
             event = channel.next_event() => {
-                if let Some(outcome) = receiver_event(event, app, &media, drain.as_deref_mut()) {
+                if let Some(outcome) = receiver_event(event, app, &mut media, drain.as_deref_mut()) {
                     break outcome;
                 }
             }
@@ -379,14 +390,23 @@ async fn serve_receiver(
 /// Our stream as the receiver loaded it.
 struct LoadedStream {
     url: String,
-    /// Not every receiver names it in its answer to a live LOAD.
+    /// Not every receiver names it in its answer to a live LOAD: it is then
+    /// taken from the first status that names the URL.
     session_id: Option<i64>,
 }
 
 impl LoadedStream {
     /// Whose item the receiver holds once `payload` says it dropped our
     /// stream: stopped there, or replaced by another sender's.
-    fn dropped(&self, payload: &Value) -> Option<Held> {
+    fn dropped(&mut self, payload: &Value) -> Option<Held> {
+        let named = || {
+            let entries = payload.get("status")?.as_array()?;
+            let ours = |entry: &&Value| {
+                entry.pointer("/media/contentId").and_then(Value::as_str) == Some(&self.url)
+            };
+            entries.iter().find(ours)?.get("mediaSessionId")?.as_i64()
+        };
+        self.session_id = self.session_id.or_else(named);
         match idle_reason(active_status(payload, self.session_id?, &self.url)?)? {
             "INTERRUPTED" => Some(Held::Another),
             "CANCELLED" => Some(Held::Ours),
@@ -396,21 +416,25 @@ impl LoadedStream {
 }
 
 /// Waits until the receiver has played what it still held when the file ended:
-/// a STOP sent at once would cut it.
+/// a STOP sent at once would cut it. `Some` when it let go of the file first,
+/// with whose item it holds.
 async fn play_out(
     channel: &CastChannel,
     app: &LaunchedApp,
     server: &StreamServer,
     sink: &gst::Element,
-    media: &LoadedStream,
-) -> Held {
+    media: &mut LoadedStream,
+) -> Option<Held> {
     let played = async {
         server.finish(sink).await;
         while let Some(event) = channel.next_event().await {
             if event.namespace == NS_MEDIA
                 && let Some(held) = media.dropped(&event.payload)
             {
-                return held;
+                return Some(held);
+            }
+            if event.closes(app) {
+                return Some(Held::Ours);
             }
             let idle = event.namespace == NS_MEDIA
                 && event
@@ -418,17 +442,17 @@ async fn play_out(
                     .pointer("/status/0/playerState")
                     .and_then(Value::as_str)
                     == Some("IDLE");
-            if idle || event.closes(app) {
+            if idle {
                 break;
             }
         }
-        Held::Ours
+        None
     };
     tokio::time::timeout(PLAY_OUT_LIMIT, played)
         .await
         .unwrap_or_else(|_| {
             tracing::debug!("the receiver did not say it had finished the file");
-            Held::Ours
+            None
         })
 }
 
@@ -439,7 +463,7 @@ async fn play_out(
 fn receiver_event(
     event: Option<CastEvent>,
     app: &LaunchedApp,
-    media: &LoadedStream,
+    media: &mut LoadedStream,
     drain: Option<&mut BufferDrain>,
 ) -> Option<Result<Held>> {
     let Some(event) = event else {
@@ -551,14 +575,22 @@ pub(crate) mod tests {
         path
     }
 
-    /// The whole fallback with a file: its own sound, its controls, and its
-    /// end played out before the receiver is stopped.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn file_keeps_sound_controls_and_end() {
-        use nd_core::media::{FilePlaybackControl, MediaKind, MediaSource, TrackChoice};
+    /// The whole fallback with a file, up to what the receiver says while it
+    /// plays out the end: the control, its state along the way, whether the
+    /// receiver was stopped before that, and how many times in all.
+    async fn film_over_http(
+        identity: &'static str,
+        reason: &str,
+    ) -> (
+        FilePlaybackControl,
+        nd_core::media::PlaybackState,
+        bool,
+        usize,
+    ) {
+        use nd_core::media::{MediaKind, MediaSource, TrackChoice};
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let film = test_film("http-film", 3, 3);
-        let receiver = TestReceiver::start("http-film-receiver", |_| {
+        let film = test_film(&format!("{identity}-film"), 3, 3);
+        let receiver = TestReceiver::start(identity, |_| {
             Some(json!({"type": "MEDIA_STATUS", "status": [{
                 "mediaSessionId": 1, "playerState": "PLAYING", "currentTime": 0.0,
             }]}))
@@ -581,7 +613,7 @@ pub(crate) mod tests {
         let session = run(
             receiver.address.ip(),
             receiver.address.port(),
-            "http-film-receiver",
+            identity,
             source,
             &status,
             cancelled,
@@ -615,7 +647,7 @@ pub(crate) mod tests {
             receiver.say(
                 NS_MEDIA,
                 json!({"type": "MEDIA_STATUS", "status": [{
-                    "playerState": "IDLE", "idleReason": "FINISHED",
+                    "mediaSessionId": 1, "playerState": "IDLE", "idleReason": reason,
                 }]}),
             );
             (controls, stopped_early)
@@ -628,11 +660,29 @@ pub(crate) mod tests {
             .unwrap();
         std::fs::remove_dir_all(film.parent().unwrap()).unwrap();
         outcome.unwrap();
+        let heard = receiver.heard();
+        let stops = heard.iter().filter(|m| m["type"] == "STOP").count();
+        (control, controls, stopped_early, stops)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn file_keeps_sound_controls_and_end() {
+        let (control, controls, stopped_early, stops) =
+            film_over_http("http-film", "FINISHED").await;
         assert!(controls.can_seek, "{controls:?}");
         assert_eq!(controls.volume, Some(1.0), "the file's own sound");
         assert!(!stopped_early, "the last seconds are still on the receiver");
+        assert_eq!(stops, 1);
         assert!(control.played_to_end());
         assert!(!control.keeps_timeline(), "a seek starts the file again");
+    }
+
+    /// The next file must not go over what the other person put on.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn film_replaced_near_its_end_ends_there() {
+        let (control, _, _, stops) = film_over_http("http-replaced", "INTERRUPTED").await;
+        assert_eq!(stops, 0);
+        assert!(!control.played_to_end());
     }
 
     #[tokio::test]
@@ -693,26 +743,26 @@ pub(crate) mod tests {
                 "playerState": "IDLE", "idleReason": "ERROR",
             }]}),
         };
-        let media = LoadedStream {
+        let mut media = LoadedStream {
             url: "http://192.0.2.1/stream".into(),
             session_id: Some(7),
         };
-        let outcome = receiver_event(Some(failed("ours", NS_MEDIA)), &app, &media, None);
+        let outcome = receiver_event(Some(failed("ours", NS_MEDIA)), &app, &mut media, None);
         assert!(matches!(outcome, Some(Err(_))), "{outcome:?}");
         for event in [
             failed("another", NS_MEDIA),
             failed("ours", "urn:x-cast:other"),
         ] {
-            assert!(receiver_event(Some(event), &app, &media, None).is_none());
+            assert!(receiver_event(Some(event), &app, &mut media, None).is_none());
         }
         assert!(matches!(
-            receiver_event(None, &app, &media, None),
+            receiver_event(None, &app, &mut media, None),
             Some(Err(_))
         ));
         let mut replaced = failed("ours", NS_MEDIA);
         replaced.payload["status"][0]["mediaSessionId"] = json!(7);
         replaced.payload["status"][0]["idleReason"] = json!("INTERRUPTED");
-        let outcome = receiver_event(Some(replaced), &app, &media, None);
+        let outcome = receiver_event(Some(replaced), &app, &mut media, None);
         assert!(matches!(outcome, Some(Ok(Held::Another))), "{outcome:?}");
     }
 
@@ -727,15 +777,29 @@ pub(crate) mod tests {
                 "mediaSessionId": 7, "playerState": "IDLE", "idleReason": reason,
             }]})
         };
-        let ours = media(Some(7));
+        let mut ours = media(Some(7));
         assert!(matches!(ours.dropped(&idle("CANCELLED")), Some(Held::Ours)));
         let replaced = ours.dropped(&idle("INTERRUPTED"));
         assert!(matches!(replaced, Some(Held::Another)));
         assert!(ours.dropped(&idle("FINISHED")).is_none());
         // What our own LOAD replaced.
-        for other in [media(Some(8)), media(None)] {
+        for mut other in [media(Some(8)), media(None)] {
             assert!(other.dropped(&idle("INTERRUPTED")).is_none());
         }
+        // A receiver that names the session only once it plays.
+        let mut late = media(None);
+        let playing = |url: &str, id: i64| {
+            json!({"type": "MEDIA_STATUS", "status": [{
+                "mediaSessionId": id, "playerState": "PLAYING", "media": {"contentId": url},
+            }]})
+        };
+        assert!(late.dropped(&playing("http://192.0.2.9/film", 6)).is_none());
+        assert!(
+            late.dropped(&playing("http://192.0.2.1/stream", 7))
+                .is_none()
+        );
+        let replaced = late.dropped(&idle("INTERRUPTED"));
+        assert!(matches!(replaced, Some(Held::Another)));
     }
 
     #[test]

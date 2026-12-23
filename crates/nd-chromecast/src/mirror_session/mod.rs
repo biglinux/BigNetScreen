@@ -901,7 +901,11 @@ mod lifecycle_tests {
         .unwrap();
         assert!(rx_threads() > before);
         drop(workers);
-        let after = rx_threads();
-        assert_eq!(after, before);
+        // The kernel lists a joined thread a moment longer.
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        while rx_threads() > before && std::time::Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        assert_eq!(rx_threads(), before);
     }
 }

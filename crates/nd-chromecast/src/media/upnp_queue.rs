@@ -59,7 +59,12 @@ pub(super) async fn play_upnp_queue(
             queue.advance();
             continue;
         };
-        let mut item = match hand_over(tv, server, index, file, start).await {
+        let mut handed = hand_over(tv, server, index, file, start).await;
+        // One answer lost to the network is no reason to end the queue.
+        if matches!(handed, Err(NdError::Network(_))) {
+            handed = hand_over(tv, server, index, file, start).await;
+        }
+        let mut item = match handed {
             Ok(item) => item,
             // Its answer is about this item; silence is about the television.
             Err(NdError::Protocol(reason)) => {
@@ -395,7 +400,7 @@ mod tests {
     use super::super::MediaSession;
     use super::super::recording_sink::{RecordingSink, read_request};
     use super::super::television::{Answer, Television};
-    use super::super::tests::finished;
+    use super::super::tests::{finished, published};
     use super::*;
     use nd_core::sink::{UpnpRenderer, UpnpService};
 
@@ -548,6 +553,39 @@ mod tests {
         let (_, items) = songs("tv-refused-file", &["torn", "good"]);
         let error = finished(&started(&tv, items)).await.error.unwrap();
         assert!(error.contains("good"), "the last one's reason: {error}");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[tokio::test]
+    async fn lost_hand_over_answer_is_repeated() {
+        for lost in ["SetAVTransportURI", "Play"] {
+            let (folder, items) = songs("tv-lost-hand-over", &["song"]);
+            let mut asked = 0;
+            let tv = Television::start(move |action, _| {
+                asked += i32::from(action == lost);
+                if action == lost && asked == 1 {
+                    return Answer::Silence;
+                }
+                playing(action, "", "0:00:09")
+            })
+            .await;
+            let session = started(&tv, items);
+            published(&session, |status| status.playback.seconds > 0.0).await;
+            assert_eq!(tv.asked("SetAVTransportURI").len(), 2, "{lost}");
+            session.stop();
+            assert_eq!(finished(&session).await.error, None);
+            std::fs::remove_dir_all(folder).unwrap();
+        }
+
+        let (folder, items) = songs("tv-gone", &["song", "next"]);
+        let tv = Television::start(|action, _| match action {
+            "SetAVTransportURI" => Answer::Silence,
+            _ => playing(action, "", ""),
+        })
+        .await;
+        let ended = finished(&started(&tv, items)).await;
+        assert!(ended.error.is_some());
+        assert_eq!(ended.title, "song", "the television is what fails");
         std::fs::remove_dir_all(folder).unwrap();
     }
 

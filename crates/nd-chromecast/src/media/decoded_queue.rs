@@ -576,6 +576,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn seek_restarts_unless_timeline_runs_on() {
+        use gstreamer::{self as gst, prelude::*};
+        nd_core::pipeline::init().unwrap();
+        let film = gst::parse::launch(&format!(
+            "videotestsrc name={} num-buffers=600 ! fakesink sync=true",
+            nd_core::pipeline::FILE_DECODER_NAME
+        ))
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let _guard = nd_core::pipeline::PipelineGuard::new(film.clone());
+        let control = FilePlaybackControl::default();
+        control.attach(&film);
+        film.set_state(gst::State::Playing).unwrap();
+        film.state(gst::ClockTime::from_seconds(5)).0.unwrap();
+        let mut item = ItemPlayback {
+            control: control.clone(),
+            photo: false,
+            photo_started: None,
+            tv_volume: None,
+            polls: 0,
+        };
+        let shared = Shared::default();
+        let (_commands, incoming) = mpsc::channel(1);
+        let (_cancel, cancelled) = watch::channel(false);
+        let queue = DecodedQueue::new(
+            RecordingSink::new(),
+            None,
+            &shared,
+            cancelled,
+            incoming,
+            None,
+        );
+        let seek = MediaCommand::SeekTo(12.0);
+        let restart = queue.command(&seek, &mut item).await;
+        assert_eq!(restart.map(|start| start.seconds), Some(12.0));
+        control.keep_timeline();
+        assert!(queue.command(&seek, &mut item).await.is_none());
+        assert_eq!(shared.status.lock().unwrap().control_error, None);
+        assert!(control.state().seconds >= 12.0, "sought where it plays");
+    }
+
+    #[tokio::test]
     async fn sought_item_held_paused_seeks_again() {
         let shared = Shared::default();
         let (commands, incoming) = mpsc::channel(8);

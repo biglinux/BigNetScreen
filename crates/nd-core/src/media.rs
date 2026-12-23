@@ -497,6 +497,15 @@ impl FilePlaybackControl {
             .remove(sink);
     }
 
+    /// Says that the receiver let go of the file before it had shown all that
+    /// was sent, so it did not play out.
+    pub fn cut_short(&self) {
+        self.ended
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
     /// Says that the stream's timestamps run on across a seek. Holds until the
     /// next [`Self::attach`].
     pub fn keep_timeline(&self) {
