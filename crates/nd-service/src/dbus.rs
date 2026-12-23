@@ -190,27 +190,37 @@ impl Service {
     /// Runs `send`, which reads files and hands them to the engine, with the
     /// service kept from leaving meanwhile. A receiver that cannot take files
     /// is refused before, since reading can take long; the engine decides
-    /// again when they are ready.
+    /// again when they are ready. A Stop meanwhile is for these files too.
     async fn with_files<T>(
         &self,
         target: &str,
-        send: impl Future<Output = zbus::fdo::Result<T>>,
+        send: impl AsyncFnOnce(tokio::sync::watch::Receiver<()>) -> zbus::fdo::Result<T>,
     ) -> zbus::fdo::Result<T> {
-        self.reading(true).await?;
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        self.engine
+            .send(Command::StartReading(reply))
+            .await
+            .map_err(zbus::fdo::Error::Failed)?;
+        let mut stops = answer
+            .await
+            .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?;
+        let unstopped = stops.clone();
         let refusal = self.engine.snapshot().file_refusal(target);
         let sent = match refusal {
             Some(why) => Err(zbus::fdo::Error::Failed(why.into())),
-            None => send.await,
+            None => tokio::select! {
+                biased;
+                Ok(()) = stops.changed() => {
+                    Err(zbus::fdo::Error::Failed(engine::STOPPED_READING.into()))
+                }
+                sent = send(unstopped) => sent,
+            },
         };
-        self.reading(false).await?;
-        sent
-    }
-
-    async fn reading(&self, open: bool) -> zbus::fdo::Result<()> {
         self.engine
-            .send(Command::Reading(open))
+            .send(Command::EndReading)
             .await
-            .map_err(zbus::fdo::Error::Failed)
+            .map_err(zbus::fdo::Error::Failed)?;
+        sent
     }
 
     async fn start_items(
@@ -218,6 +228,7 @@ impl Service {
         target: &str,
         files: Vec<MediaItem>,
         start: PlaybackStart,
+        stops: Option<tokio::sync::watch::Receiver<()>>,
         header: zbus::message::Header<'_>,
         connection: &zbus::Connection,
     ) -> zbus::fdo::Result<String> {
@@ -232,6 +243,7 @@ impl Service {
                 target: target.into(),
                 files,
                 start,
+                stops,
                 reply,
             })
             .await
@@ -363,10 +375,10 @@ impl Service {
     /// Sends files to a receiver. Paths are read here, so a caller does not
     /// have to know which of them this receiver can play.
     async fn send_media(&self, target: &str, paths: Vec<String>) -> zbus::fdo::Result<()> {
-        self.with_files(target, async {
+        self.with_files(target, async |stops| {
             let files = inspect_media(paths).await?;
             self.engine
-                .send_media(target.to_string(), files)
+                .send_media(target.to_string(), files, stops)
                 .await
                 .map_err(zbus::fdo::Error::Failed)
         })
@@ -435,7 +447,7 @@ impl Service {
     ) -> zbus::fdo::Result<String> {
         let start = playback_start(start)?;
         let tracks = track_choice(tracks, self::subtitle_style(&subtitle_style)?).await?;
-        self.with_files(target, async {
+        self.with_files(target, async |stops| {
             let mut files = inspect_media(paths).await?;
             if let Some(first) = files.first_mut() {
                 if let Some(Subtitle::Track(place)) = tracks.subtitle {
@@ -464,7 +476,7 @@ impl Service {
                 }
             }
             let files = files.into_iter().map(MediaItem::File).collect();
-            self.start_items(target, files, start, header, connection)
+            self.start_items(target, files, start, Some(stops), header, connection)
                 .await
         })
         .await
@@ -491,6 +503,7 @@ impl Service {
             target,
             vec![item],
             playback_start(start)?,
+            None,
             header,
             connection,
         )
@@ -1020,12 +1033,48 @@ mod tests {
             .unwrap();
     }
 
+    #[tokio::test]
+    async fn stop_ends_the_reading_of_files() {
+        let (commands, mut incoming) = mpsc::channel(8);
+        let mut ready = idle_snapshot();
+        ready.receivers = vec![Receiver::of(&nd_ndi::NdiPublisher::new("TV".into()))];
+        let target = ready.receivers[0].id.clone();
+        assert_eq!(ready.file_refusal(&target), None);
+        let (_snapshots, snapshots) = watch::channel(ready);
+        let service = Service {
+            engine: engine::Handle {
+                commands,
+                snapshots,
+            },
+        };
+        let person = async {
+            let Some(Command::StartReading(reply)) = incoming.recv().await else {
+                panic!("the engine is told before anything is read");
+            };
+            let (stops, stopped) = watch::channel(());
+            reply.send(stopped).unwrap();
+            tokio::task::yield_now().await;
+            stops.send_replace(());
+            assert!(matches!(incoming.recv().await, Some(Command::EndReading)));
+        };
+        let endless = service.with_files::<()>(&target, async |_| std::future::pending().await);
+        let both = async { tokio::join!(endless, person) };
+        let (sent, ()) = tokio::time::timeout(Duration::from_secs(5), both)
+            .await
+            .expect("a Stop is for the files being read too");
+        assert!(sent.is_err());
+    }
+
     /// The next command but the ones around reading files, which `reading`
     /// counts: up when a call starts to read, down when it ends.
     async fn next_command(incoming: &mut mpsc::Receiver<Command>, reading: &mut i32) -> Command {
         loop {
             match incoming.recv().await.unwrap() {
-                Command::Reading(open) => *reading += if open { 1 } else { -1 },
+                Command::StartReading(reply) => {
+                    *reading += 1;
+                    reply.send(watch::channel(()).1).unwrap();
+                }
+                Command::EndReading => *reading -= 1,
                 command => return command,
             }
         }
@@ -1047,6 +1096,7 @@ mod tests {
                     files,
                     start,
                     reply,
+                    ..
                 } => {
                     assert_eq!(sender, expected_sender);
                     assert_eq!(target, "living-room");
@@ -1102,6 +1152,7 @@ mod tests {
                     files,
                     start,
                     reply,
+                    ..
                 } => {
                     assert_eq!(sender, expected_sender);
                     assert_eq!(target, "living-room");
