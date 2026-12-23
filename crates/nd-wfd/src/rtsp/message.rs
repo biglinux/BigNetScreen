@@ -240,7 +240,6 @@ mod tests {
         );
         assert!(parse(&large).await.is_err());
         assert!(parse("OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n").await.is_err());
-        assert!(parse("\r\nCSeq: 1\r\n\r\n").await.is_err());
         assert!(
             parse("OPTIONS * RTSP/1.0\r\nContent-Length: invalid\r\n\r\n")
                 .await

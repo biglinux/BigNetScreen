@@ -721,10 +721,90 @@ mod tests {
         assert!(!sound && !body.contains("wfd_audio_codecs"), "{body}");
         let (body, sound) = m4("LPCM 00000003 00, AAC 00000001 00").unwrap();
         assert!(sound && body.contains("wfd_audio_codecs: AAC 00000001 00\r\n"));
-        // Without a word on the sound it would play silence for.
+        // A sink that plays sound, but none of ours, would show a silent picture.
         for refused in ["LPCM 00000003 00", "AAC 00000002 00"] {
             assert!(m4(refused).is_err(), "accepted {refused}");
         }
+    }
+
+    /// A sink that plays no sound negotiates, plays and gets a picture alone.
+    #[tokio::test]
+    async fn silent_sink_streams_picture_alone() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let rtp = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let port = rtp.local_addr().unwrap().port();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (sink, source) = tokio::join!(TcpStream::connect(address), listener.accept());
+        let (mut sink, (source, _)) = (sink.unwrap(), source.unwrap());
+        let status = SinkStatus::new();
+        let cfg = WfdCastConfig {
+            media_control: None,
+            our_ip: address.ip(),
+            sink_ip: address.ip(),
+            video: VideoSource::Test,
+            audio: pipeline::AudioSource::Silence,
+            source_size: (1280, 720),
+            max_resolution: (1280, 720),
+            shared_radio: false,
+        };
+        let watching = async {
+            let caps = format!(
+                "wfd_video_formats: 40 00 01 10 000001e3 0f3fffff 00000fff 00 0000 0000 00 none none\r\n\
+                 wfd_audio_codecs: none\r\n\
+                 wfd_client_rtp_ports: RTP/AVP/UDP;unicast {port} 0 mode=play\r\n"
+            );
+            let mut heard = String::new();
+            let mut hear = async |sink: &mut TcpStream, wanted: &str| {
+                let mut chunk = [0; 4096];
+                while !heard.contains(wanted) {
+                    let read = sink.read(&mut chunk).await.unwrap();
+                    assert!(read > 0, "closed before {wanted}: {heard}");
+                    heard.push_str(std::str::from_utf8(&chunk[..read]).unwrap());
+                }
+                heard.clear();
+            };
+            let ok = |cseq: u32, body: &str| {
+                let length = body.len();
+                format!("RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\nContent-Length: {length}\r\n\r\n{body}")
+            };
+            let ask = |line: &str, cseq: u32| format!("{line} RTSP/1.0\r\nCSeq: {cseq}\r\n\r\n");
+            let url = "rtsp://127.0.0.1/wfd1.0/streamid=0";
+            for (wanted, answer) in [
+                ("OPTIONS *", ok(1, "") + &ask("OPTIONS *", 1)),
+                ("GET_PARAMETER", ok(2, &caps)),
+                ("wfd_content_protection: none\r\n", ok(3, "")),
+                ("SETUP\r\n", ok(4, "") + &ask(&format!("SETUP {url}"), 2)),
+                ("Transport:", ask(&format!("PLAY {url}"), 3)),
+            ] {
+                hear(&mut sink, wanted).await;
+                sink.write_all(answer.as_bytes()).await.unwrap();
+            }
+            while status.state() != SinkState::Streaming {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            let mut pids = std::collections::BTreeSet::new();
+            let mut datagram = [0; 2048];
+            for _ in 0..200 {
+                let length = rtp.recv(&mut datagram).await.unwrap();
+                // RTP's fixed header, then whole transport stream packets.
+                for packet in datagram[12..length].as_chunks::<188>().0 {
+                    pids.insert(u16::from_be_bytes([packet[1], packet[2]]) & 0x1fff);
+                }
+            }
+            assert!(pids.contains(&pipeline::WFD_VIDEO_PID), "{pids:x?}");
+            assert!(!pids.contains(&pipeline::WFD_AUDIO_PID), "{pids:x?}");
+            sink.write_all(ask("TEARDOWN *", 4).as_bytes())
+                .await
+                .unwrap();
+            Ok(())
+        };
+        let session = async { tokio::try_join!(cast_to_sink(source, cfg, &status), watching) };
+        tokio::time::timeout(Duration::from_secs(30), session)
+            .await
+            .expect("the negotiation ends")
+            .unwrap();
     }
 
     #[test]
