@@ -277,7 +277,7 @@ fn joined_chunks(mut chunks: &[u8]) -> Result<Option<Vec<u8>>> {
     }
 }
 
-/// Fetches a device description.
+/// Fetches the description of a device or of one of its services.
 ///
 /// # Errors
 ///
@@ -388,6 +388,8 @@ pub struct Service {
     /// Private, so that only a type that passed [`is_standard_service`] can
     /// reach a request header.
     service_type: String,
+    /// Where the device describes the service's values (`SCPDURL`).
+    pub description: Option<Endpoint>,
 }
 
 impl Service {
@@ -411,6 +413,9 @@ impl Service {
                 return Some(Self {
                     endpoint: base.resolve(&tag_text(block, "controlURL")?)?,
                     service_type: service_type.into_owned(),
+                    description: tag_text(block, "SCPDURL")
+                        .filter(|url| !url.is_empty())
+                        .and_then(|url| base.resolve(&url)),
                 });
             }
         }
@@ -426,6 +431,7 @@ impl Service {
         Some(Self {
             endpoint: Endpoint::parse(control_url)?,
             service_type: service_type.to_string(),
+            description: None,
         })
     }
 

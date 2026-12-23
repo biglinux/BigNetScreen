@@ -2,6 +2,7 @@ use super::*;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
+use crate::fake_renderer::read_request;
 use crate::upnp::Endpoint;
 
 /// The fake renderer's `AVTransport`, announced in a later version than the
@@ -45,27 +46,6 @@ fn test_film(name: &str, seconds: u32) -> std::path::PathBuf {
     assert_eq!(message.type_(), gst::MessageType::Eos, "{message:?}");
     drop(guard);
     path
-}
-
-/// One HTTP request from a client of the renderer's control URL: its
-/// headers and body.
-async fn read_request(socket: &mut BufReader<TcpStream>) -> (String, String) {
-    let mut headers = String::new();
-    let mut length = 0;
-    loop {
-        let mut line = String::new();
-        assert!(socket.read_line(&mut line).await.unwrap() > 0);
-        if line == "\r\n" {
-            break;
-        }
-        if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-            length = value.trim().parse::<usize>().unwrap();
-        }
-        headers.push_str(&line);
-    }
-    let mut body = vec![0; length];
-    socket.read_exact(&mut body).await.unwrap();
-    (headers, String::from_utf8(body).unwrap())
 }
 
 /// Opens the stream at `url` and returns it past the response headers.
