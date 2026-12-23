@@ -1,7 +1,7 @@
 //! Provider aggregator.
 //!
-//! Merges the discovery streams of several providers (Chromecast, WFD-P2P,
-//! WFD-MICE) into the single stream the GUI consumes.
+//! Merges the discovery streams of several providers (Chromecast, DLNA,
+//! Miracast) into the single stream the GUI consumes.
 //!
 //! A provider that fails to start (WFD under Flatpak, with no NetworkManager)
 //! becomes a [`DiscoveryEvent::ProviderUnavailable`] carrying readable text,
@@ -22,15 +22,6 @@ impl MetaProvider {
     /// Builds the aggregator from a list of providers.
     pub fn new(providers: Vec<Arc<dyn Provider>>) -> Self {
         Self { providers }
-    }
-
-    /// How many providers are registered.
-    pub fn len(&self) -> usize {
-        self.providers.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.providers.is_empty()
     }
 
     /// Starts discovery on every provider and returns the merged stream.
