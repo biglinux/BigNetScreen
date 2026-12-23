@@ -169,7 +169,7 @@ mod tests {
     /// track from there.
     #[test]
     fn edited_line_is_moved_and_cut() {
-        gst::init().unwrap();
+        crate::pipeline::init().unwrap();
         let time = gst::ClockTime::from_mseconds;
         let mut segment = gst::FormattedSegment::<gst::ClockTime>::new();
         segment.set_start(time(1500));

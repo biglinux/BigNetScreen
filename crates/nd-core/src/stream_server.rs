@@ -17,7 +17,7 @@
 //! was opened with, and a listener bound only to the interface that reaches
 //! that receiver.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::os::fd::{AsRawFd, RawFd};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -226,24 +226,31 @@ impl StreamServer {
     /// queues: the end of a file, which the stream itself does not mark.
     pub async fn finish(&self, sink: &gst::Element) {
         let written = || sink.property::<u64>("bytes-served");
+        let mut took_more = HashSet::new();
         loop {
             let before = written();
             tokio::time::sleep(FLUSH_PAUSE).await;
             if written() != before {
+                took_more.clear();
                 continue;
             }
-            // The sink writes to a socket as soon as it takes more, so one that
-            // does while the count stands still has nothing queued. One that
-            // does not belongs to a receiver that reads in bursts.
+            // The sink writes to a socket once it takes more, so one that does
+            // for a whole pause while the count stands still has nothing
+            // queued. One that does not belongs to a receiver that reads in
+            // bursts.
             let mut flushed = true;
-            for connection in lock(&self.attendance).open.values() {
+            for (id, connection) in &lock(&self.attendance).open {
                 match connection.takes_more() {
+                    Ok(true) if took_more.insert(*id) => flushed = false,
                     Ok(true) => {
                         if let Err(err) = connection.stream.shutdown(std::net::Shutdown::Write) {
                             tracing::debug!(%err, "the receiver had already left");
                         }
                     }
-                    Ok(false) => flushed = false,
+                    Ok(false) => {
+                        took_more.remove(id);
+                        flushed = false;
+                    }
                     Err(err) => tracing::warn!(%err, "could not end a receiver's stream"),
                 }
             }
@@ -762,7 +769,7 @@ mod tests {
     }
     #[tokio::test]
     async fn stranger_is_closed_unread() {
-        gst::init().unwrap();
+        crate::pipeline::init().unwrap();
         let server = StreamServer {
             listener: TcpListener::bind("127.0.0.1:0").await.unwrap(),
             path: "/test".into(),
@@ -880,12 +887,65 @@ mod tests {
         }
     }
 
+    /// The receiver reads on and the sink, on a busy computer, has yet to write
+    /// what it queues.
+    #[tokio::test(start_paused = true)]
+    async fn late_sink_writes_before_the_end() {
+        use std::io::{ErrorKind, Read, Write};
+
+        const LEFT: &[u8] = b"the end of the film";
+        crate::pipeline::init().unwrap();
+        let sink = gst::ElementFactory::make("multisocketsink")
+            .build()
+            .unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut writer, _) = listener.accept().unwrap();
+        writer.set_nonblocking(true).unwrap();
+        let mut filled = 0;
+        let full = loop {
+            match writer.write(&[0; 65536]) {
+                Ok(written) => filled += written,
+                Err(err) => break err,
+            }
+        };
+        assert_eq!(full.kind(), ErrorKind::WouldBlock);
+        let attendance = Attendance {
+            open: HashMap::from([(
+                writer.as_raw_fd(),
+                Connection {
+                    since: Instant::now(),
+                    stream: writer.try_clone().unwrap(),
+                },
+            )]),
+            ..Default::default()
+        };
+        let server = StreamServer {
+            listener: TcpListener::bind("127.0.0.1:0").await.unwrap(),
+            path: "/test".into(),
+            allowed: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            local_addr: "127.0.0.1:0".parse().unwrap(),
+            media: CAST_MEDIA,
+            attendance: Arc::new(Mutex::new(attendance)),
+        };
+        let playing = async {
+            tokio::time::sleep(FLUSH_PAUSE * 5 / 4).await;
+            client.read_exact(&mut vec![0; filled]).unwrap();
+            tokio::time::sleep(FLUSH_PAUSE).await;
+            writer.write_all(LEFT).unwrap();
+        };
+        tokio::join!(server.finish(&sink), playing);
+        let mut left = Vec::new();
+        client.read_to_end(&mut left).unwrap();
+        assert_eq!(left, LEFT);
+    }
+
     #[tokio::test]
     async fn bursty_reader_gets_the_whole_end() {
         use crate::pipeline::PipelineGuard;
 
         const SENT: usize = 4 * 1024 * 1024;
-        gst::init().unwrap();
+        crate::pipeline::init().unwrap();
         let built = gst::parse::launch(
             "fakesrc num-buffers=64 sizetype=fixed sizemax=65536 filltype=zero ! \
              multisocketsink name=out sync=false",
@@ -956,9 +1016,10 @@ mod tests {
     async fn only_the_last_unread_connection_ends_the_stream() {
         use crate::pipeline::PipelineGuard;
 
-        gst::init().unwrap();
+        crate::pipeline::init().unwrap();
         let built = gst::parse::launch(
             "fakesrc sizetype=fixed sizemax=65536 filltype=zero ! identity sleep-time=1000 ! \
+             valve name=start drop=true ! \
              multisocketsink name=out sync=false unit-format=bytes units-max=4194304",
         )
         .unwrap()
@@ -999,6 +1060,9 @@ mod tests {
                     tokio::time::sleep(Duration::from_millis(1)).await;
                 }
             }
+            // Sent sooner, the first could fill its queue alone.
+            let start = guard.pipeline().by_name("start").unwrap();
+            start.set_property("drop", false);
             let mut chunk = vec![0; 1024 * 1024];
             while connections() == 2 {
                 assert!(clients[0].read(&mut chunk).await.unwrap() > 0);

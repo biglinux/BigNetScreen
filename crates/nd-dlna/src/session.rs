@@ -385,10 +385,11 @@ async fn serve_until_over(
                     let told_to_play = async {
                         if handed_over { Ok(()) } else { (&mut handshake).await }
                     };
-                    return tokio::select! {
-                        result = play_out(server, &sink, control, told_to_play) => result,
-                        _ = cancel.changed() => Ok(()),
-                    };
+                    tokio::select! {
+                        () = play_out(server, &sink, control, told_to_play) => {}
+                        _ = cancel.changed() => {}
+                    }
+                    return Ok(());
                 }
                 None => return Err(NdError::Gst("the DLNA pipeline event stream closed".into())),
             },
@@ -398,30 +399,31 @@ async fn serve_until_over(
 
 /// Waits until the renderer has shown what it still held when the file ended:
 /// a `Stop` sent at once would cut it. A short clip can end before the
-/// renderer was `told_to_play`.
+/// renderer was `told_to_play`; one that refuses it then asks for a stream
+/// that is over, and the clip is passed over.
 async fn play_out(
     server: &StreamServer,
     sink: &gst::Element,
     control: &Service,
     told_to_play: impl Future<Output = Result<()>>,
-) -> Result<()> {
+) {
     let stopped = async {
         // Together: a renderer may answer only once it has the whole clip.
         let ((), told) = tokio::join!(server.finish(sink), told_to_play);
-        told?;
+        if let Err(err) = told {
+            tracing::warn!(%err, "the renderer refused a file that had already ended");
+            return;
+        }
         loop {
             tokio::time::sleep(PLAY_OUT_POLL_INTERVAL).await;
             if let Ok(TransportState::Idle) = avtransport::transport_state(control).await {
-                return Ok(());
+                return;
             }
         }
     };
-    tokio::time::timeout(PLAY_OUT_LIMIT, stopped)
-        .await
-        .unwrap_or_else(|_| {
-            tracing::debug!("the renderer did not say it had finished the file");
-            Ok(())
-        })
+    if tokio::time::timeout(PLAY_OUT_LIMIT, stopped).await.is_err() {
+        tracing::debug!("the renderer did not say it had finished the file");
+    }
 }
 
 /// Starts a screen's pipeline and waits until its picture flows; `false` if

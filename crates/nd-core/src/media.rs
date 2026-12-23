@@ -584,7 +584,8 @@ impl FilePlaybackControl {
         }
     }
 
-    /// Prepare on a worker before a receiver can consume any buffers.
+    /// Prepare on a worker before a receiver can consume any buffers. A stream
+    /// that cannot be sought, such as a radio, keeps its own position.
     ///
     /// # Errors
     ///
@@ -617,6 +618,10 @@ impl FilePlaybackControl {
             if state != gst::State::Paused {
                 return Err(crate::NdError::Gst("media preparation timed out".into()));
             }
+            if !can_seek(&decoder) {
+                tracing::info!("this stream cannot be sought; it plays from where it is");
+                return Ok(());
+            }
             self.command(&MediaCommand::SeekTo(start.seconds))?;
         }
         Ok(())
@@ -639,8 +644,6 @@ impl FilePlaybackControl {
         if pipeline.current_state() < gst::State::Paused {
             return PlaybackState::default();
         }
-        let mut seeking = gst::query::Seeking::new(gst::Format::Time);
-        let can_seek = decoder.query(&mut seeking) && seeking.result().0;
         PlaybackState {
             paused: pipeline.current_state() == gst::State::Paused,
             seconds: played_position(&pipeline)
@@ -651,7 +654,7 @@ impl FilePlaybackControl {
                 .query_duration::<gst::ClockTime>()
                 .map(|v| v.seconds_f64()),
             can_pause: true,
-            can_seek,
+            can_seek: can_seek(&decoder),
             volume: pipeline
                 .by_name(crate::pipeline::FILE_VOLUME_NAME)
                 .map(|v| v.property("volume")),
@@ -711,6 +714,11 @@ impl FilePlaybackControl {
             )),
         }
     }
+}
+
+fn can_seek(decoder: &gst::Element) -> bool {
+    let mut seeking = gst::query::Seeking::new(gst::Format::Time);
+    decoder.query(&mut seeking) && seeking.result().0
 }
 
 fn set_paused(pipeline: &gst::Pipeline, paused: bool) -> crate::Result<()> {
@@ -889,6 +897,30 @@ mod tests {
                 count
             })
             .collect()
+    }
+
+    #[test]
+    fn unseekable_stream_plays_from_where_it_is() {
+        crate::pipeline::init().unwrap();
+        let pipeline = gst::parse::launch(&format!(
+            "fakesrc name={} ! fakesink",
+            crate::pipeline::FILE_DECODER_NAME
+        ))
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let _guard = crate::pipeline::PipelineGuard::new(pipeline.clone());
+        let control = FilePlaybackControl::default();
+        control.attach(&pipeline);
+        control
+            .prepare(PlaybackStart {
+                seconds: 7.0,
+                paused: false,
+                volume: 1.0,
+                muted: false,
+                height: 0,
+            })
+            .unwrap();
     }
 
     /// The WFD sender for `source`, with its RTP packets pushed into the
@@ -1102,7 +1134,7 @@ mod tests {
     #[test]
     fn volume_and_mute_change_samples() {
         use crate::pipeline::{AudioSource, PipelineGuard};
-        gst::init().unwrap();
+        crate::pipeline::init().unwrap();
         let description = format!(
             "audiotestsrc is-live=true samplesperbuffer=480 ! audio/x-raw,rate=48000 ! identity name=filedec {} ! audio/x-raw,format=F32LE ! appsink name=measure sync=false max-buffers=1 drop=true",
             AudioSource::MediaFile { track: Some(0) }.description()
@@ -1139,8 +1171,9 @@ mod tests {
             }
             result
         };
+        // The mixer sends silence until the first sound arrives.
+        assert!((0..50).any(|_| rms() > 0.1));
         let full = rms();
-        assert!(full > 0.1);
         control.command(&MediaCommand::SetVolume(0.25)).unwrap();
         assert!((rms() / full - 0.25).abs() < 0.02);
         assert!(control.command(&MediaCommand::SetVolume(f64::NAN)).is_err());
