@@ -249,6 +249,17 @@ impl BufferDrain {
         let Some(rate) = wanted.filter(|rate| self.rate != Some(*rate)) else {
             return;
         };
+        self.set_rate(channel, app, session_id, rate).await;
+    }
+
+    /// Asks for `rate`. A refusal ends draining for the session.
+    async fn set_rate(
+        &mut self,
+        channel: &CastChannel,
+        app: &LaunchedApp,
+        session_id: i64,
+        rate: f64,
+    ) {
         let reply = channel
             .request(
                 NS_MEDIA,
@@ -264,7 +275,7 @@ impl BufferDrain {
             self.rate = Some(rate);
             tracing::info!(
                 rate,
-                delay_s = format!("{current:.2}"),
+                delay_s = self.lag.last().map(|lag| format!("{lag:.2}")),
                 "playback rate adjusted"
             );
         } else {
@@ -628,14 +639,7 @@ mod tests {
             }
         })
         .await;
-        let channel =
-            CastChannel::connect_to(receiver.address.ip(), receiver.address.port(), identity)
-                .await
-                .unwrap();
-        let app = channel
-            .launch(crate::cast::DEFAULT_MEDIA_RECEIVER)
-            .await
-            .unwrap();
+        let (channel, app) = receiver.open(crate::cast::DEFAULT_MEDIA_RECEIVER).await;
         let ago = |seconds| {
             std::time::Instant::now()
                 .checked_sub(Duration::from_secs(seconds))

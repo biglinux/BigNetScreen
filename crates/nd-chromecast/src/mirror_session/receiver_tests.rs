@@ -5,7 +5,11 @@ use super::*;
 use crate::cast::CastEvent;
 use crate::cast::test_receiver::TestReceiver;
 use crate::mirror::NS_WEBRTC;
+use nd_core::media::FilePlaybackControl;
 use serde_json::{Value, json};
+use std::net::{Ipv4Addr, UdpSocket};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Held by each test that starts a session's threads: one of them counts the
 /// threads of the process.
@@ -16,6 +20,11 @@ const RECEIVER_SSRCS: [u32; 2] = [100_002, 100_004];
 
 fn answer(offer: &Value, port: u16, constraints: Value) -> Value {
     let streams = offer["offer"]["supportedStreams"].as_array().unwrap().len();
+    answer_to(streams, offer, port, constraints)
+}
+
+/// An ANSWER that accepts the first `streams` of the offer.
+fn answer_to(streams: usize, offer: &Value, port: u16, constraints: Value) -> Value {
     json!({
         "type": "ANSWER",
         "seqNum": offer["seqNum"],
@@ -29,13 +38,6 @@ fn answer(offer: &Value, port: u16, constraints: Value) -> Value {
     })
 }
 
-async fn mirroring_app(receiver: &TestReceiver, name: &str) -> (CastChannel, LaunchedApp) {
-    let (ip, port) = (receiver.address.ip(), receiver.address.port());
-    let channel = CastChannel::connect_to(ip, port, name).await.unwrap();
-    let app = channel.launch(MIRRORING_APP_ID).await.unwrap();
-    (channel, app)
-}
-
 #[tokio::test]
 async fn only_the_apps_answer_counts() {
     let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -45,7 +47,7 @@ async fn only_the_apps_answer_counts() {
         Some(answer(offer, 2_000, Value::Null))
     })
     .await;
-    let (channel, app) = mirroring_app(&receiver, "mirror-stranger").await;
+    let (channel, app) = receiver.open(MIRRORING_APP_ID).await;
     let forged = json!({"offer": {"supportedStreams": [{}, {}]}, "seqNum": 1});
     receiver.say_as(CastEvent {
         source_id: "another-app".into(),
@@ -56,7 +58,7 @@ async fn only_the_apps_answer_counts() {
     assert_eq!(session.unwrap().target(), (ip, 2_000));
 
     let receiver = TestReceiver::start("mirror-closed", |_| None).await;
-    let (channel, app) = mirroring_app(&receiver, "mirror-closed").await;
+    let (channel, app) = receiver.open(MIRRORING_APP_ID).await;
     receiver.close_app();
     let session = mirror::negotiate(&channel, &app, ip, &cfg, 1).await;
     assert!(matches!(session, Err(NdError::Protocol(_))), "{session:?}");
@@ -66,7 +68,7 @@ async fn only_the_apps_answer_counts() {
         Some(json!({"type": "ANSWER_ERROR", "seqNum": 1}))
     })
     .await;
-    let (channel, app) = mirroring_app(&receiver, "mirror-refused").await;
+    let (channel, app) = receiver.open(MIRRORING_APP_ID).await;
     let session = mirror::negotiate(&channel, &app, ip, &cfg, 1).await;
     let Err(NdError::Unsupported(reason)) = session else {
         panic!("{session:?}");
@@ -74,8 +76,9 @@ async fn only_the_apps_answer_counts() {
     assert!(reason.contains("ANSWER_ERROR"), "waited it out: {reason}");
 }
 
-/// Acknowledges every whole frame until the sender is gone.
-fn acknowledge(peer: &UdpSocket) {
+/// Acknowledges every whole frame until the sender is gone, counting the
+/// pictures in `pictures`.
+fn acknowledge(peer: &UdpSocket, pictures: &AtomicUsize) {
     let mut packet = [0; 2048];
     while let Ok((length, sender)) = peer.recv_from(&mut packet) {
         // RTP's 12 bytes, then Cast's flags, frame, packet and last packet.
@@ -84,8 +87,10 @@ fn acknowledge(peer: &UdpSocket) {
         if !whole {
             continue;
         }
+        let is_picture = packet[1] & 0x7f == mirror::RTP_PAYLOAD_H264;
+        pictures.fetch_add(usize::from(is_picture), Ordering::Relaxed);
         let mut feedback = vec![0x8f, 206, 0, 4];
-        feedback.extend(RECEIVER_SSRCS[0].to_be_bytes());
+        feedback.extend(RECEIVER_SSRCS[usize::from(!is_picture)].to_be_bytes());
         feedback.extend(&packet[8..12]);
         feedback.extend(b"CAST");
         // The frame received, no losses, and the playout delay applied.
@@ -94,25 +99,35 @@ fn acknowledge(peer: &UdpSocket) {
     }
 }
 
-/// A receiver that shows pictures of 240x180 and cannot take the sound.
-async fn soundless_receiver(identity: &'static str) -> TestReceiver {
+/// A receiver that shows pictures of 240x180, counted as they arrive, with
+/// sound of `channels` at most, or without any for zero.
+async fn local_receiver(identity: &'static str, channels: u32) -> (TestReceiver, Arc<AtomicUsize>) {
     let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
     let port = peer.local_addr().unwrap().port();
     peer.set_read_timeout(Some(Duration::from_secs(20)))
         .unwrap();
-    std::thread::spawn(move || acknowledge(&peer));
+    let pictures = Arc::new(AtomicUsize::new(0));
+    let shown = pictures.clone();
+    std::thread::spawn(move || acknowledge(&peer, &shown));
 
-    TestReceiver::start(identity, move |offer| {
+    let receiver = TestReceiver::start(identity, move |offer| {
         let limits = json!({
             "video": {
                 "maxDimensions": {"width": 240, "height": 180, "frameRate": "30"},
                 "maxBitRate": 5_000_000,
             },
-            "audio": {"maxSampleRate": 48_000, "maxChannels": 1, "maxBitRate": 320_000},
+            "audio": {
+                "maxSampleRate": 48_000, "maxChannels": channels.max(1), "maxBitRate": 320_000,
+            },
         });
-        Some(answer(offer, port, limits))
+        Some(if channels == 0 {
+            answer_to(1, offer, port, limits)
+        } else {
+            answer(offer, port, limits)
+        })
     })
-    .await
+    .await;
+    (receiver, pictures)
 }
 
 /// A receiver that cannot take the sound gets the picture alone, at the
@@ -120,8 +135,8 @@ async fn soundless_receiver(identity: &'static str) -> TestReceiver {
 #[tokio::test(flavor = "multi_thread")]
 async fn picture_alone_reaches_the_receiver() {
     let _alone = ONE_SESSION.lock().await;
-    let receiver = soundless_receiver("mirror-picture").await;
-    let (channel, app) = mirroring_app(&receiver, "mirror-picture").await;
+    let (receiver, _) = local_receiver("mirror-picture", 1).await;
+    let (channel, app) = receiver.open(MIRRORING_APP_ID).await;
 
     let video = pipeline::VideoSource::Test;
     let size = (320, 240);
@@ -175,15 +190,15 @@ async fn picture_alone_reaches_the_receiver() {
     assert_eq!(offers, [(1, 2), (2, 1)]);
 }
 
-/// Mirrors the file at `path` to `receiver` until the session ends.
+/// Mirrors the file at `path`, played under `control`, to `receiver` until
+/// the session ends.
 async fn mirror_file(
     receiver: &TestReceiver,
-    identity: &str,
     path: std::path::PathBuf,
-) -> (Result<()>, nd_core::media::FilePlaybackControl) {
-    use nd_core::media::{FilePlaybackControl, MediaKind, MediaSource, TrackChoice};
-    let (channel, app) = mirroring_app(receiver, identity).await;
-    let control = FilePlaybackControl::default();
+    control: &FilePlaybackControl,
+) -> Result<()> {
+    use nd_core::media::{MediaKind, MediaSource, TrackChoice};
+    let (channel, app) = receiver.open(MIRRORING_APP_ID).await;
     let size = (320, 240);
     let source = nd_core::capture::CaptureSource::media_file(
         nd_core::capture::MediaPlayback {
@@ -197,7 +212,7 @@ async fn mirror_file(
         size,
     );
     let (_stop, mut cancel) = tokio::sync::watch::channel(false);
-    let ended = tokio::time::timeout(
+    tokio::time::timeout(
         Duration::from_secs(30),
         mirror(
             &channel,
@@ -213,8 +228,7 @@ async fn mirror_file(
         ),
     )
     .await
-    .expect("the file ends the session");
-    (ended, control)
+    .expect("the file ends the session")
 }
 
 /// The next file follows, though the sound nobody hears has more to play.
@@ -222,12 +236,58 @@ async fn mirror_file(
 async fn picture_alone_plays_the_film_out() {
     let _alone = ONE_SESSION.lock().await;
     let film = crate::session::tests::test_film("mirror-film", 2, 4);
-    let receiver = soundless_receiver("mirror-film-receiver").await;
-    let (ended, control) = mirror_file(&receiver, "mirror-film-receiver", film.clone()).await;
+    let (receiver, _) = local_receiver("mirror-film-receiver", 0).await;
+    let control = FilePlaybackControl::default();
+    let ended = mirror_file(&receiver, film.clone(), &control).await;
     std::fs::remove_dir_all(film.parent().unwrap()).unwrap();
     ended.unwrap();
     assert!(control.played_to_end());
     assert!(control.keeps_timeline(), "a seek goes on in the session");
+}
+
+/// The HTTP path, which an unsupported mirroring falls back to, plays it whole.
+#[tokio::test(flavor = "multi_thread")]
+async fn film_keeps_its_sound() {
+    let _alone = ONE_SESSION.lock().await;
+    let film = crate::session::tests::test_film("mirror-sound", 1, 1);
+    let (receiver, _) = local_receiver("mirror-sound-receiver", 1).await;
+    let control = FilePlaybackControl::default();
+    let ended = mirror_file(&receiver, film.clone(), &control).await;
+    std::fs::remove_dir_all(film.parent().unwrap()).unwrap();
+    assert!(ended.as_ref().is_err_and(is_unsupported), "{ended:?}");
+}
+
+/// Some films' sound runs on for a while after their last picture.
+#[tokio::test(flavor = "multi_thread")]
+async fn seek_brings_ended_picture_back() {
+    use nd_core::media::MediaCommand;
+    let _alone = ONE_SESSION.lock().await;
+    let film = crate::session::tests::test_film("mirror-ended", 1, 4);
+    let (receiver, pictures) = local_receiver("mirror-ended-receiver", 2).await;
+    let control = FilePlaybackControl::default();
+    let session = mirror_file(&receiver, film.clone(), &control);
+    let person = async {
+        while control.state().seconds < 2.0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let before = pictures.load(Ordering::Relaxed);
+        let seeking = control.clone();
+        tokio::task::spawn_blocking(move || seeking.command(&MediaCommand::SeekTo(0.0)))
+            .await
+            .unwrap()
+            .unwrap();
+        before
+    };
+    let (ended, before) = tokio::join!(session, person);
+    std::fs::remove_dir_all(film.parent().unwrap()).unwrap();
+    ended.unwrap();
+    assert!(control.played_to_end());
+    let shown = pictures.load(Ordering::Relaxed);
+    // The film's second of picture, less what the encoder's rate leaves out.
+    assert!(
+        before >= 20 && shown >= before + 20,
+        "{before}, then {shown}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -238,8 +298,9 @@ async fn failed_capture_offers_nothing() {
     // Refused by the decoder once the pipeline runs.
     let film = folder.join("film.mkv");
     std::fs::write(&film, b"not a film").unwrap();
-    let receiver = soundless_receiver("mirror-no-film").await;
-    let (ended, _) = mirror_file(&receiver, "mirror-no-film", film).await;
+    let (receiver, _) = local_receiver("mirror-no-film", 1).await;
+    let control = FilePlaybackControl::default();
+    let ended = mirror_file(&receiver, film, &control).await;
     std::fs::remove_dir_all(folder).unwrap();
     assert!(matches!(ended, Err(NdError::Gst(_))), "{ended:?}");
     assert!(receiver.heard().is_empty(), "{:?}", receiver.heard());

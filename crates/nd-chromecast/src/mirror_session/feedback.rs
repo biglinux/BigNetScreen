@@ -20,7 +20,7 @@ use super::worker::SessionSignals;
 use crate::flow::AckWindow;
 use crate::link::Link;
 use crate::mirror::Negotiated;
-use crate::rtcp::{Nack, parse_cast_feedbacks, picture_loss_for, report_block_for};
+use crate::rtcp::{CastFeedback, Nack, parse_cast_feedbacks, picture_loss_for, report_block_for};
 
 /// NACK batches a track's inbox holds; the receiver repeats what is dropped.
 const NACK_INBOX: usize = 64;
@@ -110,41 +110,47 @@ impl FeedbackRoutes {
             signals.receiver_alive.fetch_add(1, Ordering::Relaxed);
         }
         for feedback in parse_cast_feedbacks(packet) {
-            if self.receiver_ssrcs.get(&feedback.sender_ssrc) != Some(&feedback.receiver_ssrc) {
-                continue;
+            self.apply(feedback, arrival, signals);
+        }
+    }
+
+    /// Moves the window of the track one feedback block is about, and hands on
+    /// the repairs it asks for.
+    fn apply(&self, feedback: CastFeedback, arrival: Instant, signals: &SessionSignals) {
+        if self.receiver_ssrcs.get(&feedback.sender_ssrc) != Some(&feedback.receiver_ssrc) {
+            return;
+        }
+        let Some(track) = self.tracks.get(&feedback.sender_ssrc) else {
+            return;
+        };
+        // Stale or reordered feedback must not move the window, nor have
+        // its repairs served.
+        let acknowledged = {
+            let mut window = track.window.lock().unwrap_or_else(PoisonError::into_inner);
+            if !window.acknowledge(feedback.checkpoint_frame_id, feedback.reference_time) {
+                return;
             }
-            let Some(track) = self.tracks.get(&feedback.sender_ssrc) else {
-                continue;
-            };
-            // Stale or reordered feedback must not move the window, nor have
-            // its repairs served.
-            let acknowledged = {
-                let mut window = track.window.lock().unwrap_or_else(PoisonError::into_inner);
-                if !window.acknowledge(feedback.checkpoint_frame_id, feedback.reference_time) {
-                    continue;
-                }
-                window.checkpoint()
-            };
-            if self.video_ssrc == Some(feedback.sender_ssrc) && acknowledged >= 0 {
-                signals
-                    .picture_shown
-                    .send_if_modified(|shown| !std::mem::replace(shown, true));
-            }
-            signals.receiver_alive.fetch_add(1, Ordering::Relaxed);
-            track
-                .link
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .set_receiver_delay(feedback.playout_delay_ms);
-            let batch = NackBatch {
-                arrival,
-                nacks: feedback.nacks,
-            };
-            if !batch.nacks.is_empty()
-                && let Err(TrySendError::Full(_)) = track.nacks.try_send(batch)
-            {
-                tracing::trace!("NACK inbox full; the receiver will ask again");
-            }
+            window.checkpoint()
+        };
+        if self.video_ssrc == Some(feedback.sender_ssrc) && acknowledged >= 0 {
+            signals
+                .picture_shown
+                .send_if_modified(|shown| !std::mem::replace(shown, true));
+        }
+        signals.receiver_alive.fetch_add(1, Ordering::Relaxed);
+        track
+            .link
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .set_receiver_delay(feedback.playout_delay_ms);
+        let batch = NackBatch {
+            arrival,
+            nacks: feedback.nacks,
+        };
+        if !batch.nacks.is_empty()
+            && let Err(TrySendError::Full(_)) = track.nacks.try_send(batch)
+        {
+            tracing::trace!("NACK inbox full; the receiver will ask again");
         }
     }
 }
@@ -172,25 +178,16 @@ pub(super) fn spawn_reader(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mirror::{Answer, MirrorConfig, build_offer};
+    use crate::mirror::MirrorConfig;
 
     /// The video and audio pair the receiver answered with.
+    const RECEIVER_SSRCS: [u32; 2] = [VIDEO_RECEIVER, AUDIO_RECEIVER];
     const VIDEO_RECEIVER: u32 = 100_002;
     const AUDIO_RECEIVER: u32 = 100_004;
 
     fn routes() -> (FeedbackRoutes, u32, u32) {
-        let (_, offer) = build_offer(&MirrorConfig::default(), 1).unwrap();
-        let session = Negotiated {
-            receiver_ip: "192.168.0.2".parse().unwrap(),
-            answer: Answer {
-                udp_port: 51810,
-                send_indexes: vec![0, 1],
-                ssrcs: vec![VIDEO_RECEIVER, AUDIO_RECEIVER],
-                video_limits: None,
-                audio_limits: None,
-            },
-            offer,
-        };
+        let target = "192.0.2.2:51810".parse().unwrap();
+        let session = Negotiated::accepting(&MirrorConfig::default(), target, &RECEIVER_SSRCS);
         let video = session.video().unwrap().ssrc;
         let audio = session.audio().unwrap().ssrc;
         (FeedbackRoutes::new(&session), video, audio)

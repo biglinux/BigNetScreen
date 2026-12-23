@@ -31,8 +31,8 @@ aes = "0.9"
 ctr = "0.10"
 
 [dev-dependencies]
-# Ctrl+C in the examples.
-tokio = { workspace = true, features = ["signal"] }
+# `signal`: Ctrl+C in the examples. `test-util`: limits of many seconds.
+tokio = { workspace = true, features = ["signal", "test-util"] }
 # Signs the local test receiver's identity answers; already in the tree via rustls.
 ring = "0.17"
 nd-capture.workspace = true

@@ -13,6 +13,9 @@
 //!
 //!   cargo run -p nd-chromecast --example cc_stream_local
 
+#[path = "terminal/logging.rs"]
+mod logging;
+
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
@@ -24,12 +27,7 @@ use nd_core::stream_server::{CAST_MEDIA, StreamServer};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,nd_chromecast=debug")),
-        )
-        .init();
+    logging::start("info,nd_chromecast=debug");
 
     let secs: u64 = std::env::args()
         .nth(1)
@@ -40,6 +38,48 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let loopback = IpAddr::V4(Ipv4Addr::LOCALHOST);
     let server = StreamServer::bind(loopback, CAST_MEDIA).await?;
 
+    let (gst_pipeline, _events) = test_pattern()?;
+    let sink = gst_pipeline
+        .by_name(TS_HTTP_SINK_NAME)
+        .expect("the pipeline has its multisocketsink");
+
+    println!("URL:     {}", server.url());
+    println!(
+        "\ntest:    curl -s -o /tmp/cc.ts --max-time 5 '{}'",
+        server.url()
+    );
+    println!("         ffprobe /tmp/cc.ts\n");
+    println!("serving for {secs}s…\n");
+
+    let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+    let play = gst_pipeline.clone();
+
+    let serving = tokio::spawn(async move {
+        server
+            .serve(
+                sink,
+                move || {
+                    println!(">>> client connected; the pipeline plays");
+                    play.set_state(gst::State::Playing)
+                        .map(|_| ())
+                        .map_err(|e| nd_core::NdError::Gst(e.to_string()))
+                },
+                cancel_rx,
+            )
+            .await
+    });
+
+    tokio::time::sleep(Duration::from_secs(secs)).await;
+    let _ = cancel_tx.send(true);
+    let _ = serving.await;
+    let _ = gst_pipeline.set_state(gst::State::Null);
+
+    println!("done.");
+    Ok(())
+}
+
+/// The pipeline of a 1280x720 test pattern, as a session builds it.
+fn test_pattern() -> nd_core::Result<(gst::Pipeline, pipeline::PipelineEvents)> {
     let encoder = pipeline::best_encoder(
         pipeline::GpuDriver::Unknown,
         pipeline::Acceleration::Allowed,
@@ -56,43 +96,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         nd_core::pipeline::VideoTarget::Exact((cfg.width, cfg.height)),
         None,
     );
-    let (gst_pipeline, _events) = pipeline::build_pipeline(&desc, cfg.latency_ms())?;
-    let sink = gst_pipeline
-        .by_name(TS_HTTP_SINK_NAME)
-        .expect("multisocketsink no pipeline");
-
     println!("\nencoder: {encoder:?}");
-    println!("URL:     {}", server.url());
-    println!(
-        "\nteste:   curl -s -o /tmp/cc.ts --max-time 5 '{}'",
-        server.url()
-    );
-    println!("         ffprobe /tmp/cc.ts\n");
-    println!("serving for {secs}s…\n");
-
-    let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
-    let play = gst_pipeline.clone();
-
-    let serving = tokio::spawn(async move {
-        server
-            .serve(
-                sink,
-                move || {
-                    println!(">>> cliente conectado; pipeline em Playing");
-                    play.set_state(gst::State::Playing)
-                        .map(|_| ())
-                        .map_err(|e| nd_core::NdError::Gst(e.to_string()))
-                },
-                cancel_rx,
-            )
-            .await
-    });
-
-    tokio::time::sleep(Duration::from_secs(secs)).await;
-    let _ = cancel_tx.send(true);
-    let _ = serving.await;
-    let _ = gst_pipeline.set_state(gst::State::Null);
-
-    println!("fim.");
-    Ok(())
+    pipeline::build_pipeline(&desc, cfg.latency_ms())
 }
