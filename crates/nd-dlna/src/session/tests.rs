@@ -1,8 +1,15 @@
+use std::sync::{Arc, OnceLock};
+
 use super::*;
+use nd_core::capture::MediaPlayback;
+use nd_core::media::{FilePlaybackControl, MediaCommand, PlaybackStart};
+use nd_core::settings::Settings;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::time::Instant;
 
-use crate::upnp::Endpoint;
+use crate::fake_renderer::{answer, next_request, read_request};
+use crate::upnp::{Endpoint, tag_text};
 
 /// The fake renderer's `AVTransport`, announced in a later version than the
 /// actions were defined in, as Philips televisions do.
@@ -47,30 +54,93 @@ fn test_film(name: &str, seconds: u32) -> std::path::PathBuf {
     path
 }
 
-/// One HTTP request from a client of the renderer's control URL: its
-/// headers and body.
-async fn read_request(socket: &mut BufReader<TcpStream>) -> (String, String) {
-    let mut headers = String::new();
-    let mut length = 0;
-    loop {
-        let mut line = String::new();
-        assert!(socket.read_line(&mut line).await.unwrap() > 0);
-        if line == "\r\n" {
-            break;
-        }
-        if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-            length = value.trim().parse::<usize>().unwrap();
-        }
-        headers.push_str(&line);
-    }
-    let mut body = vec![0; length];
-    socket.read_exact(&mut body).await.unwrap();
-    (headers, String::from_utf8(body).unwrap())
+fn live_pattern() -> gst::Pipeline {
+    pipeline::init().unwrap();
+    gst::parse::launch("videotestsrc is-live=true ! fakesink")
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap()
 }
 
-/// Opens the stream at `url` and returns it past the response headers.
-async fn fetch(url: &str) -> BufReader<TcpStream> {
-    let endpoint = Endpoint::parse(url).unwrap();
+/// A film, a fake renderer to play it on and the settings that make neither
+/// need the computer's sound or GPU. Dropped, it leaves no trace of them.
+struct Screening {
+    listener: TcpListener,
+    control: Service,
+    film: std::path::PathBuf,
+    previous: Settings,
+}
+
+impl Screening {
+    async fn of(name: &str, seconds: u32) -> Self {
+        let film = test_film(name, seconds);
+        let previous = nd_core::settings::current();
+        nd_core::settings::set_in_memory(&Settings {
+            port: 0,
+            system_audio: false,
+            microphone: false,
+            hardware_encoding: false,
+            ..Default::default()
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        Self {
+            control: av_transport(&listener),
+            listener,
+            film,
+            previous,
+        }
+    }
+
+    /// Transmits the film until the session ends without an error, beside
+    /// `renderer`, and returns what that one saw.
+    async fn show<T>(
+        &self,
+        watched: Option<(FilePlaybackControl, PlaybackStart)>,
+        status: &SinkStatus,
+        cancelled: tokio::sync::watch::Receiver<bool>,
+        renderer: impl Future<Output = T>,
+    ) -> T {
+        let (control, start) = watched.unzip();
+        let media = MediaPlayback {
+            control,
+            start,
+            source: nd_core::media::MediaSource::File(self.film.clone()),
+            kind: nd_core::media::MediaKind::Video,
+            title: "DLNA test".into(),
+            tracks: nd_core::media::TrackChoice::default(),
+        };
+        // The 16:9 frame `tv_frame` gives this 4:3 film at its own size.
+        let source = CaptureSource::media_file(media, (426, 240));
+        let receiver = self.control.endpoint.addr.ip();
+        let session = Box::pin(stream(receiver, &self.control, &source, status, cancelled));
+        let (outcome, seen) = tokio::time::timeout(Duration::from_secs(40), async {
+            tokio::join!(session, renderer)
+        })
+        .await
+        .expect("the session must end");
+        outcome.unwrap();
+        seen
+    }
+
+    /// [`Self::show`] for a film nobody controls from here.
+    async fn show_alone<T>(&self, renderer: impl Future<Output = T>) -> T {
+        let (_cancel, cancelled) = tokio::sync::watch::channel(false);
+        self.show(None, &SinkStatus::new(), cancelled, renderer)
+            .await
+    }
+}
+
+impl Drop for Screening {
+    fn drop(&mut self) {
+        nd_core::settings::set_in_memory(&self.previous);
+        let _ = std::fs::remove_file(&self.film);
+    }
+}
+
+/// Opens the stream a `SetAVTransportURI` hands over and returns it past the
+/// response headers.
+async fn fetch(set_uri: &str) -> BufReader<TcpStream> {
+    let endpoint = Endpoint::parse(&tag_text(set_uri, "CurrentURI").unwrap()).unwrap();
     let mut client = TcpStream::connect(endpoint.addr).await.unwrap();
     client
         .write_all(
@@ -92,192 +162,118 @@ async fn fetch(url: &str) -> BufReader<TcpStream> {
     }
 }
 
+/// Reads the stream to its end, as a television showing it does, and notes
+/// when that came.
+fn watch(mut client: BufReader<TcpStream>) -> Arc<OnceLock<Instant>> {
+    let ended = Arc::new(OnceLock::new());
+    let end = ended.clone();
+    tokio::spawn(async move {
+        let mut buffer = vec![0; 65536];
+        while matches!(client.read(&mut buffer).await, Ok(n) if n > 0) {}
+        end.set(Instant::now()).unwrap();
+    });
+    ended
+}
+
+async fn read_ts_packet(client: &mut BufReader<TcpStream>) {
+    let mut packet = [0; 188];
+    client.read_exact(&mut packet).await.unwrap();
+    assert_eq!(packet[0], 0x47, "receiver must get MPEG-TS");
+}
+
+/// The AVTransport action a request names in its `SOAPAction`.
+fn action(headers: &str) -> &str {
+    let (_, action) = headers.split_once('#').unwrap();
+    action.split_once('"').unwrap().0
+}
+
+fn transport_state(state: &str) -> String {
+    format!(
+        "<s:Envelope><s:Body><u:GetTransportInfoResponse>\
+         <CurrentTransportState>{state}</CurrentTransportState>\
+         </u:GetTransportInfoResponse></s:Body></s:Envelope>"
+    )
+}
+
 #[tokio::test]
 async fn abandoned_start_is_handed_over_again() {
-    let path = test_film("restart", 40);
-    let source = CaptureSource::media_file(
-        nd_core::capture::MediaPlayback {
-            control: None,
-            start: None,
-            source: nd_core::media::MediaSource::File(path.clone()),
-            kind: nd_core::media::MediaKind::Video,
-            title: "DLNA restart test".into(),
-            tracks: nd_core::media::TrackChoice::default(),
-        },
-        (426, 240),
-    );
-    let previous = nd_core::settings::current();
-    nd_core::settings::set_in_memory(&nd_core::settings::Settings {
-        port: 0,
-        system_audio: false,
-        microphone: false,
-        hardware_encoding: false,
-        ..Default::default()
-    });
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let control = av_transport(&listener);
-    let status = SinkStatus::new();
-    let (_cancel, cancelled) = tokio::sync::watch::channel(false);
-    let uris = std::sync::atomic::AtomicU32::new(0);
+    // Into the second hand-over, before it is stopped from the remote.
+    const WATCHED: Duration = Duration::from_secs(4);
+    let screening = Screening::of("restart", 40).await;
     let renderer = async {
+        let mut handed_over = 0;
         let mut watching = None;
-        let mut held_since = None;
         loop {
-            let (socket, _) = listener.accept().await.unwrap();
-            let mut socket = BufReader::new(socket);
-            let (headers, body) = read_request(&mut socket).await;
+            let (mut socket, headers, body) = next_request(&screening.listener).await;
+            let stopped = watching.is_some_and(|since: Instant| since.elapsed() >= WATCHED);
             let mut reply = String::new();
-            if headers.contains("#SetAVTransportURI") {
-                let handed = uris.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-                let mut client = fetch(&crate::upnp::tag_text(&body, "CurrentURI").unwrap()).await;
-                let mut packet = [0; 188];
-                client.read_exact(&mut packet).await.unwrap();
-                assert_eq!(packet[0], 0x47);
-                if handed == 2 {
-                    // This time the picture starts: the connection is held
-                    // and read, as by a television playing it.
-                    held_since = Some(tokio::time::Instant::now());
-                    watching = Some(tokio::spawn(async move {
-                        let mut buffer = vec![0; 65536];
-                        while matches!(client.read(&mut buffer).await, Ok(n) if n > 0) {}
-                    }));
+            match action(&headers) {
+                "SetAVTransportURI" => {
+                    handed_over += 1;
+                    let mut client = fetch(&body).await;
+                    read_ts_packet(&mut client).await;
+                    // The first time it is dropped at once: the start failed.
+                    if handed_over == 2 {
+                        watch(client);
+                        watching = Some(Instant::now());
+                    }
                 }
-                // The first time it is dropped at once: the start failed.
-            } else if headers.contains("#GetTransportInfo") {
-                // Still "playing" the stream it gave up on, as the
-                // Panasonic reports for half a minute; stopped from the
-                // remote a few seconds into the second hand-over.
-                let playing =
-                    held_since.is_none_or(|since| since.elapsed() < Duration::from_secs(4));
-                let state = if playing { "PLAYING" } else { "STOPPED" };
-                reply = format!(
-                    "<s:Envelope><s:Body><u:GetTransportInfoResponse>\
-                     <CurrentTransportState>{state}</CurrentTransportState>\
-                     </u:GetTransportInfoResponse></s:Body></s:Envelope>"
-                );
+                // Still "playing" the stream it gave up on, as the Panasonic
+                // reports for half a minute.
+                "GetTransportInfo" => {
+                    reply = transport_state(if stopped { "STOPPED" } else { "PLAYING" });
+                }
+                _ => {}
             }
-            socket
-                .write_all(
-                    format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{reply}",
-                        reply.len()
-                    )
-                    .as_bytes(),
-                )
-                .await
-                .unwrap();
-            if headers.contains("#Stop")
-                && held_since.is_some_and(|since| since.elapsed() >= Duration::from_secs(4))
-            {
-                break;
+            answer(&mut socket, "200 OK", &reply).await;
+            if stopped && action(&headers) == "Stop" {
+                break handed_over;
             }
-        }
-        if let Some(watching) = watching {
-            watching.abort();
         }
     };
-    let result = tokio::time::timeout(Duration::from_secs(40), async {
-        tokio::join!(
-            Box::pin(stream(
-                control.endpoint.addr.ip(),
-                &control,
-                &source,
-                &status,
-                cancelled
-            )),
-            renderer
-        )
-    })
-    .await;
-    nd_core::settings::set_in_memory(&previous);
-    std::fs::remove_file(path).unwrap();
-    result
-        .expect("the session must end once the renderer stops")
-        .0
-        .unwrap();
     assert_eq!(
-        uris.load(std::sync::atomic::Ordering::SeqCst),
+        screening.show_alone(renderer).await,
         2,
         "handed over once more after the failed start, and not after the real stop"
     );
 }
 
+/// What the renderer answers each poll, and whether the previous answer must
+/// have left the file paused.
 #[tokio::test]
 async fn remote_pause_holds_the_file() {
     use std::sync::atomic::{AtomicBool, Ordering};
-    pipeline::init().unwrap();
-    let file = gst::parse::launch("videotestsrc is-live=true ! fakesink")
-        .unwrap()
-        .downcast::<gst::Pipeline>()
-        .unwrap();
+    const POLLS: [(&str, bool); 6] = [
+        ("PLAYING", false),
+        ("PAUSED_PLAYBACK", false),
+        ("PAUSED_PLAYBACK", true),
+        ("PLAYING", true),
+        ("STOPPED", false),
+        ("STOPPED", false),
+    ];
+    let file = live_pattern();
     let _guard = PipelineGuard::new(file.clone());
     file.set_state(gst::State::Playing).unwrap();
-    let target = |pipeline: &gst::Pipeline| match pipeline.state(gst::ClockTime::ZERO) {
-        (_, current, gst::State::VoidPending) => current,
-        (_, _, pending) => pending,
-    };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let control = av_transport(&listener);
     let paused_here = AtomicBool::new(false);
     let renderer = async {
-        // What the renderer answers each poll, and the file's state the
-        // previous answer must have left.
-        for (answer, expected) in [
-            ("PLAYING", gst::State::Playing),
-            ("PAUSED_PLAYBACK", gst::State::Playing),
-            ("PAUSED_PLAYBACK", gst::State::Paused),
-            ("PLAYING", gst::State::Paused),
-            ("STOPPED", gst::State::Playing),
-            ("STOPPED", gst::State::Playing),
-        ] {
-            let (socket, _) = listener.accept().await.unwrap();
-            let mut socket = BufReader::new(socket);
-            let mut length = 0;
-            loop {
-                let mut line = String::new();
-                assert!(socket.read_line(&mut line).await.unwrap() > 0);
-                if line == "\r\n" {
-                    break;
-                }
-                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                    length = value.trim().parse::<usize>().unwrap();
-                }
-            }
-            let mut body = vec![0; length];
-            socket.read_exact(&mut body).await.unwrap();
-            assert_eq!(target(&file), expected, "before answering {answer}");
-            assert_eq!(
-                paused_here.load(Ordering::SeqCst),
-                expected == gst::State::Paused
-            );
-            let reply = format!(
-                "<s:Envelope><s:Body><u:GetTransportInfoResponse>\
-                 <CurrentTransportState>{answer}</CurrentTransportState>\
-                 </u:GetTransportInfoResponse></s:Body></s:Envelope>"
-            );
-            socket
-                .write_all(
-                    format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{reply}",
-                        reply.len()
-                    )
-                    .as_bytes(),
-                )
-                .await
-                .unwrap();
+        for (state, held) in POLLS {
+            let (mut socket, ..) = next_request(&listener).await;
+            assert_eq!(heading_for_pause(&file), held, "before answering {state}");
+            assert_eq!(paused_here.load(Ordering::SeqCst), held);
+            answer(&mut socket, "200 OK", &transport_state(state)).await;
         }
     };
+    let polling = until_renderer_stops(
+        &control,
+        &paused_here,
+        &file,
+        true,
+        Duration::from_millis(50),
+    );
     tokio::time::timeout(Duration::from_secs(10), async {
-        tokio::join!(
-            until_renderer_stops(
-                &control,
-                &paused_here,
-                &file,
-                true,
-                Duration::from_millis(50)
-            ),
-            renderer
-        )
+        tokio::join!(polling, renderer)
     })
     .await
     .expect("two idle answers after playing must end the session");
@@ -285,186 +281,107 @@ async fn remote_pause_holds_the_file() {
 
 #[tokio::test]
 async fn delayed_get_reports_actual_pixels() {
-    let path = test_film("delayed", 12);
-    let playback = nd_core::media::FilePlaybackControl::default();
-    let source = CaptureSource::media_file(
-        nd_core::capture::MediaPlayback {
-            control: Some(playback.clone()),
-            start: Some(nd_core::media::PlaybackStart {
-                seconds: 1.0,
-                paused: false,
-                volume: 0.25,
-                muted: true,
-                height: 0,
-            }),
-            source: nd_core::media::MediaSource::File(path.clone()),
-            kind: nd_core::media::MediaKind::Video,
-            title: "DLNA test".into(),
-            tracks: nd_core::media::TrackChoice::default(),
-        },
-        // The 16:9 frame `tv_frame` gives this 4:3 film at its own size.
-        (426, 240),
-    );
-    let previous = nd_core::settings::current();
-    nd_core::settings::set_in_memory(&nd_core::settings::Settings {
-        port: 0,
-        system_audio: false,
-        microphone: false,
-        hardware_encoding: false,
-        ..Default::default()
-    });
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let control = av_transport(&listener);
+    let screening = Screening::of("delayed", 12).await;
+    let playback = FilePlaybackControl::default();
+    let start = PlaybackStart {
+        seconds: 1.0,
+        paused: false,
+        volume: 0.25,
+        muted: true,
+        height: 0,
+    };
     let status = SinkStatus::new();
     let (cancel, cancelled) = tokio::sync::watch::channel(false);
     let renderer = async {
-        let mut media = None;
-        let mut stops = 0;
-        let mut plays = 0;
-        let mut uris = 0;
-        let mut paused = false;
+        let mut asked = Vec::new();
+        let mut client = None;
         loop {
-            let (socket, _) = listener.accept().await.unwrap();
-            let mut socket = BufReader::new(socket);
-            let mut headers = String::new();
-            let mut length = 0;
-            loop {
-                let mut line = String::new();
-                assert!(socket.read_line(&mut line).await.unwrap() > 0);
-                if line == "\r\n" {
-                    break;
-                }
-                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                    length = value.trim().parse::<usize>().unwrap();
-                }
-                headers.push_str(&line);
-            }
-            let mut body = vec![0; length];
-            socket.read_exact(&mut body).await.unwrap();
-            let body = String::from_utf8(body).unwrap();
-            if headers.contains("#SetAVTransportURI") {
-                uris += 1;
+            let (mut socket, headers, body) = next_request(&screening.listener).await;
+            let action = action(&headers);
+            asked.push(action.to_string());
+            if action == "SetAVTransportURI" {
                 assert!(!body.contains("resolution="));
-                // Fetch inside SetAVTransportURI, more than two seconds
-                // in: the caps must still be measured once it starts.
-                tokio::time::sleep(Duration::from_millis(2100)).await;
-                let url = crate::upnp::tag_text(&body, "CurrentURI").unwrap();
-                let endpoint = Endpoint::parse(&url).unwrap();
-                let mut client = TcpStream::connect(endpoint.addr).await.unwrap();
-                client
-                    .write_all(
-                        format!(
-                            "GET {} HTTP/1.1\r\nHost: {}\r\n\r\n",
-                            endpoint.path, endpoint.authority
-                        )
-                        .as_bytes(),
-                    )
-                    .await
-                    .unwrap();
-                let mut client = BufReader::new(client);
-                loop {
-                    let mut line = String::new();
-                    assert!(client.read_line(&mut line).await.unwrap() > 0);
-                    if line == "\r\n" {
-                        break;
-                    }
-                }
-                let mut packet = [0; 188];
-                client.read_exact(&mut packet).await.unwrap();
-                assert_eq!(packet[0], 0x47, "receiver must get MPEG-TS");
-                media = Some(client);
-            }
-            if headers.contains("#Play") {
-                plays += 1;
+                client = Some(fetch_late(&body).await);
             }
             // The resume is refused once, as by a renderer that gave up
             // on the silent stream during the pause.
-            let refused = plays == 2;
-            socket
-                .write_all(if refused {
-                    b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n"
-                } else {
-                    b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
-                })
-                .await
-                .unwrap();
-            if headers.contains("#Pause") {
-                paused = true;
-                playback
-                    .command(&nd_core::media::MediaCommand::SetPaused(false))
-                    .unwrap();
-            }
-            if plays == 3 && headers.contains("#Play") {
-                // The refused resume handed the stream over again.
-                assert!(paused, "Play again only after a Pause");
-                assert_eq!(uris, 2);
-                cancel.send_replace(true);
-            }
-            if headers.contains("#Play") && plays == 1 {
-                let link = tokio::time::timeout(Duration::from_secs(3), async {
-                    loop {
-                        if let Some(link) = status.link() {
-                            break link;
-                        }
-                        tokio::time::sleep(Duration::from_millis(25)).await;
-                    }
-                })
-                .await
-                .expect("caps must be reported after the late GET");
-                assert_eq!(
-                    (link.width, link.height),
-                    (426, 240),
-                    "a file must reach the television in the frame it was given"
-                );
-                assert_eq!(status.state(), SinkState::Streaming);
-                use nd_core::media::MediaCommand;
-                assert!(playback.state().can_pause);
-                assert!((playback.state().volume.unwrap() - 0.25).abs() < 0.000_001);
-                assert_eq!(playback.state().muted, Some(true));
-                assert!(playback.state().seconds >= 0.9);
-                playback.command(&MediaCommand::SetVolume(0.37)).unwrap();
-                playback.command(&MediaCommand::SetMute(false)).unwrap();
-                assert!((playback.state().volume.unwrap() - 0.37).abs() < 0.000_001);
-                assert_eq!(playback.state().muted, Some(false));
-                // A paused file pipeline must reach the renderer as Pause.
-                playback.command(&MediaCommand::SetPaused(true)).unwrap();
-            }
-            if headers.contains("#Stop") {
-                stops += 1;
-                if stops == 2 {
-                    break;
+            let plays = asked.iter().filter(|asked| *asked == "Play").count();
+            let refused = plays == 2 && action == "Play";
+            let outcome = ["200 OK", "500 Internal Server Error"][usize::from(refused)];
+            answer(&mut socket, outcome, "").await;
+            match (action, plays) {
+                ("Play", 1) => {
+                    check_shown_size(&status).await;
+                    check_file_control(&playback);
+                    playback.command(&MediaCommand::SetPaused(true)).unwrap();
                 }
+                ("Pause", _) => playback.command(&MediaCommand::SetPaused(false)).unwrap(),
+                ("Play", 3) => cancel.send(true).unwrap(),
+                ("Stop", 3) => break,
+                _ => {}
             }
         }
-        drop(media);
+        drop(client);
+        asked.retain(|action| action != "GetTransportInfo");
+        asked
     };
-    let result = tokio::time::timeout(Duration::from_secs(20), async {
-        tokio::join!(
-            Box::pin(stream(
-                control.endpoint.addr.ip(),
-                &control,
-                &source,
-                &status,
-                cancelled
-            )),
-            renderer
-        )
+    let watched = Some((playback.clone(), start));
+    let asked = screening.show(watched, &status, cancelled, renderer).await;
+    // The refused resume hands the stream over again.
+    let hand_over = ["SetAVTransportURI", "Play"];
+    let expected = [
+        &["Stop"],
+        &hand_over[..],
+        &["Pause", "Play"],
+        &hand_over,
+        &["Stop"],
+    ];
+    assert_eq!(asked, expected.concat());
+}
+
+/// Fetches inside `SetAVTransportURI`, more than two seconds in: the caps must
+/// still be measured once it starts.
+async fn fetch_late(set_uri: &str) -> BufReader<TcpStream> {
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    let mut client = fetch(set_uri).await;
+    read_ts_packet(&mut client).await;
+    client
+}
+
+/// A file must reach the television in the frame it was given.
+async fn check_shown_size(status: &SinkStatus) {
+    let link = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if let Some(link) = status.link() {
+                break link;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
     })
-    .await;
-    nd_core::settings::set_in_memory(&previous);
-    std::fs::remove_file(path).unwrap();
-    result.expect("DLNA handshake must not deadlock").0.unwrap();
+    .await
+    .expect("caps must be reported after the late GET");
+    assert_eq!((link.width, link.height), (426, 240));
+    assert_eq!(status.state(), SinkState::Streaming);
+}
+
+/// The film started where, as loud and as muted as it was asked to, and
+/// follows later changes.
+fn check_file_control(playback: &FilePlaybackControl) {
+    assert!(playback.state().can_pause);
+    assert!((playback.state().volume.unwrap() - 0.25).abs() < 0.000_001);
+    assert_eq!(playback.state().muted, Some(true));
+    assert!(playback.state().seconds >= 0.9);
+    playback.command(&MediaCommand::SetVolume(0.37)).unwrap();
+    playback.command(&MediaCommand::SetMute(false)).unwrap();
+    assert!((playback.state().volume.unwrap() - 0.37).abs() < 0.000_001);
+    assert_eq!(playback.state().muted, Some(false));
 }
 
 /// The state change is held a second by a bus sync handler, as `pipewiresrc`
 /// holds it while it connects; a timer on the same single worker must still fire.
 #[tokio::test(flavor = "current_thread")]
 async fn picture_start_leaves_worker_free() {
-    pipeline::init().unwrap();
-    let starting = gst::parse::launch("videotestsrc is-live=true ! fakesink")
-        .unwrap()
-        .downcast::<gst::Pipeline>()
-        .unwrap();
+    let starting = live_pattern();
     let held = std::sync::atomic::AtomicBool::new(false);
     starting.bus().unwrap().set_sync_handler(move |_, _| {
         if !held.swap(true, std::sync::atomic::Ordering::SeqCst) {
@@ -535,88 +452,52 @@ async fn downscale_retunes_backlog_bound() {
 /// them before it is told to stop.
 #[tokio::test]
 async fn film_plays_out_before_stop() {
-    let path = test_film("end", 3);
-    let source = CaptureSource::media_file(
-        nd_core::capture::MediaPlayback {
-            control: None,
-            start: None,
-            source: nd_core::media::MediaSource::File(path.clone()),
-            kind: nd_core::media::MediaKind::Video,
-            title: "DLNA end test".into(),
-            tracks: nd_core::media::TrackChoice::default(),
-        },
-        (426, 240),
-    );
-    let previous = nd_core::settings::current();
-    nd_core::settings::set_in_memory(&nd_core::settings::Settings {
-        port: 0,
-        system_audio: false,
-        microphone: false,
-        hardware_encoding: false,
-        ..Default::default()
-    });
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let control = av_transport(&listener);
-    let status = SinkStatus::new();
-    let (_cancel, cancelled) = tokio::sync::watch::channel(false);
+    let held = Duration::from_secs(2);
+    let waited = play_whole_film("end", held, false).await;
+    assert!(waited >= held, "stopped {waited:?} after the last byte");
+}
+
+/// A set may keep a second connection it never reads: the sender cannot tell
+/// that it has nothing left to write there.
+#[tokio::test]
+async fn unread_connection_ends_with_the_film() {
+    let waited = play_whole_film("unread", Duration::ZERO, true).await;
+    assert!(waited < Duration::from_secs(5), "waited {waited:?}");
+}
+
+/// Plays a film on a set that shows it until `held` after its last byte, and
+/// returns how long after that byte the set was told to stop.
+async fn play_whole_film(name: &str, held: Duration, unread_connection: bool) -> Duration {
+    let screening = Screening::of(name, 6).await;
     let renderer = async {
-        const HELD: Duration = Duration::from_secs(2);
-        // When the stream's last byte arrived.
-        let (ended, mut last_byte) = tokio::sync::watch::channel(None);
-        let mut ended = Some(ended);
+        let mut unread = None;
+        let mut last_byte = None;
         loop {
-            let (socket, _) = listener.accept().await.unwrap();
-            let mut socket = BufReader::new(socket);
-            let (headers, body) = read_request(&mut socket).await;
+            let (mut socket, headers, body) = next_request(&screening.listener).await;
             let mut reply = String::new();
-            let shown = last_byte
-                .borrow_and_update()
-                .is_some_and(|at: tokio::time::Instant| at.elapsed() >= HELD);
-            if headers.contains("#SetAVTransportURI") {
-                let ended = ended.take().expect("handed over once");
-                let mut client = fetch(&crate::upnp::tag_text(&body, "CurrentURI").unwrap()).await;
-                tokio::spawn(async move {
-                    let mut buffer = vec![0; 65536];
-                    while matches!(client.read(&mut buffer).await, Ok(n) if n > 0) {}
-                    ended.send_replace(Some(tokio::time::Instant::now()));
-                });
-            } else if headers.contains("#GetTransportInfo") {
-                let state = if shown { "STOPPED" } else { "PLAYING" };
-                reply = format!("<CurrentTransportState>{state}</CurrentTransportState>");
+            match action(&headers) {
+                "SetAVTransportURI" => {
+                    assert!(last_byte.is_none(), "handed over once");
+                    if unread_connection {
+                        unread = Some(fetch(&body).await);
+                    }
+                    last_byte = Some(watch(fetch(&body).await));
+                }
+                "GetTransportInfo" => {
+                    let ended = last_byte.as_ref().and_then(|at| at.get());
+                    let shown = ended.is_some_and(|at| at.elapsed() >= held);
+                    reply = transport_state(if shown { "STOPPED" } else { "PLAYING" });
+                }
+                _ => {}
             }
-            socket
-                .write_all(
-                    format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{reply}",
-                        reply.len()
-                    )
-                    .as_bytes(),
-                )
-                .await
-                .unwrap();
-            if headers.contains("#Stop") && ended.is_none() {
-                break shown;
+            answer(&mut socket, "200 OK", &reply).await;
+            if let ("Stop", Some(last_byte)) = (action(&headers), &last_byte) {
+                drop(unread);
+                break last_byte.get().expect("the whole film").elapsed();
             }
         }
     };
-    let result = tokio::time::timeout(Duration::from_secs(20), async {
-        tokio::join!(
-            Box::pin(stream(
-                control.endpoint.addr.ip(),
-                &control,
-                &source,
-                &status,
-                cancelled
-            )),
-            renderer
-        )
-    })
-    .await;
-    nd_core::settings::set_in_memory(&previous);
-    std::fs::remove_file(path).unwrap();
-    let (outcome, shown) = result.expect("the session must end with the film");
-    outcome.unwrap();
-    assert!(shown, "stopped before the held part was shown");
+    screening.show_alone(renderer).await
 }
 
 /// A set that fetches a one second clip at once and answers the hand-over
@@ -639,90 +520,35 @@ async fn refused_ended_clip_is_passed_over() {
 /// `SetAVTransportURI` with `answer_to_uri` after its end, and returns what the set
 /// was asked.
 async fn play_clip(answer_to_uri: &'static str) -> Vec<String> {
-    let path = test_film(&format!("clip-{}", &answer_to_uri[..3]), 1);
-    let source = CaptureSource::media_file(
-        nd_core::capture::MediaPlayback {
-            control: None,
-            start: None,
-            source: nd_core::media::MediaSource::File(path.clone()),
-            kind: nd_core::media::MediaKind::Video,
-            title: "DLNA clip test".into(),
-            tracks: nd_core::media::TrackChoice::default(),
-        },
-        (426, 240),
-    );
-    let previous = nd_core::settings::current();
-    nd_core::settings::set_in_memory(&nd_core::settings::Settings {
-        port: 0,
-        system_audio: false,
-        microphone: false,
-        hardware_encoding: false,
-        ..Default::default()
-    });
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let control = av_transport(&listener);
-    let status = SinkStatus::new();
-    let (_cancel, cancelled) = tokio::sync::watch::channel(false);
-    let actions = std::sync::Mutex::new(Vec::new());
-    let answer = async |mut socket: BufReader<TcpStream>| {
+    let screening = Screening::of(&format!("clip-{}", &answer_to_uri[..3]), 1).await;
+    let respond = async |mut socket: BufReader<TcpStream>| {
         let (headers, body) = read_request(&mut socket).await;
-        let action = headers
-            .lines()
-            .find_map(|line| line.split_once('#'))
-            .map(|(_, action)| action.trim_end_matches('"').to_string())
-            .unwrap();
-        actions.lock().unwrap().push(action.clone());
-        let mut reply = String::new();
-        let mut outcome = "200 OK";
-        match action.as_str() {
+        let (mut outcome, mut reply) = ("200 OK", String::new());
+        match action(&headers) {
             "SetAVTransportURI" => {
-                let url = crate::upnp::tag_text(&body, "CurrentURI").unwrap();
-                let mut client = fetch(&url).await;
-                tokio::spawn(async move {
-                    let mut buffer = vec![0; 65536];
-                    while matches!(client.read(&mut buffer).await, Ok(n) if n > 0) {}
-                });
+                watch(fetch(&body).await);
                 tokio::time::sleep(Duration::from_secs(4)).await;
                 outcome = answer_to_uri;
             }
-            "GetTransportInfo" => {
-                reply = "<CurrentTransportState>STOPPED</CurrentTransportState>".into();
-            }
+            "GetTransportInfo" => reply = transport_state("STOPPED"),
             _ => {}
         }
-        let head = format!(
-            "HTTP/1.1 {outcome}\r\nContent-Length: {}\r\n\r\n",
-            reply.len()
-        );
-        // The sender may have given up on the answer.
-        let _ = socket.write_all((head + &reply).as_bytes()).await;
+        answer(&mut socket, outcome, &reply).await;
+        action(&headers).to_string()
     };
     let renderer = async {
+        let mut asked: Vec<String> = Vec::new();
         let mut answers = futures::stream::FuturesUnordered::new();
-        loop {
+        // One Stop clears the set, the other ends the session.
+        while asked.iter().filter(|action| *action == "Stop").count() < 2 {
             tokio::select! {
-                accepted = listener.accept() => {
-                    answers.push(answer(BufReader::new(accepted.unwrap().0)));
+                accepted = screening.listener.accept() => {
+                    answers.push(respond(BufReader::new(accepted.unwrap().0)));
                 }
-                Some(()) = futures::StreamExt::next(&mut answers) => {}
+                Some(action) = futures::StreamExt::next(&mut answers) => asked.push(action),
             }
         }
+        asked
     };
-    let result = tokio::time::timeout(Duration::from_secs(20), async {
-        tokio::select! {
-            result = Box::pin(stream(
-                control.endpoint.addr.ip(),
-                &control,
-                &source,
-                &status,
-                cancelled
-            )) => result,
-            () = renderer => unreachable!("the renderer answers for good"),
-        }
-    })
-    .await;
-    nd_core::settings::set_in_memory(&previous);
-    std::fs::remove_file(path).unwrap();
-    result.expect("the session ends with the clip").unwrap();
-    actions.into_inner().unwrap()
+    screening.show_alone(renderer).await
 }

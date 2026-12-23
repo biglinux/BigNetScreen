@@ -90,6 +90,43 @@ impl NdiPublisher {
         }
     }
 
+    /// The pipeline already sending `source`, and its events.
+    async fn start_sending(
+        &self,
+        source: &CaptureSource,
+        target: VideoTarget,
+        fps: u32,
+    ) -> Result<(PipelineGuard, pipeline::PipelineEvents)> {
+        let audio = match source.audio_source() {
+            // No audio was asked for: the video goes straight to the sink and
+            // skips the combiner, which would add two frames of delay only
+            // to line the picture up with silence.
+            pipeline::AudioSource::Silence => None,
+            audio => Some(audio),
+        };
+        let description = description(&source.video_source(), audio, target, fps);
+        let (pipeline, events) = pipeline::build_configured_pipeline(&description, 0, |pipeline| {
+            let sink = pipeline
+                .by_name("ndi-output")
+                .ok_or_else(|| NdError::Gst("NDI sink missing".into()))?;
+            // Configure before READY starts the NDI sender; avoid launch-string interpolation.
+            sink.set_property("ndi-name", format!("BigNetScreen — {}", self.name));
+            Ok(())
+        })
+        .map_err(|err| {
+            NdError::Gst(format!(
+                "NDI initialization failed; check the NDI runtime installation: {err}"
+            ))
+        })?;
+        let guard = PipelineGuard::new(pipeline);
+        pipeline::play(guard.pipeline()).await.map_err(|e| {
+            NdError::Gst(format!(
+                "NDI startup failed; check the runtime installation: {e}"
+            ))
+        })?;
+        Ok((guard, events))
+    }
+
     async fn publish(
         &self,
         source: CaptureSource,
@@ -104,39 +141,12 @@ impl NdiPublisher {
         let preferences = nd_core::settings::current();
         let target = source.target_within(preferences.resolution_limit());
         let fps = preferences.fps;
-        let audio = match source.audio_source() {
-            // No audio was asked for: the video goes straight to the sink and
-            // skips the combiner, which would add two frames of delay only
-            // to line the picture up with silence.
-            pipeline::AudioSource::Silence => None,
-            audio => Some(audio),
-        };
-        let description = description(&source.video_source(), audio, target, fps);
-        let (pipeline, mut events) =
-            pipeline::build_configured_pipeline(&description, 0, |pipeline| {
-                let sink = pipeline
-                    .by_name("ndi-output")
-                    .ok_or_else(|| NdError::Gst("NDI sink missing".into()))?;
-                // Configure before READY starts the NDI sender; avoid launch-string interpolation.
-                sink.set_property("ndi-name", format!("BigNetScreen — {}", self.name));
-                Ok(())
-            })
-            .map_err(|err| {
-                NdError::Gst(format!(
-                    "NDI initialization failed; check the NDI runtime installation: {err}"
-                ))
-            })?;
-        let guard = PipelineGuard::new(pipeline.clone());
-        pipeline::play(&pipeline).await.map_err(|e| {
-            NdError::Gst(format!(
-                "NDI startup failed; check the runtime installation: {e}"
-            ))
-        })?;
+        let (guard, mut events) = self.start_sending(&source, target, fps).await?;
         self.status.set(SinkState::Streaming);
         // NDI publishes to whoever asks, so "streaming" alone does not mean
         // anyone is watching. The sink counts its receivers; that count is
         // what the interface shows.
-        let sink = pipeline.by_name("ndi-output");
+        let sink = guard.pipeline().by_name("ndi-output");
         let mut poll = tokio::time::interval(RECEIVERS_POLL);
         let mut measure = tokio::time::interval(SIZE_POLL_INTERVAL);
         let mut measured = false;
@@ -144,7 +154,8 @@ impl NdiPublisher {
             tokio::select! {
                 _ = cancelled.changed() => break Ok(()),
                 _ = measure.tick(), if !measured => {
-                    let Some((width, height)) = pipeline::negotiated_video_size(&pipeline) else {
+                    let Some((width, height)) = pipeline::negotiated_video_size(guard.pipeline())
+                    else {
                         continue;
                     };
                     measured = true;
@@ -254,6 +265,9 @@ impl Sink for NdiPublisher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
 
     #[test]
     #[ignore = "Requires an absent or incompatible NDI runtime"]
@@ -325,109 +339,41 @@ mod tests {
     #[test]
     #[ignore = "Requires the NDI runtime, Avahi and network access"]
     fn ndi_loopback_receives_video_and_audio() {
-        use std::sync::{
-            Arc,
-            atomic::{AtomicUsize, Ordering},
-        };
-        use std::time::{Duration, Instant};
-
         assert!(available());
         let name = format!("BigNetScreen test {}", std::process::id());
-        let sender = gst::parse::launch(&description(
+        let sender = launch(&description(
             &pipeline::VideoSource::Test,
             Some(pipeline::AudioSource::Silence),
             VideoTarget::Exact((1280, 720)),
             30,
-        ))
-        .unwrap()
-        .downcast::<gst::Pipeline>()
-        .unwrap();
-        let _sender_guard = PipelineGuard::new(sender.clone());
-        sender
-            .by_name("ndi-output")
-            .unwrap()
-            .set_property("ndi-name", &name);
-        sender.set_state(gst::State::Playing).unwrap();
+        ));
+        let output = sender.pipeline().by_name("ndi-output").unwrap();
+        output.set_property("ndi-name", &name);
+        sender.pipeline().set_state(gst::State::Playing).unwrap();
 
-        let monitor = gst::DeviceMonitor::new();
-        monitor.add_filter(
-            Some("Source/Network"),
-            Some(&gst::Caps::builder("application/x-ndi").build()),
-        );
-        monitor.start().unwrap();
-        let deadline = Instant::now() + Duration::from_secs(15);
-        let device = loop {
-            if let Some(device) = monitor
-                .devices()
-                .into_iter()
-                .find(|device| device.display_name().contains(&name))
-            {
-                break Some(device);
-            }
-            if Instant::now() >= deadline {
-                break None;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        };
-        monitor.stop();
-        let device = device.expect("NDI publication must be discovered");
-
-        let receiver = gst::parse::launch(
+        let published = discover_publication(&name).properties().unwrap();
+        let receiver = launch(
             "ndisrc name=source ! ndisrcdemux name=demux \
              demux.video ! queue ! fakesink name=video sync=false signal-handoffs=true \
              demux.audio ! queue ! fakesink name=audio sync=false signal-handoffs=true",
-        )
-        .unwrap()
-        .downcast::<gst::Pipeline>()
-        .unwrap();
-        let _receiver_guard = PipelineGuard::new(receiver.clone());
-        let properties = device.properties().unwrap();
-        let source = receiver.by_name("source").unwrap();
-        source.set_property("ndi-name", properties.get::<String>("ndi-name").unwrap());
-        source.set_property(
-            "url-address",
-            properties.get::<String>("url-address").unwrap(),
         );
-        let counts: Vec<_> = ["video", "audio"]
-            .into_iter()
-            .map(|name| {
-                let count = Arc::new(AtomicUsize::new(0));
-                let callback_count = count.clone();
-                receiver
-                    .by_name(name)
-                    .unwrap()
-                    .connect("handoff", false, move |values| {
-                        let buffer = values[1].get::<gst::Buffer>().unwrap();
-                        if buffer.size() > 0 {
-                            callback_count.fetch_add(1, Ordering::Relaxed);
-                        }
-                        None
-                    });
-                count
-            })
-            .collect();
-        receiver.set_state(gst::State::Playing).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(15);
-        while counts
-            .iter()
-            .any(|count| count.load(Ordering::Relaxed) < 10)
-            && Instant::now() < deadline
-        {
-            for pipeline in [&sender, &receiver] {
-                if let Some(error) = pipeline
-                    .bus()
-                    .unwrap()
-                    .pop_filtered(&[gst::MessageType::Error])
-                {
+        let source = receiver.pipeline().by_name("source").unwrap();
+        for property in ["ndi-name", "url-address"] {
+            source.set_property(property, published.get::<String>(property).unwrap());
+        }
+        let counts = ["video", "audio"].map(|name| count_buffers(receiver.pipeline(), name));
+        receiver.pipeline().set_state(gst::State::Playing).unwrap();
+        let received = || counts.each_ref().map(|count| count.load(Ordering::Relaxed));
+        wait_until(Duration::from_secs(15), || {
+            for running in [&sender, &receiver] {
+                let bus = running.pipeline().bus().unwrap();
+                if let Some(error) = bus.pop_filtered(&[gst::MessageType::Error]) {
                     panic!("NDI pipeline failed: {error:?}");
                 }
             }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        let received: Vec<_> = counts
-            .iter()
-            .map(|count| count.load(Ordering::Relaxed))
-            .collect();
+            received().iter().all(|count| *count >= 10)
+        });
+        let received = received();
         assert!(
             received.iter().all(|count| *count >= 10),
             "received video/audio buffers: {received:?}"
@@ -437,17 +383,57 @@ mod tests {
         // The sender must have noticed its receiver: this is what the
         // interface shows as "1 receiver". The count refreshes once a second
         // while frames are rendered, so allow it a moment.
-        let output = sender.by_name("ndi-output").unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let connections = loop {
-            let count = output.property::<i32>("connections");
-            if count >= 1 || Instant::now() >= deadline {
-                break count;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        };
+        let connections = || output.property::<i32>("connections");
+        wait_until(Duration::from_secs(5), || connections() >= 1);
+        let connections = connections();
         assert!(connections >= 1, "sender saw {connections} receiver(s)");
         eprintln!("NDI sender reports {connections} receiver(s) connected");
+    }
+
+    /// Polls `reached` until it holds or `limit` has passed.
+    fn wait_until(limit: Duration, mut reached: impl FnMut() -> bool) {
+        let deadline = Instant::now() + limit;
+        while !reached() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn launch(description: &str) -> PipelineGuard {
+        let pipeline = gst::parse::launch(description).unwrap();
+        PipelineGuard::new(pipeline.downcast().unwrap())
+    }
+
+    fn discover_publication(name: &str) -> gst::Device {
+        let monitor = gst::DeviceMonitor::new();
+        monitor.add_filter(
+            Some("Source/Network"),
+            Some(&gst::Caps::builder("application/x-ndi").build()),
+        );
+        monitor.start().unwrap();
+        let mut found = None;
+        wait_until(Duration::from_secs(15), || {
+            found = monitor
+                .devices()
+                .into_iter()
+                .find(|device| device.display_name().contains(name));
+            found.is_some()
+        });
+        monitor.stop();
+        found.expect("NDI publication must be discovered")
+    }
+
+    /// Counts the buffers with content that reach the sink called `name`.
+    fn count_buffers(receiver: &gst::Pipeline, name: &str) -> Arc<AtomicUsize> {
+        let count = Arc::new(AtomicUsize::new(0));
+        let counted = count.clone();
+        let sink = receiver.by_name(name).unwrap();
+        sink.connect("handoff", false, move |values| {
+            if values[1].get::<gst::Buffer>().unwrap().size() > 0 {
+                counted.fetch_add(1, Ordering::Relaxed);
+            }
+            None
+        });
+        count
     }
 
     #[test]

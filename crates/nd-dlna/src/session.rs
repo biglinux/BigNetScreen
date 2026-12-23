@@ -17,6 +17,7 @@
 //! step 4, or its opening would play to nobody.
 
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use gst::prelude::*;
@@ -117,57 +118,18 @@ async fn stream(
     };
     let server = StreamServer::bind(receiver, media).await?;
 
-    // Portal dimensions use compositor coordinates, not necessarily pixels.
-    // Let the scaler negotiate from the actual capture up to the preference.
-    // A file comes with the frame it is to be sent in (see
-    // `nd_core::media::tv_frame`); a screen takes the person's preference.
-    let (width, height) = match (&source.media, source.size) {
-        (Some(_), Some(frame)) => frame,
-        _ => StreamConfig::preferred_or(pipeline::DLNA_MAX_RESOLUTION),
-    };
-    let mut cfg = StreamConfig {
-        width,
-        height,
-        // An encoding target, not a frame rate negotiated with the TV.
-        fps: StreamConfig::fps_for(&source.video_source(), 60).await,
-        audio: source.audio_source(),
-        ..Default::default()
-    };
-    let driver = nd_core::pipeline::GpuDriver::detect();
-    cfg.encoder =
-        pipeline::working_encoder(driver, pipeline::Acceleration::preferred(), cfg).await?;
-
-    // The padding is what keeps the renderer's byte-counted prebuffer short;
-    // see `ts_http_pipeline_description` for the measurements behind it.
-    let mux_bitrate = cfg.scaled_bitrate_kbps().saturating_mul(1_000);
-    let desc = pipeline::ts_http_pipeline_description(
-        &cfg,
-        &source.video_source(),
-        // A television stretches whatever frame it gets over its whole
-        // screen, so a film wider than 16:9 goes inside a 16:9 frame, black
-        // bars included.
-        if source.media.is_some() {
-            pipeline::VideoTarget::Exact((cfg.width, cfg.height))
-        } else {
-            pipeline::VideoTarget::UpTo((cfg.width, cfg.height))
-        },
-        Some(mux_bitrate),
-    );
+    let cfg = encoding(source).await?;
+    let desc = stream_description(source, &cfg);
     let (built, mut events) = pipeline::build_pipeline(&desc, cfg.latency_ms())?;
     let guard = PipelineGuard::new(built);
     let gst_pipeline = guard.pipeline().clone();
-    if let Some(control) = source
-        .media
-        .as_ref()
-        .and_then(|media| media.control.as_ref())
-    {
-        let start = source.media.as_ref().and_then(|media| media.start);
-        if !control
-            .attach_and_prepare(&gst_pipeline, start, &mut cancel)
+    if let Some(playback) = &source.media
+        && let Some(control) = &playback.control
+        && !control
+            .attach_and_prepare(&gst_pipeline, playback.start, &mut cancel)
             .await?
-        {
-            return Ok(());
-        }
+    {
+        return Ok(());
     }
 
     status.set(SinkState::WaitSocket);
@@ -197,6 +159,44 @@ async fn stream(
     outcome
 }
 
+/// The frame, frame rate, sound and encoder `source` is sent with.
+async fn encoding(source: &CaptureSource) -> Result<StreamConfig> {
+    // Portal dimensions use compositor coordinates, not necessarily pixels.
+    // Let the scaler negotiate from the actual capture up to the preference.
+    // A file comes with the frame it is to be sent in (see
+    // `nd_core::media::tv_frame`); a screen takes the person's preference.
+    let (width, height) = match (&source.media, source.size) {
+        (Some(_), Some(frame)) => frame,
+        _ => StreamConfig::preferred_or(pipeline::DLNA_MAX_RESOLUTION),
+    };
+    let mut cfg = StreamConfig {
+        width,
+        height,
+        // An encoding target, not a frame rate negotiated with the TV.
+        fps: StreamConfig::fps_for(&source.video_source(), 60).await,
+        audio: source.audio_source(),
+        ..Default::default()
+    };
+    let driver = pipeline::GpuDriver::detect();
+    cfg.encoder =
+        pipeline::working_encoder(driver, pipeline::Acceleration::preferred(), cfg).await?;
+    Ok(cfg)
+}
+
+fn stream_description(source: &CaptureSource, cfg: &StreamConfig) -> String {
+    // A television stretches whatever frame it gets over its whole screen, so
+    // a film wider than 16:9 goes inside a 16:9 frame, black bars included.
+    let target = if source.media.is_some() {
+        pipeline::VideoTarget::Exact((cfg.width, cfg.height))
+    } else {
+        pipeline::VideoTarget::UpTo((cfg.width, cfg.height))
+    };
+    // The padding is what keeps the renderer's byte-counted prebuffer short;
+    // see `ts_http_pipeline_description` for the measurements behind it.
+    let mux_bitrate = cfg.scaled_bitrate_kbps().saturating_mul(1_000);
+    pipeline::ts_http_pipeline_description(cfg, &source.video_source(), target, Some(mux_bitrate))
+}
+
 /// Hands the renderer the URL and serves it until the session is over.
 ///
 /// The handshake runs while the server is already accepting, which is why this
@@ -221,32 +221,15 @@ async fn serve_until_over(
     if server.media() == DLNA_MEDIA && !start_picture(gst_pipeline, cancel).await? {
         return Ok(());
     }
-    let started = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let serve = {
-        let pipeline_for_play = gst_pipeline.clone();
-        let started = started.clone();
-        let cancel = cancel.clone();
-        let sink = sink.clone();
-        async move {
-            server
-                .serve(
-                    sink,
-                    move || {
-                        started.store(true, std::sync::atomic::Ordering::SeqCst);
-                        // The renderer is reading: that is the moment the
-                        // screen is actually on the television, and the moment
-                        // the interface should stop saying "preparing".
-                        status.set(SinkState::Streaming);
-                        pipeline_for_play
-                            .set_state(gst::State::Playing)
-                            .map(|_| ())
-                            .map_err(|e| NdError::Gst(e.to_string()))
-                    },
-                    cancel,
-                )
-                .await
-        }
-    };
+    let started = AtomicBool::new(false);
+    let serve = serve_stream(
+        server,
+        &sink,
+        gst_pipeline,
+        &started,
+        status,
+        cancel.clone(),
+    );
     tokio::pin!(serve);
 
     let deadline = tokio::time::sleep(FIRST_CLIENT_TIMEOUT);
@@ -262,7 +245,7 @@ async fn serve_until_over(
     // renderer has to be told as well, or it gives up on the silent stream.
     // A screen is never paused.
     let pausable = server.media() == DLNA_FILE_MEDIA;
-    let paused_here = std::sync::atomic::AtomicBool::new(false);
+    let paused_here = AtomicBool::new(false);
     let mut pause_watch = tokio::time::interval(PAUSE_POLL_INTERVAL);
     pause_watch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // Run beside the server, like the handshake: a resume may hand the URL
@@ -283,9 +266,7 @@ async fn serve_until_over(
     let handshake = hand_over(control, url, server.media());
     tokio::pin!(handshake);
     let mut handed_over = false;
-    let mut handed_at = tokio::time::Instant::now();
-    let mut attempts = 1;
-    let mut settled = false;
+    let mut start = Start::new();
     let mut start_watch = tokio::time::interval(Duration::from_millis(500));
     start_watch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
@@ -299,8 +280,8 @@ async fn serve_until_over(
             result = &mut handshake, if !handed_over => {
                 result?;
                 handed_over = true;
-                handed_at = tokio::time::Instant::now();
-                if !started.load(std::sync::atomic::Ordering::SeqCst) {
+                start.handed_at = tokio::time::Instant::now();
+                if !started.load(Ordering::SeqCst) {
                     status.set(SinkState::WaitStreaming);
                 }
                 tracing::info!("Play accepted by the renderer");
@@ -311,42 +292,27 @@ async fn serve_until_over(
             // finishes: until then the renderer has nothing of ours to play.
             () = &mut renderer_done, if handed_over => return Ok(()),
 
-            // The renderer gave up before the picture started, which the same
-            // stream, handed over again, usually survives. Once a connection
-            // has settled the picture has started, so the watch ends.
-            _ = start_watch.tick(), if handed_over && attempts < START_ATTEMPTS && !settled => {
-                if server.longest_receiver() >= SETTLED_CONNECTION {
-                    settled = true;
+            // The same stream, handed over again, usually survives.
+            _ = start_watch.tick(), if handed_over && start.may_be_retried() => {
+                if !start.was_given_up(server) {
                     continue;
                 }
-                let given_up = handed_at.elapsed() >= START_GRACE
-                    && server.abandoned_for().is_some_and(|gap| gap >= ABANDONED_START);
-                if !given_up {
-                    continue;
-                }
-                attempts += 1;
+                start.attempts += 1;
                 tracing::warn!(
-                    attempt = attempts,
+                    attempt = start.attempts,
                     "the renderer gave up before the picture started; handing the stream over again"
                 );
                 handed_over = false;
                 handshake.set(hand_over(control, url, server.media()));
             }
 
-            // The check lives inside the branch, not in a `select!` guard: a
-            // guard is only re-evaluated when `select!` is re-entered, and
-            // `serve` stays pending for the whole session.
-            _ = &mut deadline => {
-                if !started.load(std::sync::atomic::Ordering::SeqCst) {
+            _ = &mut deadline, if !deadline.is_elapsed() => {
+                if !started.load(Ordering::SeqCst) {
                     return Err(NdError::Protocol(format!(
                         "the renderer never fetched the stream within {}s",
                         FIRST_CLIENT_TIMEOUT.as_secs()
                     )));
                 }
-                // Disarm: from here the session lasts as long as it lasts.
-                deadline
-                    .as_mut()
-                    .reset(tokio::time::Instant::now() + Duration::from_secs(86_400));
             }
 
             result = &mut telling => {
@@ -356,21 +322,21 @@ async fn serve_until_over(
             }
 
             _ = pause_watch.tick(), if handed_over && pausable => {
-                if !started.load(std::sync::atomic::Ordering::SeqCst)
+                if !started.load(Ordering::SeqCst)
                     || !futures::future::FusedFuture::is_terminated(&*telling)
                 {
                     continue;
                 }
                 let paused = heading_for_pause(gst_pipeline);
-                if paused == paused_here.load(std::sync::atomic::Ordering::SeqCst) {
+                if paused == paused_here.load(Ordering::SeqCst) {
                     continue;
                 }
-                paused_here.store(paused, std::sync::atomic::Ordering::SeqCst);
+                paused_here.store(paused, Ordering::SeqCst);
                 telling.set(futures::FutureExt::fuse(follow_pause(control, url, paused, server.media())));
             }
 
             _ = measure.tick(), if !measured => {
-                if !started.load(std::sync::atomic::Ordering::SeqCst) {
+                if !started.load(Ordering::SeqCst) {
                     continue;
                 }
                 measured = adopt_negotiated_size(gst_pipeline, &mut cfg, control, status);
@@ -397,6 +363,62 @@ async fn serve_until_over(
     }
 }
 
+/// Serves the stream; the first client sets `started` and the pipeline going.
+async fn serve_stream(
+    server: &StreamServer,
+    sink: &gst::Element,
+    gst_pipeline: &gst::Pipeline,
+    started: &AtomicBool,
+    status: &SinkStatus,
+    cancel: tokio::sync::watch::Receiver<bool>,
+) -> Result<()> {
+    let play = || {
+        started.store(true, Ordering::SeqCst);
+        // The renderer is reading: that is the moment the screen is actually
+        // on the television, and the moment the interface should stop saying
+        // "preparing".
+        status.set(SinkState::Streaming);
+        gst_pipeline
+            .set_state(gst::State::Playing)
+            .map(|_| ())
+            .map_err(|e| NdError::Gst(e.to_string()))
+    };
+    server.serve(sink.clone(), play, cancel).await
+}
+
+/// How the renderer is getting on with starting the stream.
+struct Start {
+    handed_at: tokio::time::Instant,
+    /// How many times it was handed the stream.
+    attempts: u32,
+    settled: bool,
+}
+
+impl Start {
+    fn new() -> Self {
+        Self {
+            handed_at: tokio::time::Instant::now(),
+            attempts: 1,
+            settled: false,
+        }
+    }
+
+    fn may_be_retried(&self) -> bool {
+        self.attempts < START_ATTEMPTS && !self.settled
+    }
+
+    /// Whether the renderer gave up before the picture started. Once a
+    /// connection has settled the picture has started.
+    fn was_given_up(&mut self, server: &StreamServer) -> bool {
+        self.settled = server.longest_receiver() >= SETTLED_CONNECTION;
+        !self.settled
+            && self.handed_at.elapsed() >= START_GRACE
+            && server
+                .abandoned_for()
+                .is_some_and(|gap| gap >= ABANDONED_START)
+    }
+}
+
 /// Waits until the renderer has shown what it still held when the file ended:
 /// a `Stop` sent at once would cut it. A short clip can end before the
 /// renderer was `told_to_play`; one that refuses it then asks for a stream
@@ -407,21 +429,40 @@ async fn play_out(
     control: &Service,
     told_to_play: impl Future<Output = Result<()>>,
 ) {
+    let flushed = AtomicBool::new(false);
+    let flush = async {
+        server.finish(sink).await;
+        flushed.store(true, Ordering::SeqCst);
+        std::future::pending().await
+    };
     let stopped = async {
-        // Together: a renderer may answer only once it has the whole clip.
-        let ((), told) = tokio::join!(server.finish(sink), told_to_play);
-        if let Err(err) = told {
+        if let Err(err) = told_to_play.await {
             tracing::warn!(%err, "the renderer refused a file that had already ended");
             return;
         }
+        let mut idle_polls = 0;
         loop {
             tokio::time::sleep(PLAY_OUT_POLL_INTERVAL).await;
-            if let Ok(TransportState::Idle) = avtransport::transport_state(control).await {
+            // A connection the renderer keeps and never reads is never
+            // flushed; its state then has to say the end twice.
+            let whole = flushed.load(Ordering::SeqCst);
+            match avtransport::transport_state(control).await {
+                Ok(TransportState::Idle) => idle_polls += 1,
+                _ => idle_polls = 0,
+            }
+            if idle_polls >= IDLE_POLLS_BEFORE_ENDING || (whole && idle_polls > 0) {
                 return;
             }
         }
     };
-    if tokio::time::timeout(PLAY_OUT_LIMIT, stopped).await.is_err() {
+    // Together: a renderer may answer only once it has the whole clip.
+    let ended = async {
+        tokio::select! {
+            () = stopped => {}
+            () = flush => {}
+        }
+    };
+    if tokio::time::timeout(PLAY_OUT_LIMIT, ended).await.is_err() {
         tracing::debug!("the renderer did not say it had finished the file");
     }
 }
@@ -531,6 +572,12 @@ async fn follow_pause(control: &Service, url: &str, paused: bool, media: MediaTy
     avtransport::play(control).await
 }
 
+fn set_file_state(file_pipeline: &gst::Pipeline, state: gst::State) {
+    if let Err(err) = file_pipeline.set_state(state) {
+        tracing::warn!(%err, ?state, "the file did not follow the renderer");
+    }
+}
+
 /// Resolves when the renderer's own view of the session says it is over.
 ///
 /// Without this, pressing stop on the television's remote leaves us capturing,
@@ -544,12 +591,11 @@ async fn follow_pause(control: &Service, url: &str, paused: bool, media: MediaTy
 /// the renderer stopped reading until the queue limit ended the session.
 async fn until_renderer_stops(
     control: &Service,
-    paused_here: &std::sync::atomic::AtomicBool,
+    paused_here: &AtomicBool,
     file_pipeline: &gst::Pipeline,
     follows_pause: bool,
     every: Duration,
 ) {
-    use std::sync::atomic::Ordering;
     let mut ticker = tokio::time::interval(every);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     ticker.tick().await;
@@ -568,36 +614,22 @@ async fn until_renderer_stops(
                 if std::mem::take(&mut paused_by_renderer) {
                     paused_here.store(false, Ordering::SeqCst);
                     tracing::info!("the renderer resumed; resuming the file");
-                    if let Err(err) = file_pipeline.set_state(gst::State::Playing) {
-                        tracing::warn!(%err, "the file did not resume");
-                    }
+                    set_file_state(file_pipeline, gst::State::Playing);
                 }
-                continue;
             }
-            Ok(TransportState::Paused)
-                if follows_pause && ever_played && !paused_here.load(Ordering::SeqCst) =>
-            {
+            Ok(TransportState::Transitioning) => idle_polls = 0,
+            Ok(TransportState::Paused) if paused_here.load(Ordering::SeqCst) => idle_polls = 0,
+            Ok(TransportState::Paused) if follows_pause && ever_played => {
+                idle_polls = 0;
                 paused_by_renderer = true;
                 paused_here.store(true, Ordering::SeqCst);
                 tracing::info!("the renderer paused; holding the file");
-                if let Err(err) = file_pipeline.set_state(gst::State::Paused) {
-                    tracing::warn!(%err, "the file did not pause");
-                }
-                idle_polls = 0;
-                continue;
-            }
-            Ok(TransportState::Transitioning) => {
-                idle_polls = 0;
-                continue;
-            }
-            Ok(TransportState::Paused) if paused_here.load(Ordering::SeqCst) => {
-                idle_polls = 0;
-                continue;
+                set_file_state(file_pipeline, gst::State::Paused);
             }
             // Idle before it ever played just means the television has not
             // caught up yet; only a renderer that started and then stopped is
             // a renderer that finished.
-            Ok(TransportState::Idle | TransportState::Paused) if !ever_played => continue,
+            Ok(TransportState::Idle | TransportState::Paused) if !ever_played => {}
             Ok(TransportState::Idle | TransportState::Paused) => {
                 idle_polls += 1;
                 if idle_polls >= IDLE_POLLS_BEFORE_ENDING {
