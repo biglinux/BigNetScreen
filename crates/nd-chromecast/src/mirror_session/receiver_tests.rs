@@ -18,6 +18,11 @@ const RECEIVER_SSRCS: [u32; 2] = [100_002, 100_004];
 
 fn answer(offer: &Value, port: u16, constraints: Value) -> Value {
     let streams = offer["offer"]["supportedStreams"].as_array().unwrap().len();
+    answer_to(streams, offer, port, constraints)
+}
+
+/// An ANSWER that accepts the first `streams` of the offer.
+fn answer_to(streams: usize, offer: &Value, port: u16, constraints: Value) -> Value {
     json!({
         "type": "ANSWER",
         "seqNum": offer["seqNum"],
@@ -100,7 +105,7 @@ fn acknowledge(peer: &UdpSocket, pictures: &AtomicUsize) {
 }
 
 /// A receiver that shows pictures of 240x180, counted as they arrive, with
-/// sound of `channels` at most.
+/// sound of `channels` at most, or without any for zero.
 async fn local_receiver(identity: &'static str, channels: u32) -> (TestReceiver, Arc<AtomicUsize>) {
     let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
     let port = peer.local_addr().unwrap().port();
@@ -116,9 +121,15 @@ async fn local_receiver(identity: &'static str, channels: u32) -> (TestReceiver,
                 "maxDimensions": {"width": 240, "height": 180, "frameRate": "30"},
                 "maxBitRate": 5_000_000,
             },
-            "audio": {"maxSampleRate": 48_000, "maxChannels": channels, "maxBitRate": 320_000},
+            "audio": {
+                "maxSampleRate": 48_000, "maxChannels": channels.max(1), "maxBitRate": 320_000,
+            },
         });
-        Some(answer(offer, port, limits))
+        Some(if channels == 0 {
+            answer_to(1, offer, port, limits)
+        } else {
+            answer(offer, port, limits)
+        })
     })
     .await;
     (receiver, pictures)
@@ -231,13 +242,25 @@ async fn mirror_file(
 async fn picture_alone_plays_the_film_out() {
     let _alone = ONE_SESSION.lock().await;
     let film = crate::session::tests::test_film("mirror-film", 2, 4);
-    let (receiver, _) = local_receiver("mirror-film-receiver", 1).await;
+    let (receiver, _) = local_receiver("mirror-film-receiver", 0).await;
     let control = FilePlaybackControl::default();
     let ended = mirror_file(&receiver, "mirror-film-receiver", film.clone(), &control).await;
     std::fs::remove_dir_all(film.parent().unwrap()).unwrap();
     ended.unwrap();
     assert!(control.played_to_end());
     assert!(control.keeps_timeline(), "a seek goes on in the session");
+}
+
+/// The HTTP path, which an unsupported mirroring falls back to, plays it whole.
+#[tokio::test(flavor = "multi_thread")]
+async fn film_keeps_its_sound() {
+    let _alone = ONE_SESSION.lock().await;
+    let film = crate::session::tests::test_film("mirror-sound", 1, 1);
+    let (receiver, _) = local_receiver("mirror-sound-receiver", 1).await;
+    let control = FilePlaybackControl::default();
+    let ended = mirror_file(&receiver, "mirror-sound-receiver", film.clone(), &control).await;
+    std::fs::remove_dir_all(film.parent().unwrap()).unwrap();
+    assert!(ended.as_ref().is_err_and(is_unsupported), "{ended:?}");
 }
 
 /// Some films' sound runs on for a while after their last picture.

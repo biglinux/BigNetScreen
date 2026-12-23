@@ -230,6 +230,7 @@ async fn mirror_capture(
         app,
         control.ip(),
         playback,
+        media,
         cfg,
         &gst_pipeline,
         cancel,
@@ -292,11 +293,20 @@ async fn mirror_capture(
 /// Offers the captured mode at the bitrate it needs and applies the
 /// receiver's answer to `cfg`, rescaling the capture if it asked for less.
 /// `None` when cancelled.
+///
+/// A receiver that has no room for the sound gets a screen's picture alone; a
+/// file with sound is [`NdError::Unsupported`] here, since the HTTP path plays
+/// it whole.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the session's own inputs, passed through once"
+)]
 async fn negotiate_mode(
     channel: &CastChannel,
     app: &LaunchedApp,
     receiver_ip: IpAddr,
     playback: mirror::Playback,
+    media: Option<&nd_core::capture::MediaPlayback>,
     cfg: &mut StreamConfig,
     gst_pipeline: &gst::Pipeline,
     cancel: &mut tokio::sync::watch::Receiver<bool>,
@@ -333,8 +343,13 @@ async fn negotiate_mode(
             result = mirror::negotiate(channel, app, receiver_ip, &mirror_cfg, seq_num) => result?,
             _ = cancel.changed() => return Ok(None),
         };
-        // The picture alone, still mirrored, before the HTTP path's seconds.
         if mirror_cfg.with_audio && !session.takes_audio() {
+            if media.is_some_and(|media| media.kind != nd_core::media::MediaKind::Photo) {
+                return Err(NdError::Unsupported(
+                    "the receiver cannot take the file's sound while mirroring".into(),
+                ));
+            }
+            // Still mirrored, before the HTTP path's seconds of delay.
             tracing::warn!(
                 "the receiver cannot take the offered sound; offering the picture alone"
             );
