@@ -575,6 +575,33 @@ mod tests {
     }
 
     #[test]
+    fn refused_sound_sets_no_delay_limit() {
+        let limits = json!({
+            "video": {
+                "maxDimensions": {"width": 1920, "height": 1080, "frameRate": 60},
+                "maxBitRate": 5_000_000, "maxDelay": 400,
+            },
+            "audio": {
+                "maxSampleRate": 48_000, "maxChannels": 2, "maxBitRate": 320_000, "maxDelay": 100,
+            },
+        });
+        for (accepted, ssrcs, limit) in [
+            (json!([0]), json!([100_002]), 400),
+            (json!([0, 1]), json!([100_002, 100_004]), 100),
+        ] {
+            let answer = json!({"type": "ANSWER", "seqNum": 1, "result": "ok", "answer": {
+                "udpPort": 51_810, "sendIndexes": accepted, "ssrcs": ssrcs, "constraints": limits,
+            }});
+            let negotiated = Negotiated {
+                receiver_ip: "192.0.2.2".parse().unwrap(),
+                answer: parse_answer(&answer, 1).unwrap(),
+                offer: build_offer(&MirrorConfig::default(), 1).unwrap().1,
+            };
+            assert_eq!(negotiated.max_delay_ms(), Some(limit), "{accepted}");
+        }
+    }
+
+    #[test]
     fn negotiated_exposes_only_accepted_streams() {
         let (_, offer) = build_offer(&MirrorConfig::default(), 1).unwrap();
         let negotiated = Negotiated {

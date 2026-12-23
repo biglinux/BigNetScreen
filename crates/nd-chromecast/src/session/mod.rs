@@ -658,6 +658,48 @@ pub(crate) mod tests {
         assert!(matches!(ended, Ok(Ok(Held::Ours))), "{ended:?}");
     }
 
+    #[tokio::test]
+    async fn unfetched_stream_ends_the_session() {
+        pipeline::init().unwrap();
+        let identity = "http-unfetched";
+        let receiver =
+            TestReceiver::start(identity, |_| Some(json!({"type": "MEDIA_STATUS"}))).await;
+        let (ip, port) = (receiver.address.ip(), receiver.address.port());
+        let channel = CastChannel::connect_to(ip, port, identity).await.unwrap();
+        let app = channel.launch(DEFAULT_MEDIA_RECEIVER).await.unwrap();
+        let server = StreamServer::bind(ip, CAST_MEDIA).await.unwrap();
+        let cfg = StreamConfig {
+            encoder: pipeline::H264Encoder::X264,
+            ..Default::default()
+        };
+        let mut stream = TsPipeline::build(&cfg, &pipeline::VideoSource::Test).unwrap();
+        let status = SinkStatus::new();
+        let (_handle, cancelled) = cancellation();
+        let session = serve_receiver(
+            &channel,
+            &app,
+            &server,
+            &mut stream,
+            None,
+            &status,
+            cancelled,
+        );
+        let waiting = async {
+            receiver.asked("LOAD", 1).await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            tokio::time::pause();
+            tokio::time::advance(FIRST_CLIENT_TIMEOUT).await;
+            tokio::time::resume();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        };
+        let ended = tokio::select! {
+            ended = session => ended,
+            () = waiting => panic!("still waiting for a receiver that fetches nothing"),
+        };
+        let err = ended.unwrap_err().to_string();
+        assert!(err.contains("did not fetch"), "{err}");
+    }
+
     /// The whole fallback with a file, up to what the receiver says while it
     /// plays out the end: the control, its state along the way, whether the
     /// receiver was stopped before that, and how many times in all.

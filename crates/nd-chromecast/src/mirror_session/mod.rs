@@ -818,6 +818,61 @@ mod tests {
         assert_eq!(rate, Ok(gst::Fraction::new(30, 1)));
     }
 
+    /// The paused clock passes the encoders' limit before one gives a frame,
+    /// as on a computer where none works.
+    #[tokio::test(start_paused = true)]
+    async fn missing_encoder_keeps_the_error() {
+        pipeline::init().unwrap();
+        let video = pipeline::VideoSource::Test;
+        let config = mirror_config(&video, pipeline::AudioSource::Silence, (1920, 1080)).await;
+        // Unlike `Unsupported`, which starts the HTTP path.
+        assert!(matches!(config, Err(NdError::Gst(_))), "{config:?}");
+    }
+
+    /// Sound the receiver refused still leaves the encoder, and nobody takes
+    /// it: the film must reach its end all the same.
+    #[test]
+    fn refused_sound_stalls_nothing() {
+        gst::init().unwrap();
+        let gst_pipeline = gst::parse::launch(&format!(
+            "videotestsrc num-buffers=1 ! appsink name={MIRROR_VIDEO_SINK} wait-on-eos=false \
+             audiotestsrc num-buffers=50 \
+             ! appsink name={MIRROR_AUDIO_SINK} sync=false max-buffers=8 drop=false"
+        ))
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let _guard = pipeline::PipelineGuard::new(gst_pipeline.clone());
+        let (_, offer) = mirror::build_offer(&MirrorConfig::default(), 1).unwrap();
+        let session = Negotiated {
+            receiver_ip: Ipv4Addr::LOCALHOST.into(),
+            answer: mirror::Answer {
+                udp_port: 9,
+                send_indexes: vec![0],
+                ssrcs: vec![100_002],
+                video_limits: None,
+                audio_limits: None,
+            },
+            offer,
+        };
+        let socket = Arc::new(UdpSocket::bind("127.0.0.1:0").unwrap());
+        let senders = track_senders(
+            &StreamConfig::default(),
+            &gst_pipeline,
+            &session,
+            &socket,
+            &Arc::default(),
+            &Arc::default(),
+        );
+        assert_eq!(senders.unwrap().len(), 1);
+        gst_pipeline.set_state(gst::State::Playing).unwrap();
+        let ended = gst_pipeline
+            .bus()
+            .unwrap()
+            .timed_pop_filtered(gst::ClockTime::from_seconds(5), &[gst::MessageType::Eos]);
+        assert!(ended.is_some(), "the sound stalled the pipeline");
+    }
+
     #[test]
     fn http_fallback_on_negotiation_failure_only() {
         // The HTTP path costs seconds of delay: it is only worth taking when

@@ -186,7 +186,16 @@ mod tests {
             protocol_version: 1,
             ..good.clone()
         };
-        for (message, accepted) in [(good, true), (unnamed, false), (newer, false)] {
+        let unknown_payload = CastMessage {
+            payload_type: 7,
+            ..good.clone()
+        };
+        for (message, accepted) in [
+            (good, true),
+            (unnamed, false),
+            (newer, false),
+            (unknown_payload, false),
+        ] {
             let frame = message.to_frame().unwrap();
             let read = read_message(&mut frame.as_slice()).await;
             assert_eq!(read.is_ok(), accepted, "{message:?}");

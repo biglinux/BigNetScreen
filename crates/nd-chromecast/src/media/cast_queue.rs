@@ -605,6 +605,41 @@ mod tests {
         assert_eq!(finished(&session).await.error, None);
     }
 
+    /// Passes `seconds` at once, in steps the control channel outlives: it
+    /// hears the receiver, which says nothing of what it plays.
+    async fn pass(receiver: &TestReceiver, seconds: u64) {
+        for _ in 0..seconds / 15 {
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(15)).await;
+            tokio::time::resume();
+            receiver.say("urn:x-cast:other", json!({}));
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn silent_receiver_ends_the_queue() {
+        for (identity, state, ends) in [
+            ("silent-film", "PLAYING", true),
+            ("paused-film", "PAUSED", false),
+        ] {
+            let receiver = TestReceiver::start(identity, move |asked| {
+                (asked["type"] == "LOAD").then(|| status(1, state, None))
+            })
+            .await;
+            let session = start(&receiver, identity, films(&["a"]));
+            published(&session, |status| status.playback.duration.is_some()).await;
+            pass(&receiver, 45).await;
+            assert!(!session.is_finished(), "{state}: {:?}", session.status());
+            pass(&receiver, 45).await;
+            assert_eq!(session.is_finished(), ends, "{state}");
+            session.stop();
+            let error = finished(&session).await.error;
+            let silent = error.is_some_and(|err| err.contains("stopped reporting"));
+            assert_eq!(silent, ends, "{state}");
+        }
+    }
+
     #[tokio::test]
     async fn position_runs_between_reports() {
         let receiver = TestReceiver::start("position", |asked| {

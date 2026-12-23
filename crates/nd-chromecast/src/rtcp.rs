@@ -535,6 +535,17 @@ mod tests {
         assert!(parse_compound(&long_report).is_empty());
         long_report[11] = 2;
         assert_eq!(parse_compound(&long_report).len(), 1);
+        // Blocks whose own length does not fit their kind: a picture-loss
+        // request with a word more, Cast feedback cut before its loss count,
+        // a reference time report one word short.
+        let long_request = block(0x81, PT_PAYLOAD_SPECIFIC, 3);
+        let mut cut_feedback = block(0x8F, PT_PAYLOAD_SPECIFIC, 3);
+        cut_feedback[12..16].copy_from_slice(CAST_IDENTIFIER);
+        let mut short_time = block(0x80, PT_EXTENDED_REPORTS, 3);
+        short_time[8..12].copy_from_slice(&[4, 0, 0, 1]);
+        for odd in [long_request, cut_feedback, short_time] {
+            assert!(parse_compound(&odd).is_empty(), "{odd:?}");
+        }
         // Padding that would eat the header.
         let mut padded = block(0xA0, PT_APPLICATION_DEFINED, 2);
         padded[11] = 9;

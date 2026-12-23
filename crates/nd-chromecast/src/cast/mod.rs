@@ -716,6 +716,28 @@ mod tests {
     }
 
     #[test]
+    fn only_our_peers_close_the_session() {
+        let app = LaunchedApp {
+            transport_id: "ours".into(),
+            session_id: "session".into(),
+        };
+        for (source, namespace, kind, closes) in [
+            ("ours", NS_CONNECTION, "CLOSE", true),
+            (PLATFORM_DEST, NS_CONNECTION, "CLOSE", true),
+            ("another-app", NS_CONNECTION, "CLOSE", false),
+            ("ours", NS_MEDIA, "CLOSE", false),
+            ("ours", NS_CONNECTION, "CONNECT", false),
+        ] {
+            let event = CastEvent {
+                source_id: source.into(),
+                namespace: namespace.into(),
+                payload: json!({"type": kind}),
+            };
+            assert_eq!(event.closes(&app), closes, "{event:?}");
+        }
+    }
+
+    #[test]
     fn reply_must_come_from_the_asked() {
         let pending = Pending::default();
         let (sender, mut answered) = oneshot::channel();

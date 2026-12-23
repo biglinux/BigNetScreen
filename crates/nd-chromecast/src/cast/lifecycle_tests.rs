@@ -374,16 +374,35 @@ async fn silent_receiver_is_asked_again() {
 
 #[tokio::test]
 async fn unconfirmed_stop_is_an_error() {
-    let receiver = TestReceiver::start("kept-app", |_| None).await;
-    receiver.keeps_app.store(true, Ordering::Relaxed);
-    let connect =
-        CastChannel::connect_to(receiver.address.ip(), receiver.address.port(), "kept-app");
-    let channel = connect.await.unwrap();
-    let app = channel.launch(DEFAULT_MEDIA_RECEIVER).await.unwrap();
     // The HTTP path must not start over an app that still runs.
     let unsupported = Err(NdError::Unsupported("no mirroring".into()));
-    let result = channel.finish_app(&app, unsupported).await;
-    assert!(matches!(result, Err(NdError::Protocol(_))), "{result:?}");
+    for (identity, outcome) in [("kept-app", Ok(Held::Ours)), ("kept-refusal", unsupported)] {
+        let receiver = TestReceiver::start(identity, |_| None).await;
+        receiver.keeps_app.store(true, Ordering::Relaxed);
+        let connect =
+            CastChannel::connect_to(receiver.address.ip(), receiver.address.port(), identity);
+        let channel = connect.await.unwrap();
+        let app = channel.launch(DEFAULT_MEDIA_RECEIVER).await.unwrap();
+        let result = channel.finish_app(&app, outcome).await;
+        assert!(matches!(result, Err(NdError::Protocol(_))), "{result:?}");
+    }
+}
+
+#[tokio::test]
+async fn live_load_needs_an_acknowledgment() {
+    let mut answers = ["MEDIA_STATUS", "LOAD_CANCELLED", "LOAD_FAILED"].into_iter();
+    let receiver = TestReceiver::start("live-load", move |_| {
+        answers.next().map(|kind| json!({"type": kind}))
+    })
+    .await;
+    let connect =
+        CastChannel::connect_to(receiver.address.ip(), receiver.address.port(), "live-load");
+    let channel = connect.await.unwrap();
+    let app = channel.launch(DEFAULT_MEDIA_RECEIVER).await.unwrap();
+    let load = || channel.load_media(&app, "http://192.0.2.1/stream", "video/mp2t");
+    assert!(matches!(load().await, Ok(Some(_))));
+    assert!(matches!(load().await, Ok(None)), "another sender's LOAD");
+    assert!(matches!(load().await, Err(NdError::Protocol(_))));
 }
 
 #[tokio::test]

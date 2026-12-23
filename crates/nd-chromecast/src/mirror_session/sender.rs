@@ -993,13 +993,75 @@ pub(super) mod tests {
     }
 
     fn push_at(frames: &gst_app::AppSrc, ms: u64, key: bool) {
-        let mut buffer = gst::Buffer::from_slice(vec![0u8; 64]);
+        push_sized(frames, ms, key, 64);
+    }
+
+    fn push_sized(frames: &gst_app::AppSrc, ms: u64, key: bool, bytes: usize) {
+        let mut buffer = gst::Buffer::from_slice(vec![0u8; bytes]);
         let buffer_mut = buffer.get_mut().unwrap();
         buffer_mut.set_pts(gst::ClockTime::from_mseconds(ms));
         if !key {
             buffer_mut.set_flags(gst::BufferFlags::DELTA_UNIT);
         }
         frames.push_buffer(buffer).unwrap();
+    }
+
+    /// Pumps until the sender refuses the frame just pushed.
+    fn pump_error(sender: &mut StreamSender) -> String {
+        for _ in 0..100 {
+            if let Err(err) = sender.pump() {
+                return err.to_string();
+            }
+        }
+        panic!("the sender went on");
+    }
+
+    #[test]
+    fn unacknowledged_track_ends_the_session() {
+        let (mut sender, frames, _peer, pipeline) = video_sender();
+        push(&frames, 0, true);
+        pump_frame(&mut sender);
+        sender.checkpoint.lock().unwrap().last_progress = Instant::now()
+            .checked_sub(RECEIVER_SILENCE_TIMEOUT + Duration::from_millis(1))
+            .unwrap();
+        push(&frames, 1, false);
+        let err = pump_error(&mut sender);
+        assert!(err.contains("stopped acknowledging"), "{err}");
+        pipeline.set_state(gst::State::Null).unwrap();
+    }
+
+    #[test]
+    fn oversized_frame_is_refused() {
+        let (mut sender, frames, _peer, pipeline) = video_sender();
+        push_sized(&frames, 0, true, MAX_ENCODED_FRAME_BYTES + 1);
+        let err = pump_error(&mut sender);
+        assert!(err.contains("4 MiB"), "{err}");
+        assert_eq!(sender.frame_id, 0);
+        pipeline.set_state(gst::State::Null).unwrap();
+    }
+
+    /// A network queue that does not drain costs a frame one wait, not one
+    /// for each of its packets.
+    #[test]
+    fn full_queue_gives_up_the_frame() {
+        use std::os::fd::OwnedFd;
+        use std::os::unix::net::UnixDatagram;
+        let (mut sender, frames, _peer, pipeline) = video_sender();
+        // UDP on the loopback never fills; a local datagram socket does.
+        let (socket, _unread) = UnixDatagram::pair().unwrap();
+        socket.set_nonblocking(true).unwrap();
+        while socket.send(&[0; 1200]).is_ok() {}
+        socket.set_nonblocking(false).unwrap();
+        let wait = Duration::from_millis(50);
+        socket.set_write_timeout(Some(wait)).unwrap();
+        sender.socket = Arc::new(UdpSocket::from(OwnedFd::from(socket)));
+        push_sized(&frames, 0, true, 100_000);
+        let started = Instant::now();
+        pump_frame(&mut sender);
+        let packets = u32::try_from(sender.history[0].packets.len()).unwrap();
+        assert!(packets > 60, "{packets} packets");
+        assert!(started.elapsed() < wait * packets / 3);
+        pipeline.set_state(gst::State::Null).unwrap();
     }
 
     #[test]
@@ -1287,6 +1349,52 @@ pub(super) mod tests {
             }],
         };
         assert_eq!(sender.retransmit(&[overtaken]), Retransmission::default());
+        // Acknowledged and still held: not even counted as sent too recently.
+        sender.checkpoint.lock().unwrap().acknowledge(4, None);
+        assert_eq!(
+            sender.retransmit(&[whole_frame(4, Instant::now())]),
+            Retransmission::default()
+        );
+        pipeline.set_state(gst::State::Null).unwrap();
+    }
+
+    fn whole_frame(frame_id: u8, arrival: Instant) -> NackBatch {
+        NackBatch {
+            arrival,
+            nacks: vec![Nack {
+                frame_id,
+                packet_id: 0xFFFF,
+                bitmask: 0,
+            }],
+        }
+    }
+
+    #[test]
+    fn acknowledgment_drops_queued_repairs() {
+        let (mut sender, frames, _peer, pipeline) = video_sender();
+        push_sized(&frames, 0, true, 200_000);
+        pump_frame(&mut sender);
+        let packets = sender.history[0].packets.len();
+        let later = Instant::now() + Duration::from_secs(1);
+        let burst = sender.retransmit(&[whole_frame(0, later)]).sent;
+        assert!((1..packets).contains(&burst), "{burst} of {packets}");
+        sender.checkpoint.lock().unwrap().acknowledge(0, None);
+        assert_eq!(sender.retransmit(&[]), Retransmission::default());
+        pipeline.set_state(gst::State::Null).unwrap();
+    }
+
+    #[test]
+    fn repair_queue_is_bounded() {
+        let (mut sender, _frames, _peer, pipeline) = video_sender();
+        let packets = MAX_REPAIR_QUEUE + 1000;
+        let sent = Instant::now();
+        sender.history.push_back(SentFrame {
+            id: 0,
+            packets: vec![vec![0; 20]; packets],
+            packet_sent: vec![sent; packets],
+        });
+        let burst = sender.retransmit(&[whole_frame(0, sent)]).sent;
+        assert_eq!(burst + sender.repair_queue.len(), MAX_REPAIR_QUEUE);
         pipeline.set_state(gst::State::Null).unwrap();
     }
 

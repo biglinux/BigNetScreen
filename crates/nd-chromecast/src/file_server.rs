@@ -957,6 +957,99 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
+    /// A connection asked to give its place keeps it while it still moves.
+    #[tokio::test]
+    async fn short_pause_keeps_its_place() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut reader = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let stalled = Notify::new();
+        stalled.notify_one();
+        let bytes = vec![0; 32 * 1024 * 1024];
+        let watching = async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let mut taken = vec![0; bytes.len()];
+            reader.read_exact(&mut taken).await.unwrap();
+        };
+        let (written, ()) = tokio::time::timeout(Duration::from_secs(20), async {
+            tokio::join!(write_media(&mut stream, &bytes, &stalled), watching)
+        })
+        .await
+        .expect("the reader gets every byte");
+        written.unwrap();
+    }
+
+    /// A place that came free by itself costs no paused reader its own.
+    #[tokio::test]
+    async fn closed_connection_makes_the_room() {
+        let (_server, authority, target, path) = fixture(b"", "room").await;
+        let film = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        film.set_len(LONG_FILM).unwrap();
+        let mut paused = Vec::new();
+        for _ in 0..MAX_CLIENTS {
+            paused.push(stalled_client(&authority, &target).await);
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let request =
+            format!("GET /{target} HTTP/1.1\r\nHost: localhost\r\nRange: bytes=0-3\r\n\r\n");
+        let leaving = async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            drop(paused.pop());
+        };
+        let (answer, ()) = tokio::join!(fetch(&authority, &request), leaving);
+        assert!(answer.starts_with("HTTP/1.1 206 "), "{answer}");
+        tokio::time::sleep(STALL + Duration::from_secs(1)).await;
+        for taken in futures::future::join_all(paused.iter_mut().map(received)).await {
+            assert!(taken > LONG_FILM);
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn segments_refuse_other_methods() {
+        use gstreamer::prelude::*;
+        nd_core::pipeline::init().unwrap();
+        let folder = crate::identity::test_store("segments");
+        std::fs::create_dir_all(&folder).unwrap();
+        let film = folder.join("film.mkv");
+        let writer = gstreamer::parse::launch(&format!(
+            "videotestsrc num-buffers=150 \
+             ! video/x-raw,width=160,height=120,framerate=25/1,format=I420 \
+             ! x264enc key-int-max=50 ! h264parse ! matroskamux ! filesink location=\"{}\"",
+            film.display()
+        ))
+        .unwrap();
+        writer.set_state(gstreamer::State::Playing).unwrap();
+        writer
+            .bus()
+            .unwrap()
+            .timed_pop_filtered(
+                gstreamer::ClockTime::from_seconds(20),
+                &[gstreamer::MessageType::Eos],
+            )
+            .expect("the film is written");
+        writer.set_state(gstreamer::State::Null).unwrap();
+        let film = MediaFile::inspect(&film).unwrap().check_streams();
+        assert!(film.remux.is_some(), "the film goes as segments");
+        let server = FileServer::start("127.0.0.1".parse().unwrap(), 0, vec![film])
+            .await
+            .unwrap();
+        let url = server.url(0);
+        let (authority, playlist) = url
+            .strip_prefix("http://")
+            .unwrap()
+            .split_once('/')
+            .unwrap();
+        for part in [playlist, &playlist.replace("index.m3u8", "0.ts")] {
+            let request = format!("POST /{part} HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            let answer = fetch(authority, &request).await;
+            assert!(answer.starts_with("HTTP/1.1 405 "), "{part}: {answer}");
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     #[tokio::test]
     async fn other_hosts_get_nothing() {
         // The file is for the receiver of the session only: a request from
