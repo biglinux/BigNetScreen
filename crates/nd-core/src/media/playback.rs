@@ -369,22 +369,13 @@ fn can_seek(decoder: &gst::Element) -> bool {
     decoder.query(&mut seeking) && seeking.result().0
 }
 
-/// Pauses or resumes `pipeline`, unless [`stop`](crate::pipeline::stop) took
-/// it first: set going again after that, it would be freed while it runs.
 fn set_paused(pipeline: &gst::Pipeline, paused: bool) -> crate::Result<()> {
     let state = if paused {
         gst::State::Paused
     } else {
         gst::State::Playing
     };
-    let changed = pipeline.set_state(state);
-    if pipeline.is_locked_state() {
-        let _ = pipeline.set_state(gst::State::Null);
-        return Err(crate::NdError::Gst("the file has ended".into()));
-    }
-    changed
-        .map(|_| ())
-        .map_err(|err| crate::NdError::Gst(err.to_string()))
+    crate::pipeline::change_state(pipeline, state)
 }
 
 /// Draws the subtitle text of `pipeline` in `style`. The subtitle overlay
@@ -596,6 +587,31 @@ mod tests {
         let _ = film.set_state(gst::State::Null);
         assert_eq!(state, gst::State::Null);
         assert!(paused.is_err());
+    }
+
+    /// Mirroring falls back to HTTP, and Miracast tries the next encoder.
+    #[tokio::test]
+    async fn early_pause_follows_the_file() {
+        pipeline::init().unwrap();
+        let film = || {
+            let film = gst::parse::launch(&format!(
+                "videotestsrc is-live=true name={} ! fakesink",
+                pipeline::FILE_DECODER_NAME
+            ));
+            let film = film.unwrap().downcast::<gst::Pipeline>().unwrap();
+            film.set_state(gst::State::Playing).unwrap();
+            film.state(gst::ClockTime::from_seconds(5)).0.unwrap();
+            PipelineGuard::new(film)
+        };
+        let (first, second) = (film(), film());
+        let control = FilePlaybackControl::default();
+        control.attach_held(first.pipeline());
+        control.command(&MediaCommand::SetPaused(true)).unwrap();
+        control.attach_held(second.pipeline());
+        assert_eq!(second.pipeline().current_state(), gst::State::Playing);
+        control.release_hold().await.unwrap();
+        settled(second.pipeline());
+        assert_eq!(second.pipeline().current_state(), gst::State::Paused);
     }
 
     #[test]

@@ -352,6 +352,9 @@ async fn first_client_missing(started: &OnceLock<Instant>) {
     }
 }
 
+/// How often a stream said to play is checked for having been fetched.
+const FETCH_POLL_INTERVAL: Duration = Duration::from_millis(50);
+
 /// Follows the receiver and the pipeline until one of them ends the session.
 /// `None` when a file was sent to its end, which the receiver still plays out.
 async fn follow_stream(
@@ -375,12 +378,13 @@ async fn follow_stream(
                 return ended.map(|()| drain.is_some().then_some(Held::Ours));
             }
             event = channel.next_event() => {
-                let plays = started.get().is_some()
-                    && event.as_ref().and_then(player_state) == Some("PLAYING");
+                media.plays |= event.as_ref().and_then(player_state) == Some("PLAYING");
                 if let Some(outcome) = receiver_event(event, app, media, drain.as_deref_mut()) {
                     return outcome.map(Some);
                 }
-                if plays && let Some(control) = control.take() {
+            }
+            () = tokio::time::sleep(FETCH_POLL_INTERVAL), if media.plays && control.is_some() => {
+                if started.get().is_some() && let Some(control) = control.take() {
                     control.release_hold().await?;
                 }
             }
@@ -416,6 +420,8 @@ struct LoadedStream {
     /// Not every receiver names it in its answer to a live LOAD: it is then
     /// taken from the first status that names the URL.
     session_id: Option<i64>,
+    /// It has said that it plays, even before it fetched the stream.
+    plays: bool,
 }
 
 impl LoadedStream {
@@ -429,6 +435,7 @@ impl LoadedStream {
             session_id: loaded
                 .pointer("/status/0/mediaSessionId")
                 .and_then(Value::as_i64),
+            plays: loaded.pointer("/status/0/playerState") == Some(&"PLAYING".into()),
         }))
     }
 

@@ -486,8 +486,9 @@ async fn play_out(
                 }
             }
             let state = avtransport::transport_state(control).await;
+            // A set that does not answer may have been switched off.
             held.store(
-                paused || matches!(state, Ok(TransportState::Paused)),
+                matches!(state, Ok(state) if paused || state == TransportState::Paused),
                 Ordering::SeqCst,
             );
             match state {
