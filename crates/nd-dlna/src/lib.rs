@@ -81,8 +81,9 @@ impl DlnaSink {
 
         // Off the network and straight into a label, so it is sanitised like
         // every other announced name.
-        let display_name =
-            sanitize_name(upnp::tag_text(&description, "friendlyName").unwrap_or("DLNA renderer"));
+        let display_name = sanitize_name(
+            &upnp::tag_text(&description, "friendlyName").unwrap_or("DLNA renderer".into()),
+        );
 
         Ok(Self {
             info: SinkInfo {
@@ -211,25 +212,16 @@ impl Sink for DlnaSink {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn ended_session_frees_the_slot() {
-        nd_core::pipeline::init().unwrap();
-        let previous = nd_core::settings::current();
-        nd_core::settings::set_in_memory(&nd_core::settings::Settings {
-            port: 0,
-            system_audio: false,
-            microphone: false,
-            hardware_encoding: false,
-            ..Default::default()
-        });
-        // Nobody answers there: each session ends by itself, with an error.
+    /// A television where nobody answers: each session ends by itself, with
+    /// an error.
+    fn silent_sink() -> DlnaSink {
         let control = Service::from_parts(
             "http://127.0.0.1:1/control",
             "urn:schemas-upnp-org:service:AVTransport:1",
             avtransport::SERVICE,
         )
         .unwrap();
-        let sink = DlnaSink {
+        DlnaSink {
             info: SinkInfo {
                 id: "test".into(),
                 display_name: "Test".into(),
@@ -244,22 +236,51 @@ mod tests {
             status: SinkStatus::new(),
             session: Mutex::new(None),
             sessions: std::sync::atomic::AtomicU64::new(0),
-        };
-        let source = || {
-            CaptureSource::media_file(
-                nd_core::capture::MediaPlayback {
-                    control: None,
-                    start: None,
-                    source: nd_core::media::MediaSource::File("/nonexistent.mkv".into()),
-                    kind: nd_core::media::MediaKind::Video,
-                    title: "gone".into(),
-                    tracks: nd_core::media::TrackChoice::default(),
-                },
-                (320, 180),
-            )
-        };
+        }
+    }
+
+    fn missing_film() -> CaptureSource {
+        CaptureSource::media_file(
+            nd_core::capture::MediaPlayback {
+                control: None,
+                start: None,
+                source: nd_core::media::MediaSource::File("/nonexistent.mkv".into()),
+                kind: nd_core::media::MediaKind::Video,
+                title: "gone".into(),
+                tracks: nd_core::media::TrackChoice::default(),
+            },
+            (320, 180),
+        )
+    }
+
+    #[tokio::test]
+    async fn busy_television_refuses_a_session() {
+        let sink = silent_sink();
+        let (running, _cancelled) = tokio::sync::watch::channel(false);
+        *sink.session.lock().unwrap() = Some((7, running));
+        let err = sink.start_stream(missing_film()).await.unwrap_err();
+        assert!(err.to_string().contains("already receiving"), "{err}");
+        assert!(sink.session.lock().unwrap().is_some(), "the first goes on");
+    }
+
+    #[tokio::test]
+    async fn ended_session_frees_the_slot() {
+        nd_core::pipeline::init().unwrap();
+        let previous = nd_core::settings::current();
+        nd_core::settings::set_in_memory(&nd_core::settings::Settings {
+            port: 0,
+            system_audio: false,
+            microphone: false,
+            hardware_encoding: false,
+            ..Default::default()
+        });
+        let sink = silent_sink();
         for attempt in 0..2 {
-            let err = sink.start_stream(source()).await.unwrap_err().to_string();
+            let err = sink
+                .start_stream(missing_film())
+                .await
+                .unwrap_err()
+                .to_string();
             assert!(
                 !err.contains("already receiving"),
                 "attempt {attempt}: {err}"

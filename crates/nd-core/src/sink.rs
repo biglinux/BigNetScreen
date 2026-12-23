@@ -249,7 +249,11 @@ impl SinkStatus {
     pub fn fail(&self, message: impl Into<String>) {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         guard.state = SinkState::Error;
-        guard.message = Some(message.into());
+        // A device's own words may be in it, and one NUL would make D-Bus
+        // clients refuse the whole status.
+        let mut message = message.into();
+        message.retain(|c| c == '\n' || !c.is_control());
+        guard.message = Some(message);
         guard.link = None;
     }
 
@@ -425,8 +429,10 @@ pub fn sanitize_name(raw: &str) -> String {
     const MAX_CHARS: usize = 64;
     let cleaned: String = raw
         .chars()
-        // Control characters (newlines included) and shell metacharacters.
-        .filter(|c| !c.is_control() && !matches!(c, '"' | '\'' | '\\' | '`' | '$' | ';'))
+        // Control characters (newlines included) and shell metacharacters; the
+        // apostrophe of "Maria's TV" as its typographic form.
+        .map(|c| if c == '\'' { '\u{2019}' } else { c })
+        .filter(|c| !c.is_control() && !matches!(c, '"' | '\\' | '`' | '$' | ';'))
         .take(MAX_CHARS)
         .collect();
     let trimmed = cleaned.trim();
@@ -503,10 +509,10 @@ mod tests {
     fn disconnect_keeps_error_state() {
         // A teardown that reports `Disconnected` must not hide why it failed.
         let status = SinkStatus::new();
-        status.fail("no route to host");
+        status.fail("no route\0\x1b to\nhost");
         status.set(SinkState::Disconnected);
         assert_eq!(status.state(), SinkState::Error);
-        assert_eq!(status.message().as_deref(), Some("no route to host"));
+        assert_eq!(status.message().as_deref(), Some("no route to\nhost"));
     }
 
     #[test]
@@ -531,6 +537,7 @@ mod tests {
         assert_eq!(sanitize_name("Living Room TV"), "Living Room TV");
         assert_eq!(sanitize_name("evil\"; rm -rf /"), "evil rm -rf /");
         assert_eq!(sanitize_name("line\nbreak"), "linebreak");
+        assert_eq!(sanitize_name("Maria's TV"), "Maria\u{2019}s TV");
         assert_eq!(sanitize_name("   "), "Unnamed receiver");
         assert_eq!(sanitize_name(""), "Unnamed receiver");
         assert_eq!(sanitize_name(&"a".repeat(200)).chars().count(), 64);
