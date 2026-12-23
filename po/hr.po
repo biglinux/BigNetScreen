@@ -15,7 +15,7 @@ msgstr ""
 "n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
 "X-Generator: LangForge\n"
 
-#: crates/nd-gui/src/pages/settings.rs:135
+#: crates/nd-gui/src/pages/settings.rs:143
 msgid ""
 "0 lets the system choose. Set one only if you opened a port on your firewall "
 "by hand."
@@ -23,11 +23,11 @@ msgstr ""
 "0 prepušta odabir sustavu. Postavite vrijednost samo ako ste ručno otvorili "
 "port na vatrozidu."
 
-#: crates/nd-gui/src/pages/options.rs:511
+#: crates/nd-gui/src/pages/options.rs:525
 msgid "A new screen beside yours, to use as a second monitor"
 msgstr "Novi zaslon pokraj vašeg, za upotrebu kao drugi monitor"
 
-#: crates/nd-gui/src/app/wording.rs:88
+#: crates/nd-gui/src/app/wording.rs:100
 msgid "A stream is already running"
 msgstr "Prijenos je već u tijeku"
 
@@ -35,35 +35,40 @@ msgstr "Prijenos je već u tijeku"
 msgid "A window"
 msgstr "Prozor"
 
-#: crates/nd-gui/src/app/mod.rs:696
+#: crates/nd-gui/src/app/mod.rs:744
 msgid "About BigNetScreen"
 msgstr "O programu BigNetScreen"
 
-#: crates/nd-gui/src/pages/media/mod.rs:121
+#: crates/nd-gui/src/pages/media/mod.rs:124
 msgid "Add a folder"
 msgstr "Dodaj mapu"
 
-#: crates/nd-gui/src/pages/options.rs:565
+#: crates/nd-gui/src/pages/share.rs:181 crates/nd-gui/src/pages/share.rs:450
+#, fuzzy
+msgid "Address copied"
+msgstr "Adresa"
+
+#: crates/nd-gui/src/pages/options.rs:579
 msgid "Adds a “BigNetScreen” output: only what you send to it is shared"
 msgstr "Dodaje izlaz „BigNetScreen“: dijeli se samo ono što pošaljete na njega"
 
-#: crates/nd-gui/src/pages/settings.rs:117
+#: crates/nd-gui/src/pages/settings.rs:124
 msgid "Advanced"
 msgstr "Napredno"
 
-#: crates/nd-gui/src/pages/mod.rs:144
+#: crates/nd-gui/src/pages/mod.rs:145
 msgid "AirPlay"
 msgstr "AirPlay"
 
-#: crates/nd-gui/src/pages/options.rs:589
+#: crates/nd-gui/src/pages/options.rs:603
 msgid "All"
 msgstr "Sve"
 
-#: crates/nd-gui/src/pages/options.rs:559
+#: crates/nd-gui/src/pages/options.rs:573
 msgid "All computer sound"
 msgstr "Sav zvuk računala"
 
-#: crates/nd-gui/src/pages/share.rs:282
+#: crates/nd-gui/src/pages/share.rs:315
 msgid ""
 "Any phone, tablet or computer on this network opens an address and enters a "
 "PIN"
@@ -71,11 +76,11 @@ msgstr ""
 "Bilo koji telefon, tablet ili računalo u ovoj mreži otvara adresu i upisuje "
 "PIN"
 
-#: crates/nd-gui/src/pages/options.rs:224
+#: crates/nd-gui/src/pages/options.rs:226
 msgid "Audio"
 msgstr "Zvuk"
 
-#: crates/nd-gui/src/app/dialogs.rs:198
+#: crates/nd-gui/src/app/dialogs.rs:249
 msgid ""
 "Authenticate when prompted. Downloading and building the package may take a "
 "few minutes. Keep the app open until installation finishes."
@@ -84,15 +89,15 @@ msgstr ""
 "potrajati nekoliko minuta. Ostavite aplikaciju otvorenom dok instalacija ne "
 "završi."
 
-#: crates/nd-gui/src/pages/settings.rs:84
+#: crates/nd-gui/src/pages/settings.rs:90
 msgid "Automatic"
 msgstr "Automatski"
 
-#: crates/nd-gui/src/pages/settings.rs:98
+#: crates/nd-gui/src/pages/settings.rs:104
 msgid "Automatic discovery"
 msgstr "Automatsko otkrivanje"
 
-#: crates/nd-gui/src/app/wording.rs:24 crates/nd-gui/src/pages/mod.rs:305
+#: crates/nd-gui/src/app/wording.rs:27 crates/nd-gui/src/pages/mod.rs:337
 msgid "Automatic discovery is off"
 msgstr "Automatsko otkrivanje je isključeno"
 
@@ -100,17 +105,23 @@ msgstr "Automatsko otkrivanje je isključeno"
 msgid "Available"
 msgstr "Dostupno"
 
-#: crates/nd-gui/src/pages/media/mod.rs:227
-#: crates/nd-gui/src/pages/media/mod.rs:735
+#: crates/nd-gui/src/pages/media/mod.rs:230
+#: crates/nd-gui/src/pages/media/mod.rs:740
 msgid "Back 10 seconds"
 msgstr "Natrag 10 sekundi"
 
-#: crates/nd-gui/src/pages/options.rs:263
-#: crates/nd-gui/src/pages/options.rs:449
+#: crates/nd-gui/src/pages/options.rs:265
+#: crates/nd-gui/src/pages/options.rs:452
 msgid "Balanced"
 msgstr "Uravnoteženo"
 
-#: crates/nd-gui/src/pages/mod.rs:311
+#: crates/nd-gui/src/app/dialogs.rs:195
+msgid ""
+"BigNetScreen could not change the file where it remembers receivers. Check "
+"that its data folder can be read and written, then choose Trust again."
+msgstr ""
+
+#: crates/nd-gui/src/pages/mod.rs:343
 msgid ""
 "BigNetScreen finds receivers and shares through its service, bignetscreend. "
 "Reinstall BigNetScreen to restore it."
@@ -118,7 +129,7 @@ msgstr ""
 "BigNetScreen pronalazi prijamnike i dijeli putem svoje usluge bignetscreend. "
 "Ponovno instalirajte BigNetScreen da biste je vratili."
 
-#: crates/nd-gui/src/pages/options.rs:304
+#: crates/nd-gui/src/pages/options.rs:306
 msgid ""
 "Buffering smooths uneven playback and delays everything, the pointer "
 "included. Chromecast may ignore it."
@@ -126,36 +137,36 @@ msgstr ""
 "Međuspremnik ujednačava neravnomjernu reprodukciju, ali odgađa sve, "
 "uključujući pokazivač. Chromecast ga može zanemariti."
 
-#: crates/nd-gui/src/app/dialogs.rs:106 crates/nd-gui/src/pages/settings.rs:223
-#: crates/nd-gui/src/pages/share.rs:420
+#: crates/nd-gui/src/app/dialogs.rs:126 crates/nd-gui/src/pages/settings.rs:228
+#: crates/nd-gui/src/pages/share.rs:472
 msgid "Cancel"
 msgstr "Odustani"
 
-#: crates/nd-gui/src/pages/settings.rs:165
+#: crates/nd-gui/src/pages/settings.rs:166
 msgid "Changes are saved automatically"
 msgstr "Promjene se spremaju automatski"
 
-#: crates/nd-gui/src/pages/mod.rs:306
+#: crates/nd-gui/src/pages/mod.rs:338
 msgid "Choose Search to look once."
 msgstr "Odaberite „Traži“ za jednokratno traženje."
 
-#: crates/nd-gui/src/pages/media/library.rs:123
+#: crates/nd-gui/src/pages/media/library.rs:158
 msgid "Choose a folder"
 msgstr "Odaberite mapu"
 
-#: crates/nd-gui/src/pages/media/library.rs:125
+#: crates/nd-gui/src/pages/media/library.rs:160
 msgid "Choose files"
 msgstr "Odaberite datoteke"
 
-#: crates/nd-gui/src/pages/options.rs:590
+#: crates/nd-gui/src/pages/options.rs:604
 msgid "Chosen apps"
 msgstr "Odabrane aplikacije"
 
-#: crates/nd-gui/src/pages/mod.rs:138
+#: crates/nd-gui/src/pages/mod.rs:139
 msgid "Chromecast"
 msgstr "Chromecast"
 
-#: crates/nd-gui/src/pages/share.rs:238
+#: crates/nd-gui/src/pages/share.rs:267
 msgid ""
 "Chromecast and DLNA receivers must be on the same network. For Miracast, "
 "open screen mirroring on the TV, then search again."
@@ -163,52 +174,56 @@ msgstr ""
 "Prijamnici Chromecast i DLNA moraju biti u istoj mreži. Za Miracast "
 "uključite zrcaljenje zaslona na televizoru i ponovno pokrenite traženje."
 
-#: crates/nd-gui/src/pages/media/mod.rs:167
+#: crates/nd-gui/src/pages/settings.rs:87
+#, fuzzy
+msgid "Chromecast, DLNA and AirPlay receivers are on the local network"
+msgstr "Za Chromecast povežite oba uređaja na istu Wi-Fi mrežu."
+
+#: crates/nd-gui/src/pages/media/mod.rs:170
 msgid "Clear queue"
 msgstr "Isprazni red čekanja"
 
-#: crates/nd-gui/src/app/dialogs.rs:65 crates/nd-gui/src/app/dialogs.rs:250
-#: crates/nd-gui/src/app/dialogs.rs:272 crates/nd-gui/src/pages/options.rs:892
-#: crates/nd-gui/src/pages/share.rs:469
+#: crates/nd-gui/src/app/dialogs.rs:50 crates/nd-gui/src/app/dialogs.rs:301
+#: crates/nd-gui/src/app/dialogs.rs:323 crates/nd-gui/src/pages/options.rs:923
 msgid "Close"
 msgstr "Zatvori"
 
-#: crates/nd-gui/src/app/dialogs.rs:179
+#: crates/nd-gui/src/app/dialogs.rs:229
 msgid "Close without saving"
 msgstr "Zatvori bez spremanja"
 
-#: crates/nd-gui/src/app/wording.rs:37 crates/nd-gui/src/pages/mod.rs:92
+#: crates/nd-gui/src/app/wording.rs:40 crates/nd-gui/src/pages/mod.rs:92
 msgid "Connected"
 msgstr "Povezano"
 
-#: crates/nd-gui/src/pages/mod.rs:296
+#: crates/nd-gui/src/pages/mod.rs:328
 msgid "Connecting to the sharing service…"
 msgstr "Povezivanje s uslugom dijeljenja…"
 
-#: crates/nd-gui/src/app/mod.rs:316 crates/nd-gui/src/app/session.rs:95
-#: crates/nd-gui/src/app/wording.rs:25 crates/nd-gui/src/app/wording.rs:144
-#: crates/nd-gui/src/pages/mod.rs:168
+#: crates/nd-gui/src/app/mod.rs:338 crates/nd-gui/src/app/session.rs:125
+#: crates/nd-gui/src/app/wording.rs:28 crates/nd-gui/src/app/wording.rs:156
+#: crates/nd-gui/src/pages/mod.rs:169
 msgid "Connecting…"
 msgstr "Povezivanje…"
 
-#: crates/nd-gui/src/app/dialogs.rs:66
+#: crates/nd-gui/src/app/dialogs.rs:73
 msgid "Copy details"
 msgstr "Kopiraj pojedinosti"
 
-#: crates/nd-gui/src/pages/share.rs:162
+#: crates/nd-gui/src/pages/share.rs:183
 msgid "Copy the address"
 msgstr "Kopiraj adresu"
 
-#: crates/nd-gui/src/app/wording.rs:147
+#: crates/nd-gui/src/app/wording.rs:159
 msgid "Could not connect. Make sure both devices are on the same network."
 msgstr ""
 "Povezivanje nije uspjelo. Provjerite jesu li oba uređaja u istoj mreži."
 
-#: crates/nd-gui/src/pages/share.rs:466
+#: crates/nd-gui/src/app/dialogs.rs:194
 msgid "Could not forget this receiver's identity"
 msgstr "Nije moguće zaboraviti identitet ovog prijamnika"
 
-#: crates/nd-gui/src/app/wording.rs:63
+#: crates/nd-gui/src/app/wording.rs:75
 msgid ""
 "Could not prepare the BigNetScreen sound output. Check the Sound option and "
 "try again."
@@ -216,25 +231,25 @@ msgstr ""
 "Nije moguće pripremiti zvučni izlaz BigNetScreen. Provjerite mogućnost "
 "„Zvuk“ i pokušajte ponovno."
 
-#: crates/nd-gui/src/app/dialogs.rs:141 crates/nd-gui/src/app/dialogs.rs:175
-#: crates/nd-gui/src/app/mod.rs:573 crates/nd-gui/src/app/wording.rs:68
+#: crates/nd-gui/src/app/dialogs.rs:182 crates/nd-gui/src/app/wording.rs:80
 msgid "Could not save settings"
 msgstr "Nije moguće spremiti postavke"
 
-#: crates/nd-gui/src/pages/options.rs:857
+#: crates/nd-gui/src/pages/options.rs:888
 msgid "Custom size"
 msgstr "Prilagođena veličina"
 
-#: crates/nd-gui/src/pages/options.rs:303
+#: crates/nd-gui/src/pages/options.rs:305
 msgid "Delay"
 msgstr "Kašnjenje"
 
-#: crates/nd-gui/src/app/mod.rs:232 crates/nd-gui/src/app/mod.rs:242
+#: crates/nd-gui/src/app/mod.rs:260
 msgid "Details"
 msgstr "Pojedinosti"
 
-#: crates/nd-gui/src/app/wording.rs:125
-msgid "Device discovery is unavailable. Open Details to see why."
+#: crates/nd-gui/src/app/wording.rs:137
+#, fuzzy
+msgid "Device discovery is unavailable. Open Discovery details to see why."
 msgstr ""
 "Otkrivanje uređaja nije dostupno. Otvorite „Pojedinosti“ da biste vidjeli "
 "razlog."
@@ -243,23 +258,28 @@ msgstr ""
 msgid "Device discovery problems"
 msgstr "Problemi s otkrivanjem uređaja"
 
-#: crates/nd-gui/src/pages/share.rs:197
+#: crates/nd-gui/src/pages/share.rs:222
 msgid "Devices nearby"
 msgstr "Uređaji u blizini"
 
-#: crates/nd-gui/src/pages/device_row.rs:155
+#: crates/nd-gui/src/pages/device_row.rs:164
 msgid "Did not prove it is the same device used before"
 msgstr "Nije potvrdio da je isti uređaj kao prije"
 
-#: crates/nd-gui/src/pages/settings.rs:75
+#: crates/nd-gui/src/pages/settings.rs:82
 msgid "Discovery and devices"
 msgstr "Otkrivanje i uređaji"
 
-#: crates/nd-gui/src/pages/mod.rs:96 crates/nd-gui/src/pages/mod.rs:264
+#: crates/nd-gui/src/app/mod.rs:250
+#, fuzzy
+msgid "Discovery details"
+msgstr "Otkrivanje i uređaji"
+
+#: crates/nd-gui/src/pages/mod.rs:96 crates/nd-gui/src/pages/mod.rs:296
 msgid "Discovery only"
 msgstr "Samo otkrivanje"
 
-#: crates/nd-gui/src/pages/settings.rs:123
+#: crates/nd-gui/src/pages/settings.rs:130
 msgid ""
 "Encode on the graphics card, which is faster and uses far less processor. "
 "Turn it off if the picture arrives wrong, broken or not at all."
@@ -267,11 +287,11 @@ msgstr ""
 "Kodiranje na grafičkoj kartici brže je i znatno manje opterećuje procesor. "
 "Isključite ga ako slika stiže pogrešna, oštećena ili uopće ne stiže."
 
-#: crates/nd-gui/src/app/wording.rs:133
+#: crates/nd-gui/src/app/wording.rs:145
 msgid "Enter the PIN shown on the computer that is sharing."
 msgstr "Upišite PIN prikazan na računalu koje dijeli sliku."
 
-#: crates/nd-gui/src/pages/settings.rs:219
+#: crates/nd-gui/src/pages/settings.rs:224
 msgid ""
 "Every setting returns to its default, including this computer's name and the "
 "fixed port."
@@ -279,11 +299,11 @@ msgstr ""
 "Sve postavke vraćaju se na zadane vrijednosti, uključujući naziv ovog "
 "računala i fiksni port."
 
-#: crates/nd-gui/src/pages/options.rs:503
+#: crates/nd-gui/src/pages/options.rs:517
 msgid "Everything on your screen, as you see it"
 msgstr "Sve na vašem zaslonu, kako ga vidite"
 
-#: crates/nd-gui/src/pages/options.rs:560
+#: crates/nd-gui/src/pages/options.rs:574
 msgid "Everything this computer plays, notifications included"
 msgstr "Sve što ovo računalo reproducira, uključujući obavijesti"
 
@@ -291,16 +311,16 @@ msgstr "Sve što ovo računalo reproducira, uključujući obavijesti"
 msgid "Extra screen"
 msgstr "Dodatni zaslon"
 
-#: crates/nd-gui/src/pages/mod.rs:93 crates/nd-gui/src/pages/mod.rs:173
+#: crates/nd-gui/src/pages/mod.rs:93 crates/nd-gui/src/pages/mod.rs:174
 msgid "Failed"
 msgstr "Neuspješno"
 
-#: crates/nd-gui/src/pages/options.rs:48 crates/nd-gui/src/pages/share.rs:250
+#: crates/nd-gui/src/pages/options.rs:48 crates/nd-gui/src/pages/share.rs:279
 msgid "Files"
 msgstr "Datoteke"
 
-#: crates/nd-gui/src/pages/options.rs:264
-#: crates/nd-gui/src/pages/options.rs:450
+#: crates/nd-gui/src/pages/options.rs:266
+#: crates/nd-gui/src/pages/options.rs:453
 msgid "Film"
 msgstr "Film"
 
@@ -308,20 +328,23 @@ msgstr "Film"
 msgid "Finished"
 msgstr "Završeno"
 
-#: crates/nd-gui/src/pages/settings.rs:133
-#: crates/nd-gui/src/pages/settings.rs:142
+#: crates/nd-gui/src/pages/settings.rs:141
 msgid "Fixed port"
 msgstr "Fiksni port"
 
-#: crates/nd-gui/src/pages/share.rs:301
+#: crates/nd-gui/src/pages/share.rs:338
 msgid "For OBS and other video production software on the network"
 msgstr "Za OBS i drugi softver za video produkciju u mreži"
 
-#: crates/nd-gui/src/pages/options.rs:261
+#: crates/nd-gui/src/pages/options.rs:462
+msgid "For files, used only when this computer converts them"
+msgstr ""
+
+#: crates/nd-gui/src/pages/options.rs:263
 msgid "For using the computer on the big screen"
 msgstr "Za rad na računalu preko velikog zaslona"
 
-#: crates/nd-gui/src/pages/device_row.rs:90
+#: crates/nd-gui/src/pages/device_row.rs:94
 msgid ""
 "Forget the device remembered for this receiver and trust the one that "
 "answers next"
@@ -329,36 +352,36 @@ msgstr ""
 "Zaboravi uređaj zapamćen za ovaj prijamnik i vjeruj onome koji se sljedeći "
 "javi"
 
-#: crates/nd-gui/src/pages/media/mod.rs:243
-#: crates/nd-gui/src/pages/media/mod.rs:736
+#: crates/nd-gui/src/pages/media/mod.rs:246
+#: crates/nd-gui/src/pages/media/mod.rs:741
 msgid "Forward 10 seconds"
 msgstr "Naprijed 10 sekundi"
 
-#: crates/nd-gui/src/pages/options.rs:688
+#: crates/nd-gui/src/pages/options.rs:702
 msgid "Frames per second"
 msgstr "Sličice u sekundi"
 
-#: crates/nd-gui/src/app/dialogs.rs:39
-msgid "Got it"
-msgstr "Razumijem"
-
-#: crates/nd-gui/src/pages/settings.rs:121
+#: crates/nd-gui/src/pages/settings.rs:128
 msgid "Hardware acceleration"
 msgstr "Hardversko ubrzanje"
 
-#: crates/nd-gui/src/pages/options.rs:671
+#: crates/nd-gui/src/pages/options.rs:685
 msgid "Height (pixels)"
 msgstr "Visina (u pikselima)"
 
-#: crates/nd-gui/src/pages/options.rs:854
+#: crates/nd-gui/src/app/dialogs.rs:40
+msgid "Hide this warning"
+msgstr ""
+
+#: crates/nd-gui/src/pages/options.rs:885
 msgid "High (1080p)"
 msgstr "Visoka (1080p)"
 
-#: crates/nd-gui/src/app/dialogs.rs:275
+#: crates/nd-gui/src/app/dialogs.rs:326
 msgid "Install"
 msgstr "Instaliraj"
 
-#: crates/nd-gui/src/app/dialogs.rs:229
+#: crates/nd-gui/src/app/dialogs.rs:280
 msgid ""
 "Installation failed or authentication was cancelled. You can try again or "
 "install the library manually."
@@ -366,31 +389,32 @@ msgstr ""
 "Instalacija nije uspjela ili je autentifikacija otkazana. Možete pokušati "
 "ponovno ili ručno instalirati biblioteku."
 
-#: crates/nd-gui/src/app/dialogs.rs:197
+#: crates/nd-gui/src/app/dialogs.rs:248
 msgid "Installing NDI…"
 msgstr "Instalacija NDI-ja…"
 
-#: crates/nd-gui/src/pages/media/mod.rs:539
+#: crates/nd-gui/src/pages/media/mod.rs:539 crates/nd-gui/src/pages/mod.rs:228
 msgid "Item {position} of {total}"
 msgstr "Stavka {position} od {total}"
 
-#: crates/nd-gui/src/app/dialogs.rs:157
-msgid "Keep Sharing"
-msgstr "Nastavi dijeliti"
-
-#: crates/nd-gui/src/app/dialogs.rs:178
+#: crates/nd-gui/src/app/dialogs.rs:228
 msgid "Keep open"
 msgstr "Ostavi otvoreno"
 
-#: crates/nd-gui/src/app/wording.rs:123
+#: crates/nd-gui/src/app/dialogs.rs:211
+#, fuzzy
+msgid "Keep sharing"
+msgstr "Nastavi dijeliti"
+
+#: crates/nd-gui/src/app/wording.rs:135
 msgid "Local network discovery is unavailable. Check your network connection."
 msgstr "Otkrivanje u lokalnoj mreži nije dostupno. Provjerite mrežnu vezu."
 
-#: crates/nd-gui/src/pages/settings.rs:86
-msgid "Local network only (Chromecast, DLNA, AirPlay)"
-msgstr "Samo lokalna mreža (Chromecast, DLNA, AirPlay)"
+#: crates/nd-gui/src/pages/settings.rs:92
+msgid "Local network only"
+msgstr ""
 
-#: crates/nd-gui/src/pages/settings.rs:100
+#: crates/nd-gui/src/pages/settings.rs:106
 msgid "Look for receivers as soon as the app starts"
 msgstr "Traži prijamnike čim se aplikacija pokrene"
 
@@ -398,56 +422,56 @@ msgstr "Traži prijamnike čim se aplikacija pokrene"
 msgid "Looking for files…"
 msgstr "Traženje datoteka…"
 
-#: crates/nd-gui/src/pages/mod.rs:297
+#: crates/nd-gui/src/pages/mod.rs:329
 msgid "Looking for receivers…"
 msgstr "Tražim prijamnike…"
 
-#: crates/nd-gui/src/pages/options.rs:260
-#: crates/nd-gui/src/pages/options.rs:448
+#: crates/nd-gui/src/pages/options.rs:262
+#: crates/nd-gui/src/pages/options.rs:451
 msgid "Low"
 msgstr "Nisko"
 
-#: crates/nd-gui/src/pages/options.rs:856
+#: crates/nd-gui/src/pages/options.rs:887
 msgid "Low (480p)"
 msgstr "Niska (480p)"
 
-#: crates/nd-gui/src/app/mod.rs:204
+#: crates/nd-gui/src/app/mod.rs:221
 msgid "Main menu"
 msgstr "Glavni izbornik"
 
-#: crates/nd-gui/src/pages/options.rs:852
+#: crates/nd-gui/src/pages/options.rs:883
 msgid "Maximum (2160p)"
 msgstr "Maksimalna (2160p)"
 
-#: crates/nd-gui/src/pages/mod.rs:221
+#: crates/nd-gui/src/pages/mod.rs:253
 msgid "Measuring…"
 msgstr "Mjerenje…"
 
-#: crates/nd-gui/src/pages/options.rs:855
+#: crates/nd-gui/src/pages/options.rs:886
 msgid "Medium (720p)"
 msgstr "Srednja (720p)"
 
-#: crates/nd-gui/src/pages/options.rs:285
+#: crates/nd-gui/src/pages/options.rs:287
 msgid "Microphone"
 msgstr "Mikrofon"
 
-#: crates/nd-gui/src/pages/options.rs:616
-#: crates/nd-gui/src/pages/options.rs:622
+#: crates/nd-gui/src/pages/options.rs:630
+#: crates/nd-gui/src/pages/options.rs:636
 msgid "Microphone volume"
 msgstr "Jačina mikrofona"
 
-#: crates/nd-gui/src/pages/mod.rs:145
+#: crates/nd-gui/src/pages/mod.rs:146
 msgid "Miracast"
 msgstr "Miracast"
 
-#: crates/nd-gui/src/app/wording.rs:103
+#: crates/nd-gui/src/app/wording.rs:115
 msgid ""
 "Miracast does not work in the Flatpak build (it needs the system "
 "NetworkManager)"
 msgstr ""
 "Miracast ne radi u Flatpak verziji (potreban je sistemski NetworkManager)"
 
-#: crates/nd-gui/src/app/wording.rs:118
+#: crates/nd-gui/src/app/wording.rs:130
 msgid ""
 "Miracast is unavailable. Check that Wi-Fi is enabled, or share with a web "
 "browser."
@@ -455,7 +479,7 @@ msgstr ""
 "Miracast nije dostupan. Provjerite je li Wi-Fi uključen ili dijelite putem "
 "web preglednika."
 
-#: crates/nd-gui/src/app/wording.rs:110
+#: crates/nd-gui/src/app/wording.rs:122
 msgid ""
 "Miracast needs a Wi-Fi adapter, and this computer has none. Casting over the "
 "network still works."
@@ -463,40 +487,40 @@ msgstr ""
 "Miracast zahtijeva Wi-Fi adapter, a ovo računalo ga nema. Slanje putem mreže "
 "i dalje radi."
 
-#: crates/nd-gui/src/pages/settings.rs:85
+#: crates/nd-gui/src/pages/settings.rs:91
 msgid "Miracast only"
 msgstr "Samo Miracast"
 
-#: crates/nd-gui/src/app/wording.rs:116
+#: crates/nd-gui/src/app/wording.rs:128
 msgid "Miracast unavailable: this Wi-Fi card does not support Wi-Fi Direct"
 msgstr "Miracast nije dostupan: ova Wi-Fi kartica ne podržava Wi-Fi Direct"
 
-#: crates/nd-gui/src/pages/options.rs:607
+#: crates/nd-gui/src/pages/options.rs:621
 msgid "Mix your voice into what is sent"
 msgstr "Umiješaj svoj glas u ono što se šalje"
 
-#: crates/nd-gui/src/app/dialogs.rs:90
+#: crates/nd-gui/src/app/dialogs.rs:95
 msgid ""
 "More than one screen is connected. The receiver shows the one you choose."
 msgstr "Povezano je više zaslona. Prijamnik prikazuje onaj koji odaberete."
 
-#: crates/nd-gui/src/pages/media/mod.rs:295
+#: crates/nd-gui/src/pages/media/mod.rs:298
 msgid "Music"
 msgstr "Glazba"
 
-#: crates/nd-gui/src/pages/share.rs:300
+#: crates/nd-gui/src/pages/share.rs:337
 msgid "NDI"
 msgstr "NDI"
 
-#: crates/nd-gui/src/app/dialogs.rs:228
+#: crates/nd-gui/src/app/dialogs.rs:279
 msgid "NDI installation did not finish"
 msgstr "Instalacija NDI-ja nije dovršena"
 
-#: crates/nd-gui/src/app/dialogs.rs:222
+#: crates/nd-gui/src/app/dialogs.rs:273
 msgid "NDI installed"
 msgstr "NDI je instaliran"
 
-#: crates/nd-gui/src/app/dialogs.rs:263
+#: crates/nd-gui/src/app/dialogs.rs:314
 msgid ""
 "NDI needs a proprietary library that is not included with BigNetScreen. "
 "Install ndi-sdk from the AUR and the required build tools? Your system will "
@@ -507,36 +531,37 @@ msgstr ""
 "će zatražiti administratorsku autentifikaciju. Ostali načini dijeljenja rade "
 "i bez te biblioteke."
 
-#: crates/nd-gui/src/app/dialogs.rs:267
+#: crates/nd-gui/src/app/dialogs.rs:318
+#, fuzzy
 msgid ""
 "NDI needs a proprietary library that is not included with BigNetScreen. "
-"Install the NDI 5 or 6 runtime for your distribution, then restart the app. "
-"Other sharing methods work without it."
+"Install the NDI 5 or 6 runtime for your distribution, then share with NDI "
+"again. Other sharing methods work without it."
 msgstr ""
 "NDI zahtijeva vlasničku biblioteku koja nije uključena u BigNetScreen. "
 "Instalirajte runtime NDI 5 ili 6 za svoju distribuciju, a zatim ponovno "
 "pokrenite aplikaciju. Ostali načini dijeljenja rade i bez te biblioteke."
 
-#: crates/nd-gui/src/app/dialogs.rs:271 crates/nd-gui/src/app/wording.rs:28
+#: crates/nd-gui/src/app/dialogs.rs:322 crates/nd-gui/src/app/wording.rs:31
 msgid "NDI runtime required"
 msgstr "Potrebno je NDI izvršno okruženje"
 
-#: crates/nd-gui/src/app/dialogs.rs:282
+#: crates/nd-gui/src/app/dialogs.rs:336
 msgid "NDI setup"
 msgstr "Postavljanje NDI-ja"
 
-#: crates/nd-gui/src/app/wording.rs:79
+#: crates/nd-gui/src/app/wording.rs:91
 msgid "NDI support could not be loaded. Reinstall BigNetScreen to restore it."
 msgstr ""
 "Nije moguće učitati podršku za NDI. Ponovno instalirajte BigNetScreen da "
 "biste je vratili."
 
-#: crates/nd-gui/src/pages/mod.rs:219
+#: crates/nd-gui/src/pages/mod.rs:251
 msgid "Network response: {} ms. This is not the picture delay."
 msgstr "Odziv mreže: {} ms. To nije kašnjenje slike."
 
-#: crates/nd-gui/src/pages/media/mod.rs:250
-#: crates/nd-gui/src/pages/media/mod.rs:737
+#: crates/nd-gui/src/pages/media/mod.rs:253
+#: crates/nd-gui/src/pages/media/mod.rs:742
 msgid "Next file"
 msgstr "Sljedeća datoteka"
 
@@ -552,15 +577,16 @@ msgstr ""
 "Nema fotografija u mapi {}. Upotrijebite „Odaberi datoteke“ da biste ih "
 "odabrali s drugog mjesta."
 
-#: crates/nd-gui/src/app/wording.rs:23 crates/nd-gui/src/pages/mod.rs:299
+#: crates/nd-gui/src/app/wording.rs:26 crates/nd-gui/src/app/wording.rs:222
+#: crates/nd-gui/src/pages/mod.rs:331
 msgid "No receivers found"
 msgstr "Nisu pronađeni prijamnici"
 
-#: crates/nd-gui/src/pages/mod.rs:127
+#: crates/nd-gui/src/pages/mod.rs:128
 msgid "No receivers yet"
 msgstr "Još nema prijamnika"
 
-#: crates/nd-gui/src/pages/options.rs:556
+#: crates/nd-gui/src/pages/options.rs:570
 msgid "No sound"
 msgstr "Bez zvuka"
 
@@ -570,34 +596,34 @@ msgstr ""
 "Nema videozapisa u mapi {}. Upotrijebite „Odaberi datoteke“ da biste ih "
 "odabrali s drugog mjesta."
 
-#: crates/nd-gui/src/pages/options.rs:458
-#: crates/nd-gui/src/pages/options.rs:742
+#: crates/nd-gui/src/pages/options.rs:461
+#: crates/nd-gui/src/pages/options.rs:763
 msgid "Not used for files"
 msgstr "Ne primjenjuje se na datoteke"
 
-#: crates/nd-gui/src/pages/media/mod.rs:213
+#: crates/nd-gui/src/pages/media/mod.rs:216
 msgid "Now playing"
 msgstr "Trenutačno se reproducira"
 
-#: crates/nd-gui/src/pages/options.rs:588
-#: crates/nd-gui/src/pages/options.rs:606
-#: crates/nd-gui/src/pages/options.rs:640
+#: crates/nd-gui/src/pages/options.rs:602
+#: crates/nd-gui/src/pages/options.rs:620
+#: crates/nd-gui/src/pages/options.rs:654
 msgid "Off"
 msgstr "Isključeno"
 
-#: crates/nd-gui/src/pages/options.rs:607
+#: crates/nd-gui/src/pages/options.rs:621
 msgid "On"
 msgstr "Uključeno"
 
-#: crates/nd-gui/src/pages/share.rs:142
+#: crates/nd-gui/src/pages/share.rs:154
 msgid "On the TV, phone or computer, open:"
 msgstr "Na televizoru, telefonu ili računalu otvorite:"
 
-#: crates/nd-gui/src/pages/options.rs:564
+#: crates/nd-gui/src/pages/options.rs:578
 msgid "Only chosen applications"
 msgstr "Samo odabrane aplikacije"
 
-#: crates/nd-gui/src/pages/share.rs:236
+#: crates/nd-gui/src/pages/share.rs:265
 msgid ""
 "Only receivers that play files are listed: Chromecast, DLNA televisions and "
 "Miracast."
@@ -605,102 +631,108 @@ msgstr ""
 "Prikazuju se samo prijamnici koji reproduciraju datoteke: Chromecast, DLNA "
 "televizori i Miracast."
 
-#: crates/nd-gui/src/pages/options.rs:507
+#: crates/nd-gui/src/pages/options.rs:521
 msgid "Only the window you pick; the rest stays private"
 msgstr "Samo prozor koji odaberete; ostalo ostaje privatno"
 
-#: crates/nd-gui/src/pages/options.rs:571
+#: crates/nd-gui/src/pages/options.rs:585
 msgid "Open sound settings"
 msgstr "Otvori postavke zvuka"
 
-#: crates/nd-gui/src/pages/options.rs:877
+#: crates/nd-gui/src/pages/options.rs:908
 msgid "Open your desktop's sound settings to choose the BigNetScreen output."
 msgstr ""
 "Otvorite postavke zvuka svojeg radnog okruženja i odaberite izlaz "
 "BigNetScreen."
 
-#: crates/nd-gui/src/pages/mod.rs:169
+#: crates/nd-gui/src/pages/mod.rs:170
 msgid "Opening the firewall port…"
 msgstr "Otvaranje porta na vatrozidu…"
 
-#: crates/nd-gui/src/pages/share.rs:265
+#: crates/nd-gui/src/pages/share.rs:294
 msgid "Other ways to share"
 msgstr "Drugi načini dijeljenja"
 
-#: crates/nd-gui/src/pages/media/mod.rs:236
+#: crates/nd-gui/src/pages/media/mod.rs:239
 msgid "Pause"
 msgstr "Pauziraj"
 
-#: crates/nd-gui/src/pages/media/mod.rs:295
+#: crates/nd-gui/src/pages/media/mod.rs:298
 msgid "Photos"
 msgstr "Fotografije"
 
-#: crates/nd-gui/src/pages/options.rs:515
+#: crates/nd-gui/src/pages/options.rs:529
 msgid "Photos, videos and music, played by the receiver"
 msgstr "Fotografije, videozapisi i glazba koje reproducira prijamnik"
 
-#: crates/nd-gui/src/pages/settings.rs:79
-msgid "Preferred protocol"
-msgstr "Željeni protokol"
-
-#: crates/nd-gui/src/pages/mod.rs:171
+#: crates/nd-gui/src/pages/mod.rs:172
 msgid "Preparing the video…"
 msgstr "Priprema videozapisa…"
 
-#: crates/nd-gui/src/pages/share.rs:313
+#: crates/nd-gui/src/pages/share.rs:350
 msgid "Publish with NDI"
 msgstr "Objavi putem NDI-ja"
 
-#: crates/nd-gui/src/pages/options.rs:294
+#: crates/nd-gui/src/pages/share.rs:204
+#, fuzzy
+msgid "QR code that opens the address"
+msgstr "Kopiraj adresu"
+
+#: crates/nd-gui/src/pages/options.rs:296
 msgid "Quality"
 msgstr "Kvaliteta"
 
-#: crates/nd-gui/src/pages/media/mod.rs:157
+#: crates/nd-gui/src/pages/media/mod.rs:160
 msgid "Queue"
 msgstr "Red čekanja"
 
-#: crates/nd-gui/src/app/mod.rs:667 crates/nd-gui/src/pages/mod.rs:308
+#: crates/nd-gui/src/pages/settings.rs:86
+#, fuzzy
+msgid "Receivers to look for"
+msgstr "Koju vrstu prijamnika tražiti"
+
+#: crates/nd-gui/src/app/mod.rs:708 crates/nd-gui/src/pages/mod.rs:340
 msgid "Reconnecting to the sharing service…"
 msgstr "Ponovno povezivanje s uslugom dijeljenja…"
 
-#: crates/nd-gui/src/pages/media/queue.rs:79
+#: crates/nd-gui/src/pages/media/queue.rs:78
 msgid "Remove from queue"
 msgstr "Ukloni iz reda čekanja"
 
-#: crates/nd-gui/src/pages/settings.rs:224
+#: crates/nd-gui/src/pages/settings.rs:229
 msgid "Restore"
 msgstr "Vrati"
 
-#: crates/nd-gui/src/pages/settings.rs:218
+#: crates/nd-gui/src/pages/settings.rs:223
 msgid "Restore default settings?"
 msgstr "Vratiti zadane postavke?"
 
-#: crates/nd-gui/src/pages/settings.rs:175
+#: crates/nd-gui/src/pages/settings.rs:176
 msgid "Restore defaults"
 msgstr "Vrati zadane postavke"
 
-#: crates/nd-gui/src/pages/media/mod.rs:236
-#: crates/nd-gui/src/pages/media/mod.rs:734
+#: crates/nd-gui/src/pages/media/mod.rs:239
+#: crates/nd-gui/src/pages/media/mod.rs:739
 msgid "Resume"
 msgstr "Nastavi"
 
-#: crates/nd-gui/src/app/mod.rs:216
+#: crates/nd-gui/src/app/mod.rs:233
 msgid "Search"
 msgstr "Traži"
 
-#: crates/nd-gui/src/app/mod.rs:212
+#: crates/nd-gui/src/app/mod.rs:229
 msgid "Search for devices again (F5)"
 msgstr "Ponovno traži uređaje (F5)"
 
-#: crates/nd-gui/src/app/mod.rs:543 crates/nd-gui/src/app/wording.rs:16
+#: crates/nd-gui/src/app/mod.rs:589 crates/nd-gui/src/app/wording.rs:21
 msgid "Searching…"
 msgstr "Pretraživanje…"
 
-#: crates/nd-gui/src/pages/media/mod.rs:112
+#: crates/nd-gui/src/pages/media/mod.rs:115
 msgid "Select files"
 msgstr "Odaberi datoteke"
 
-#: crates/nd-gui/src/pages/share.rs:485
+#: crates/nd-gui/src/pages/share.rs:557
 msgid "Select files below first"
 msgstr "Najprije odaberite datoteke u nastavku"
 
@@ -708,59 +740,59 @@ msgstr "Najprije odaberite datoteke u nastavku"
 msgid "Select files, then choose Share on a device above."
 msgstr "Odaberite datoteke, a zatim odaberite „Dijeli“ kod uređaja iznad."
 
-#: crates/nd-gui/src/pages/media/library.rs:57
+#: crates/nd-gui/src/pages/media/library.rs:92
 msgid "Select up to {} file at a time."
 msgid_plural "Select up to {} files at a time."
 msgstr[0] "Odjednom možete odabrati najviše {} datoteku."
 msgstr[1] "Odjednom možete odabrati najviše {} datoteke."
 msgstr[2] "Odjednom možete odabrati najviše {} datoteka."
 
-#: crates/nd-gui/src/app/wording.rs:27
+#: crates/nd-gui/src/app/wording.rs:30 crates/nd-gui/src/pages/mod.rs:234
 msgid "Sending files…"
 msgstr "Slanje datoteka…"
 
-#: crates/nd-gui/src/app/dialogs.rs:130 crates/nd-gui/src/app/mod.rs:487
-#: crates/nd-gui/src/app/mod.rs:695
+#: crates/nd-gui/src/app/dialogs.rs:164 crates/nd-gui/src/app/mod.rs:517
+#: crates/nd-gui/src/app/mod.rs:743
 msgid "Settings"
 msgstr "Postavke"
 
-#: crates/nd-gui/src/pages/device_row.rs:83
-#: crates/nd-gui/src/pages/options.rs:273 crates/nd-gui/src/pages/share.rs:293
-#: crates/nd-gui/src/pages/share.rs:312
+#: crates/nd-gui/src/pages/device_row.rs:87
+#: crates/nd-gui/src/pages/options.rs:275 crates/nd-gui/src/pages/share.rs:326
+#: crates/nd-gui/src/pages/share.rs:349
 msgid "Share"
 msgstr "Dijeli"
 
-#: crates/nd-gui/src/pages/device_row.rs:98
+#: crates/nd-gui/src/pages/device_row.rs:102
 msgid "Share to {}"
 msgstr "Dijeli na {}"
 
-#: crates/nd-gui/src/pages/share.rs:294
+#: crates/nd-gui/src/pages/share.rs:327
 msgid "Share with a web browser"
 msgstr "Dijeli putem web preglednika"
 
-#: crates/nd-gui/src/app/dialogs.rs:296
+#: crates/nd-gui/src/app/dialogs.rs:350
 msgid "Share your screen with TVs, projectors and web browsers"
 msgstr "Dijelite zaslon s televizorima, projektorima i web preglednicima"
 
-#: crates/nd-gui/src/app/dialogs.rs:126
+#: crates/nd-gui/src/app/dialogs.rs:159
 msgid "Sharing could not be completed"
 msgstr "Dijeljenje nije moguće dovršiti"
 
-#: crates/nd-gui/src/app/wording.rs:57 crates/nd-gui/src/app/wording.rs:229
+#: crates/nd-gui/src/app/wording.rs:60 crates/nd-gui/src/app/wording.rs:253
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr ""
 "Dijeljenje nije moguće dovršiti. Otvorite „Pojedinosti“ da biste vidjeli "
 "razlog."
 
-#: crates/nd-gui/src/app/wording.rs:29
+#: crates/nd-gui/src/app/session.rs:244 crates/nd-gui/src/app/wording.rs:32
 msgid "Sharing failed"
 msgstr "Dijeljenje nije uspjelo"
 
-#: crates/nd-gui/src/app/mod.rs:664
+#: crates/nd-gui/src/app/mod.rs:705
 msgid "Sharing service not installed"
 msgstr "Usluga dijeljenja nije instalirana"
 
-#: crates/nd-gui/src/app/wording.rs:84
+#: crates/nd-gui/src/app/wording.rs:96
 msgid ""
 "Sharing with a web browser needs GStreamer's WebRTC plugins, which this "
 "system does not have."
@@ -768,73 +800,76 @@ msgstr ""
 "Dijeljenje putem web preglednika zahtijeva WebRTC priključke za GStreamer, a "
 "ovaj ih sustav nema."
 
-#: crates/nd-gui/src/app/mod.rs:192
+#: crates/nd-gui/src/app/mod.rs:209
 msgid "Show the options"
 msgstr "Prikaži mogućnosti"
 
-#: crates/nd-gui/src/pages/options.rs:264
+#: crates/nd-gui/src/pages/options.rs:266
 msgid "Smoothest, for watching"
 msgstr "Najglađe, za gledanje"
 
-#: crates/nd-gui/src/pages/options.rs:279
+#: crates/nd-gui/src/pages/options.rs:281
 msgid "Sound"
 msgstr "Zvuk"
 
-#: crates/nd-gui/src/pages/options.rs:891
+#: crates/nd-gui/src/pages/options.rs:922
 msgid "Sound settings"
 msgstr "Postavke zvuka"
 
-#: crates/nd-gui/src/app/dialogs.rs:158
-msgid "Stop and Switch"
-msgstr "Zaustavi i prebaci"
-
-#: crates/nd-gui/src/pages/media/mod.rs:165
+#: crates/nd-gui/src/pages/media/mod.rs:168
 msgid "Stop and clear queue"
 msgstr "Zaustavi i očisti red čekanja"
 
-#: crates/nd-gui/src/pages/media/mod.rs:258
+#: crates/nd-gui/src/app/dialogs.rs:212
+#, fuzzy
+msgid "Stop and switch"
+msgstr "Zaustavi i prebaci"
+
+#: crates/nd-gui/src/pages/media/mod.rs:261
 msgid "Stop sending"
 msgstr "Zaustavi slanje"
 
-#: crates/nd-gui/src/pages/share.rs:188
+#: crates/nd-gui/src/pages/share.rs:211
 msgid "Stop sharing"
 msgstr "Zaustavi dijeljenje"
 
-#: crates/nd-gui/src/pages/options.rs:457
+#: crates/nd-gui/src/pages/options.rs:460
 msgid "Stop sharing to change it"
 msgstr "Zaustavite dijeljenje da biste to promijenili"
 
-#: crates/nd-gui/src/app/dialogs.rs:154
+#: crates/nd-gui/src/app/dialogs.rs:208
 msgid "Stop the current sharing?"
 msgstr "Zaustaviti trenutno dijeljenje?"
 
-#: crates/nd-gui/src/app/mod.rs:535 crates/nd-gui/src/app/wording.rs:26
+#: crates/nd-gui/src/app/mod.rs:581 crates/nd-gui/src/app/service_link.rs:210
+#: crates/nd-gui/src/app/service_link.rs:333
+#: crates/nd-gui/src/app/wording.rs:29 crates/nd-gui/src/pages/mod.rs:232
 msgid "Stopping…"
 msgstr "Zaustavljanje…"
 
-#: crates/nd-gui/src/pages/mod.rs:172
+#: crates/nd-gui/src/app/service_link.rs:330 crates/nd-gui/src/pages/mod.rs:173
 msgid "Streaming"
 msgstr "Prijenos uživo"
 
-#: crates/nd-gui/src/app/wording.rs:152
+#: crates/nd-gui/src/app/wording.rs:164
 msgid "Tap or click the picture for full screen."
 msgstr "Dodirnite ili kliknite sliku za prikaz preko cijelog zaslona."
 
-#: crates/nd-gui/src/pages/mod.rs:146
+#: crates/nd-gui/src/pages/mod.rs:147
 msgid "Test"
 msgstr "Test"
 
-#: crates/nd-gui/src/app/wording.rs:138
+#: crates/nd-gui/src/app/wording.rs:150
 msgid "That PIN is not right. Check the computer's screen."
 msgstr "PIN nije točan. Provjerite zaslon računala."
 
-#: crates/nd-gui/src/app/wording.rs:73
+#: crates/nd-gui/src/app/wording.rs:85
 msgid ""
 "That device is no longer available. Search for devices and pick it again."
 msgstr ""
 "Taj uređaj više nije dostupan. Potražite uređaje i ponovno ga odaberite."
 
-#: crates/nd-gui/src/app/wording.rs:81
+#: crates/nd-gui/src/app/wording.rs:93
 msgid ""
 "The NDI runtime does not support this processor, so installing it again will "
 "not help."
@@ -842,7 +877,7 @@ msgstr ""
 "Izvršno okruženje NDI ne podržava ovaj procesor pa ponovna instalacija neće "
 "pomoći."
 
-#: crates/nd-gui/src/app/dialogs.rs:142
+#: crates/nd-gui/src/app/dialogs.rs:183
 msgid ""
 "The changes apply until BigNetScreen closes. Check that your configuration "
 "folder can be written."
@@ -850,23 +885,28 @@ msgstr ""
 "Promjene vrijede dok se BigNetScreen ne zatvori. Provjerite može li se "
 "pisati u vašu mapu s konfiguracijom."
 
-#: crates/nd-gui/src/app/dialogs.rs:155
+#: crates/nd-gui/src/app/dialogs.rs:209
 msgid "The current sharing stops before the new one starts."
 msgstr "Trenutno dijeljenje zaustavlja se prije početka novog."
 
-#: crates/nd-gui/src/pages/options.rs:263
+#: crates/nd-gui/src/pages/options.rs:265
 msgid "The default"
 msgstr "Zadano"
 
-#: crates/nd-gui/src/app/mod.rs:557
+#: crates/nd-gui/src/app/mod.rs:604
 msgid "The details below say what went wrong."
 msgstr "Pojedinosti u nastavku navode što nije u redu."
 
-#: crates/nd-gui/src/pages/share.rs:458
+#: crates/nd-gui/src/pages/share.rs:511
 msgid "The device that answers on the next connection will be trusted"
 msgstr "Uređaj koji se javi pri sljedećem povezivanju smatrat će se pouzdanim"
 
-#: crates/nd-gui/src/pages/options.rs:295
+#: crates/nd-gui/src/pages/media/mod.rs:527
+#, fuzzy
+msgid "The files could not be played."
+msgstr "Dijeljenje nije moguće dovršiti"
+
+#: crates/nd-gui/src/pages/options.rs:297
 msgid ""
 "The largest picture sent; a smaller screen is sent as it is. Many Chromecast "
 "models stay at 1080p and 30 frames per second."
@@ -874,7 +914,7 @@ msgstr ""
 "Najveća slika koja se šalje; manji zaslon šalje se kakav jest. Mnogi modeli "
 "Chromecasta ostaju na 1080p i 30 sličica u sekundi."
 
-#: crates/nd-gui/src/pages/share.rs:414
+#: crates/nd-gui/src/pages/share.rs:466
 msgid ""
 "The next device that answers for this receiver will be trusted and "
 "remembered. Do this only if you replaced or reset it and nobody else can "
@@ -884,37 +924,43 @@ msgstr ""
 "bit će zapamćen. To učinite samo ako ste uređaj zamijenili ili vratili na "
 "tvorničke postavke i nitko drugi nema pristup ovoj mreži."
 
-#: crates/nd-gui/src/pages/mod.rs:216
+#: crates/nd-gui/src/pages/media/mod.rs:547
+#, fuzzy
+msgid "The receiver did not accept that."
+msgstr "Prijamnik nije odgovorio na provjeru veze"
+
+#: crates/nd-gui/src/pages/mod.rs:248
 msgid "The receiver did not answer the connection check"
 msgstr "Prijamnik nije odgovorio na provjeru veze"
 
-#: crates/nd-gui/src/app/wording.rs:149
+#: crates/nd-gui/src/app/wording.rs:161
 msgid "The sharing has ended."
 msgstr "Dijeljenje je završeno."
 
-#: crates/nd-gui/src/pages/mod.rs:310
+#: crates/nd-gui/src/pages/mod.rs:342
 msgid "The sharing service is not installed"
 msgstr "Usluga dijeljenja nije instalirana"
 
-#: crates/nd-gui/src/pages/options.rs:280
+#: crates/nd-gui/src/pages/options.rs:282
 msgid "The sound that goes with the picture."
 msgstr "Zvuk koji prati sliku."
 
-#: crates/nd-gui/src/pages/settings.rs:108
-msgid "This computer's name"
+#: crates/nd-gui/src/pages/settings.rs:114
+#, fuzzy
+msgid "This computer's name ({} when empty)"
 msgstr "Naziv ovog računala"
 
-#: crates/nd-gui/src/pages/options.rs:522
+#: crates/nd-gui/src/pages/options.rs:536
 msgid "This desktop cannot create an extra screen."
 msgstr "Ovo radno okruženje ne može stvoriti dodatni zaslon."
 
-#: crates/nd-gui/src/app/wording.rs:76
+#: crates/nd-gui/src/app/wording.rs:88
 msgid ""
 "This device can be found on the network, but BigNetScreen cannot share to it."
 msgstr ""
 "Ovaj se uređaj vidi u mreži, ali BigNetScreen ne može dijeliti na njega."
 
-#: crates/nd-gui/src/app/wording.rs:89
+#: crates/nd-gui/src/app/wording.rs:101
 msgid ""
 "This receiver did not prove it is the same device used before, so the screen "
 "was not sent. Someone on the network may be impersonating it. If you "
@@ -925,24 +971,29 @@ msgstr ""
 "zamijenili ili vratili na tvorničke postavke, odaberite „Ponovno vjeruj“ u "
 "njegovu retku."
 
-#: crates/nd-gui/src/app/wording.rs:142
-msgid "Too many attempts. Wait half a minute and try again."
+#: crates/nd-gui/src/app/wording.rs:67
+msgid "This receiver may not be the device used before. Open Details."
+msgstr ""
+
+#: crates/nd-gui/src/app/wording.rs:154
+#, fuzzy
+msgid "Too many attempts. Wait a while and try again."
 msgstr "Previše pokušaja. Pričekajte pola minute i pokušajte ponovno."
 
-#: crates/nd-gui/src/pages/device_row.rs:82
-#: crates/nd-gui/src/pages/share.rs:421
+#: crates/nd-gui/src/pages/device_row.rs:86
+#: crates/nd-gui/src/pages/share.rs:473
 msgid "Trust again"
 msgstr "Ponovno vjeruj"
 
-#: crates/nd-gui/src/pages/share.rs:413
+#: crates/nd-gui/src/pages/share.rs:465
 msgid "Trust this receiver again?"
 msgstr "Ponovno vjerovati ovom prijamniku?"
 
-#: crates/nd-gui/src/pages/device_row.rs:97
+#: crates/nd-gui/src/pages/device_row.rs:101
 msgid "Trust {} again"
 msgstr "Ponovno vjeruj prijamniku {}"
 
-#: crates/nd-gui/src/pages/mod.rs:300
+#: crates/nd-gui/src/pages/mod.rs:332
 msgid ""
 "Turn on your TV or projector and open screen mirroring, or share with a web "
 "browser."
@@ -950,40 +1001,36 @@ msgstr ""
 "Uključite televizor ili projektor i pokrenite zrcaljenje zaslona ili "
 "dijelite putem web preglednika."
 
-#: crates/nd-gui/src/pages/options.rs:853
+#: crates/nd-gui/src/pages/options.rs:884
 msgid "Very high (1440p)"
 msgstr "Vrlo visoka (1440p)"
 
-#: crates/nd-gui/src/pages/media/mod.rs:295
+#: crates/nd-gui/src/pages/media/mod.rs:298
 msgid "Videos"
 msgstr "Videozapisi"
 
-#: crates/nd-gui/src/app/dialogs.rs:280
+#: crates/nd-gui/src/app/dialogs.rs:331
 msgid "View ndi-sdk in the AUR"
 msgstr "Prikaži ndi-sdk u AUR-u"
 
-#: crates/nd-gui/src/pages/mod.rs:170
+#: crates/nd-gui/src/pages/mod.rs:171
 msgid "Waiting for the receiver…"
 msgstr "Čekanje na prijamnik…"
 
-#: crates/nd-gui/src/app/wording.rs:135
+#: crates/nd-gui/src/app/wording.rs:147
 msgid "Watch"
 msgstr "Gledaj"
 
-#: crates/nd-gui/src/pages/mod.rs:143 crates/nd-gui/src/pages/share.rs:281
+#: crates/nd-gui/src/pages/mod.rs:144 crates/nd-gui/src/pages/share.rs:314
 msgid "Web browser"
 msgstr "Web preglednik"
 
-#: crates/nd-gui/src/pages/options.rs:274
+#: crates/nd-gui/src/pages/options.rs:276
 msgid "What the receiver shows. Choose before picking where to share."
 msgstr ""
 "Što prijamnik prikazuje. Odaberite prije nego što odlučite gdje dijeliti."
 
-#: crates/nd-gui/src/pages/settings.rs:82
-msgid "Which kind of receiver to look for"
-msgstr "Koju vrstu prijamnika tražiti"
-
-#: crates/nd-gui/src/app/dialogs.rs:89
+#: crates/nd-gui/src/app/dialogs.rs:94
 msgid "Which screen do you want to share?"
 msgstr "Koji zaslon želite dijeliti?"
 
@@ -991,29 +1038,42 @@ msgstr "Koji zaslon želite dijeliti?"
 msgid "Whole screen"
 msgstr "Cijeli zaslon"
 
-#: crates/nd-gui/src/pages/options.rs:670
+#: crates/nd-gui/src/pages/options.rs:684
 msgid "Width (pixels)"
 msgstr "Širina (u pikselima)"
 
-#: crates/nd-gui/src/app/dialogs.rs:220
+#: crates/nd-gui/src/app/dialogs.rs:271
 msgid "You can now publish with NDI."
 msgstr "Sada možete objavljivati putem NDI-ja."
 
-#: crates/nd-gui/src/app/dialogs.rs:218
+#: crates/nd-gui/src/app/dialogs.rs:269
 msgid "You can publish with NDI as soon as the current sharing ends."
 msgstr "Moći ćete objavljivati putem NDI-ja čim završi trenutno dijeljenje."
 
-#: crates/nd-gui/src/pages/options.rs:286
+#: crates/nd-gui/src/pages/options.rs:288
 msgid "Your voice, mixed into the sound that is sent."
 msgstr "Vaš glas, umiješan u zvuk koji se šalje."
 
-#: crates/nd-gui/src/pages/share.rs:167
+#: crates/nd-gui/src/pages/share.rs:189
 msgid "and enter the PIN"
 msgstr "i upišite PIN"
 
-#: crates/nd-gui/src/pages/mod.rs:182
+#: crates/nd-gui/src/pages/mod.rs:183
 msgid "delayed a few seconds"
 msgstr "kašnjenje od nekoliko sekundi"
+
+#: crates/nd-gui/src/pages/device_row.rs:167
+#, fuzzy
+msgid "the last sharing failed"
+msgstr "Dijeljenje nije uspjelo"
+
+#: crates/nd-gui/src/pages/media/library.rs:48
+msgid "{folder}: {} file that is not a photo, video or music was left out."
+msgid_plural ""
+"{folder}: {} files that are not photos, videos or music were left out."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 #: crates/nd-gui/src/pages/media/mod.rs:512
 msgid "{} file selected"
@@ -1022,19 +1082,42 @@ msgstr[0] "Odabrana je {} datoteka"
 msgstr[1] "Odabrane su {} datoteke"
 msgstr[2] "Odabrano je {} datoteka"
 
-#: crates/nd-gui/src/pages/mod.rs:130
+#: crates/nd-gui/src/pages/mod.rs:131
 msgid "{} receiver"
 msgid_plural "{} receivers"
 msgstr[0] "{} prijamnik"
 msgstr[1] "{} prijamnika"
 msgstr[2] "{} prijamnika"
 
-#: crates/nd-gui/src/app/wording.rs:17 crates/nd-gui/src/pages/share.rs:219
+#: crates/nd-gui/src/app/wording.rs:23 crates/nd-gui/src/pages/share.rs:245
 msgid "{} receiver found"
 msgid_plural "{} receivers found"
 msgstr[0] "Pronađen je {} prijamnik"
 msgstr[1] "Pronađena su {} prijamnika"
 msgstr[2] "Pronađeno je {} prijamnika"
+
+#: crates/nd-gui/src/pages/media/library.rs:71
+msgid "{}: a file with this name cannot be sent. Rename it and try again."
+msgstr ""
+
+#: crates/nd-gui/src/pages/media/library.rs:29
+msgid ""
+"{}: this folder could not be opened. Check that you have permission to read "
+"it."
+msgstr ""
+
+#: crates/nd-gui/src/pages/media/library.rs:79
+msgid "{}: this is not a photo, video or music file that can be sent."
+msgstr ""
+
+#~ msgid "Local network only (Chromecast, DLNA, AirPlay)"
+#~ msgstr "Samo lokalna mreža (Chromecast, DLNA, AirPlay)"
+
+#~ msgid "Preferred protocol"
+#~ msgstr "Željeni protokol"
+
+#~ msgid "Got it"
+#~ msgstr "Razumijem"
 
 #~ msgid "Restart BigNetScreen to use NDI."
 #~ msgstr "Ponovno pokrenite BigNetScreen da biste koristili NDI."
@@ -1088,9 +1171,6 @@ msgstr[2] "Pronađeno je {} prijamnika"
 #~ "Ograničenje: manji zaslon šalje se kakav jest. Iznad 1080p neće ga svaki "
 #~ "prijamnik prihvatiti."
 
-#~ msgid "Address"
-#~ msgstr "Adresa"
-
 #~ msgid "All protocols"
 #~ msgstr "Svi protokoli"
 
@@ -1130,10 +1210,6 @@ msgstr[2] "Pronađeno je {} prijamnika"
 
 #~ msgid "Find and connect to nearby wireless receivers."
 #~ msgstr "Pronađi i poveži se s obližnjim bežičnim prijamnicima."
-
-#, fuzzy
-#~ msgid "For Chromecast and DLNA, connect both devices to the same network."
-#~ msgstr "Za Chromecast povežite oba uređaja na istu Wi-Fi mrežu."
 
 #, fuzzy
 #~ msgid ""

@@ -93,6 +93,8 @@ struct Row {
     reason: gtk::Label,
     /// The same reason, in the card above its choices.
     notice: gtk::Label,
+    /// Takes the focus for the notice: a label that cannot be selected refuses it.
+    notice_focus: gtk::Box,
     /// The card's choices, which cannot be picked while the row does not apply.
     choices: gtk::Widget,
     /// The card: the description and the choices, held to the card's width.
@@ -328,6 +330,9 @@ impl Component for OptionsPanel {
         let input = sender.input_sender().clone();
         root.vadjustment()
             .connect_value_changed(move |_| input.emit(OptionsMsg::Card(CardEvent::Close)));
+        // So does a narrow window's sidebar as it closes.
+        let input = sender.input_sender().clone();
+        root.connect_unmap(move |_| input.emit(OptionsMsg::Card(CardEvent::Close)));
 
         let model = OptionsPanel {
             settings: settings::current(),
@@ -412,7 +417,8 @@ impl Component for OptionsPanel {
 }
 
 impl OptionsPanel {
-    /// Moves the focus to the picked choice in the open card.
+    /// Moves the focus to the picked choice in the open card, or to the notice
+    /// of why none can be picked: Escape closes the card from inside it.
     fn focus_choice(&self) {
         let s = &self.settings;
         let tile = match self.cards.open() {
@@ -423,8 +429,9 @@ impl OptionsPanel {
             Some(4) => self.delay_tiles.get(s.latency),
             _ => None,
         };
-        if let Some(tile) = tile {
-            tile.grab_focus();
+        let focused = tile.is_some_and(|tile| tile.grab_focus());
+        if !focused && let Some(row) = self.cards.open().and_then(|index| self.rows.get(index)) {
+            row.notice_focus.grab_focus();
         }
     }
 
@@ -437,9 +444,7 @@ impl OptionsPanel {
             .set_label(&self.share_card.show(self.share, self.virtual_available));
         let current = Sound::of(s);
         sound.value.set_label(&self.sound_card.show(current));
-        set_applied(sound, current != Sound::Off);
         microphone.value.set_label(&self.microphone_card.show(s));
-        set_applied(microphone, s.microphone);
         quality.value.set_label(&self.quality_card.show(s));
         self.delay_tiles.show(s.latency);
         delay.value.set_label(&match s.latency {
@@ -448,29 +453,34 @@ impl OptionsPanel {
             Profile::Film => tr!("Film"),
         });
 
-        // Files are played by the receiver as they are: the capture
-        // settings do not reach them. A running share keeps the sound it
-        // started with.
+        // Files bring their own sound. Their picture is sent as it is, unless
+        // the receiver cannot play it and this computer converts it. A running
+        // share keeps the sound it started with.
         let files = self.share == Share::Files;
         let fixed_sound = tr!("Stop sharing to change it");
         let not_for_files = tr!("Not used for files");
+        let converted_files = tr!("For files, used only when this computer converts them");
         for (index, row) in self.rows.iter().enumerate() {
-            let reason = if index != 0 && files {
+            let is_sound = matches!(index, 1 | 2);
+            let reason = if is_sound && files {
                 Some(&not_for_files)
-            } else if self.sharing && matches!(index, 1 | 2) {
+            } else if is_sound && self.sharing {
                 Some(&fixed_sound)
             } else {
                 None
             };
             let applies = reason.is_none();
+            let notice = reason.or((files && index != 0).then_some(&converted_files));
             if let Some(reason) = reason {
                 row.reason.set_label(reason);
-                row.notice.set_label(reason);
+            }
+            if let Some(notice) = notice {
+                row.notice.set_label(notice);
             }
             // The row stays usable so its card still opens and says why;
             // a disabled row would dim the reason past reading.
             row.choices.set_sensitive(applies);
-            row.notice.set_visible(!applies);
+            row.notice_focus.set_visible(notice.is_some());
             row.value.set_visible(applies);
             row.reason.set_visible(!applies);
             let description = if applies {
@@ -480,6 +490,12 @@ impl OptionsPanel {
             };
             row.row
                 .update_property(&[gtk::accessible::Property::Description(&description)]);
+            let added = match index {
+                1 => current != Sound::Off,
+                2 => s.microphone,
+                _ => false,
+            };
+            set_applied(row, added && applies);
         }
     }
 }
@@ -521,7 +537,7 @@ impl ShareCard {
         extra_reason.add_css_class("dim-label");
         extra_reason.set_wrap(true);
         let content = tiles.column();
-        content.append(&extra_reason);
+        content.insert_child_after(&extra_reason, tiles.get(Share::Extra));
         Self {
             tiles,
             extra_reason,
@@ -708,11 +724,18 @@ impl QualityCard {
             }
         }
         self.rates.show(settings.fps);
-        let height = match settings.quality {
-            Quality::Custom => settings.custom_height,
-            quality => quality.resolution().1,
+        let (width, height) = match settings.quality {
+            Quality::Custom => (settings.custom_width, settings.custom_height),
+            quality => quality.resolution(),
         };
-        format!("{height}p · {} FPS", settings.fps)
+        // The short name only for the sizes everyone knows by it.
+        let size = match settings.quality {
+            Quality::Max | Quality::Ultra | Quality::High | Quality::Medium | Quality::Low => {
+                format!("{height}p")
+            }
+            _ => format!("{width} × {height}"),
+        };
+        format!("{size} · {} FPS", settings.fps)
     }
 }
 
@@ -749,7 +772,6 @@ fn row(icon: &str, title: &str, description: &str, choices: &impl IsA<gtk::Widge
         .xalign(1.0)
         .valign(gtk::Align::Center)
         .ellipsize(gtk::pango::EllipsizeMode::End)
-        .max_width_chars(14)
         .css_classes(["option-value"])
         .build();
     let content = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -780,11 +802,21 @@ fn row(icon: &str, title: &str, description: &str, choices: &impl IsA<gtk::Widge
         .xalign(0.0)
         .wrap(true)
         .max_width_chars(36)
-        .visible(false)
         .css_classes(["heading"])
         .build();
+    let notice_focus = gtk::Box::builder()
+        .focusable(true)
+        .visible(false)
+        .accessible_role(gtk::AccessibleRole::Group)
+        .build();
+    big_gtk_kit::accessible::relate(
+        &notice_focus,
+        gtk::AccessibleRelation::LabelledBy,
+        &[notice.upcast_ref()],
+    );
+    notice_focus.append(&notice);
     content.append(&about);
-    content.append(&notice);
+    content.append(&notice_focus);
     content.append(choices);
     // A long line wraps instead of widening the card.
     let card = adw::Clamp::builder()
@@ -797,6 +829,7 @@ fn row(icon: &str, title: &str, description: &str, choices: &impl IsA<gtk::Widge
         value,
         reason,
         notice,
+        notice_focus,
         choices: choices.clone().upcast(),
         card,
     }
@@ -836,7 +869,7 @@ fn dimension(
     spin
 }
 
-/// Fills the row's badge while the setting adds something to the stream.
+/// Fills the row's badge while the setting adds something to what is sent.
 fn set_applied(row: &Row, applied: bool) {
     if applied {
         row.row.add_css_class("applied");

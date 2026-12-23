@@ -56,10 +56,11 @@ impl AppModel {
         });
     }
 
-    pub(super) fn begin_cast(&mut self, id: String, sender: &ComponentSender<Self>) {
+    /// Starts what was asked for, or asks first whether it replaces what runs.
+    pub(super) fn begin(&mut self, request: Request, sender: &ComponentSender<Self>) {
         self.failure = None;
         if self.is_busy() {
-            self.switch_to = Some(id);
+            self.switch_to = Some(request);
             if let Some(root) = self
                 .share_page
                 .widget()
@@ -70,6 +71,35 @@ impl AppModel {
             }
             return;
         }
+        match request {
+            Request::Cast(id) => self.begin_cast(id, sender),
+            Request::Files(files, target) => self.send_files(&files, target, sender),
+        }
+    }
+
+    /// Starts the share that waited for another one to stop, if any.
+    pub(super) fn begin_pending(&mut self, sender: &ComponentSender<Self>) {
+        let Some(request) = self.pending.take() else {
+            return;
+        };
+        if let Request::Files(files, _) = &request {
+            // The playback that stopped emptied the queue it was playing.
+            self.media.emit(MediaMsg::Requeue(files.clone()));
+        }
+        self.begin(request, sender);
+    }
+
+    fn send_files(&self, files: &[MediaFile], target: String, sender: &ComponentSender<Self>) {
+        let paths: Vec<String> = files
+            .iter()
+            .map(|file| file.path.display().to_string())
+            .collect();
+        self.call_with_settings(sender, move |service| async move {
+            service.send_media(&target, &paths).await
+        });
+    }
+
+    fn begin_cast(&mut self, id: String, sender: &ComponentSender<Self>) {
         // Which screen, when the compositor streams them directly, is asked
         // here; where it does not, the portal asks once the cast starts.
         if self.source_type == SourceType::Monitor
@@ -102,16 +132,22 @@ impl AppModel {
     /// changed for it.
     pub(super) fn apply_state(&mut self, state: ServiceState, sender: &ComponentSender<Self>) {
         let receivers_changed = state.receivers != self.state.receivers;
-        let session_changed =
-            state.session != self.state.session || state.link_probe != self.state.link_probe;
+        let shown_session = self.state.session_info();
         let media_changed = state.media != self.state.media;
         let searching_changed = state.status.kind != self.state.status.kind;
         let virtual_changed = state.virtual_available != self.state.virtual_available;
         let ndi_missing = state.status.is(StatusKind::NdiRuntimeMissing)
             && !self.state.status.is(StatusKind::NdiRuntimeMissing);
         let was_streaming = !self.state.session.is_idle();
+        // A refusal is about what ran when it came. Unsaved settings stay so.
+        if running(&state) != running(&self.state) && !self.settings_unsaved() {
+            self.failure = None;
+        }
+        if state.status != self.state.status {
+            self.error_settled = false;
+        }
         self.state = state;
-        self.status = describe_status(&self.state.status, &self.state.session);
+        self.status = self.state.describe();
         if virtual_changed {
             self.options
                 .emit(OptionsMsg::VirtualAvailable(self.state.virtual_available));
@@ -134,8 +170,11 @@ impl AppModel {
         if let Some(discovery) = discovery_after(self.discovery, self.state.status.kind()) {
             self.push_discovery(discovery);
         }
-        if receivers_changed || session_changed {
+        if receivers_changed {
             self.push_devices();
+        }
+        if self.state.session_info() != shown_session {
+            self.push_session();
         }
         if media_changed {
             self.push_media_status();
@@ -148,17 +187,18 @@ impl AppModel {
         if was_streaming && self.state.session.is_idle() {
             tracing::info!("the session ended");
         }
-        if !self.is_busy()
-            && let Some(id) = self.pending_cast.take()
-        {
-            self.begin_cast(id, sender);
+        if !self.is_busy() {
+            self.begin_pending(sender);
         }
     }
 
-    /// Pushes the receivers and the session to the parts that show them.
+    /// Pushes the receivers to the part that shows them.
     pub(super) fn push_devices(&mut self) {
         self.share_page
             .emit(ShareMsg::Devices(self.state.entries()));
+    }
+
+    pub(super) fn push_session(&mut self) {
         self.share_page
             .emit(ShareMsg::Session(self.state.session_info()));
     }
@@ -181,17 +221,41 @@ impl AppModel {
             .emit(MediaMsg::Status(Some(self.state.media_status())));
     }
 
+    /// The failure to save the preferences is what the banner says.
+    fn settings_unsaved(&self) -> bool {
+        self.failure
+            .as_deref()
+            .is_some_and(|failure| failure.starts_with(SAVE_FAILED))
+    }
+
+    /// The untranslated reason behind the failure banner, while it applies.
+    pub(super) fn refusal(&self) -> Option<&str> {
+        let published = &self.state.status;
+        let error = published.is(StatusKind::Error) && !self.error_settled;
+        self.failure
+            .as_deref()
+            .or_else(|| error.then_some(published.detail.as_str()))
+    }
+
     /// The header's title: the status, unless the empty receiver list
-    /// already says it.
+    /// already says it. The banner below says why something failed.
     pub(super) fn header_title(&self) -> String {
+        if self.failure.is_some() && !self.settings_unsaved() && !self.is_busy() {
+            return tr!("Sharing failed");
+        }
         let said_below = !self.receivers_listed
             && self.failure.is_none()
             && (self.service.is_none()
                 || matches!(
                     self.state.status.kind(),
-                    Some(StatusKind::Searching | StatusKind::Empty | StatusKind::DiscoveryOff)
+                    Some(
+                        StatusKind::Searching
+                            | StatusKind::Found
+                            | StatusKind::Empty
+                            | StatusKind::DiscoveryOff
+                    )
                 ));
-        if said_below {
+        if said_below || (self.error_settled && self.failure.is_none()) {
             "BigNetScreen".into()
         } else {
             self.status.clone()
@@ -208,6 +272,11 @@ impl AppModel {
             .collect::<Vec<_>>()
             .join(" · ")
     }
+}
+
+/// The running share: its receiver's id, and whether files play.
+fn running(state: &ServiceState) -> (&str, bool) {
+    (&state.session.id, state.media.active)
 }
 
 /// What the receiver list says once the service publishes `kind`. A session's
