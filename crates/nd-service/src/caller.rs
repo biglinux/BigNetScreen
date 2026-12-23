@@ -66,11 +66,17 @@ fn caller_executable(credentials: &ConnectionCredentials) -> Result<PathBuf, Str
             .ok_or("the bus named no process for the caller")?;
         return read_executable(pid);
     };
-    let pidfd = pidfd.as_fd();
-    let pid = pidfd_pid(pidfd)?;
-    let executable = read_executable(pid)?;
-    // The pid named the caller during the read only if the caller still lives.
-    pidfd_pid(pidfd).map_err(|_| "the caller exited while being identified")?;
+    read_while_alive(|| pidfd_pid(pidfd.as_fd()), read_executable)
+}
+
+/// What `read` finds under the pid, which named the caller during the read
+/// only if the caller still lives after it.
+fn read_while_alive(
+    caller: impl Fn() -> Result<u32, String>,
+    read: impl FnOnce(u32) -> Result<PathBuf, String>,
+) -> Result<PathBuf, String> {
+    let executable = read(caller()?)?;
+    caller().map_err(|_| "the caller exited while being identified")?;
     Ok(executable)
 }
 
@@ -111,6 +117,8 @@ fn is_window_executable(caller: &Path, service: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
 
     const SERVICE: &str = "/usr/bin/bignetscreend";
@@ -187,6 +195,19 @@ mod tests {
             caller_executable(&this_test).unwrap(),
             std::env::current_exe().unwrap()
         );
+    }
+
+    #[test]
+    fn caller_gone_midway_is_refused() {
+        let alive = Cell::new(true);
+        let caller = || alive.get().then_some(7).ok_or("gone".to_string());
+        let window = || Ok(PathBuf::from("/usr/bin/bignetscreen"));
+        assert_eq!(read_while_alive(caller, |_| window()), window());
+        let reused = read_while_alive(caller, |_| {
+            alive.set(false);
+            window()
+        });
+        assert!(reused.is_err(), "{reused:?}");
     }
 
     #[tokio::test]
