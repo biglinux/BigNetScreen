@@ -219,13 +219,23 @@ async fn mirror_file(
     control: &FilePlaybackControl,
     status: &SinkStatus,
 ) -> Result<()> {
+    mirror_file_from(None, receiver, path, control, status).await
+}
+
+async fn mirror_file_from(
+    start: Option<nd_core::media::PlaybackStart>,
+    receiver: &TestReceiver,
+    path: std::path::PathBuf,
+    control: &FilePlaybackControl,
+    status: &SinkStatus,
+) -> Result<()> {
     use nd_core::media::{MediaKind, MediaSource, TrackChoice};
     let (channel, app) = receiver.open(MIRRORING_APP_ID).await;
     let size = (320, 240);
     let source = nd_core::capture::CaptureSource::media_file(
         nd_core::capture::MediaPlayback {
             control: Some(control.clone()),
-            start: None,
+            start,
             source: MediaSource::File(path),
             kind: MediaKind::Video,
             title: "film".into(),
@@ -314,14 +324,21 @@ async fn silent_film_stays_mirrored() {
 /// The television takes a while to answer, and a person may pause meanwhile.
 #[tokio::test(flavor = "multi_thread")]
 async fn early_pause_holds_the_film() {
-    use nd_core::media::MediaCommand;
+    use nd_core::media::{MediaCommand, PlaybackStart};
     let _alone = ONE_SESSION.lock().await;
     let film = crate::session::tests::test_film("mirror-paused", 4, 0);
     let wait = Duration::from_millis(800);
     let (receiver, pictures) = late_receiver("mirror-paused-receiver", 1, wait).await;
     let control = FilePlaybackControl::default();
     let status = SinkStatus::new();
-    let session = mirror_file(&receiver, film.clone(), &control, &status);
+    let start = PlaybackStart {
+        seconds: 1.0,
+        paused: false,
+        volume: 1.0,
+        muted: false,
+        height: 0,
+    };
+    let session = mirror_file_from(Some(start), &receiver, film.clone(), &control, &status);
     let set_paused = async |paused| {
         let control = control.clone();
         let command = move || control.command(&MediaCommand::SetPaused(paused));
@@ -329,9 +346,10 @@ async fn early_pause_holds_the_film() {
     };
     let person = async {
         receiver.asked("OFFER", 1).await;
-        set_paused(true).await;
+        // Whenever it comes, up to the first picture.
         while status.state() != SinkState::Streaming {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            set_paused(true).await;
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
         let held = (control.state().paused, pictures.load(Ordering::Relaxed));

@@ -303,15 +303,11 @@ async fn serve_receiver(
     // point of view, and what its delay is measured from.
     let started_at = OnceLock::new();
     let playing = stream.guard.pipeline().clone();
-    let control = stream.control.clone();
     let serve = server.serve(
         stream.sink.clone(),
         || {
             let _ = started_at.set(Instant::now());
             status.set(SinkState::Streaming);
-            if let Some(control) = &control {
-                control.receiver_reads();
-            }
             playing
                 .set_state(gst::State::Playing)
                 .map(|_| ())
@@ -385,7 +381,7 @@ async fn follow_stream(
                     return outcome.map(Some);
                 }
                 if plays && let Some(control) = control.take() {
-                    control.restore_pause().await?;
+                    control.release_hold().await?;
                 }
             }
             _ = probe.tick(), if drain.is_some() => {
@@ -551,12 +547,13 @@ fn receiver_event(
 ///
 /// The Default Media Receiver does not close the connection when it cannot
 /// play something: it answers `LOAD_FAILED`, or reports the stream it dropped
-/// ([`LoadedStream::dropped`]). Without interpreting that, the app would say
+/// ([`LoadedStream::dropped`]). An `INVALID_REQUEST` here is a late answer to
+/// another command: the LOAD waits for its own. Without interpreting that, the app would say
 /// "streaming" to a TV sitting on its home screen.
 fn media_error(event: &CastEvent) -> Option<String> {
     let kind = event.payload.get("type").and_then(Value::as_str)?;
     match kind {
-        "LOAD_FAILED" | "LOAD_CANCELLED" | "INVALID_REQUEST" | "ERROR" => {
+        "LOAD_FAILED" | "LOAD_CANCELLED" | "ERROR" => {
             let detail = event
                 .payload
                 .get("reason")
