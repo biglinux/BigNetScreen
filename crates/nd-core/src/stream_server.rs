@@ -1019,6 +1019,7 @@ mod tests {
         crate::pipeline::init().unwrap();
         let built = gst::parse::launch(
             "fakesrc sizetype=fixed sizemax=65536 filltype=zero ! identity sleep-time=1000 ! \
+             valve name=start drop=true ! \
              multisocketsink name=out sync=false unit-format=bytes units-max=4194304",
         )
         .unwrap()
@@ -1059,6 +1060,9 @@ mod tests {
                     tokio::time::sleep(Duration::from_millis(1)).await;
                 }
             }
+            // Sent sooner, the first could fill its queue alone.
+            let start = guard.pipeline().by_name("start").unwrap();
+            start.set_property("drop", false);
             let mut chunk = vec![0; 1024 * 1024];
             while connections() == 2 {
                 assert!(clients[0].read(&mut chunk).await.unwrap() > 0);

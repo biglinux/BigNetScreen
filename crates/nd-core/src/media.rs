@@ -1171,8 +1171,9 @@ mod tests {
             }
             result
         };
+        // The mixer sends silence until the first sound arrives.
+        assert!((0..50).any(|_| rms() > 0.1));
         let full = rms();
-        assert!(full > 0.1);
         control.command(&MediaCommand::SetVolume(0.25)).unwrap();
         assert!((rms() / full - 0.25).abs() < 0.02);
         assert!(control.command(&MediaCommand::SetVolume(f64::NAN)).is_err());
