@@ -840,6 +840,11 @@ mod tests {
         let mut engine = engine();
         engine.command(Command::Stop).await;
         assert!(engine.last_client_activity.is_some());
+        for (open, reading) in [(true, 1), (true, 2), (false, 1), (false, 0)] {
+            engine.command(Command::Reading(open)).await;
+            engine.publish();
+            assert_eq!(engine.snapshots.borrow().reading, reading);
+        }
     }
 
     #[test]

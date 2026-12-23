@@ -1020,11 +1020,12 @@ mod tests {
             .unwrap();
     }
 
-    /// The next command but the signs of life that precede reading files.
-    async fn next_command(incoming: &mut mpsc::Receiver<Command>) -> Command {
+    /// The next command but the ones around reading files, which `reading`
+    /// counts: up when a call starts to read, down when it ends.
+    async fn next_command(incoming: &mut mpsc::Receiver<Command>, reading: &mut i32) -> Command {
         loop {
             match incoming.recv().await.unwrap() {
-                Command::Reading(_) => {}
+                Command::Reading(open) => *reading += if open { 1 } else { -1 },
                 command => return command,
             }
         }
@@ -1038,7 +1039,8 @@ mod tests {
         expected_subtitle: std::path::PathBuf,
     ) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
-            match next_command(&mut incoming).await {
+            let mut reading = 0;
+            match next_command(&mut incoming, &mut reading).await {
                 Command::StartPlayer {
                     sender,
                     target,
@@ -1048,6 +1050,7 @@ mod tests {
                 } => {
                     assert_eq!(sender, expected_sender);
                     assert_eq!(target, "living-room");
+                    assert_eq!(reading, 1, "the refused call has ended");
                     let [MediaItem::File(file)] = &files[..] else {
                         panic!("expected one file, got {files:?}");
                     };
@@ -1077,7 +1080,7 @@ mod tests {
                 }
                 other => panic!("unexpected {other:?}"),
             }
-            match next_command(&mut incoming).await {
+            match next_command(&mut incoming, &mut reading).await {
                 Command::ControlPlayer {
                     sender,
                     id,
@@ -1086,12 +1089,13 @@ mod tests {
                 } => {
                     assert_eq!(sender, expected_sender);
                     assert_eq!(id, "session-a");
+                    assert_eq!(reading, 0);
                     assert_eq!(command, Some(MediaCommand::SetVolume(0.37)));
                     reply.send(Ok(())).unwrap();
                 }
                 other => panic!("unexpected {other:?}"),
             }
-            match next_command(&mut incoming).await {
+            match next_command(&mut incoming, &mut reading).await {
                 Command::StartPlayer {
                     sender,
                     target,
@@ -1113,7 +1117,7 @@ mod tests {
                 }
                 other => panic!("unexpected {other:?}"),
             }
-            match next_command(&mut incoming).await {
+            match next_command(&mut incoming, &mut reading).await {
                 Command::PlayerGone(sender) => assert_eq!(sender, expected_sender),
                 other => panic!("unexpected {other:?}"),
             }
