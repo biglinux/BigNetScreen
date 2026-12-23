@@ -218,9 +218,7 @@ impl FilePlaybackControl {
             self.command(&MediaCommand::SetMute(start.muted))?;
         }
         if start.seconds > 0.0 {
-            pipeline
-                .set_state(gst::State::Paused)
-                .map_err(|e| crate::NdError::Gst(e.to_string()))?;
+            set_paused(&pipeline, true)?;
             let decoder = pipeline
                 .by_name(crate::pipeline::FILE_DECODER_NAME)
                 .ok_or_else(|| crate::NdError::Gst("media decoder is missing".into()))?;
@@ -371,14 +369,20 @@ fn can_seek(decoder: &gst::Element) -> bool {
     decoder.query(&mut seeking) && seeking.result().0
 }
 
+/// Pauses or resumes `pipeline`, unless [`stop`](crate::pipeline::stop) took
+/// it first: set going again after that, it would be freed while it runs.
 fn set_paused(pipeline: &gst::Pipeline, paused: bool) -> crate::Result<()> {
     let state = if paused {
         gst::State::Paused
     } else {
         gst::State::Playing
     };
-    pipeline
-        .set_state(state)
+    let changed = pipeline.set_state(state);
+    if pipeline.is_locked_state() {
+        let _ = pipeline.set_state(gst::State::Null);
+        return Err(crate::NdError::Gst("the file has ended".into()));
+    }
+    changed
         .map(|_| ())
         .map_err(|err| crate::NdError::Gst(err.to_string()))
 }
@@ -553,6 +557,45 @@ mod tests {
                 count
             })
             .collect()
+    }
+
+    /// Guards: concurrency: freed while it runs, a pipeline takes the process
+    /// with it.
+    #[test]
+    fn late_pause_leaves_the_film_stopped() {
+        pipeline::init().unwrap();
+        let film = gst::parse::launch(&format!(
+            "videotestsrc is-live=true name={} ! fakesink",
+            pipeline::FILE_DECODER_NAME
+        ))
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let control = FilePlaybackControl::default();
+        control.attach(&film);
+        film.set_state(gst::State::Playing).unwrap();
+        film.state(gst::ClockTime::from_seconds(5)).0.unwrap();
+        let (stops, stopping) = std::sync::mpsc::channel();
+        film.bus().unwrap().set_sync_handler(move |_, message| {
+            // The pipeline holds its state lock here, so the pause waits for it.
+            if let gst::MessageView::StateChanged(change) = message.view()
+                && change.old() == gst::State::Playing
+                && stops.send(()).is_ok()
+            {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            gst::BusSyncReply::Drop
+        });
+        let paused = std::thread::scope(|scope| {
+            scope.spawn(|| pipeline::stop(&film));
+            stopping.recv().unwrap();
+            control.command(&MediaCommand::SetPaused(true))
+        });
+        let (_, state, _) = film.state(gst::ClockTime::ZERO);
+        // Before the check: a pipeline freed running ends the test run.
+        let _ = film.set_state(gst::State::Null);
+        assert_eq!(state, gst::State::Null);
+        assert!(paused.is_err());
     }
 
     #[test]

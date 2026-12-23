@@ -120,8 +120,10 @@ const STOP_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Takes `pipeline` to `Null`. `pipewiresrc` holds that for half a minute
 /// when its node was gone at the start: past `STOP_LIMIT` the rest happens
-/// on a thread of its own.
+/// on a thread of its own. The locked state, which has no other meaning
+/// without a parent, tells a pause arriving meanwhile that it comes too late.
 pub fn stop(pipeline: &gst::Pipeline) {
+    pipeline.set_locked_state(true);
     let owned = pipeline.clone();
     let (stopped, done) = std::sync::mpsc::channel();
     let stopping = std::thread::Builder::new()
