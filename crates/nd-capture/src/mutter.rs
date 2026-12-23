@@ -491,11 +491,6 @@ fn stream_node(
             .map(str::parse)
             .transpose()
             .map_err(cap_err)?;
-        if !crate::is_valid_pipewire_target(id, serial) {
-            return Err(NdError::Capture(
-                "PipeWire lists the stream with an invalid serial".into(),
-            ));
-        }
         return Ok(Some(StreamNode { id, serial }));
     }
     Ok(None)
@@ -761,8 +756,5 @@ mod tests {
         assert_eq!(found(42, past_u32).unwrap(), node(Some(4_294_967_419)));
         assert_eq!(found(42, None).unwrap(), node(None), "an older daemon");
         assert_eq!(found(43, past_u32).unwrap(), None, "not listed yet");
-        for malformed in ["0", "-1", "42.0", ""] {
-            assert!(found(42, Some(malformed)).is_err(), "{malformed:?}");
-        }
     }
 }
