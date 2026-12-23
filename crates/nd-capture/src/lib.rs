@@ -686,7 +686,7 @@ mod tests {
     }
 
     #[test]
-    fn unrestorable_selection_is_not_kept() {
+    fn unrestorable_selection_is_dropped() {
         let asked = |restorable, token| {
             let mode = CursorMode::EMBEDDED;
             format!(

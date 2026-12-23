@@ -713,7 +713,7 @@ fn late_sound_is_heard() {
 /// A recorder that stamps sound by the clock it was captured on writes times
 /// a few milliseconds off: the sound itself runs on.
 #[test]
-fn uneven_sound_times_do_not_click() {
+fn uneven_sound_times_stay_smooth() {
     use nd_core::remux::RemuxPlan;
     pipeline::init().unwrap();
     let film = std::env::temp_dir().join(format!("nd-remux-uneven-{}.mkv", std::process::id()));

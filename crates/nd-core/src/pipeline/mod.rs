@@ -544,7 +544,7 @@ mod tests {
 
     /// Freed while its queue still runs, a branch takes the process with it.
     #[test]
-    fn unfed_sound_stays_stopped_while_pipeline_starts() {
+    fn unfed_sound_stays_stopped() {
         init().unwrap();
         let pipeline = gst::parse::launch(&format!(
             "audiotestsrc is-live=true ! audiomixer name={FILE_MIXER_NAME} ! fakesink \

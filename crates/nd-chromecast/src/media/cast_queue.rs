@@ -678,7 +678,7 @@ mod tests {
 
     /// The next film must not go over what another person put on.
     #[tokio::test]
-    async fn load_replaced_by_a_sender_ends_the_queue() {
+    async fn replaced_load_ends_the_queue() {
         let mut loads = 0;
         let receiver = TestReceiver::start("replaced-load", move |asked| {
             loads += i64::from(asked["type"] == "LOAD");
@@ -840,7 +840,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sender_long_after_a_refusal_ends_the_queue() {
+    async fn late_sender_ends_the_queue() {
         let later = REFUSED_RELOAD_LIMIT + Duration::from_millis(500);
         let (held, loads, _) = refused_subtitles("subtitles-later", LATE, later).await;
         assert!(matches!(held, Held::Another));

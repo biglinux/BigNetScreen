@@ -1319,7 +1319,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn delay_is_announced_after_a_move_only() {
+    fn delay_change_is_announced() {
         let (mut sender, _frames, _peer, pipeline) = video_sender();
         // A receiver that applies another delay than the one offered.
         sender.link.lock().unwrap().set_receiver_delay(400);

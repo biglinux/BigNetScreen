@@ -510,7 +510,7 @@ mod tests {
     /// RFC 3550, 6.4 and 6.6, RFC 3611, 3 and RFC 4585, 6.1: what each block
     /// must hold for its fields to be read.
     #[test]
-    fn blocks_shorter_than_their_fields_are_refused() {
+    fn truncated_blocks_are_refused() {
         let whole = [
             block(0x81, PT_RECEIVER_REPORT, 7),
             block(0x81, PT_PAYLOAD_SPECIFIC, 2),

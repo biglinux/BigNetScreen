@@ -346,7 +346,7 @@ mod tests {
 
     /// ISO/IEC 14496-12, 8.6.6: a media time of -1 delays the track.
     #[test]
-    fn edited_track_is_left_to_the_demuxer() {
+    fn demuxer_reads_edited_track() {
         let plays =
             |entries: &[&[u32]]| plays_from_its_start(&a_box(b"edts", &full_box(b"elst", entries)));
         assert!(plays_from_its_start(&[]));

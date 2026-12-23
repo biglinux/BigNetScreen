@@ -920,7 +920,7 @@ mod tests {
     /// A film sought far from a key frame shows its first picture only after
     /// decoding up to there, which says nothing of the encoder.
     #[tokio::test]
-    async fn encoder_is_timed_from_its_first_picture() {
+    async fn encoder_timed_from_first_picture() {
         use nd_core::capture::MediaPlayback;
         use nd_core::media::{MediaKind, MediaSource, TrackChoice};
 

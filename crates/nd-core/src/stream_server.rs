@@ -1013,7 +1013,7 @@ mod tests {
     /// A receiver that leaves a connection unread and plays another keeps the
     /// session; one that reads none ends it.
     #[tokio::test]
-    async fn only_the_last_unread_connection_ends_the_stream() {
+    async fn last_unread_connection_ends_stream() {
         use crate::pipeline::PipelineGuard;
 
         crate::pipeline::init().unwrap();

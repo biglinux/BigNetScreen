@@ -900,7 +900,7 @@ mod tests {
     }
 
     #[test]
-    fn unseekable_stream_plays_from_where_it_is() {
+    fn unseekable_stream_ignores_the_start() {
         crate::pipeline::init().unwrap();
         let pipeline = gst::parse::launch(&format!(
             "fakesrc name={} ! fakesink",

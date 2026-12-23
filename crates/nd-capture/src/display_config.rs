@@ -553,7 +553,7 @@ mod tests {
     }
 
     #[test]
-    fn layout_starts_at_origin_without_virtual_screen() {
+    fn layout_starts_at_origin() {
         let screen = |x, name: &str, primary| {
             let assigned = vec![(name.to_string(), "mode".to_string(), HashMap::new())];
             (x, 0, 1.0, 0, primary, assigned)

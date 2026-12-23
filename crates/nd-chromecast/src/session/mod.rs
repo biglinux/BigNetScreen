@@ -604,7 +604,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn stop_does_not_wait_for_a_silent_receiver() {
+    async fn stop_interrupts_a_silent_receiver() {
         use tokio::io::AsyncReadExt;
         pipeline::init().unwrap();
         let receiver = TestReceiver::start("http-silent", |asked| {
@@ -745,7 +745,7 @@ pub(crate) mod tests {
 
     /// The next file must not go over what the other person put on.
     #[tokio::test(flavor = "multi_thread")]
-    async fn film_replaced_near_its_end_ends_there() {
+    async fn replaced_film_ends_there() {
         let (control, _, _, stops) = film_over_http("http-replaced", "INTERRUPTED").await;
         assert_eq!(stops, 0);
         assert!(!control.played_to_end());
@@ -759,6 +759,13 @@ pub(crate) mod tests {
         let (ip, port) = (address.ip(), address.port());
         let video = pipeline::VideoSource::Test;
         let status = SinkStatus::new();
+        // A computer without a sound server runs this too.
+        let previous = nd_core::settings::current();
+        nd_core::settings::set_in_memory(&nd_core::settings::Settings {
+            system_audio: false,
+            microphone: false,
+            ..previous.clone()
+        });
         for mirroring in [true, false] {
             let (handle, cancelled) = cancellation();
             let session = async {
@@ -783,6 +790,7 @@ pub(crate) mod tests {
                 () = person => panic!("still connecting, mirroring: {mirroring}"),
             }
         }
+        nd_core::settings::set_in_memory(&previous);
     }
 
     #[test]
