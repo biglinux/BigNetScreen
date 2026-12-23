@@ -271,17 +271,7 @@ pub fn webvtt(path: &std::path::Path) -> crate::Result<String> {
         .pipeline()
         .bus()
         .ok_or_else(|| crate::NdError::Gst("the pipeline has no bus".into()))?;
-    let failure = || {
-        let message = bus.pop_filtered(&[gst::MessageType::Error])?;
-        let gst::MessageView::Error(error) = message.view() else {
-            return None;
-        };
-        Some(crate::NdError::Gst(format!(
-            "{}: {}",
-            path.display(),
-            error.error()
-        )))
-    };
+    let failure = || crate::pipeline::file_error(&bus, path).map(|(error, _)| error);
     let mut text = String::new();
     // Only the end of the file ends it: a slow disk gives no sample for a while.
     while !sink.property::<bool>("eos") {

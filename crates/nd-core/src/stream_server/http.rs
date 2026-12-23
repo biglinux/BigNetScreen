@@ -205,8 +205,9 @@ async fn read_request_with_timeout<R: AsyncRead + Unpin>(
             break;
         }
     }
-    let request = String::from_utf8(buffer)
-        .map_err(|_| NdError::Protocol("invalid HTTP header encoding".into()))?;
+    // Bytes that are not UTF-8 stay non-ASCII, which `request_line` takes only
+    // in a header's value (RFC 9110, 5.5).
+    let request = String::from_utf8_lossy_owned(buffer);
     if request_line(&request).is_none() {
         return Err(NdError::Protocol("malformed HTTP request".into()));
     }
@@ -375,18 +376,14 @@ mod tests {
             request_line("GET /secret HTTP/1.0\r\n\r\n"),
             Some(("GET", "/secret"))
         );
-        // A television may send its name; RFC 9110, 5.5 allows such values.
-        assert_eq!(
-            request_line("GET /secret HTTP/1.1\r\nHost: a\r\nX-Name: S\u{e3}o\r\n\r\n"),
-            Some(("GET", "/secret"))
-        );
     }
 
     #[tokio::test]
     async fn header_reader_rejects_bad_input() {
         for bytes in [
             b"GET /secret HTTP/1.1\r\nHost: a\r\n".to_vec(),
-            b"GET /secret HTTP/1.1\r\nHost: \xff\r\n\r\n".to_vec(),
+            b"GET /secr\xe9t HTTP/1.1\r\nHost: a\r\n\r\n".to_vec(),
+            b"GET /secret HTTP/1.1\r\nHost: a\r\nX-\xe3: b\r\n\r\n".to_vec(),
             format!(
                 "GET /secret HTTP/1.1\r\nHost: a\r\nX: {}\r\n\r\n",
                 "x".repeat(MAX_REQUEST_BYTES)
@@ -394,6 +391,21 @@ mod tests {
             .into_bytes(),
         ] {
             assert!(read_request(&mut bytes.as_slice()).await.is_err());
+        }
+    }
+
+    /// A television may send its name, in Latin-1 as in UTF-8.
+    #[tokio::test]
+    async fn header_value_takes_any_text() {
+        for name in [b"S\xe3o".as_slice(), "S\u{e3}o".as_bytes()] {
+            let request = [
+                b"GET /secret HTTP/1.1\r\nHost: a\r\nX-Name: ",
+                name,
+                b"\r\n\r\n",
+            ]
+            .concat();
+            let request = read_request(&mut request.as_slice()).await.unwrap();
+            assert_eq!(request_line(&request), Some(("GET", "/secret")));
         }
     }
 
