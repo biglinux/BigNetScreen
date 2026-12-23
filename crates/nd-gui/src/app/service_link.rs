@@ -23,7 +23,7 @@ use crate::pages::{DeviceEntry, SessionInfo};
 use crate::tr;
 
 /// What the service last told us. Everything drawn comes from here.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct ServiceState {
     pub(super) receivers: Vec<wire::Receiver>,
     pub(super) session: wire::Session,
@@ -32,6 +32,15 @@ pub(crate) struct ServiceState {
     pub(super) issues: Vec<wire::Issue>,
     pub(super) media: wire::Media,
     pub(super) virtual_available: bool,
+}
+
+/// relm4 logs every command output, and a session holds a URL and its PIN.
+impl std::fmt::Debug for ServiceState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ServiceState")
+            .field("status", &self.status)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for ServiceState {
@@ -255,7 +264,8 @@ impl ServiceState {
 }
 
 /// Reads every published property at once. A missing property fails the
-/// connection instead of drawing its default as if the service had said so.
+/// connection instead of drawing its default as if the service had said so;
+/// `LinkProbe`, which older services lack, stays pending.
 async fn read_state(
     properties: &zbus::fdo::PropertiesProxy<'_>,
 ) -> Result<ServiceState, LinkFailure> {

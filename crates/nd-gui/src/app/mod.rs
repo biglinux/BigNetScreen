@@ -70,6 +70,9 @@ pub struct AppModel {
     switch_to: Option<Request>,
     /// What to start once the running share has stopped.
     pending: Option<Request>,
+    /// A share was asked for and the service has not answered: another press
+    /// on Share is the same request.
+    starting: bool,
     settings_changed: bool,
     /// Issues the person has dismissed, so the banner does not come back for
     /// something they have already read.
@@ -157,6 +160,8 @@ pub enum AppCmd {
     },
     /// A call the service refused.
     Refused(String),
+    /// The share asked for has begun.
+    Started,
     Done,
     PreferencesFlushed(Result<(), String>),
 }
@@ -324,6 +329,7 @@ impl Component for AppModel {
             error_settled: false,
             switch_to: None,
             pending: None,
+            starting: false,
             settings_changed: false,
             options,
             share_page,
@@ -655,6 +661,7 @@ impl Component for AppModel {
                 AppCmd::State(_) => "state",
                 AppCmd::Screens { .. } => "screens",
                 AppCmd::Refused(_) => "refused",
+                AppCmd::Started => "started",
                 AppCmd::Done => "done",
                 AppCmd::PreferencesFlushed(_) => "preferences-flushed",
             },
@@ -662,6 +669,7 @@ impl Component for AppModel {
         );
         match message {
             AppCmd::Done => return,
+            AppCmd::Started => self.starting = false,
             AppCmd::PreferencesFlushed(result) => match result {
                 Ok(()) => {
                     self.allow_close.set(true);
@@ -695,6 +703,7 @@ impl Component for AppModel {
                 tracing::error!(?failure, "the session service could not be reached");
                 self.service = None;
                 self.pending = None;
+                self.starting = false;
                 self.state = ServiceState::default();
                 self.options.emit(OptionsMsg::VirtualAvailable(false));
                 self.push_devices();
@@ -716,13 +725,17 @@ impl Component for AppModel {
                         let (name, _) = screens.remove(0);
                         self.cast(id, format!("{monitor}:{name}"), &sender);
                     }
-                    _ => dialogs::choose_screen(root, id, &screens, sender.input_sender().clone()),
+                    _ => {
+                        self.starting = false;
+                        dialogs::choose_screen(root, id, &screens, sender.input_sender().clone());
+                    }
                 }
             }
             AppCmd::Refused(reason) => {
                 // After a refused stop the other share goes on, and the one
                 // asked for must not start whenever it ends.
                 self.pending = None;
+                self.starting = false;
                 self.status = self.state.describe();
                 root.announce(
                     &banner_refusal(&reason),

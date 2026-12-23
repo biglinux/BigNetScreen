@@ -27,24 +27,34 @@ impl AppModel {
         F: FnOnce(ServiceProxy<'static>) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = zbus::Result<()>> + Send,
     {
+        self.call_then(sender, call, AppCmd::Done);
+    }
+
+    fn call_then<F, Fut>(&self, sender: &ComponentSender<Self>, call: F, done: AppCmd)
+    where
+        F: FnOnce(ServiceProxy<'static>) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = zbus::Result<()>> + Send,
+    {
         let Some(service) = self.service.clone() else {
             return;
         };
         sender.oneshot_command(async move {
             match call(service).await {
-                Ok(()) => AppCmd::Done,
+                Ok(()) => done,
                 Err(err) => AppCmd::Refused(err.to_string()),
             }
         });
     }
 
-    pub(super) fn call_with_settings<F, Fut>(&self, sender: &ComponentSender<Self>, call: F)
+    /// Asks for a share, after the service has read the settings chosen here.
+    fn start_share<F, Fut>(&mut self, sender: &ComponentSender<Self>, call: F)
     where
         F: FnOnce(ServiceProxy<'static>) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = zbus::Result<()>> + Send,
     {
+        self.starting = self.service.is_some();
         let settings_changed = self.settings_changed;
-        self.call(sender, move |service| async move {
+        let start = move |service: ServiceProxy<'static>| async move {
             if settings_changed {
                 relm4::spawn_blocking(settings::persist)
                     .await
@@ -53,11 +63,15 @@ impl AppModel {
             }
             service.reload_settings().await?;
             call(service).await
-        });
+        };
+        self.call_then(sender, start, AppCmd::Started);
     }
 
     /// Starts what was asked for, or asks first whether it replaces what runs.
     pub(super) fn begin(&mut self, request: Request, sender: &ComponentSender<Self>) {
+        if self.starting {
+            return;
+        }
         self.failure = None;
         if self.is_busy() {
             self.switch_to = Some(request);
@@ -89,12 +103,12 @@ impl AppModel {
         self.begin(request, sender);
     }
 
-    fn send_files(&self, files: &[MediaFile], target: String, sender: &ComponentSender<Self>) {
+    fn send_files(&mut self, files: &[MediaFile], target: String, sender: &ComponentSender<Self>) {
         let paths: Vec<String> = files
             .iter()
             .map(|file| file.path.display().to_string())
             .collect();
-        self.call_with_settings(sender, move |service| async move {
+        self.start_share(sender, move |service| async move {
             service.send_media(&target, &paths).await
         });
     }
@@ -105,6 +119,7 @@ impl AppModel {
         if self.source_type == SourceType::Monitor
             && let Some(service) = self.service.clone()
         {
+            self.starting = true;
             sender.oneshot_command(async move {
                 match service.screens().await {
                     Ok(screens) => AppCmd::Screens { id, screens },
@@ -123,7 +138,7 @@ impl AppModel {
         // a client, so the service cannot write it: it has no locale. This does.
         let page_text = web_page_text();
         self.status = tr!("Connecting…");
-        self.call_with_settings(sender, move |service| async move {
+        self.start_share(sender, move |service| async move {
             service.cast(&id, &source, &page_text).await
         });
     }
