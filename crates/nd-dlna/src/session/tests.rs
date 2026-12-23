@@ -301,12 +301,7 @@ async fn delayed_get_reports_actual_pixels() {
             asked.push(action.to_string());
             if action == "SetAVTransportURI" {
                 assert!(!body.contains("resolution="));
-                // Fetch inside SetAVTransportURI, more than two seconds
-                // in: the caps must still be measured once it starts.
-                tokio::time::sleep(Duration::from_millis(2100)).await;
-                let mut fetched = fetch(&body).await;
-                read_ts_packet(&mut fetched).await;
-                client = Some(fetched);
+                client = Some(fetch_late(&body).await);
             }
             // The resume is refused once, as by a renderer that gave up
             // on the silent stream during the pause.
@@ -321,9 +316,7 @@ async fn delayed_get_reports_actual_pixels() {
                     playback.command(&MediaCommand::SetPaused(true)).unwrap();
                 }
                 ("Pause", _) => playback.command(&MediaCommand::SetPaused(false)).unwrap(),
-                ("Play", 3) => {
-                    cancel.send_replace(true);
-                }
+                ("Play", 3) => cancel.send(true).unwrap(),
                 ("Stop", 3) => break,
                 _ => {}
             }
@@ -344,6 +337,15 @@ async fn delayed_get_reports_actual_pixels() {
         &["Stop"],
     ];
     assert_eq!(asked, expected.concat());
+}
+
+/// Fetches inside `SetAVTransportURI`, more than two seconds in: the caps must
+/// still be measured once it starts.
+async fn fetch_late(set_uri: &str) -> BufReader<TcpStream> {
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    let mut client = fetch(set_uri).await;
+    read_ts_packet(&mut client).await;
+    client
 }
 
 /// A file must reach the television in the frame it was given.

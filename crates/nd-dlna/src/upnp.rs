@@ -182,23 +182,7 @@ async fn read_response<R: AsyncRead + Unpin>(stream: &mut R) -> Result<String> {
     let mut chunk = [0u8; 4096];
 
     // Headers first: the body cannot be framed before they are known.
-    let head_end = loop {
-        if let Some(at) = find_blank_line(&raw) {
-            break at;
-        }
-        let read = stream.read(&mut chunk).await.map_err(NdError::network)?;
-        if read == 0 {
-            return Err(NdError::Network(
-                "the device closed the connection mid-header".into(),
-            ));
-        }
-        raw.extend_from_slice(&chunk[..read]);
-        if raw.len() > MAX_RESPONSE_BYTES {
-            return Err(NdError::Protocol(
-                "the device sent oversized headers".into(),
-            ));
-        }
-    };
+    let head_end = read_head(stream, &mut raw, &mut chunk).await?;
 
     let head = String::from_utf8_lossy(&raw[..head_end]).into_owned();
     let chunked = header(&head, "transfer-encoding")
@@ -239,6 +223,31 @@ async fn read_response<R: AsyncRead + Unpin>(stream: &mut R) -> Result<String> {
     Ok(String::from_utf8_lossy(&raw).into_owned())
 }
 
+/// Reads into `raw` until the headers are whole and returns where they end.
+async fn read_head<R: AsyncRead + Unpin>(
+    stream: &mut R,
+    raw: &mut Vec<u8>,
+    chunk: &mut [u8],
+) -> Result<usize> {
+    loop {
+        if let Some(at) = find_blank_line(raw) {
+            return Ok(at);
+        }
+        let read = stream.read(chunk).await.map_err(NdError::network)?;
+        if read == 0 {
+            return Err(NdError::Network(
+                "the device closed the connection mid-header".into(),
+            ));
+        }
+        raw.extend_from_slice(&chunk[..read]);
+        if raw.len() > MAX_RESPONSE_BYTES {
+            return Err(NdError::Protocol(
+                "the device sent oversized headers".into(),
+            ));
+        }
+    }
+}
+
 fn find_blank_line(bytes: &[u8]) -> Option<usize> {
     bytes.windows(4).position(|w| w == b"\r\n\r\n")
 }
@@ -268,12 +277,12 @@ fn joined_chunks(mut chunks: &[u8]) -> Result<Option<Vec<u8>>> {
         if size == 0 {
             return Ok(Some(body));
         }
-        let data = &chunks[line_end + 2..];
-        if data.len() < size + 2 {
+        let content = &chunks[line_end + 2..];
+        if content.len() < size + 2 {
             return Ok(None);
         }
-        body.extend_from_slice(&data[..size]);
-        chunks = &data[size + 2..];
+        body.extend_from_slice(&content[..size]);
+        chunks = &content[size + 2..];
     }
 }
 
