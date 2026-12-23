@@ -11,12 +11,16 @@ use tokio::sync::mpsc;
 use nd_core::media::{MediaCommand, PlaybackStart, PlaybackState, seek_target};
 use nd_core::{NdError, Result};
 
-use super::{MediaItem, PHOTO_SECONDS, Queue, Shared, next_command};
+use super::{MediaItem, PHOTO_SECONDS, Queue, Shared, next_command, rewind};
 use crate::cast::{CastChannel, LaunchedApp, NS_MEDIA, TextTrack};
 use crate::file_server::{FileServer, MediaKind};
 
-/// How long the receiver may go without reporting on the current item.
+/// How long the receiver may go without reporting on an item it plays. A
+/// paused one has nothing to report.
 const SILENCE_TIMEOUT: Duration = Duration::from_secs(60);
+/// Ticks of a second, each moving the position on, between two questions
+/// about it: the receiver reports every other change on its own.
+const POSITION_POLLS: u32 = 10;
 
 #[expect(
     clippy::too_many_arguments,
@@ -34,7 +38,7 @@ pub(super) async fn play_queue(
     mut subtitles: Option<PendingSubtitles>,
 ) -> Result<()> {
     let mut queue = Queue::new(files);
-    while let Some((index, file)) = queue.pending.front().cloned() {
+    'items: while let Some((index, file)) = queue.pending.front().cloned() {
         if shared.stopping.load(Ordering::SeqCst) {
             break;
         }
@@ -61,7 +65,7 @@ pub(super) async fn play_queue(
             .as_ref()
             .filter(|_| subtitles_ready)
             .and_then(|pending| pending.track(subtitles_url.as_deref()));
-        let (mut item, loaded) = load(
+        let (mut item, loaded) = match load(
             channel,
             app,
             &url,
@@ -70,15 +74,31 @@ pub(super) async fn play_queue(
             start,
             ready_track.as_ref(),
         )
-        .await?;
+        .await
+        {
+            Ok(loaded) => loaded,
+            // Its answer is about this item; silence is about the receiver.
+            Err(NdError::Unsupported(reason)) => {
+                queue.fail(reason);
+                rewind(&mut start);
+                continue;
+            }
+            Err(err) => return Err(err),
+        };
         if subtitles_ready {
             subtitles = None;
         }
         if let Some(entry) = item.entry(&loaded) {
             shared.update(|status| update_playback(&mut status.playback, entry, item.photo));
         }
-        let mut poll = tokio::time::interval(Duration::from_secs(1));
-        poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut position = Position::default();
+        if let Some(entry) = item.entry(&loaded) {
+            position.report(entry);
+        }
+        let mut second = tokio::time::interval(Duration::from_secs(1));
+        second.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut polls = 0u32;
+        let mut reload_failure = None;
         let mut last_status = tokio::time::Instant::now();
         let photo_end = last_status + Duration::from_secs(PHOTO_SECONDS);
         loop {
@@ -98,15 +118,39 @@ pub(super) async fn play_queue(
                         continue;
                     }
                     let resume = resume_point(shared, start);
-                    let (reloaded, payload) = load(
+                    match load(
                         channel, app, &item.url, &file, sender_name, Some(resume),
                         pending.track(subtitles_url.as_deref()).as_ref(),
                     )
-                    .await?;
-                    item = reloaded;
-                    payload
+                    .await
+                    {
+                        Ok((reloaded, payload)) => {
+                            item = reloaded;
+                            payload
+                        }
+                        // The film plays on without them.
+                        Err(err) => {
+                            let reason = format!("the subtitles could not be added: {err}");
+                            shared.update(|status| status.control_error = Some(reason.clone()));
+                            reload_failure = Some(reason);
+                            continue;
+                        }
+                    }
                 }
-                _ = poll.tick() => item.request(json!({"type": "GET_STATUS"})).await?,
+                _ = second.tick(), if !item.photo && !position.paused => {
+                    shared.update(|status| position.count(&mut status.playback));
+                    polls += 1;
+                    if polls % POSITION_POLLS != 1 { continue; }
+                    match item.request(json!({"type": "GET_STATUS"})).await {
+                        Ok(reply) => reply,
+                        // One lost answer: silence and a closed channel have
+                        // their own ends below.
+                        Err(err) => {
+                            tracing::debug!(%err, "the receiver did not report its position");
+                            continue;
+                        }
+                    }
+                }
                 event = channel.next_event() => {
                     let event = event.ok_or_else(|| NdError::Protocol("media channel closed".into()))?;
                     // Another sender took the receiver over: the queue ends
@@ -115,7 +159,7 @@ pub(super) async fn play_queue(
                     if event.namespace != NS_MEDIA { continue; }
                     event.payload
                 }
-                _ = tokio::time::sleep_until(last_status + SILENCE_TIMEOUT) => {
+                _ = tokio::time::sleep_until(last_status + SILENCE_TIMEOUT), if !position.paused => {
                     return Err(NdError::Protocol("media receiver stopped reporting status".into()));
                 }
             };
@@ -123,20 +167,72 @@ pub(super) async fn play_queue(
                 continue;
             };
             last_status = tokio::time::Instant::now();
+            position.report(entry);
             shared.update(|status| update_playback(&mut status.playback, entry, item.photo));
-            if !item.photo && has_ended(entry) {
-                if entry.get("idleReason").and_then(Value::as_str) != Some("FINISHED") {
-                    return Err(NdError::Protocol(
-                        "receiver cancelled or failed to play the item".into(),
-                    ));
+            let failure = match idle_reason(entry) {
+                None => continue,
+                // A photo has its own time to end.
+                Some("FINISHED" | "CANCELLED") if item.photo => continue,
+                Some("FINISHED") => {
+                    queue.advance();
+                    break;
                 }
-                queue.advance();
-                break;
-            }
+                Some("CANCELLED") => {
+                    return Err(NdError::Protocol("the receiver cancelled the item".into()));
+                }
+                // Another sender loaded something in the same app: the queue
+                // ends here, as when it closes ours. A reload of our own that
+                // failed may have interrupted the item too.
+                Some("INTERRUPTED") => match reload_failure.take() {
+                    Some(reason) => reason,
+                    None => return Ok(()),
+                },
+                Some("ERROR") => format!("the receiver could not play {}", file.title()),
+                Some(_) => continue,
+            };
+            queue.fail(failure);
+            rewind(&mut start);
+            continue 'items;
         }
         shared.next_start(&mut start);
     }
-    Ok(())
+    queue.outcome(shared)
+}
+
+/// Where the item is between two of the receiver's reports.
+#[derive(Default)]
+struct Position {
+    paused: bool,
+    /// When the receiver last reported the item playing, and where.
+    playing: Option<(tokio::time::Instant, f64)>,
+}
+
+impl Position {
+    fn report(&mut self, entry: &Value) {
+        let state = entry.get("playerState").and_then(Value::as_str);
+        self.paused = match state {
+            Some(state) => state == "PAUSED",
+            None => self.paused,
+        };
+        let playing = match state {
+            Some(state) => state == "PLAYING",
+            None => self.playing.is_some(),
+        };
+        self.playing = entry
+            .get("currentTime")
+            .and_then(Value::as_f64)
+            .filter(|seconds| playing && seconds.is_finite())
+            .map(|seconds| (tokio::time::Instant::now(), seconds));
+    }
+
+    fn count(&self, playback: &mut PlaybackState) {
+        if let Some((since, from)) = self.playing {
+            let seconds = from + since.elapsed().as_secs_f64();
+            playback.seconds = playback
+                .duration
+                .map_or(seconds, |duration| seconds.min(duration));
+        }
+    }
 }
 
 /// The first file's subtitles, read in WebVTT while it starts: from a file
@@ -223,7 +319,12 @@ async fn load<'a>(
     let loaded = channel
         .load_item(app, url, file, sender_name, start, subtitles)
         .await
-        .map_err(|e| NdError::Protocol(format!("the receiver refused {}: {e}", file.title())))?;
+        .map_err(|err| match err {
+            NdError::Unsupported(reason) => {
+                NdError::Unsupported(format!("the receiver refused {}: {reason}", file.title()))
+            }
+            err => NdError::Protocol(format!("the receiver refused {}: {err}", file.title())),
+        })?;
     let item = PlayingItem {
         channel,
         app,
@@ -399,24 +500,206 @@ pub(crate) fn active_status<'a>(
     })
 }
 
-/// Does this status entry say the item has ended?
+/// Why the item is idle, once it has ended.
 ///
 /// The receiver reports the end as `playerState: IDLE` with an `idleReason`.
 /// `IDLE` on its own is also what it reports before the first item starts,
 /// and reading that as the end would skip the file the person asked for.
-/// `FINISHED` is the end; `ERROR` and `CANCELLED` mean it will not play, and
-/// waiting longer will not change that.
-fn has_ended(entry: &Value) -> bool {
-    entry.get("playerState").and_then(Value::as_str) == Some("IDLE")
-        && matches!(
-            entry.get("idleReason").and_then(Value::as_str),
-            Some("FINISHED" | "ERROR" | "CANCELLED")
-        )
+fn idle_reason(entry: &Value) -> Option<&str> {
+    if entry.get("playerState").and_then(Value::as_str) != Some("IDLE") {
+        return None;
+    }
+    entry.get("idleReason").and_then(Value::as_str)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::{finished, published};
+    use super::super::{MediaFile, MediaSession};
     use super::*;
+    use crate::cast::test_receiver::TestReceiver;
+
+    fn url(name: &str) -> String {
+        format!("https://example.invalid/{name}")
+    }
+
+    /// Films a player handed over by address, titled by their names.
+    fn films(names: &[&str]) -> Vec<MediaItem> {
+        names
+            .iter()
+            .map(|name| {
+                MediaItem::url(url(name), "video/mp4".into(), name.to_string(), false).unwrap()
+            })
+            .collect()
+    }
+
+    fn start(receiver: &TestReceiver, identity: &str, items: Vec<MediaItem>) -> MediaSession {
+        MediaSession::start(
+            receiver.address,
+            identity.into(),
+            items,
+            0,
+            "test".into(),
+            None,
+        )
+        .unwrap()
+    }
+
+    /// The status of media session `id`, a film a minute long at five seconds.
+    fn status(id: i64, state: &str, reason: Option<&str>) -> Value {
+        json!({"type": "MEDIA_STATUS", "status": [{
+            "mediaSessionId": id, "playerState": state, "idleReason": reason,
+            "currentTime": 5.0, "supportedMediaCommands": 15,
+            "volume": {"level": 0.5, "muted": false}, "media": {"duration": 60.0},
+        }]})
+    }
+
+    /// Also the only wait of [`CastChannel::request`]'s whole limit in these
+    /// tests: ten seconds.
+    #[tokio::test]
+    async fn lost_status_keeps_the_film() {
+        let receiver = TestReceiver::start("lost-status", |asked| {
+            (asked["type"] == "LOAD").then(|| status(1, "PLAYING", None))
+        })
+        .await;
+        let session = start(&receiver, "lost-status", films(&["a"]));
+        receiver.asked("GET_STATUS", 1).await;
+        tokio::time::sleep(Duration::from_secs(11)).await;
+        assert!(!session.is_finished(), "{:?}", session.status().error);
+        session.stop();
+        assert_eq!(finished(&session).await.error, None);
+    }
+
+    #[tokio::test]
+    async fn position_runs_between_reports() {
+        let receiver = TestReceiver::start("position", |asked| {
+            let paused = asked["type"] == "PAUSE";
+            Some(status(1, if paused { "PAUSED" } else { "PLAYING" }, None))
+        })
+        .await;
+        let session = start(&receiver, "position", films(&["a"]));
+        published(&session, |status| status.playback.seconds > 6.5).await;
+        session.command(MediaCommand::SetPaused(true)).unwrap();
+        published(&session, |status| status.playback.paused).await;
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(session.status().playback.seconds, 5.0, "where it paused");
+        let asked = receiver.heard();
+        let polls = asked.iter().filter(|m| m["type"] == "GET_STATUS").count();
+        assert_eq!(polls, 1, "{asked:?}");
+        session.stop();
+        finished(&session).await;
+    }
+
+    /// Refused at LOAD, failed once loaded, and one that plays.
+    #[tokio::test]
+    async fn unplayable_items_are_skipped() {
+        let mut loads = 0;
+        let receiver = TestReceiver::start("skipped", move |asked| {
+            loads += i64::from(asked["type"] == "LOAD");
+            Some(match (asked["type"].as_str()?, loads) {
+                ("LOAD", 1) => json!({"type": "LOAD_FAILED", "detailedErrorCode": 104}),
+                ("LOAD", _) => status(loads, "PLAYING", None),
+                (_, 2) => status(2, "IDLE", Some("ERROR")),
+                _ => status(loads, "IDLE", Some("FINISHED")),
+            })
+        })
+        .await;
+        let session = start(&receiver, "skipped", films(&["torn", "odd", "good"]));
+        let ended = finished(&session).await;
+        assert_eq!(ended.error, None);
+        assert_eq!(ended.title, "good");
+        assert!(ended.control_error.unwrap().contains("odd"));
+        receiver.asked("LOAD", 3).await;
+
+        let receiver =
+            TestReceiver::start("all-skipped", |_| Some(json!({"type": "LOAD_FAILED"}))).await;
+        let session = start(&receiver, "all-skipped", films(&["torn", "odd"]));
+        let error = finished(&session).await.error.unwrap();
+        assert!(error.contains("odd"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn another_sender_ends_the_queue() {
+        for (identity, close) in [("closed", true), ("interrupted", false)] {
+            let receiver =
+                TestReceiver::start(identity, |_| Some(status(1, "PLAYING", None))).await;
+            let session = start(&receiver, identity, films(&["a", "b"]));
+            receiver.asked("GET_STATUS", 1).await;
+            if close {
+                receiver.close_app();
+            } else {
+                receiver.say(NS_MEDIA, status(1, "IDLE", Some("INTERRUPTED")));
+            }
+            assert_eq!(finished(&session).await.error, None, "{identity}");
+            let loads = receiver
+                .heard()
+                .iter()
+                .filter(|m| m["type"] == "LOAD")
+                .count();
+            assert_eq!(loads, 1, "{identity}");
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_subtitle_reload_keeps_the_film() {
+        let mut loads = 0;
+        let receiver = TestReceiver::start("subtitles", move |asked| {
+            loads += i64::from(asked["type"] == "LOAD");
+            Some(if asked["type"] == "LOAD" && loads > 1 {
+                json!({"type": "LOAD_FAILED"})
+            } else {
+                status(1, "PLAYING", None)
+            })
+        })
+        .await;
+        let folder = crate::identity::test_store("subtitles-film");
+        std::fs::create_dir_all(&folder).unwrap();
+        let film = folder.join("film.mp4");
+        std::fs::write(&film, b"film").unwrap();
+        let film = MediaFile::inspect(&film).unwrap();
+        let server = FileServer::start(receiver.address.ip(), 0, vec![film.clone()])
+            .await
+            .unwrap();
+        let channel =
+            CastChannel::connect_to(receiver.address.ip(), receiver.address.port(), "subtitles")
+                .await
+                .unwrap();
+        let app = channel
+            .launch(crate::cast::DEFAULT_MEDIA_RECEIVER)
+            .await
+            .unwrap();
+        let shared = Shared::default();
+        let subtitles = PendingSubtitles {
+            style: nd_core::subtitles::SubtitleStyle::default(),
+            // Later than the first LOAD waits for them.
+            reading: tokio::spawn(async {
+                tokio::time::sleep(SUBTITLES_GRACE + Duration::from_millis(200)).await;
+                Ok("WEBVTT".to_string())
+            }),
+        };
+        let (_commands, incoming) = mpsc::channel(1);
+        let queue = play_queue(
+            &channel,
+            &app,
+            Some(&server),
+            &shared,
+            "test",
+            vec![MediaItem::File(film)],
+            incoming,
+            None,
+            Some(subtitles),
+        );
+        let viewer = async {
+            receiver.asked("LOAD", 2).await;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            receiver.say(NS_MEDIA, status(1, "IDLE", Some("FINISHED")));
+        };
+        let (played, ()) = tokio::join!(queue, viewer);
+        played.unwrap();
+        let error = shared.status.lock().unwrap().control_error.clone();
+        assert!(error.unwrap().contains("subtitles"));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn receiver_updates_keep_duration() {
@@ -504,28 +787,16 @@ mod tests {
     }
 
     #[test]
-    fn item_end_is_idle_with_reason() {
-        for reason in ["FINISHED", "ERROR", "CANCELLED"] {
-            assert!(has_ended(
-                &json!({"playerState": "IDLE", "idleReason": reason})
-            ));
-        }
-    }
-
-    #[test]
-    fn idle_before_first_item_waits() {
+    fn idle_ends_item_only_with_reason() {
+        let ended = json!({"playerState": "IDLE", "idleReason": "FINISHED"});
+        assert_eq!(idle_reason(&ended), Some("FINISHED"));
         // The receiver is IDLE when the app has just started.
-        assert!(!has_ended(&json!({"playerState": "IDLE"})));
-    }
-
-    #[test]
-    fn playing_and_buffering_keep_item() {
+        assert_eq!(idle_reason(&json!({"playerState": "IDLE"})), None);
+        assert_eq!(idle_reason(&Value::Null), None);
         for state in ["PLAYING", "BUFFERING", "PAUSED"] {
-            assert!(
-                !has_ended(&json!({"playerState": state})),
-                "{state} must not advance the queue"
-            );
+            // A receiver may repeat the reason its last item ended.
+            let playing = json!({"playerState": state, "idleReason": "FINISHED"});
+            assert_eq!(idle_reason(&playing), None, "{state}");
         }
-        assert!(!has_ended(&Value::Null));
     }
 }
