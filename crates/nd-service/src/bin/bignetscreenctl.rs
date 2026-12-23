@@ -269,29 +269,29 @@ async fn watch(service: &ServiceProxy<'_>) -> Result<(), Failure> {
     let mut statuses = service.receive_status_changed().await;
     let mut sessions = service.receive_session_changed().await;
     let mut owners = service.inner().receive_owner_changed().await.map_err(bus)?;
-    // A service just started is asked itself: the other proxy may still hold
-    // what the one before it said.
-    let uncached = ServiceProxy::builder(service.inner().connection())
-        .cache_properties(zbus::proxy::CacheProperties::No)
-        .build()
-        .await
-        .map_err(bus)?;
+    let mut current = service.clone();
     let mut shown = read_status(service).await?;
     say(&shown)?;
     let mut running = true;
     loop {
-        let mut started = false;
         tokio::select! {
             Some(_) = statuses.next() => {}
             Some(_) = sessions.next() => {}
             Some(owner) = owners.next() => {
                 running = owner.is_some();
-                started = running;
+                if running {
+                    // The other proxy keeps what the service before said.
+                    current = ServiceProxy::new(service.inner().connection())
+                        .await
+                        .map_err(bus)?;
+                    statuses = current.receive_status_changed().await;
+                    sessions = current.receive_session_changed().await;
+                }
             }
             else => return Ok(()),
         }
         let line = if running {
-            read_status(if started { &uncached } else { service }).await?
+            read_status(&current).await?
         } else {
             "the session service is not running".to_owned()
         };
@@ -476,6 +476,11 @@ mod tests {
         assert_eq!(
             describe(&refused, &Session::idle()),
             "error: no receiver with that id is on the network now"
+        );
+        let unread = format!("/x/settings.toml: denied: {}", refusal::SETTINGS_UNREADABLE);
+        assert_eq!(
+            describe(&Status::error(unread), &Session::idle()),
+            "error: /x/settings.toml: denied"
         );
     }
 

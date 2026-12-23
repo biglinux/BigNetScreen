@@ -300,5 +300,7 @@ mod tests {
         assert!(known_refusal(&refused).is_some_and(|text| text.contains("choose Trust again")));
         let running = "org.freedesktop.DBus.Error.Failed: a stream is already running";
         assert_eq!(banner_refusal(running), describe_refusal(running));
+        let unread = format!("/x/settings.toml: denied: {}", refusal::SETTINGS_UNREADABLE);
+        assert!(!banner_refusal(&unread).contains("settings.toml"));
     }
 }

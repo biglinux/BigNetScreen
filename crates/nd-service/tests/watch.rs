@@ -25,18 +25,26 @@ impl Service {
     }
 }
 
+fn status(kind: &str, name: &str) -> Status {
+    Status {
+        kind: kind.into(),
+        count: 4,
+        display_name: name.into(),
+        detail: String::new(),
+    }
+}
+
+fn session(id: &str) -> Session {
+    Session {
+        id: id.into(),
+        ..Session::idle()
+    }
+}
+
 async fn serving(kind: &str, session_id: &str) -> zbus::Connection {
     let service = Service {
-        status: Status {
-            kind: kind.into(),
-            count: 4,
-            display_name: "TV".into(),
-            detail: String::new(),
-        },
-        session: Session {
-            id: session_id.into(),
-            ..Session::idle()
-        },
+        status: status(kind, "TV"),
+        session: session(session_id),
     };
     zbus::connection::Builder::session()
         .serve_at(OBJECT_PATH, service)
@@ -61,9 +69,30 @@ async fn restarted_service_is_read_again() {
     assert!(next().contains("with TV"));
     sharing.close().await.unwrap();
     assert!(next().contains("not running"));
-    let _idle = serving("found", "").await;
+    let restarted = serving("found", "").await;
     let after = next();
+    // The service sends a new session before its status.
+    let served = restarted
+        .object_server()
+        .interface::<_, Service>(OBJECT_PATH)
+        .await
+        .unwrap();
+    let mut service = served.get_mut().await;
+    service.session = session("den");
+    service
+        .session_changed(served.signal_emitter())
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    service.status = status("streaming", "Den");
+    service
+        .status_changed(served.signal_emitter())
+        .await
+        .unwrap();
+    drop(service);
+    let shared = next();
     watch.kill().unwrap();
     watch.wait().unwrap();
     assert!(after.starts_with("4 receiver"), "{after}");
+    assert!(shared.contains("with Den"), "{shared}");
 }
