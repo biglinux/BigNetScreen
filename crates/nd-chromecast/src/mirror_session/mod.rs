@@ -13,15 +13,20 @@
 //! and without it one lost datagram freezes the picture while the receiver
 //! keeps sending healthy-looking feedback.
 //!
-//! `sender` puts one track on the wire, `worker` drives it on its own
-//! thread, `feedback` routes what the receiver sends back, and `pacing`
-//! bounds the bursts every send goes through.
+//! `sender` puts one track on the wire and `repairs` resends what it lost,
+//! `worker` drives both on the track's own thread, `feedback` routes what the
+//! receiver sends back, and `pacing` bounds the bursts every send goes
+//! through. `timestamps` and `flow_watch` are the track's RTP clock and its
+//! diagnostics.
 
 mod feedback;
+mod flow_watch;
 mod pacing;
 #[cfg(test)]
 mod receiver_tests;
+mod repairs;
 mod sender;
+mod timestamps;
 mod worker;
 
 pub(crate) use pacing::MAX_VIDEO_BITRATE_KBPS;
@@ -685,7 +690,7 @@ async fn stream(
         .unwrap_or(now);
 
     // The low-latency profile on Chromium, whose clock the picture is moved
-    // against (see `sender::LOW_LATENCY_TIMESTAMP_SLIP`).
+    // against (see `timestamps::LOW_LATENCY_TIMESTAMP_SLIP`).
     let chromium_low_latency = playback == mirror::Playback::Chromium
         && nd_core::latency::current() == nd_core::latency::Profile::Low;
     // A file waits in its own decoder; a capture went on while the receiver
@@ -699,7 +704,7 @@ async fn stream(
         if chromium_low_latency && sender.is_video() {
             sender.report_every_frame = true;
             if session.audio().is_none() {
-                sender.timestamp_slip_target = sender::LOW_LATENCY_TIMESTAMP_SLIP;
+                sender.slip.target = timestamps::LOW_LATENCY_TIMESTAMP_SLIP;
             }
         }
         sender.base_origin = gst_pipeline.base_time().unwrap_or(gst::ClockTime::ZERO);
