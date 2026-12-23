@@ -55,17 +55,25 @@ impl Snapshot {
         }
     }
 
-    /// Why files for `target` would be refused as things stand.
-    pub(crate) fn file_refusal(&self, target: &str) -> Option<&'static str> {
+    /// Why files for `target` would be refused as things stand, from a player
+    /// when `controlled`.
+    pub(crate) fn file_refusal(&self, target: &str, controlled: bool) -> Option<&'static str> {
         match self.receivers.iter().find(|receiver| receiver.id == target) {
             None => Some(refusal::UNKNOWN_RECEIVER),
             Some(receiver) if !receiver.castable => Some(refusal::NOT_CASTABLE),
             Some(_) if !self.session.is_idle() || self.media.active => {
                 Some(refusal::STREAM_RUNNING)
             }
+            Some(receiver) if controlled && !takes_player_controls(receiver) => {
+                Some(refusal::NO_PLAYER_CONTROLS)
+            }
             Some(_) => None,
         }
     }
+}
+
+fn takes_player_controls(receiver: &Receiver) -> bool {
+    wire::kind_from_name(&receiver.kind).is_some_and(|kind| kind.takes_player_controls())
 }
 
 /// The D-Bus connection and session that may issue player controls.

@@ -7,10 +7,9 @@ use tokio::sync::watch;
 use nd_capture::Requester;
 use nd_chromecast::media::{MediaItem, MediaSession};
 use nd_core::capture::SourceType;
-use nd_core::settings;
 use nd_core::sink::{Sink, SinkKind};
 
-use super::{Engine, Event, LINK_PROBE_INTERVAL};
+use super::{Engine, Event, LINK_PROBE_INTERVAL, read_settings};
 use crate::wire::{Status, StatusKind, refusal};
 
 impl Engine {
@@ -25,12 +24,11 @@ impl Engine {
         if self.active_cast.is_some() || self.media_session.is_some() {
             return Err(refusal::STREAM_RUNNING.into());
         }
+        // From the file, every time. The engine's own copy is left for
+        // `apply_settings`, which acts on what differs.
+        let settings = read_settings()?;
         self.refused.take_if(|(refused, _)| *refused == id);
-
         self.media_owner = None;
-        // From the file, every time: the window writes it. The engine's own
-        // copy is left for `apply_settings`, which acts on what differs.
-        let settings = settings::reload();
 
         let sink: Arc<dyn Sink> = if id == nd_ndi::ID {
             if !nd_ndi::available() {
@@ -120,15 +118,14 @@ impl Engine {
         if self.active_cast.is_some() || self.media_session.is_some() {
             return Err(refusal::STREAM_RUNNING.into());
         }
-        self.refused.take_if(|(refused, _)| *refused == target);
-
         let sink_info = sink.info();
-        if start.is_some() && !matches!(sink_info.kind, SinkKind::Chromecast | SinkKind::Dlna) {
-            return Err("player controls require a Chromecast or DLNA receiver".into());
+        if start.is_some() && !sink_info.kind.takes_player_controls() {
+            return Err(refusal::NO_PLAYER_CONTROLS.into());
         }
+        let settings = read_settings()?;
+        self.refused.take_if(|(refused, _)| *refused == target);
         tracing::info!(name = %sink_info.display_name, count = files.len(), "sending files");
         self.media_owner = None;
-        let settings = settings::reload();
 
         // A Chromecast fetches its own formats directly; anything else is
         // decoded here and streamed, the way DLNA always is.
@@ -269,6 +266,9 @@ mod tests {
 
     #[tokio::test]
     async fn requests_refused_by_receiver_and_session() {
+        let file_refusal = |engine: &Engine, id: &str, controlled| {
+            engine.snapshots.borrow().file_refusal(id, controlled)
+        };
         let mut engine = engine();
         for (id, kind) in [
             ("tv", SinkKind::Chromecast),
@@ -290,9 +290,14 @@ mod tests {
             let files = engine.send_media(id.into(), vec![photo()], None);
             assert_eq!(files, Err(why.into()));
             engine.publish();
-            assert_eq!(engine.snapshots.borrow().file_refusal(id), Some(why));
+            assert_eq!(file_refusal(&engine, id, false), Some(why));
         }
-        assert_eq!(engine.snapshots.borrow().file_refusal("tv"), None);
+        assert_eq!(file_refusal(&engine, "tv", true), None);
+        assert_eq!(file_refusal(&engine, "miracast", false), None);
+        assert_eq!(
+            file_refusal(&engine, "miracast", true),
+            Some(refusal::NO_PLAYER_CONTROLS)
+        );
         let start = nd_core::media::PlaybackStart {
             seconds: 0.0,
             paused: false,
@@ -301,7 +306,7 @@ mod tests {
             height: 0,
         };
         let player = engine.send_media("miracast".into(), vec![photo()], Some(start));
-        assert!(player.is_err_and(|why| why.contains("Chromecast or DLNA")));
+        assert_eq!(player, Err(refusal::NO_PLAYER_CONTROLS.into()));
         assert!(engine.active_cast.is_none() && engine.media_session.is_none());
 
         engine.active_cast = Some("tv".into());
@@ -311,7 +316,7 @@ mod tests {
         assert_eq!(cast(&mut engine, "tv"), running);
         assert_eq!(engine.send_media("tv".into(), vec![photo()], None), running);
         assert_eq!(
-            engine.snapshots.borrow().file_refusal("tv"),
+            file_refusal(&engine, "tv", false),
             Some(refusal::STREAM_RUNNING)
         );
     }

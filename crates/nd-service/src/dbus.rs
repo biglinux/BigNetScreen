@@ -191,9 +191,11 @@ impl Service {
     /// service kept from leaving meanwhile. A receiver that cannot take files
     /// is refused before, since reading can take long; the engine decides
     /// again when they are ready. A Stop meanwhile is for these files too.
+    /// `controlled` says a player will control the playback.
     async fn with_files<T>(
         &self,
         target: &str,
+        controlled: bool,
         send: impl AsyncFnOnce(tokio::sync::watch::Receiver<()>) -> zbus::fdo::Result<T>,
     ) -> zbus::fdo::Result<T> {
         let (reply, answer) = tokio::sync::oneshot::channel();
@@ -205,13 +207,13 @@ impl Service {
             .await
             .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?;
         let unstopped = stops.clone();
-        let refusal = self.engine.snapshot().file_refusal(target);
+        let refusal = self.engine.snapshot().file_refusal(target, controlled);
         let sent = match refusal {
             Some(why) => Err(zbus::fdo::Error::Failed(why.into())),
             None => tokio::select! {
                 biased;
                 Ok(()) = stops.changed() => {
-                    Err(zbus::fdo::Error::Failed(engine::STOPPED_READING.into()))
+                    Err(zbus::fdo::Error::Failed(crate::wire::refusal::STOPPED_READING.into()))
                 }
                 sent = send(unstopped) => sent,
             },
@@ -358,12 +360,9 @@ impl Service {
 
     /// Re-reads the preferences file and applies what changed.
     async fn reload_settings(&self) -> zbus::fdo::Result<()> {
-        let settings = tokio::task::spawn_blocking(nd_core::settings::reload)
-            .await
-            .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?;
         let (reply, result) = tokio::sync::oneshot::channel();
         self.engine
-            .send(Command::ApplySettings(Box::new(settings), reply))
+            .send(Command::ReloadSettings(reply))
             .await
             .map_err(zbus::fdo::Error::Failed)?;
         result
@@ -375,7 +374,7 @@ impl Service {
     /// Sends files to a receiver. Paths are read here, so a caller does not
     /// have to know which of them this receiver can play.
     async fn send_media(&self, target: &str, paths: Vec<String>) -> zbus::fdo::Result<()> {
-        self.with_files(target, async |stops| {
+        self.with_files(target, false, async |stops| {
             let files = inspect_media(paths).await?;
             self.engine
                 .send_media(target.to_string(), files, stops)
@@ -446,8 +445,9 @@ impl Service {
         #[zbus(connection)] connection: &zbus::Connection,
     ) -> zbus::fdo::Result<String> {
         let start = playback_start(start)?;
-        let tracks = track_choice(tracks, self::subtitle_style(&subtitle_style)?).await?;
-        self.with_files(target, async |stops| {
+        let subtitle_style = self::subtitle_style(&subtitle_style)?;
+        self.with_files(target, true, async |stops| {
+            let tracks = track_choice(tracks, subtitle_style).await?;
             let mut files = inspect_media(paths).await?;
             if let Some(first) = files.first_mut() {
                 if let Some(Subtitle::Track(place)) = tracks.subtitle {
@@ -1039,7 +1039,7 @@ mod tests {
         let mut ready = idle_snapshot();
         ready.receivers = vec![Receiver::of(&nd_ndi::NdiPublisher::new("TV".into()))];
         let target = ready.receivers[0].id.clone();
-        assert_eq!(ready.file_refusal(&target), None);
+        assert_eq!(ready.file_refusal(&target, false), None);
         let (_snapshots, snapshots) = watch::channel(ready);
         let service = Service {
             engine: engine::Handle {
@@ -1057,7 +1057,8 @@ mod tests {
             stops.send_replace(());
             assert!(matches!(incoming.recv().await, Some(Command::EndReading)));
         };
-        let endless = service.with_files::<()>(&target, async |_| std::future::pending().await);
+        let endless =
+            service.with_files::<()>(&target, false, async |_| std::future::pending().await);
         let both = async { tokio::join!(endless, person) };
         let (sent, ()) = tokio::time::timeout(Duration::from_secs(5), both)
             .await
@@ -1239,6 +1240,7 @@ mod tests {
         let mut listed = idle_snapshot();
         listed.receivers = vec![Receiver::of(&nd_ndi::NdiPublisher::new("TV".into()))];
         listed.receivers[0].id = "living-room".into();
+        listed.receivers[0].kind = "chromecast".into();
         let (_snapshots, receiver) = watch::channel(listed);
         let service = serve(engine::Handle {
             commands,

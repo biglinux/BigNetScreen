@@ -27,7 +27,7 @@ use nd_core::provider::DiscoveryEvent;
 use nd_core::settings::{self, Settings};
 use nd_core::sink::{Sink, SinkState};
 
-use crate::wire::{Issue, Status, StatusKind};
+use crate::wire::{Issue, Status, StatusKind, refusal};
 
 mod discovery;
 mod session;
@@ -79,7 +79,9 @@ pub enum Command {
     /// that loads runtimes installed since this one started.
     RestartWhenIdle,
     SetAutoDiscovery(bool, oneshot::Sender<Result<(), String>>),
-    ApplySettings(Box<Settings>, oneshot::Sender<Result<(), String>>),
+    /// Re-reads the preferences file and applies what changed. Read here, in
+    /// turn with the changes the engine itself saves to it.
+    ReloadSettings(oneshot::Sender<Result<(), String>>),
     SendMedia {
         target: String,
         files: Vec<MediaFile>,
@@ -210,13 +212,15 @@ pub fn start() -> Handle {
     handle
 }
 
-/// What a caller is told when a Stop came while its files were read.
-pub(crate) const STOPPED_READING: &str = "stopped before the files were ready";
+/// The preferences as the file holds them, which the window writes.
+fn read_settings() -> Result<Settings, String> {
+    settings::reload().map_err(|err| format!("{err}: {}", refusal::SETTINGS_UNREADABLE))
+}
 
 /// Refuses files that were still being read when a Stop came.
 fn still_wanted(stops: Option<&watch::Receiver<()>>) -> Result<(), String> {
     if stops.is_some_and(|stops| stops.has_changed().unwrap_or(true)) {
-        return Err(STOPPED_READING.into());
+        return Err(refusal::STOPPED_READING.into());
     }
     Ok(())
 }
@@ -404,8 +408,12 @@ impl Engine {
             Command::SetAutoDiscovery(on, reply) => {
                 let _ = reply.send(self.set_auto_discovery(on).await);
             }
-            Command::ApplySettings(new, reply) => {
-                let _ = reply.send(self.apply_settings(*new).await);
+            Command::ReloadSettings(reply) => {
+                let reloaded = match read_settings() {
+                    Ok(new) => self.apply_settings(new).await,
+                    Err(err) => Err(err),
+                };
+                let _ = reply.send(reloaded);
             }
             Command::SendMedia {
                 target,
@@ -890,6 +898,24 @@ mod tests {
         let (reply, mut later) = oneshot::channel();
         engine.command(Command::StartReading(reply)).await;
         for (stops, stopped) in [(calls.remove(0), true), (later.try_recv().unwrap(), false)] {
+            let (reply, mut started) = oneshot::channel();
+            let player = Command::StartPlayer {
+                sender: ":1.10".into(),
+                target: "nobody".into(),
+                files: Vec::new(),
+                start: nd_core::media::PlaybackStart {
+                    seconds: 0.0,
+                    paused: false,
+                    volume: 1.0,
+                    muted: false,
+                    height: 0,
+                },
+                stops: Some(stops.clone()),
+                reply,
+            };
+            engine.command(player).await;
+            let why = started.try_recv().unwrap().unwrap_err();
+            assert_eq!(why == refusal::STOPPED_READING, stopped, "{why}");
             let (reply, mut sent) = oneshot::channel();
             let files = Command::SendMedia {
                 target: "nobody".into(),
@@ -898,8 +924,8 @@ mod tests {
                 reply,
             };
             engine.command(files).await;
-            let refusal = sent.try_recv().unwrap().unwrap_err();
-            assert_eq!(refusal == STOPPED_READING, stopped, "{refusal}");
+            let why = sent.try_recv().unwrap().unwrap_err();
+            assert_eq!(why == refusal::STOPPED_READING, stopped, "{why}");
         }
         engine.command(Command::EndReading).await;
         for reading in [1, 0] {
@@ -907,6 +933,27 @@ mod tests {
             engine.publish();
             assert_eq!(engine.snapshots.borrow().reading, reading);
         }
+    }
+
+    /// Uses the settings file of the HOME it runs in.
+    #[tokio::test]
+    #[ignore = "requires BNS_TEST_PRIVATE_BUS=1 and an isolated HOME"]
+    async fn settings_saved_by_others_are_kept() {
+        assert_eq!(std::env::var("BNS_TEST_PRIVATE_BUS").as_deref(), Ok("1"));
+        let path = settings::path().unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut engine = engine();
+        std::fs::write(&path, "fps = 24\n").unwrap();
+        engine.set_auto_discovery(false).await.unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("fps = 24\n") && text.contains("auto_discovery = false\n"));
+
+        std::fs::write(&path, "fps = 50\n").unwrap();
+        let (reply, mut reloaded) = oneshot::channel();
+        engine.command(Command::ReloadSettings(reply)).await;
+        reloaded.try_recv().unwrap().unwrap();
+        assert_eq!(engine.settings.fps, 50);
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

@@ -400,6 +400,7 @@ fn explain(reason: &str) -> &str {
         refusal::NDI_UNAVAILABLE => "NDI support could not be loaded",
         refusal::NDI_CPU_UNSUPPORTED => "the NDI runtime does not support this processor",
         refusal::WEBRTC_UNAVAILABLE => "GStreamer's WebRTC plugins are not installed",
+        refusal::SETTINGS_UNREADABLE => "the settings file could not be read",
         _ => reason,
     }
 }

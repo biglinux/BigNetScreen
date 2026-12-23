@@ -738,7 +738,12 @@ impl Component for AppModel {
             AppCmd::Refused(reason) => self.refused(reason, root),
             AppCmd::ShareRefused(reason) => {
                 self.starting = false;
-                self.refused(reason, root);
+                // A Stop from any client is what somebody asked for.
+                if reason.ends_with(wire::refusal::STOPPED_READING) {
+                    self.status = self.state.describe();
+                } else {
+                    self.refused(reason, root);
+                }
             }
             AppCmd::State(state) => self.apply_state(*state, &sender),
         }

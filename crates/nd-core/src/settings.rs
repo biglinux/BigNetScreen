@@ -18,6 +18,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError, RwLock};
+use std::time::SystemTime;
 
 /// Which protocol to prefer when a receiver offers more than one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -261,74 +262,60 @@ impl Settings {
         )
     }
 
-    /// Reads what it recognises and keeps the default for the rest.
-    ///
-    /// A key it does not know, or a value it cannot parse, is ignored rather
-    /// than fatal: a file from a newer version, or one edited by hand with a
-    /// typo, must not stop the application from starting.
-    fn from_file(text: &str) -> Self {
+    /// Reads what it recognises, keeps the default for the rest, and returns
+    /// the lines no setting here answers to: a newer version's file, or one
+    /// edited by hand with a typo, must not stop the application from starting.
+    fn from_file(text: &str) -> (Self, String) {
         let mut settings = Settings::default();
-        for line in text.lines() {
-            let line = line.trim();
+        let mut unrecognised = String::new();
+        for line in text.lines().map(str::trim) {
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            let Some((key, value)) = line.split_once('=') else {
-                continue;
-            };
-            let (key, value) = (key.trim(), value.trim());
-            match key {
-                "protocol" => settings.protocol = Protocol::parse(value).unwrap_or_default(),
-                "quality" => settings.quality = Quality::parse(value).unwrap_or_default(),
-                "custom_width" => {
-                    if let Ok(n) = value.parse() {
-                        settings.custom_width = valid_dimension(n);
-                    }
-                }
-                "custom_height" => {
-                    if let Ok(n) = value.parse() {
-                        settings.custom_height = valid_dimension(n);
-                    }
-                }
-                "fps" => {
-                    if let Ok(fps) = value.parse::<u32>() {
-                        settings.fps = fps.clamp(1, 60);
-                    }
-                }
-                "hardware_encoding" => read_switch(value, &mut settings.hardware_encoding),
-                "system_audio" => read_switch(value, &mut settings.system_audio),
-                "virtual_audio" => read_switch(value, &mut settings.virtual_audio),
-                "microphone" => read_switch(value, &mut settings.microphone),
-                // Parsed wide and then clamped, not parsed as `u8`: as a `u8`,
-                // 150 would be accepted and clamped while 900 was rejected and
-                // silently kept the default. Same kind of mistake, two
-                // different outcomes.
-                "mic_volume" => {
-                    if let Ok(volume) = value.parse::<u32>() {
-                        settings.mic_volume = volume.min(100) as u8;
-                    }
-                }
-                "auto_discovery" => read_switch(value, &mut settings.auto_discovery),
-                "latency" => {
-                    if let Some(profile) = parse_latency(value) {
-                        settings.latency = profile;
-                    }
-                }
-                // Written by versions that had a film switch and nothing else.
-                // Read so upgrading keeps the choice; never written again.
-                "film_mode" if value == "true" => {
-                    settings.latency = crate::latency::Profile::Film;
-                }
-                "device_name" => settings.device_name = value.to_string(),
-                "port" => {
-                    if let Ok(port) = value.parse::<u16>() {
-                        settings.port = port;
-                    }
-                }
-                _ => tracing::debug!(%key, "unknown setting ignored"),
+            let recognised = line
+                .split_once('=')
+                .is_some_and(|(key, value)| settings.read_key(key.trim(), value.trim()));
+            if !recognised {
+                tracing::debug!(line, "unknown setting kept as it is");
+                unrecognised.push_str(line);
+                unrecognised.push('\n');
             }
         }
-        settings
+        (settings, unrecognised)
+    }
+
+    /// Whether `key` is a setting. A value it cannot parse keeps the default.
+    fn read_key(&mut self, key: &str, value: &str) -> bool {
+        match key {
+            "protocol" => self.protocol = Protocol::parse(value).unwrap_or_default(),
+            "quality" => self.quality = Quality::parse(value).unwrap_or_default(),
+            "custom_width" => read_number(value, |n| self.custom_width = valid_dimension(n)),
+            "custom_height" => read_number(value, |n| self.custom_height = valid_dimension(n)),
+            "fps" => read_number(value, |fps| self.fps = fps.clamp(1, 60)),
+            "hardware_encoding" => read_switch(value, &mut self.hardware_encoding),
+            "system_audio" => read_switch(value, &mut self.system_audio),
+            "virtual_audio" => read_switch(value, &mut self.virtual_audio),
+            "microphone" => read_switch(value, &mut self.microphone),
+            "mic_volume" => read_number(value, |volume| self.mic_volume = volume.min(100) as u8),
+            "auto_discovery" => read_switch(value, &mut self.auto_discovery),
+            "latency" => self.latency = parse_latency(value).unwrap_or(self.latency),
+            // Written by versions that had a film switch and nothing else.
+            // Read so upgrading keeps the choice; never written again.
+            "film_mode" if value == "true" => self.latency = crate::latency::Profile::Film,
+            "film_mode" => {}
+            "device_name" => self.device_name = value.to_string(),
+            "port" => self.port = value.parse().unwrap_or(self.port),
+            _ => return false,
+        }
+        true
+    }
+}
+
+/// A value that is no number keeps the default. Read wide, so one too large for
+/// its field is brought within bounds instead of ignored.
+fn read_number(value: &str, set: impl FnOnce(u32)) {
+    if let Ok(number) = value.parse() {
+        set(number);
     }
 }
 
@@ -373,11 +360,33 @@ pub fn valid_dimension(value: u32) -> u32 {
 #[derive(Clone, Default)]
 struct Loaded {
     settings: Settings,
+    /// The file's lines no setting here answers to, saved back with the rest.
+    unrecognised: String,
+    /// When the file was last changed, as of the read or save this holds.
+    modified: Option<SystemTime>,
     /// Set when the file exists but could not be read: [`persist`] leaves it
     /// alone, since the settings in force are defaults, not what it holds.
     read_error: Option<std::io::ErrorKind>,
+    /// Set while the settings in force are defaults that stand in for a file
+    /// that was never read.
+    never_read: bool,
     /// Set while the settings in force hold a change the file does not.
     unsaved: bool,
+    /// Set when saving that change failed.
+    save_failed: bool,
+}
+
+impl Loaded {
+    /// The settings in force, unless they only stand in for an unread file.
+    fn chosen(&self) -> std::io::Result<Settings> {
+        match self.read_error {
+            Some(kind) if self.never_read => Err(std::io::Error::new(
+                kind,
+                "the settings file could not be read",
+            )),
+            _ => Ok(self.settings.clone()),
+        }
+    }
 }
 
 static CURRENT: RwLock<Option<Loaded>> = RwLock::new(None);
@@ -389,12 +398,18 @@ pub fn path() -> Option<PathBuf> {
 }
 
 fn load(path: &Path) -> Loaded {
+    // Before the read: a change made during it counts as one made after.
+    let modified = modified(path);
     match std::fs::read_to_string(path) {
-        Ok(text) => Loaded {
-            settings: Settings::from_file(&text),
-            read_error: None,
-            unsaved: false,
-        },
+        Ok(text) => {
+            let (settings, unrecognised) = Settings::from_file(&text);
+            Loaded {
+                settings,
+                unrecognised,
+                modified,
+                ..Loaded::default()
+            }
+        }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Loaded::default(),
         Err(err) => {
             tracing::warn!(
@@ -403,12 +418,18 @@ fn load(path: &Path) -> Loaded {
                 "settings file unreadable; leaving it as it is"
             );
             Loaded {
-                settings: Settings::default(),
                 read_error: Some(err.kind()),
-                unsaved: false,
+                never_read: true,
+                ..Loaded::default()
             }
         }
     }
+}
+
+fn modified(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path)
+        .and_then(|file| file.modified())
+        .ok()
 }
 
 fn save(path: &Path, loaded: &Loaded) -> std::io::Result<()> {
@@ -425,7 +446,8 @@ fn save(path: &Path, loaded: &Loaded) -> std::io::Result<()> {
     if !loaded.unsaved {
         return Ok(());
     }
-    crate::persistence::write_private(path, loaded.settings.to_file().as_bytes())
+    let text = loaded.settings.to_file() + &loaded.unrecognised;
+    crate::persistence::write_private(path, text.as_bytes())
 }
 
 fn current_loaded() -> Loaded {
@@ -465,22 +487,27 @@ pub fn current() -> Settings {
 /// when the window changed them, and reloads with this, latency profile
 /// included. A file that cannot be read leaves the settings in force as they
 /// are: the defaults send sound the person may have turned off.
-pub fn reload() -> Settings {
+///
+/// # Errors
+///
+/// The file could not be read this time nor any time before, so the settings in
+/// force are defaults the person did not choose.
+pub fn reload() -> std::io::Result<Settings> {
     let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
     let loaded = match (current.take(), path()) {
         (Some(in_force), Some(path)) => unless_unreadable(load(&path), in_force),
         _ => load_current(),
     };
     crate::latency::set(loaded.settings.latency);
-    current.insert(loaded).settings.clone()
+    current.insert(loaded).chosen()
 }
 
 /// [`reload`], keeping a change made here that is still to be saved: for a
 /// process that shows the settings while another may edit the file.
 ///
 /// A file that cannot be read leaves the settings in force as they are. One
-/// that could not be read before and can be now wins over the changes made
-/// meanwhile, which [`persist`] refused to save.
+/// that could not be read before and can be now, or that changed since a save
+/// failed, wins over the changes made here, which [`persist`] did not save.
 pub fn refresh() -> Settings {
     let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
     let loaded = match (current.take(), path()) {
@@ -493,7 +520,8 @@ pub fn refresh() -> Settings {
 
 fn refreshed(in_force: Loaded, path: &Path) -> Loaded {
     // Before the read: recording its failure would stop the save under way.
-    if in_force.unsaved && in_force.read_error.is_none() {
+    let edited_since = in_force.save_failed && modified(path) != in_force.modified;
+    if in_force.unsaved && in_force.read_error.is_none() && !edited_since {
         return in_force;
     }
     unless_unreadable(load(path), in_force)
@@ -539,20 +567,28 @@ pub fn persist() -> std::io::Result<()> {
     let _writer = WRITER.lock().unwrap_or_else(|err| err.into_inner());
     let path = path().ok_or_else(|| std::io::Error::other("no configuration directory"))?;
     let written = current_loaded();
-    save(&path, &written)?;
+    let saved = save(&path, &written);
     if let Some(loaded) = CURRENT
         .write()
         .unwrap_or_else(PoisonError::into_inner)
         .as_mut()
     {
-        loaded.unsaved = loaded.settings != written.settings;
+        loaded.save_failed = saved.is_err();
+        if saved.is_ok() && written.unsaved {
+            loaded.unsaved = loaded.settings != written.settings;
+            loaded.modified = modified(&path);
+        }
     }
-    Ok(())
+    saved
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn read(text: &str) -> Settings {
+        Settings::from_file(text).0
+    }
 
     #[test]
     fn reload_bypasses_the_cache() {
@@ -568,7 +604,7 @@ mod tests {
         });
         assert_eq!(current().device_name, SENTINEL);
         assert_eq!(refresh().device_name, SENTINEL, "unsaved, so kept");
-        assert_ne!(reload().device_name, SENTINEL);
+        assert_ne!(reload().unwrap().device_name, SENTINEL);
         set_in_memory(&restore);
     }
 
@@ -582,6 +618,7 @@ mod tests {
             },
             read_error,
             unsaved,
+            ..Default::default()
         };
         let name = |loaded: Loaded| (loaded.settings.device_name, loaded.read_error);
         let unreadable = Some(std::io::ErrorKind::IsADirectory);
@@ -601,23 +638,65 @@ mod tests {
     }
 
     #[test]
+    fn file_edited_after_failed_save_wins() {
+        let path = std::env::temp_dir().join(format!("nd-settings-late-{}", std::process::id()));
+        std::fs::write(&path, "device_name = File\n").unwrap();
+        let in_force = |modified| Loaded {
+            settings: read("device_name = Mine"),
+            modified,
+            unsaved: true,
+            save_failed: true,
+            ..Default::default()
+        };
+        let untouched = refreshed(in_force(modified(&path)), &path);
+        let edited = refreshed(in_force(Some(SystemTime::UNIX_EPOCH)), &path);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(untouched.settings.device_name, "Mine");
+        assert_eq!(edited.settings.device_name, "File");
+    }
+
+    #[test]
+    fn newer_versions_keys_survive_a_save() {
+        let path = std::env::temp_dir().join(format!("nd-settings-newer-{}", std::process::id()));
+        std::fs::write(&path, "fps = 60\nfilm_mode = true\nfuture_option = 7\n").unwrap();
+        let mut loaded = load(&path);
+        loaded.settings.fps = 24;
+        loaded.unsaved = true;
+        save(&path, &loaded).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(read(&text), loaded.settings);
+        assert_eq!(text.matches("future_option = 7\n").count(), 1);
+        assert!(!text.contains("film_mode"), "{text}");
+    }
+
+    #[test]
+    fn file_never_read_leaves_choices_unknown() {
+        // A folder in the file's place: it exists and cannot be read as text.
+        let unreadable = load(&std::env::temp_dir());
+        assert!(unreadable.chosen().is_err());
+        let still = refreshed(unreadable, &std::env::temp_dir());
+        assert!(still.chosen().is_err());
+        let read_before = Loaded {
+            settings: read("system_audio = false"),
+            ..Default::default()
+        };
+        let kept = refreshed(read_before, &std::env::temp_dir());
+        assert!(!kept.chosen().unwrap().system_audio);
+        assert!(load(std::path::Path::new("/nonexistent")).chosen().is_ok());
+    }
+
+    #[test]
     fn custom_resolution_is_bounded() {
-        let settings = Settings::from_file("quality=custom\ncustom_width=3441\ncustom_height=1441");
+        let settings = read("quality=custom\ncustom_width=3441\ncustom_height=1441");
         assert_eq!(settings.resolution_limit(), (3440, 1440));
-        assert_eq!(Settings::from_file(&settings.to_file()), settings);
+        assert_eq!(read(&settings.to_file()), settings);
         assert_eq!(
-            Settings::from_file("quality=custom\ncustom_width=0\ncustom_height=99999")
-                .resolution_limit(),
+            read("quality=custom\ncustom_width=0\ncustom_height=99999").resolution_limit(),
             (160, 7680)
         );
-        assert_eq!(
-            Settings::from_file("quality=1200p").resolution_limit(),
-            (1920, 1200)
-        );
-        assert_eq!(
-            Settings::from_file("quality=high").resolution_limit(),
-            (1920, 1080)
-        );
+        assert_eq!(read("quality=1200p").resolution_limit(), (1920, 1200));
+        assert_eq!(read("quality=high").resolution_limit(), (1920, 1080));
     }
 
     #[test]
@@ -626,9 +705,9 @@ mod tests {
             hardware_encoding: false,
             ..Default::default()
         };
-        assert!(!Settings::from_file(&off.to_file()).hardware_encoding);
+        assert!(!read(&off.to_file()).hardware_encoding);
         // And a file from before this key existed keeps the acceleration.
-        assert!(Settings::from_file("fps = 30").hardware_encoding);
+        assert!(read("fps = 30").hardware_encoding);
     }
 
     #[test]
@@ -651,7 +730,7 @@ mod tests {
             // trip only proves anything for a value the parser had to read.
             hardware_encoding: false,
         };
-        assert_eq!(Settings::from_file(&settings.to_file()), settings);
+        assert_eq!(read(&settings.to_file()), settings);
     }
 
     #[test]
@@ -665,7 +744,7 @@ mod tests {
                 latency,
                 ..Settings::default()
             };
-            assert_eq!(Settings::from_file(&settings.to_file()).latency, latency);
+            assert_eq!(read(&settings.to_file()).latency, latency);
         }
     }
 
@@ -674,17 +753,17 @@ mod tests {
         // Older files carry a `film_mode` boolean; someone who had turned it
         // on keeps the film profile.
         assert_eq!(
-            Settings::from_file("film_mode = true").latency,
+            read("film_mode = true").latency,
             crate::latency::Profile::Film
         );
         // And "off" was the default, which is what the default still is.
         assert_eq!(
-            Settings::from_file("film_mode = false").latency,
+            read("film_mode = false").latency,
             Settings::default().latency
         );
         // A hand-edited typo keeps the default rather than inventing a feel.
         assert_eq!(
-            Settings::from_file("latency = fastest").latency,
+            read("latency = fastest").latency,
             Settings::default().latency
         );
     }
@@ -700,7 +779,7 @@ mod tests {
                     nonsense\n\
                     future_option = 7\n\
                     quality = medium\n";
-        let settings = Settings::from_file(text);
+        let settings = read(text);
         assert_eq!(settings.protocol, Protocol::Auto, "unparseable → default");
         assert_eq!(settings.fps, Settings::default().fps);
         assert_eq!(settings.mic_volume, 100, "clamped, not rejected");
@@ -711,8 +790,8 @@ mod tests {
     fn the_frame_rate_cannot_be_absurd() {
         // A hand-edited 240 would be asked of the encoder verbatim and produce
         // a stream no receiver accepts.
-        assert_eq!(Settings::from_file("fps = 240").fps, 60);
-        assert_eq!(Settings::from_file("fps = 0").fps, 1);
+        assert_eq!(read("fps = 240").fps, 60);
+        assert_eq!(read("fps = 0").fps, 1);
     }
 
     #[test]
@@ -753,13 +832,13 @@ mod tests {
                 quality,
                 ..Default::default()
             };
-            assert_eq!(Settings::from_file(&written.to_file()).quality, quality);
+            assert_eq!(read(&written.to_file()).quality, quality);
         }
     }
 
     #[test]
     fn unreadable_switch_keeps_default() {
-        let settings = Settings::from_file(
+        let settings = read(
             "system_audio = yes\nhardware_encoding = on\nauto_discovery = TRUE\nmicrophone = 1\nvirtual_audio = true",
         );
         assert_eq!(
@@ -777,7 +856,7 @@ mod tests {
             device_name: "TV\r\nport = 1".to_string(),
             ..Default::default()
         };
-        let read = Settings::from_file(&settings.to_file());
+        let read = read(&settings.to_file());
         assert_eq!(read.port, 0);
         assert_eq!(read.device_name, "TV  port = 1");
     }
@@ -789,7 +868,7 @@ mod tests {
         *CURRENT.write().unwrap() = Some(Loaded {
             settings: Settings::default(),
             read_error: Some(std::io::ErrorKind::PermissionDenied),
-            unsaved: false,
+            ..Default::default()
         });
         set_in_memory(&Settings::default());
         let kept = current_loaded();
@@ -828,8 +907,8 @@ mod tests {
         let written = std::fs::read_to_string(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
         assert_eq!(left, edited);
-        assert_eq!(Settings::from_file(&written), loaded.settings);
-        assert!(Settings::from_file(&written).auto_discovery);
+        assert_eq!(read(&written), loaded.settings);
+        assert!(read(&written).auto_discovery);
     }
 
     #[test]
