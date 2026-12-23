@@ -618,3 +618,91 @@ async fn film_plays_out_before_stop() {
     outcome.unwrap();
     assert!(shown, "stopped before the held part was shown");
 }
+
+/// A set that fetches a one second clip at once and answers the hand-over
+/// long after its end is still told to play it.
+#[tokio::test]
+async fn clip_shorter_than_the_handshake_plays() {
+    let path = test_film("clip", 1);
+    let source = CaptureSource::media_file(
+        nd_core::capture::MediaPlayback {
+            control: None,
+            start: None,
+            source: nd_core::media::MediaSource::File(path.clone()),
+            kind: nd_core::media::MediaKind::Video,
+            title: "DLNA clip test".into(),
+            tracks: nd_core::media::TrackChoice::default(),
+        },
+        (426, 240),
+    );
+    let previous = nd_core::settings::current();
+    nd_core::settings::set_in_memory(&nd_core::settings::Settings {
+        port: 0,
+        system_audio: false,
+        microphone: false,
+        hardware_encoding: false,
+        ..Default::default()
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let control = av_transport(&listener);
+    let status = SinkStatus::new();
+    let (_cancel, cancelled) = tokio::sync::watch::channel(false);
+    let actions = std::sync::Mutex::new(Vec::new());
+    let answer = async |mut socket: BufReader<TcpStream>| {
+        let (headers, body) = read_request(&mut socket).await;
+        let action = headers
+            .lines()
+            .find_map(|line| line.split_once('#'))
+            .map(|(_, action)| action.trim_end_matches('"').to_string())
+            .unwrap();
+        actions.lock().unwrap().push(action.clone());
+        let mut reply = String::new();
+        match action.as_str() {
+            "SetAVTransportURI" => {
+                let url = crate::upnp::tag_text(&body, "CurrentURI").unwrap();
+                let mut client = fetch(&url).await;
+                tokio::spawn(async move {
+                    let mut buffer = vec![0; 65536];
+                    while matches!(client.read(&mut buffer).await, Ok(n) if n > 0) {}
+                });
+                tokio::time::sleep(Duration::from_secs(4)).await;
+            }
+            "GetTransportInfo" => {
+                reply = "<CurrentTransportState>STOPPED</CurrentTransportState>".into();
+            }
+            _ => {}
+        }
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", reply.len());
+        // The sender may have given up on the answer.
+        let _ = socket.write_all((head + &reply).as_bytes()).await;
+    };
+    let renderer = async {
+        let mut answers = futures::stream::FuturesUnordered::new();
+        loop {
+            tokio::select! {
+                accepted = listener.accept() => {
+                    answers.push(answer(BufReader::new(accepted.unwrap().0)));
+                }
+                Some(()) = futures::StreamExt::next(&mut answers) => {}
+            }
+        }
+    };
+    let result = tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::select! {
+            result = Box::pin(stream(
+                control.endpoint.addr.ip(),
+                &control,
+                &source,
+                &status,
+                cancelled
+            )) => result,
+            () = renderer => unreachable!("the renderer answers for good"),
+        }
+    })
+    .await;
+    nd_core::settings::set_in_memory(&previous);
+    std::fs::remove_file(path).unwrap();
+    result.expect("the session ends with the clip").unwrap();
+    let actions = actions.into_inner().unwrap();
+    assert!(actions.iter().any(|action| action == "Play"), "{actions:?}");
+}
