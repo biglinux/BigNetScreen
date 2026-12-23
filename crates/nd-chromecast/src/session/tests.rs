@@ -210,6 +210,13 @@ fn from_its_first_second() -> nd_core::media::PlaybackStart {
     }
 }
 
+fn says_it_plays(receiver: &TestReceiver) {
+    receiver.say(
+        NS_MEDIA,
+        json!({"type": "MEDIA_STATUS", "status": [{"playerState": "PLAYING"}]}),
+    );
+}
+
 async fn pause_before_the_fetch(identity: &'static str, says_so_first: bool) {
     use nd_core::media::MediaCommand;
     let film = test_film(&format!("{identity}-film"), 6, 6);
@@ -228,14 +235,8 @@ async fn pause_before_the_fetch(identity: &'static str, says_so_first: bool) {
         let waiting = control.state();
         assert_eq!((waiting.seconds, waiting.paused), (1.0, false));
         control.command(&MediaCommand::TogglePause).unwrap();
-        let plays = || {
-            receiver.say(
-                NS_MEDIA,
-                json!({"type": "MEDIA_STATUS", "status": [{"playerState": "PLAYING"}]}),
-            );
-        };
         if says_so_first {
-            plays();
+            says_it_plays(&receiver);
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
         let mut stream = open_stream(&receiver).await;
@@ -246,7 +247,7 @@ async fn pause_before_the_fetch(identity: &'static str, says_so_first: bool) {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
             if !says_so_first {
-                plays();
+                says_it_plays(&receiver);
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
             let held = control.state();
