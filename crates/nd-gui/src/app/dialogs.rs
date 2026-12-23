@@ -14,7 +14,7 @@ use super::AppMsg;
 use crate::tr;
 
 /// The provider failures behind the banner, in words and as the technical
-/// detail. "Got it" dismisses them.
+/// detail. Hiding them dismisses the banner until the next search.
 pub(super) fn issues(
     root: &adw::ApplicationWindow,
     issues: &[wire::Issue],
@@ -35,8 +35,9 @@ pub(super) fn issues(
         Some(&tr!("Device discovery problems")),
         Some(&summary),
     );
+    add_close(&dialog);
     add_detail(root, &dialog, &detail);
-    dialog.add_response("dismiss", &tr!("Got it"));
+    dialog.add_response("dismiss", &tr!("Hide this warning"));
     dialog.set_default_response(Some("dismiss"));
     dialog.connect_response(Some("dismiss"), move |_, _| {
         input.emit(AppMsg::DismissIssues)
@@ -44,8 +45,15 @@ pub(super) fn issues(
     dialog.present();
 }
 
+/// A Close response, where the focus starts.
+fn add_close(dialog: &Alert) {
+    dialog.add_response("close", &tr!("Close"));
+    dialog.set_close_response("close");
+    dialog.set_default_response(Some("close"));
+}
+
 /// Puts `detail` under the dialog's text where it can be selected, with a
-/// response that copies it, and a Close response.
+/// response that copies it.
 fn add_detail(root: &adw::ApplicationWindow, dialog: &Alert, detail: &str) {
     let label = gtk::Label::builder()
         .label(detail)
@@ -62,11 +70,8 @@ fn add_detail(root: &adw::ApplicationWindow, dialog: &Alert, detail: &str) {
         .propagate_natural_height(true)
         .build();
     dialog.set_extra_child(Some(&scrolled));
-    dialog.add_response("close", &tr!("Close"));
     dialog.add_response("copy", &tr!("Copy details"));
-    dialog.set_close_response("close");
     // Focus starts on a response, so the detail is not shown all selected.
-    dialog.set_default_response(Some("close"));
     label.set_can_focus(false);
     let window = root.downgrade();
     let detail = detail.to_string();
@@ -91,26 +96,54 @@ pub(super) fn choose_screen(
             "More than one screen is connected. The receiver shows the one you choose."
         )),
     );
+    let list = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .css_classes(["boxed-list"])
+        .build();
     for (name, description) in screens {
-        // big-compositor ends the description with the connector; others
-        // leave it out, and two identical monitors differ only by it.
-        let label = if description.contains(name.as_str()) {
-            description.clone()
-        } else if description.is_empty() {
-            name.clone()
-        } else {
-            format!("{description} ({name})")
-        };
-        dialog.add_response(name, &label);
+        let (title, subtitle) = screen_label(name, description);
+        let row = adw::ActionRow::builder()
+            .use_markup(false)
+            .title(title)
+            .subtitle(subtitle)
+            .activatable(true)
+            .build();
+        big_gtk_kit::list::offer_activation(&row);
+        list.append(&row);
     }
-    dialog.add_response("cancel", &tr!("Cancel"));
-    dialog.set_close_response("cancel");
-    dialog.connect_response(None, move |_, response| {
-        if response != "cancel" {
-            input.emit(AppMsg::CastOnScreen(id.clone(), response.to_string()));
+    let names: Vec<String> = screens.iter().map(|(name, _)| name.clone()).collect();
+    let asked = dialog.downgrade();
+    list.connect_row_activated(move |_, row| {
+        let chosen = usize::try_from(row.index()).ok().and_then(|i| names.get(i));
+        // Closed at the first choice, so a double click casts once.
+        if let (Some(dialog), Some(name)) = (asked.upgrade(), chosen)
+            && dialog.close()
+        {
+            input.emit(AppMsg::CastOnScreen(id.clone(), name.clone()));
         }
     });
+    dialog.set_extra_child(Some(&list));
+    dialog.add_response("cancel", &tr!("Cancel"));
+    dialog.set_close_response("cancel");
+    AdwDialogExt::set_focus(dialog.dialog(), list.row_at_index(0).as_ref());
     dialog.present();
+}
+
+/// The description of a screen and, apart from it, the connector, the only
+/// difference between two identical monitors. big-compositor ends the
+/// description with the connector, which is not said twice.
+fn screen_label<'a>(name: &'a str, description: &'a str) -> (&'a str, &'a str) {
+    let model = description
+        .strip_suffix(')')
+        .and_then(|rest| rest.strip_suffix(name))
+        .and_then(|rest| rest.strip_suffix('('))
+        .unwrap_or(description)
+        .trim_end();
+    if model.is_empty() {
+        (name, "")
+    } else {
+        (model, name)
+    }
 }
 
 /// Why sharing failed, with the technical detail and a way to the settings
@@ -126,6 +159,7 @@ pub(super) fn failure(
         Some(&tr!("Sharing could not be completed")),
         Some(summary),
     );
+    add_close(&dialog);
     add_detail(root, &dialog, detail);
     dialog.add_response("settings", &tr!("Settings"));
     dialog.connect_response(Some("settings"), move |_, _| {
@@ -136,13 +170,33 @@ pub(super) fn failure(
 
 /// The preferences could not be saved while the window stays open.
 pub(super) fn settings_failure(root: &adw::ApplicationWindow, detail: &str) {
-    let dialog = Alert::new(
+    let dialog = unsaved_settings(root);
+    add_close(&dialog);
+    add_detail(root, &dialog, detail);
+    dialog.present();
+}
+
+fn unsaved_settings(root: &adw::ApplicationWindow) -> Alert {
+    Alert::new(
         Some(root),
         Some(&tr!("Could not save settings")),
         Some(&tr!(
             "The changes apply until BigNetScreen closes. Check that your configuration folder can be written."
         )),
+    )
+}
+
+/// A receiver's remembered identity could not be forgotten, so it stays
+/// refused.
+pub(super) fn forget_failure(root: &adw::ApplicationWindow, detail: &str) {
+    let dialog = Alert::new(
+        Some(root),
+        Some(&tr!("Could not forget this receiver's identity")),
+        Some(&tr!(
+            "BigNetScreen could not change the file where it remembers receivers. Check that its data folder can be read and written, then choose Trust again."
+        )),
     );
+    add_close(&dialog);
     add_detail(root, &dialog, detail);
     dialog.present();
 }
@@ -154,8 +208,8 @@ pub(super) fn switch_stream(root: &adw::ApplicationWindow, input: relm4::Sender<
         Some(&tr!("Stop the current sharing?")),
         Some(&tr!("The current sharing stops before the new one starts.")),
     );
-    dialog.add_response("keep", &tr!("Keep Sharing"));
-    dialog.add_response("switch", &tr!("Stop and Switch"));
+    dialog.add_response("keep", &tr!("Keep sharing"));
+    dialog.add_response("switch", &tr!("Stop and switch"));
     dialog.set_response_appearance("switch", adw::ResponseAppearance::Destructive);
     dialog.set_default_response(Some("keep"));
     dialog.set_close_response("keep");
@@ -170,13 +224,10 @@ pub(super) fn save_failure(
     reason: &str,
     allow_close: Rc<Cell<bool>>,
 ) {
-    let dialog = Alert::new(
-        Some(root),
-        Some(&tr!("Could not save settings")),
-        Some(reason),
-    );
+    let dialog = unsaved_settings(root);
     dialog.add_response("back", &tr!("Keep open"));
     dialog.add_response("close", &tr!("Close without saving"));
+    add_detail(root, &dialog, reason);
     dialog.set_default_response(Some("back"));
     dialog.set_close_response("back");
     let window = root.downgrade();
@@ -265,7 +316,7 @@ pub(super) fn ndi_install_offer(
         )
     } else {
         tr!(
-            "NDI needs a proprietary library that is not included with BigNetScreen. Install the NDI 5 or 6 runtime for your distribution, then restart the app. Other sharing methods work without it."
+            "NDI needs a proprietary library that is not included with BigNetScreen. Install the NDI 5 or 6 runtime for your distribution, then share with NDI again. Other sharing methods work without it."
         )
     };
     let dialog = Alert::new(Some(root), Some(&tr!("NDI runtime required")), Some(&body));
@@ -279,6 +330,9 @@ pub(super) fn ndi_install_offer(
         });
         gtk::LinkButton::with_label(crate::ndi_setup::AUR_URL, &tr!("View ndi-sdk in the AUR"))
     } else {
+        dialog.connect_response(Some("close"), move |_, _| {
+            input.emit(AppMsg::NdiGuideClosed);
+        });
         gtk::LinkButton::with_label(crate::ndi_setup::GUIDE_URL, &tr!("NDI setup"))
     };
     dialog.set_extra_child(Some(&link));
@@ -298,4 +352,23 @@ pub(super) fn about(root: &adw::ApplicationWindow) {
         ))
         .build();
     about.present(Some(root));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::screen_label;
+
+    #[test]
+    fn connector_stands_apart_from_description() {
+        let cases = [
+            ("DP-1", "Dell U2723QE (DP-1)", ("Dell U2723QE", "DP-1")),
+            ("DP-2", "Dell U2723QE", ("Dell U2723QE", "DP-2")),
+            ("HDMI-A-1", "", ("HDMI-A-1", "")),
+            ("HDMI-A-1", "(HDMI-A-1)", ("HDMI-A-1", "")),
+            ("DP-1", "Panel (DP-11)", ("Panel (DP-11)", "DP-1")),
+        ];
+        for (name, description, expected) in cases {
+            assert_eq!(screen_label(name, description), expected, "{description:?}");
+        }
+    }
 }

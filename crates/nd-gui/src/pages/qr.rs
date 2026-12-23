@@ -8,8 +8,8 @@ use relm4::gtk::{gdk, glib};
 /// Pixels per module. The picture widget scales it further; this only has to
 /// be large enough that scaling never blurs a module into its neighbour.
 const SCALE: usize = 8;
-/// Modules of white around the code, as the standard asks for.
-const QUIET_ZONE: usize = 2;
+/// Modules of white around the code, as ISO/IEC 18004 asks for.
+const QUIET_ZONE: usize = 4;
 
 /// The code for `text`, or `None` when the text does not fit a QR code.
 pub fn texture(text: &str) -> Option<gdk::Texture> {

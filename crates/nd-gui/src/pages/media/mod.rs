@@ -60,6 +60,9 @@ pub enum MediaMsg {
     Scanned(u64, Vec<MediaFile>),
     Inspected(u64, Vec<MediaFile>, Vec<String>),
     Remove(PathBuf),
+    /// Choose these files again, to send once the playback that emptied the
+    /// queue has stopped.
+    Requeue(Vec<MediaFile>),
     Clear,
     Control(MediaCommand),
 }
@@ -395,7 +398,7 @@ impl Component for MediaPage {
             MediaMsg::PickFiles => open_file_dialog(root, sender.input_sender().clone(), false),
             MediaMsg::PickFolder => open_file_dialog(root, sender.input_sender().clone(), true),
             MediaMsg::SendTo(target) => {
-                if self.playing() || self.chosen.is_empty() {
+                if self.chosen.is_empty() {
                     return;
                 }
                 self.inspection_generation += 1;
@@ -410,6 +413,7 @@ impl Component for MediaPage {
                     let _ = sender.output(MediaOutput::Control(MediaCommand::Remove(path)));
                 }
             }
+            MediaMsg::Requeue(files) => self.chosen = files,
             MediaMsg::Clear => {
                 self.inspection_generation += 1;
                 self.chosen.clear();
@@ -520,7 +524,7 @@ impl MediaPage {
             return String::new();
         };
         if let Some(error) = &status.error {
-            return error.clone();
+            return format!("{}\n{error}", tr!("The files could not be played."));
         }
         if status.finished {
             return tr!("Finished");
@@ -537,7 +541,12 @@ impl MediaPage {
             .replace("{total}", &status.total.to_string());
         let line = format!("{} · {position} · {progress}", status.title);
         match status.control_error.as_deref() {
-            Some(error) if !error.is_empty() => format!("{line}\n{error}"),
+            Some(error) if !error.is_empty() => {
+                format!(
+                    "{line}\n{}\n{error}",
+                    tr!("The receiver did not accept that.")
+                )
+            }
             _ => line,
         }
     }
@@ -764,6 +773,13 @@ mod tests {
         assert!(
             page.model().chosen.is_empty(),
             "finished playback clears selection"
+        );
+        page.emit(MediaMsg::Requeue(files));
+        flush();
+        assert_eq!(
+            page.model().chosen.len(),
+            2,
+            "a switched queue stays listed"
         );
         window.close();
     }

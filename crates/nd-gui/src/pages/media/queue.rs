@@ -46,11 +46,10 @@ impl QueueList {
         }
         self.thumbnails.clear();
         for file in chosen {
-            let row = adw::ActionRow::builder()
-                .title(file.title())
-                .use_markup(false)
-                .subtitle(file.path.to_string_lossy())
-                .build();
+            let row = adw::ActionRow::builder().use_markup(false).build();
+            // After the markup is off: a name may hold `&`.
+            row.set_title(&file.title());
+            row.set_subtitle(&file.path.to_string_lossy());
             let picture = gtk::Image::builder()
                 .icon_name(kind_icon(file.kind))
                 .pixel_size(48)
