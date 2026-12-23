@@ -58,7 +58,7 @@ impl Renderer {
         };
         let response = upnp::soap(control, "GetProtocolInfo", "").await?;
         Ok(parse_sink_formats(
-            upnp::tag_text(&response, "Sink").unwrap_or(""),
+            &upnp::tag_text(&response, "Sink").unwrap_or_default(),
         ))
     }
 
@@ -67,7 +67,7 @@ impl Renderer {
         let control = self.rendering_control.as_ref()?;
         let arguments = "<InstanceID>0</InstanceID><Channel>Master</Channel>";
         let volume = upnp::soap(control, "GetVolume", arguments).await.ok()?;
-        let level = volume_level(upnp::tag_text(&volume, "CurrentVolume")?)?;
+        let level = volume_level(&upnp::tag_text(&volume, "CurrentVolume")?)?;
         let mute = upnp::soap(control, "GetMute", arguments)
             .await
             .ok()
@@ -220,7 +220,7 @@ mod tests {
     fn sink_list_yields_formats() {
         // Abridged from a Panasonic TX-75GX880's answer.
         let sink = "http-get:*:audio/mpeg:DLNA.ORG_PN=MP3,http-get:*:audio/L16;rate=44100;channels=2:DLNA.ORG_PN=LPCM,\
-                    http-get:*:audio/x-wav:*, http-get:*:video/mpeg:*,http-get:*:audio/flac:*,junk";
+                    http-get:*:audio/x-wav:*, http-get:*:video/mpeg:*,http-get:*:audio/flac:*,http-get:*:audio:*,junk";
         let formats = parse_sink_formats(sink);
         let listed: Vec<(&str, Option<&str>)> = formats
             .iter()

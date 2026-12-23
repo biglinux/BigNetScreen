@@ -2,20 +2,19 @@
 //!
 //! ## Why a hand-written HTTP client
 //!
-//! The whole conversation with a renderer is six requests: one `GET` for the
-//! device description, one for the service list, and four SOAP `POST`s of
-//! roughly 600 bytes each. Bodies are small and framed by `Content-Length`. A
-//! general HTTP client would be the largest dependency in the workspace for
-//! that, and the crate already hand-writes the server side of HTTP for the
-//! same reason.
+//! The whole conversation with a renderer is one `GET` for the device
+//! description and SOAP `POST`s of roughly 600 bytes each. A general HTTP
+//! client would be the largest dependency in the workspace for that, and the
+//! crate already hand-writes the server side of HTTP for the same reason.
 //!
 //! ## The XML is untrusted
 //!
 //! Everything parsed here arrives from a device on the LAN, and the friendly
 //! name ends up in the interface. Sizes are capped before reading, the name
 //! goes through [`nd_core::sink::sanitize_name`], and the extraction is a
-//! plain tag scan with no entity or reference resolution.
+//! plain tag scan that resolves no entity a document declares itself.
 
+use std::borrow::Cow;
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -149,14 +148,17 @@ async fn request(endpoint: &Endpoint, extra: &str, body: &str) -> Result<String>
         .split_once("\r\n\r\n")
         .ok_or_else(|| NdError::Protocol("the device sent no complete HTTP headers".into()))?;
 
-    let status = head.split_whitespace().nth(1).unwrap_or("");
-    if status != "200" {
+    let status = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|word| word.parse::<u16>().ok());
+    if status != Some(200) {
         // A SOAP fault arrives as 500 with the reason in the body; the caller
         // gets the code, and the detail goes to the log where it belongs.
-        tracing::debug!(%status, url = %endpoint.url(), body = %truncated(body), "the device refused");
+        tracing::debug!(?status, url = %endpoint.url(), body = ?truncated(body), "the device refused");
         return Err(NdError::Protocol(format!(
             "the device answered {} to {}",
-            if status.is_empty() { "nothing" } else { status },
+            status.map_or_else(|| "nothing".to_string(), |code| code.to_string()),
             endpoint.path
         )));
     }
@@ -173,7 +175,8 @@ fn truncated(text: &str) -> String {
 /// `Connection: close`, and a Panasonic answers with a length and then holds
 /// the connection open anyway: reading to EOF against it blocks for the whole
 /// request timeout and every SOAP call fails. A response longer than
-/// [`MAX_RESPONSE_BYTES`] is refused rather than cut short.
+/// [`MAX_RESPONSE_BYTES`], or one that ends before its declared length, is
+/// refused rather than cut short.
 async fn read_response<R: AsyncRead + Unpin>(stream: &mut R) -> Result<String> {
     let mut raw = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
@@ -198,7 +201,12 @@ async fn read_response<R: AsyncRead + Unpin>(stream: &mut R) -> Result<String> {
     };
 
     let head = String::from_utf8_lossy(&raw[..head_end]).into_owned();
-    let want = content_length(&head);
+    let chunked = header(&head, "transfer-encoding")
+        .is_some_and(|coding| coding.eq_ignore_ascii_case("chunked"));
+    // RFC 9112, 6.3: the chunks frame the body whatever length is declared.
+    let want = header(&head, "content-length")
+        .and_then(|length| length.parse::<usize>().ok())
+        .filter(|_| !chunked);
     let body_start = head_end + 4;
     let oversized = || NdError::Protocol("the device sent an oversized response".into());
     if want.is_some_and(|length| length > MAX_RESPONSE_BYTES.saturating_sub(body_start)) {
@@ -209,11 +217,21 @@ async fn read_response<R: AsyncRead + Unpin>(stream: &mut R) -> Result<String> {
         if want.is_some_and(|length| raw.len() - body_start >= length) {
             break;
         }
+        if chunked && let Some(body) = joined_chunks(&raw[body_start..])? {
+            raw.truncate(body_start);
+            raw.extend_from_slice(&body);
+            break;
+        }
         if raw.len() > MAX_RESPONSE_BYTES {
             return Err(oversized());
         }
         let read = stream.read(&mut chunk).await.map_err(NdError::network)?;
         if read == 0 {
+            if chunked || want.is_some() {
+                return Err(NdError::Protocol(
+                    "the device closed the connection mid-reply".into(),
+                ));
+            }
             break;
         }
         raw.extend_from_slice(&chunk[..read]);
@@ -225,14 +243,38 @@ fn find_blank_line(bytes: &[u8]) -> Option<usize> {
     bytes.windows(4).position(|w| w == b"\r\n\r\n")
 }
 
-/// The declared body length, if the device declared one.
-fn content_length(head: &str) -> Option<usize> {
+/// The value of the header `name`, if the device sent it.
+fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
     head.split("\r\n").find_map(|line| {
-        let (name, value) = line.split_once(':')?;
-        name.eq_ignore_ascii_case("content-length")
-            .then(|| value.trim().parse().ok())
-            .flatten()
+        let (found, value) = line.split_once(':')?;
+        found.eq_ignore_ascii_case(name).then(|| value.trim())
     })
+}
+
+/// The body sent as `chunks` (RFC 9112, 7.1), or `None` until the last one
+/// has arrived.
+fn joined_chunks(mut chunks: &[u8]) -> Result<Option<Vec<u8>>> {
+    let mut body = Vec::new();
+    loop {
+        let Some(line_end) = chunks.windows(2).position(|pair| pair == b"\r\n") else {
+            return Ok(None);
+        };
+        let size = std::str::from_utf8(&chunks[..line_end])
+            .ok()
+            .and_then(|line| line.split(';').next())
+            .and_then(|size| usize::from_str_radix(size.trim(), 16).ok())
+            .filter(|size| *size <= MAX_RESPONSE_BYTES)
+            .ok_or_else(|| NdError::Protocol("the device sent a malformed chunk".into()))?;
+        if size == 0 {
+            return Ok(Some(body));
+        }
+        let data = &chunks[line_end + 2..];
+        if data.len() < size + 2 {
+            return Ok(None);
+        }
+        body.extend_from_slice(&data[..size]);
+        chunks = &data[size + 2..];
+    }
 }
 
 /// Fetches a device description.
@@ -266,16 +308,24 @@ pub(crate) async fn soap(service: &Service, action: &str, arguments: &str) -> Re
     request(&service.endpoint, &extra, &body).await
 }
 
-/// The text of the first `<tag>` in `xml`, trimmed.
+const CDATA_START: &str = "<![CDATA[";
+const CDATA_END: &str = "]]>";
+
+/// The text of the first `<tag>` in `xml`, trimmed, its entities decoded
+/// outside of CDATA sections.
 ///
 /// Namespace prefixes are ignored on purpose: devices send `<friendlyName>`,
 /// `<dlna:friendlyName>` and worse, and matching the suffix is what makes the
 /// same scan work across them.
-pub fn tag_text<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
+pub fn tag_text<'a>(xml: &'a str, tag: &str) -> Option<Cow<'a, str>> {
     let mut cursor = 0usize;
     let mut body_start = None;
     while let Some(offset) = xml[cursor..].find('<') {
         let open = cursor + offset;
+        if xml[open..].starts_with(CDATA_START) {
+            cursor = open + xml[open..].find(CDATA_END)? + CDATA_END.len();
+            continue;
+        }
         let close = open + xml[open..].find('>')?;
         let inner = &xml[open + 1..close];
         let closing = inner.starts_with('/');
@@ -290,13 +340,33 @@ pub fn tag_text<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
         if name.rsplit(':').next() == Some(tag) {
             match (closing, body_start) {
                 (false, None) => body_start = Some(close + 1),
-                (true, Some(start)) => return Some(xml[start..open].trim()),
+                (true, Some(start)) => {
+                    return Some(character_data(xml[start..open].trim()));
+                }
                 _ => {}
             }
         }
         cursor = close + 1;
     }
     None
+}
+
+/// The text `body` stands for: a CDATA section as it is, references decoded
+/// outside of one.
+fn character_data(body: &str) -> Cow<'_, str> {
+    if !body.contains(CDATA_START) {
+        return nd_core::xml::unescape(body);
+    }
+    let mut text = String::new();
+    let mut rest = body;
+    while let Some((before, after)) = rest.split_once(CDATA_START) {
+        let (section, tail) = after.split_once(CDATA_END).unwrap_or((after, ""));
+        text.push_str(&nd_core::xml::unescape(before));
+        text.push_str(section);
+        rest = tail;
+    }
+    text.push_str(&nd_core::xml::unescape(rest));
+    Cow::Owned(text.trim().to_owned())
 }
 
 /// The prefix of every service type the UPnP Forum standardised.
@@ -327,17 +397,20 @@ impl Service {
     /// A renderer's description lists several services and only their order
     /// tells them apart, so this walks the `<service>` blocks: a search of the
     /// whole document can return RenderingControl's URL for an AVTransport
-    /// request.
+    /// request. Relative URLs are resolved against `URLBase` where the
+    /// description names one (UDA 1.0, 2.1), and `location` where not.
     pub fn find(description: &str, location: &Endpoint, name: &str) -> Option<Self> {
+        let base = tag_text(description, "URLBase").and_then(|base| location.resolve(&base));
+        let base = base.as_ref().unwrap_or(location);
         for block in description.split("<service>").skip(1) {
             let block = block.split("</service>").next()?;
             let Some(service_type) = tag_text(block, "serviceType") else {
                 continue;
             };
-            if is_standard_service(service_type, name) {
+            if is_standard_service(&service_type, name) {
                 return Some(Self {
-                    endpoint: location.resolve(tag_text(block, "controlURL")?)?,
-                    service_type: service_type.to_string(),
+                    endpoint: base.resolve(&tag_text(block, "controlURL")?)?,
+                    service_type: service_type.into_owned(),
                 });
             }
         }
@@ -455,20 +528,47 @@ mod tests {
     }
 
     #[test]
-    fn length_header_is_case_insensitive() {
-        assert_eq!(
-            content_length("HTTP/1.1 200 OK\r\ncontent-length: 42"),
-            Some(42)
-        );
-        assert_eq!(
-            content_length("HTTP/1.1 200 OK\r\nContent-Length:  7 "),
-            Some(7)
-        );
-        assert_eq!(
-            content_length("HTTP/1.1 200 OK\r\nContent-Length: wat"),
-            None
-        );
-        assert_eq!(content_length("HTTP/1.1 200 OK"), None);
+    fn header_names_are_case_insensitive() {
+        let length = |head| header(head, "content-length");
+        assert_eq!(length("HTTP/1.1 200 OK\r\nContent-Length:  7 "), Some("7"));
+        assert_eq!(length("HTTP/1.1 200 OK"), None);
+    }
+
+    /// RFC 9112, 7.1.3: the chunk sizes and extensions are no part of the body.
+    #[tokio::test]
+    async fn chunked_reply_is_joined() {
+        // The writer is never dropped: the last chunk ends the reply.
+        let (mut device, mut ours) = tokio::io::duplex(4096);
+        device
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n\
+                  5\r\n<name\r\nC;x=y\r\n>Living room\r\n0\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        let reply = tokio::time::timeout(Duration::from_secs(2), read_response(&mut ours))
+            .await
+            .expect("the last chunk ends the reply")
+            .unwrap();
+        assert!(reply.ends_with("\r\n\r\n<name>Living room"), "{reply}");
+    }
+
+    #[tokio::test]
+    async fn cut_reply_is_refused() {
+        for reply in [
+            "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n<ok/>",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n<ok/>\r\n",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nwat\r\n<ok/>",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\n<",
+            "HTTP/1.1 200 OK\r\nContent-Length: 5",
+        ] {
+            assert!(
+                read_response(&mut reply.as_bytes()).await.is_err(),
+                "{reply:?}"
+            );
+        }
+        let endless = "x".repeat(MAX_RESPONSE_BYTES + 1);
+        assert!(read_response(&mut endless.as_bytes()).await.is_err());
     }
 
     /// Trimmed from the real Panasonic 75GX880 at `/dmr/ddd.xml`.
@@ -536,6 +636,34 @@ mod tests {
                     format!("urn:schemas-upnp-org:service:{name}:3")
                 ))
             );
+        }
+    }
+
+    #[test]
+    fn control_urls_are_decoded_and_based() {
+        let service = |base: &str| {
+            format!(
+                "{base}<service><serviceType>urn:schemas-upnp-org:service:AVTransport:1\
+                 </serviceType><controlURL>ctl?a=1&amp;b=2</controlURL></service>"
+            )
+        };
+        let control = |description: &str| {
+            let location = Endpoint::parse("http://192.168.1.59:55000/dmr/ddd.xml").unwrap();
+            Service::find(description, &location, "AVTransport").map(|s| s.endpoint.url())
+        };
+        for (base, url) in [
+            ("", "http://192.168.1.59:55000/dmr/ctl?a=1&b=2"),
+            (
+                "<URLBase>http://192.168.1.59:8080/</URLBase>",
+                "http://192.168.1.59:8080/ctl?a=1&b=2",
+            ),
+            // Not this device.
+            (
+                "<URLBase>http://127.0.0.1:631/</URLBase>",
+                "http://192.168.1.59:55000/dmr/ctl?a=1&b=2",
+            ),
+        ] {
+            assert_eq!(control(&service(base)).as_deref(), Some(url), "{base}");
         }
     }
 
@@ -638,13 +766,29 @@ mod tests {
 
     #[test]
     fn the_friendly_name_is_read_back() {
-        assert_eq!(tag_text(PANASONIC, "friendlyName"), Some("75GX880_Series"));
+        assert_eq!(
+            tag_text(PANASONIC, "friendlyName").as_deref(),
+            Some("75GX880_Series")
+        );
+        assert_eq!(
+            tag_text("<friendlyName>Maria&apos;s</friendlyName>", "friendlyName").as_deref(),
+            Some("Maria's")
+        );
+        let section =
+            "<friendlyName> <![CDATA[Bed & <b>room</friendlyName> &amp;]]>\n</friendlyName>";
+        assert_eq!(
+            tag_text(section, "friendlyName").as_deref(),
+            Some("Bed & <b>room</friendlyName> &amp;")
+        );
+        // A `]]>` inside a section is written by splitting it in two.
+        let split = "<n>Sala &lt;<![CDATA[a]]]]><![CDATA[>&]]> TV</n>";
+        assert_eq!(tag_text(split, "n").as_deref(), Some("Sala <a]]>& TV"));
     }
 
     #[test]
     fn tag_match_ignores_namespace_prefix() {
         assert_eq!(
-            tag_text("<dlna:friendlyName>X</dlna:friendlyName>", "friendlyName"),
+            tag_text("<dlna:friendlyName>X</dlna:friendlyName>", "friendlyName").as_deref(),
             Some("X")
         );
         // `<myControlURL>` must not answer a request for `<controlURL>`.
@@ -658,6 +802,10 @@ mod tests {
     fn truncated_document_yields_nothing() {
         assert_eq!(
             tag_text("<friendlyName>no closing tag", "friendlyName"),
+            None
+        );
+        assert_eq!(
+            tag_text("<friendlyName><![CDATA[x</friendlyName>", "friendlyName"),
             None
         );
         assert_eq!(tag_text("", "friendlyName"), None);

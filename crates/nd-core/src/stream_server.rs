@@ -135,13 +135,29 @@ pub struct StreamServer {
     attendance: Arc<Mutex<Attendance>>,
 }
 
-/// How long receivers stayed: the longest finished connection, when each
-/// open one began, by socket descriptor, and when the last one left.
+/// How long receivers stayed: the longest finished connection, each open one
+/// by socket descriptor, and when the last one left.
 #[derive(Default)]
 struct Attendance {
     longest: Duration,
-    open: HashMap<RawFd, Instant>,
+    open: HashMap<RawFd, Connection>,
     last_left: Option<Instant>,
+}
+
+struct Connection {
+    since: Instant,
+    /// The socket the sink writes to, by a descriptor of its own.
+    stream: std::net::TcpStream,
+}
+
+impl Connection {
+    /// Whether the socket takes more now, or never will.
+    fn takes_more(&self) -> Result<bool> {
+        let descriptor = self.stream.try_clone().map_err(NdError::network)?;
+        let socket = gio::Socket::from_fd(descriptor.into()).map_err(NdError::network)?;
+        let ready = SocketExt::condition_check(&socket, gio::glib::IOCondition::OUT);
+        Ok(!ready.is_empty())
+    }
 }
 
 /// The attendance, whatever a panicking holder left behind: it is only
@@ -191,7 +207,7 @@ impl StreamServer {
         attendance
             .open
             .values()
-            .map(|since| now - *since)
+            .map(|connection| now - connection.since)
             .fold(attendance.longest, Duration::max)
     }
 
@@ -203,6 +219,37 @@ impl StreamServer {
             attendance.last_left.map(|left| left.elapsed())
         } else {
             None
+        }
+    }
+
+    /// Ends each receiver's connection once `sink` has written what it still
+    /// queues: the end of a file, which the stream itself does not mark.
+    pub async fn finish(&self, sink: &gst::Element) {
+        let written = || sink.property::<u64>("bytes-served");
+        loop {
+            let before = written();
+            tokio::time::sleep(FLUSH_PAUSE).await;
+            if written() != before {
+                continue;
+            }
+            // The sink writes to a socket as soon as it takes more, so one that
+            // does while the count stands still has nothing queued. One that
+            // does not belongs to a receiver that reads in bursts.
+            let mut flushed = true;
+            for connection in lock(&self.attendance).open.values() {
+                match connection.takes_more() {
+                    Ok(true) => {
+                        if let Err(err) = connection.stream.shutdown(std::net::Shutdown::Write) {
+                            tracing::debug!(%err, "the receiver had already left");
+                        }
+                    }
+                    Ok(false) => flushed = false,
+                    Err(err) => tracing::warn!(%err, "could not end a receiver's stream"),
+                }
+            }
+            if flushed {
+                return;
+            }
         }
     }
 
@@ -295,14 +342,9 @@ impl StreamServer {
                 return Ok(());
             }
 
-            let fd = stream.as_raw_fd();
-            // Before the sink has the socket: it may remove the client at once,
-            // which must find the entry it ends.
-            lock(&self.attendance).open.insert(fd, Instant::now());
-            match hand_socket_to_sink(stream, &sink) {
+            match self.hand_socket_to_sink(stream, &sink) {
                 Ok(()) => tracing::info!(%peer, "receiver connected to the stream"),
                 Err(err) => {
-                    lock(&self.attendance).open.remove(&fd);
                     tracing::error!(%peer, %err, "could not hand the socket to the pipeline");
                     continue;
                 }
@@ -570,8 +612,8 @@ fn watch_clients(
             values.get(1).map(|value| value.get::<gio::Socket>()),
         ) {
             let mut attendance = lock(&attendance);
-            if let Some(since) = attendance.open.remove(&socket.as_raw_fd()) {
-                attendance.longest = attendance.longest.max(since.elapsed());
+            if let Some(connection) = attendance.open.remove(&socket.as_raw_fd()) {
+                attendance.longest = attendance.longest.max(connection.since.elapsed());
             }
             attendance.last_left = Some(Instant::now());
             drop(attendance);
@@ -610,29 +652,43 @@ fn watch_clients(
 /// doubles, covers a 21 Mbit/s stream over a 150 ms round trip.
 const SEND_BUFFER_BYTES: i32 = 256 * 1024;
 
-/// Transfers ownership of the TCP socket to `multisocketsink`.
-///
-/// tokio's descriptor is non-blocking, but `multisocketsink` writes from its
-/// own streaming thread and treats `EAGAIN` as a client error, so the socket
-/// is made blocking first. The `gio::Socket` takes ownership of the
-/// descriptor; if building it fails, the descriptor is closed there.
-fn hand_socket_to_sink(stream: TcpStream, sink: &gst::Element) -> Result<()> {
-    let std_stream = stream.into_std().map_err(NdError::network)?;
-    std_stream
-        .set_nonblocking(false)
-        .map_err(NdError::network)?;
+/// How long the sink writes nothing before its queues count as empty.
+const FLUSH_PAUSE: Duration = Duration::from_millis(500);
 
-    let socket = gio::Socket::from_fd(std::os::fd::OwnedFd::from(std_stream))
-        .map_err(|e| NdError::Network(format!("gio::Socket: {e}")))?;
-    // Linux's SOL_SOCKET and SO_SNDBUF. Without it the queue limit is not ours.
-    const SOL_SOCKET: i32 = 1;
-    const SO_SNDBUF: i32 = 7;
-    if let Err(err) = socket.set_option(SOL_SOCKET, SO_SNDBUF, SEND_BUFFER_BYTES) {
-        tracing::warn!(%err, "the stream socket keeps the kernel's send buffer");
+impl StreamServer {
+    /// Transfers ownership of the TCP socket to `multisocketsink`.
+    ///
+    /// tokio's descriptor is non-blocking, but `multisocketsink` writes from its
+    /// own streaming thread and treats `EAGAIN` as a client error, so the socket
+    /// is made blocking first. The `gio::Socket` takes ownership of the
+    /// descriptor; if building it fails, the descriptor is closed there.
+    fn hand_socket_to_sink(&self, stream: TcpStream, sink: &gst::Element) -> Result<()> {
+        let std_stream = stream.into_std().map_err(NdError::network)?;
+        let connection = Connection {
+            since: Instant::now(),
+            stream: std_stream.try_clone().map_err(NdError::network)?,
+        };
+        std_stream
+            .set_nonblocking(false)
+            .map_err(NdError::network)?;
+
+        let socket = gio::Socket::from_fd(std::os::fd::OwnedFd::from(std_stream))
+            .map_err(|e| NdError::Network(format!("gio::Socket: {e}")))?;
+        // Linux's SOL_SOCKET and SO_SNDBUF. Without it the queue limit is not ours.
+        const SOL_SOCKET: i32 = 1;
+        const SO_SNDBUF: i32 = 7;
+        if let Err(err) = socket.set_option(SOL_SOCKET, SO_SNDBUF, SEND_BUFFER_BYTES) {
+            tracing::warn!(%err, "the stream socket keeps the kernel's send buffer");
+        }
+
+        // Before the sink has the socket: it may remove the client at once, which
+        // must find the entry it ends.
+        lock(&self.attendance)
+            .open
+            .insert(socket.as_raw_fd(), connection);
+        sink.emit_by_name::<()>("add", &[&socket]);
+        Ok(())
     }
-
-    sink.emit_by_name::<()>("add", &[&socket]);
-    Ok(())
 }
 
 #[cfg(test)]
@@ -821,6 +877,76 @@ mod tests {
             assert!(backlog < 2 * FLOOR, "{backlog} bytes queued");
             client.close().unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn bursty_reader_gets_the_whole_end() {
+        use crate::pipeline::PipelineGuard;
+
+        const SENT: usize = 4 * 1024 * 1024;
+        gst::init().unwrap();
+        let built = gst::parse::launch(
+            "fakesrc num-buffers=64 sizetype=fixed sizemax=65536 filltype=zero ! \
+             multisocketsink name=out sync=false",
+        )
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let guard = PipelineGuard::new(built);
+        let sink = guard.pipeline().by_name("out").unwrap();
+        guard.pipeline().set_state(gst::State::Ready).unwrap();
+        let server = StreamServer {
+            listener: TcpListener::bind("127.0.0.1:0").await.unwrap(),
+            path: "/test".into(),
+            allowed: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            local_addr: "127.0.0.1:0".parse().unwrap(),
+            media: CAST_MEDIA,
+            attendance: Arc::default(),
+        };
+        let address = server.listener.local_addr().unwrap();
+        let (cancel, cancelled) = tokio::sync::watch::channel(false);
+        let serving = server.serve(
+            sink.clone(),
+            || {
+                let started = guard.pipeline().set_state(gst::State::Playing);
+                started.map(|_| ()).map_err(NdError::network)
+            },
+            cancelled,
+        );
+        let watching = async {
+            let socket = tokio::net::TcpSocket::new_v4().unwrap();
+            socket.set_recv_buffer_size(65536).unwrap();
+            let mut client = socket.connect(address).await.unwrap();
+            client
+                .write_all(b"GET /test HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .await
+                .unwrap();
+            let mut received = Vec::new();
+            loop {
+                let before = received.len();
+                let mut burst = (&mut client).take(1024 * 1024);
+                burst.read_to_end(&mut received).await.unwrap();
+                if received.len() == before {
+                    break;
+                }
+                // Longer than the sink's standstill that ends a stream.
+                tokio::time::sleep(2 * FLUSH_PAUSE).await;
+            }
+            cancel.send_replace(true);
+            http_body(&received).len()
+        };
+        let ending = async {
+            while sink.property::<u64>("bytes-to-serve") < SENT as u64 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            server.finish(&sink).await;
+        };
+        let all = async { tokio::join!(serving, watching, ending) };
+        let (served, received, ()) = tokio::time::timeout(Duration::from_secs(30), all)
+            .await
+            .expect("the stream ends");
+        served.unwrap();
+        assert_eq!(received, SENT);
     }
 
     /// The video elementary stream inside a transport stream: the payloads of

@@ -318,5 +318,6 @@ mod tests {
     #[tokio::test]
     async fn closed_connection_is_an_error() {
         assert!(parse("").await.is_err());
+        assert!(parse("\r\nCSeq: 1\r\n\r\n").await.is_err(), "no start line");
     }
 }

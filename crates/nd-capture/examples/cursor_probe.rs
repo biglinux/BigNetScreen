@@ -174,7 +174,7 @@ async fn virtual_as_monitor() -> nd_core::Result<()> {
     let conn = zbus::Connection::session()
         .await
         .map_err(|e| nd_core::NdError::Capture(e.to_string()))?;
-    let before = nd_capture::display_config::connectors(&conn).await;
+    let before = nd_capture::display_config::connectors(&conn).await?;
 
     let keeper = MutterBackend::new();
     keeper.set_virtual_size(1920, 1080).await;

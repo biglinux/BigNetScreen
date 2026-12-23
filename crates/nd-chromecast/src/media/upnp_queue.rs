@@ -411,10 +411,7 @@ mod tests {
                     "SetAVTransportURI" => {
                         metadata = nd_dlna::upnp::tag_text(&body, "CurrentURIMetaData")
                             .unwrap()
-                            .replace("&lt;", "<")
-                            .replace("&gt;", ">")
-                            .replace("&quot;", "\"")
-                            .replace("&amp;", "&");
+                            .into_owned();
                         // Fetch the item as a television would.
                         let url = nd_dlna::upnp::tag_text(&body, "CurrentURI")
                             .unwrap()

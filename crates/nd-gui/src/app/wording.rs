@@ -137,9 +137,20 @@ pub(super) fn friendly_reason(provider: &str, reason: &str) -> String {
     tr!("Device discovery is unavailable. Open Discovery details to see why.")
 }
 
+/// The language the texts are in, as HTML writes it: the loaded catalog's, or
+/// the source's.
+fn catalog_language() -> String {
+    // The empty message is the catalog's header.
+    gettextrs::gettext("")
+        .lines()
+        .find_map(|line| line.strip_prefix("Language: "))
+        .map_or_else(|| "en".to_string(), |language| language.replace('_', "-"))
+}
+
 /// What the web page says, in the application's language.
 pub(super) fn web_page_text() -> Vec<(String, String)> {
     [
+        ("lang", catalog_language()),
         (
             "prompt",
             tr!("Enter the PIN shown on the computer that is sharing."),

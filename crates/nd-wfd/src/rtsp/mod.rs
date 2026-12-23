@@ -36,7 +36,7 @@ use tokio::net::TcpStream;
 use tokio::net::tcp::OwnedWriteHalf;
 
 use nd_core::pipeline::{self, StreamConfig, VideoSource, WfdTransport};
-use nd_core::sink::{SinkStatus, StreamLink};
+use nd_core::sink::{SinkState, SinkStatus, StreamLink};
 use nd_core::{NdError, Result};
 
 use message::{RtspMessage, read_message, send};
@@ -82,13 +82,21 @@ enum Awaiting {
 #[derive(Debug, PartialEq, Eq)]
 enum Next {
     Continue,
-    /// PLAY: stream `mode` to the sink's RTP port.
-    Stream(WfdMode, u16),
+    /// PLAY: stream to the sink's RTP port.
+    Stream(Format, u16),
     /// M13: the sink lost part of the picture and needs an IDR with SPS and
     /// PPS to recover (Miracast v2.3, 4.10.5).
     KeyFrame,
     /// TEARDOWN.
     End,
+}
+
+/// What M4 told the sink to expect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Format {
+    mode: WfdMode,
+    /// Off for a sink that plays no sound.
+    sound: bool,
 }
 
 /// The source side of one RTSP connection: what we asked and what was agreed.
@@ -103,7 +111,7 @@ struct Negotiation {
     pending: HashMap<u32, Awaiting>,
     outbox: Vec<String>,
     caps_requested: bool,
-    mode: Option<WfdMode>,
+    format: Option<Format>,
     sink_rtp_port: u16,
     streaming: bool,
     /// When the last M13 was turned into [`Next::KeyFrame`].
@@ -177,21 +185,18 @@ impl Negotiation {
         if caps.rtp_port != 0 {
             self.sink_rtp_port = caps.rtp_port;
         }
+        let codecs = caps.audio_codecs.as_deref().unwrap_or("none");
+        let sound = codecs != "none";
         // The pipeline sends AAC stereo at 48 kHz, bit 0 of the AAC modes.
-        let aac = caps
-            .audio_codecs
-            .as_deref()
-            .unwrap_or("")
-            .split(',')
-            .any(|codec| {
-                let mut fields = codec.split_whitespace();
-                fields.next() == Some("AAC")
-                    && fields
-                        .next()
-                        .and_then(|v| u32::from_str_radix(v, 16).ok())
-                        .is_some_and(|bits| bits & 1 != 0)
-            });
-        if !aac {
+        let aac = codecs.split(',').any(|codec| {
+            let mut fields = codec.split_whitespace();
+            fields.next() == Some("AAC")
+                && fields
+                    .next()
+                    .and_then(|v| u32::from_str_radix(v, 16).ok())
+                    .is_some_and(|bits| bits & 1 != 0)
+        });
+        if sound && !aac {
             return Err(NdError::Unsupported(
                 "receiver does not support AAC stereo at 48 kHz".into(),
             ));
@@ -211,12 +216,17 @@ impl Negotiation {
             table = ?mode.table, sink_formats = caps.video_formats.as_deref(),
             "video mode negotiated"
         );
-        self.mode = Some(mode);
+        self.format = Some(Format { mode, sound });
 
+        let audio = if sound {
+            "wfd_audio_codecs: AAC 00000001 00\r\n"
+        } else {
+            ""
+        };
         let url = format!("rtsp://{}:{RTSP_PORT}/wfd1.0/streamid=0", cfg.our_ip);
         Ok(format!(
             "wfd_video_formats: {}\r\n\
-             wfd_audio_codecs: AAC 00000001 00\r\n\
+             {audio}\
              wfd_presentation_URL: {url} none\r\n\
              wfd_client_rtp_ports: RTP/AVP/UDP;unicast {} 0 mode=play\r\n\
              wfd_content_protection: none\r\n",
@@ -266,7 +276,7 @@ impl Negotiation {
                         "PLAY received with no negotiated RTP port".into(),
                     ));
                 }
-                let mode = self.mode.ok_or_else(|| {
+                let format = self.format.ok_or_else(|| {
                     NdError::Protocol("PLAY received before the format was negotiated".into())
                 })?;
                 self.outbox.push(format!(
@@ -275,7 +285,7 @@ impl Negotiation {
                 // PAUSE leaves the stream running, so a later PLAY has
                 // nothing to start.
                 if !std::mem::replace(&mut self.streaming, true) {
-                    return Ok(Next::Stream(mode, self.sink_rtp_port));
+                    return Ok(Next::Stream(format, self.sink_rtp_port));
                 }
             }
             Some("TEARDOWN") => {
@@ -516,9 +526,9 @@ pub async fn cast_to_sink(
                     encoder.send_event(pipeline::force_key_unit());
                 }
             }
-            Ok(Next::Stream(mode, port)) => {
+            Ok(Next::Stream(format, port)) => {
                 tracing::info!(sink = %cfg.sink_ip, port, "PLAY — starting the stream");
-                let monitored = match start_pipeline(&cfg, &mode, port, status).await {
+                let monitored = match start_pipeline(&cfg, format, port, status).await {
                     Ok(monitored) => monitored,
                     Err(err) => break Err(err),
                 };
@@ -527,6 +537,7 @@ pub async fn cast_to_sink(
                 }
                 playing = Some(pipeline::PipelineGuard::new(monitored.pipeline));
                 pipeline_events = Some(monitored.events);
+                status.set(SinkState::Streaming);
             }
             Err(err) => break Err(err),
         }
@@ -561,12 +572,13 @@ pub fn parse_client_port(transport: &str) -> Option<u16> {
 /// release works in the next.
 async fn start_pipeline(
     cfg: &WfdCastConfig,
-    mode: &WfdMode,
+    Format { mode, sound }: Format,
     sink_rtp_port: u16,
     status: &SinkStatus,
 ) -> Result<pipeline::MonitoredPipeline> {
     let transport = WfdTransport {
         shared_radio: cfg.shared_radio,
+        sound,
         ..WfdTransport::new(cfg.sink_ip, sink_rtp_port)
     };
     let driver = nd_core::pipeline::GpuDriver::detect();
@@ -629,7 +641,7 @@ async fn probe_encoder(
     }
 
     let startup_guard = pipeline::PipelineGuard::new(monitored.pipeline.clone());
-    if let Err(err) = monitored.pipeline.set_state(gst::State::Playing) {
+    if let Err(err) = pipeline::play(&monitored.pipeline).await {
         monitored.shutdown();
         return Err(NdError::Gst(format!(
             "the {encoder:?} encoder refused to start: {err}"
@@ -683,6 +695,140 @@ mod tests {
         table: ResolutionTable::Cea,
         index: 6,
     };
+    const FORMAT: Format = Format {
+        mode: MODE,
+        sound: true,
+    };
+
+    #[test]
+    fn sink_without_sound_gets_the_picture() {
+        let cfg = WfdCastConfig::new(
+            [192, 0, 2, 1].into(),
+            [192, 0, 2, 2].into(),
+            VideoSource::Test,
+        );
+        let m4 = |codecs: &str| {
+            let caps = parse_caps(&format!(
+                "wfd_audio_codecs: {codecs}\r\n\
+                 wfd_video_formats: 40 00 01 10 0001ffff 00000000 00000000 00 0000 0000 00 none none\r\n\
+                 wfd_client_rtp_ports: RTP/AVP/UDP;unicast 19002 0 mode=play\r\n"
+            ));
+            let mut session = Negotiation::default();
+            let body = session.choose_format(&caps, &cfg)?;
+            Ok::<_, NdError>((body, session.format.unwrap().sound))
+        };
+        let (body, sound) = m4("none").unwrap();
+        assert!(!sound && !body.contains("wfd_audio_codecs"), "{body}");
+        let (body, sound) = m4("LPCM 00000003 00, AAC 00000001 00").unwrap();
+        assert!(sound && body.contains("wfd_audio_codecs: AAC 00000001 00\r\n"));
+        // A sink that plays sound, but none of ours, would show a silent picture.
+        for refused in ["LPCM 00000003 00", "AAC 00000002 00"] {
+            assert!(m4(refused).is_err(), "accepted {refused}");
+        }
+    }
+
+    /// A sink that plays no sound negotiates, plays and gets a picture alone.
+    #[tokio::test]
+    async fn silent_sink_streams_picture_alone() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let rtp = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let port = rtp.local_addr().unwrap().port();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (sink, source) = tokio::join!(TcpStream::connect(address), listener.accept());
+        let (mut sink, (source, _)) = (sink.unwrap(), source.unwrap());
+        let status = SinkStatus::new();
+        let cfg = WfdCastConfig {
+            media_control: None,
+            our_ip: address.ip(),
+            sink_ip: address.ip(),
+            video: VideoSource::Test,
+            audio: pipeline::AudioSource::Silence,
+            source_size: (1280, 720),
+            max_resolution: (1280, 720),
+            shared_radio: false,
+        };
+        let watching = async {
+            let caps = format!(
+                "wfd_video_formats: 40 00 01 10 000001e3 0f3fffff 00000fff 00 0000 0000 00 none none\r\n\
+                 wfd_audio_codecs: none\r\n\
+                 wfd_client_rtp_ports: RTP/AVP/UDP;unicast {port} 0 mode=play\r\n"
+            );
+            let mut heard = String::new();
+            let mut hear = async |sink: &mut TcpStream, wanted: &str| {
+                let mut chunk = [0; 4096];
+                while !heard.contains(wanted) {
+                    let read = sink.read(&mut chunk).await.unwrap();
+                    assert!(read > 0, "closed before {wanted}: {heard}");
+                    heard.push_str(std::str::from_utf8(&chunk[..read]).unwrap());
+                }
+                heard.clear();
+            };
+            let ok = |cseq: u32, body: &str| {
+                let length = body.len();
+                format!("RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\nContent-Length: {length}\r\n\r\n{body}")
+            };
+            let ask = |line: &str, cseq: u32| format!("{line} RTSP/1.0\r\nCSeq: {cseq}\r\n\r\n");
+            let url = "rtsp://127.0.0.1/wfd1.0/streamid=0";
+            for (wanted, answer) in [
+                ("OPTIONS *", ok(1, "") + &ask("OPTIONS *", 1)),
+                ("GET_PARAMETER", ok(2, &caps)),
+                ("wfd_content_protection: none\r\n", ok(3, "")),
+                ("SETUP\r\n", ok(4, "") + &ask(&format!("SETUP {url}"), 2)),
+                ("Transport:", ask(&format!("PLAY {url}"), 3)),
+            ] {
+                hear(&mut sink, wanted).await;
+                sink.write_all(answer.as_bytes()).await.unwrap();
+            }
+            while status.state() != SinkState::Streaming {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            let mut pids = std::collections::BTreeSet::new();
+            let mut datagram = [0; 2048];
+            for _ in 0..200 {
+                let length = rtp.recv(&mut datagram).await.unwrap();
+                // RTP's fixed header, then whole transport stream packets.
+                for packet in datagram[12..length].as_chunks::<188>().0 {
+                    pids.insert(u16::from_be_bytes([packet[1], packet[2]]) & 0x1fff);
+                }
+            }
+            assert!(pids.contains(&pipeline::WFD_VIDEO_PID), "{pids:x?}");
+            assert!(!pids.contains(&pipeline::WFD_AUDIO_PID), "{pids:x?}");
+            sink.write_all(ask("TEARDOWN *", 4).as_bytes())
+                .await
+                .unwrap();
+            Ok(())
+        };
+        let session = async { tokio::try_join!(cast_to_sink(source, cfg, &status), watching) };
+        tokio::time::timeout(Duration::from_secs(30), session)
+            .await
+            .expect("the negotiation ends")
+            .unwrap();
+    }
+
+    #[test]
+    fn stream_needs_port_and_format() {
+        let setup = message("SETUP rtsp://192.0.2.1/wfd1.0/streamid=0 RTSP/1.0", 5);
+        let play = message("PLAY rtsp://localhost/wfd1.0 RTSP/1.0", 6);
+        for port in [0, u16::MAX] {
+            let mut session = Negotiation {
+                format: Some(FORMAT),
+                sink_rtp_port: port,
+                ..Default::default()
+            };
+            assert!(
+                session.on_request(&setup).is_err(),
+                "SETUP with port {port}"
+            );
+            assert!(session.on_request(&play).is_err(), "PLAY with port {port}");
+        }
+        let mut session = Negotiation {
+            sink_rtp_port: 19000,
+            ..Default::default()
+        };
+        assert!(session.on_request(&play).is_err(), "PLAY before M4");
+    }
 
     #[test]
     fn capabilities_are_asked_once() {
@@ -719,14 +865,14 @@ mod tests {
         // A sink that pauses (M9) and plays again (M7) must not get a second
         // pipeline: it would find the local RTP port taken and end the session.
         let mut session = Negotiation {
-            mode: Some(MODE),
+            format: Some(FORMAT),
             sink_rtp_port: 19000,
             ..Default::default()
         };
         let play = message("PLAY rtsp://localhost/wfd1.0 RTSP/1.0", 6);
         assert_eq!(
             session.on_request(&play).unwrap(),
-            Next::Stream(MODE, 19000)
+            Next::Stream(FORMAT, 19000)
         );
         let pause = message("PAUSE rtsp://localhost/wfd1.0 RTSP/1.0", 7);
         assert_eq!(session.on_request(&pause).unwrap(), Next::Continue);

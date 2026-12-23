@@ -11,7 +11,7 @@ publish.workspace = true
 
 [dependencies]
 nd-core.workspace = true
-# `detect_gpu_driver`: the same sysfs read every other crate here uses.
+# `LanAddresses`: the links discovery searches on.
 nd-net.workspace = true
 async-trait.workspace = true
 tracing.workspace = true

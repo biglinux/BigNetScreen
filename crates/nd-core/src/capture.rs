@@ -19,7 +19,7 @@ use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use async_trait::async_trait;
 
 use crate::Result;
-use crate::pipeline::VideoSource;
+use crate::pipeline::{StreamConfig, VideoSource, VideoTarget};
 
 /// What is going to be captured.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,11 +159,20 @@ impl CaptureSource {
     /// compositor's coordinate space, which the specification warns "may not
     /// be equivalent to a size in a pixel coordinate space". Only the
     /// negotiated caps carry the delivered size, and a second PipeWire
-    /// connection cannot look up the portal's node to ask early, so Cast
-    /// mirroring and DLNA read the size from the running pipeline instead
-    /// (`crate::pipeline::negotiated_video_size`).
+    /// connection cannot look up the portal's node to ask early, so a link
+    /// that promised no size scales to [`Self::target_within`] and reads the
+    /// size from the running pipeline (`crate::pipeline::negotiated_video_size`).
     pub fn size_or(&self, default: (u32, u32)) -> (u32, u32) {
         self.size.unwrap_or(default)
+    }
+
+    /// The size to send where no receiver declared one: a file in the frame
+    /// it came with, a screen in the pixels captured, both within `ceiling`.
+    pub fn target_within(&self, ceiling: (u32, u32)) -> VideoTarget {
+        match (&self.media, self.size) {
+            (Some(_), Some(frame)) => VideoTarget::Exact(StreamConfig::fit_within(frame, ceiling)),
+            _ => VideoTarget::UpTo(ceiling),
+        }
     }
 }
 
@@ -213,6 +222,34 @@ mod tests {
             "{description}"
         );
         assert!(!description.contains("path="), "{description}");
+    }
+
+    #[test]
+    fn file_keeps_its_frame_within_ceiling() {
+        let mut source = CaptureSource {
+            pipewire_fd: None,
+            node_id: 42,
+            pipewire_serial: None,
+            source_type: SourceType::Monitor,
+            min_buffers: None,
+            size: Some((1280, 720)),
+            media: None,
+        };
+        let ceiling = (1920, 1080);
+        // The size a screen is announced with is not the one in its pixels.
+        assert_eq!(source.target_within(ceiling), VideoTarget::UpTo(ceiling));
+        source.media = Some(MediaPlayback {
+            control: None,
+            start: None,
+            source: crate::media::MediaSource::File("/nonexistent.mp4".into()),
+            kind: crate::media::MediaKind::Video,
+            title: String::new(),
+            tracks: Default::default(),
+        });
+        for (frame, sent) in [((1280, 720), (1280, 720)), ((3840, 2160), (1920, 1080))] {
+            source.size = Some(frame);
+            assert_eq!(source.target_within(ceiling), VideoTarget::Exact(sent));
+        }
     }
 
     #[test]

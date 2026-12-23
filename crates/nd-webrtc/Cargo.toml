@@ -11,6 +11,8 @@ publish.workspace = true
 
 [dependencies]
 nd-core.workspace = true
+# This computer's LAN addresses, VPNs left out.
+nd-net.workspace = true
 gstreamer.workspace = true
 async-trait.workspace = true
 futures.workspace = true

@@ -4,6 +4,7 @@
 //! one SSDP source per active LAN connection.
 
 use std::collections::HashMap;
+use std::net::Ipv4Addr;
 
 use zbus::Connection;
 use zbus::proxy::CacheProperties;
@@ -112,27 +113,45 @@ pub(crate) trait ActiveConnection {
 pub(crate) trait Ip4Config {
     #[zbus(property)]
     fn address_data(&self) -> zbus::Result<Vec<HashMap<String, OwnedVariant>>>;
+
+    #[zbus(property)]
+    fn gateway(&self) -> zbus::Result<String>;
 }
+
+/// `NM_ACTIVE_CONNECTION_STATE_ACTIVATED`.
+const CONNECTION_ACTIVATED: u32 = 2;
 
 /// One IPv4 source per active LAN connection, including non-default routes.
 ///
-/// Checked on each SSDP sweep to follow Wi-Fi/Ethernet changes, over one
-/// system-bus connection kept for as long as this value lives. The addresses
-/// are read again only when the set of active connections changes: each one
-/// costs several round trips, and a desktop with containers has many.
+/// Read on each SSDP sweep to follow Wi-Fi/Ethernet changes, over one
+/// system-bus connection kept for as long as this value lives. What a
+/// connection is gets asked once it is up, and only its address, which a DHCP
+/// server may change, on every sweep: a desktop with containers has many
+/// connections, and few of them are networks to search.
 #[derive(Default)]
 pub struct LanAddresses {
     nm: Option<NetworkManagerProxy<'static>>,
-    read_for: Vec<OwnedObjectPath>,
-    addresses: Vec<std::net::Ipv4Addr>,
+    /// The connections that are up, with the network of those a receiver may
+    /// be on.
+    up: HashMap<OwnedObjectPath, Option<Network>>,
+}
+
+struct Network {
+    /// Its IPv4 configuration.
+    config: OwnedObjectPath,
+    /// Whether it leads anywhere: the bridge of a container or a virtual
+    /// machine has no gateway.
+    routed: bool,
 }
 
 impl LanAddresses {
+    /// The addresses, those of a network with a gateway first.
+    ///
     /// # Errors
     ///
     /// NetworkManager is not on the system bus or does not list its
     /// connections.
-    pub async fn read(&mut self) -> zbus::Result<Vec<std::net::Ipv4Addr>> {
+    pub async fn read(&mut self) -> zbus::Result<Vec<Ipv4Addr>> {
         let nm = match self
             .nm
             .as_ref()
@@ -141,61 +160,210 @@ impl LanAddresses {
             Some(nm) => nm.clone(),
             None => {
                 let conn = Connection::system().await?;
-                let nm = NetworkManagerProxy::builder(&conn)
-                    .cache_properties(CacheProperties::No)
-                    .build()
-                    .await?;
-                self.nm.insert(nm).clone()
+                self.nm.insert(network_manager(&conn).await?).clone()
             }
         };
+        let conn = nm.inner().connection();
         let mut active = nm.active_connections().await?;
         active.truncate(64);
-        if active != self.read_for || self.addresses.is_empty() {
-            self.addresses = addresses(nm.inner().connection(), &active).await;
-            self.read_for = active;
+        self.up.retain(|path, _| active.contains(path));
+
+        let mut addresses = Vec::new();
+        for path in active {
+            // One disappearing connection must not hide the other active
+            // networks: it is looked at again on the next sweep.
+            if !self.up.contains_key(&path)
+                && let Ok(Some(network)) = lan_network(conn, &path).await
+            {
+                self.up.insert(path.clone(), network);
+            }
+            let Some(Some(network)) = self.up.get(&path) else {
+                continue;
+            };
+            match lan_address(conn, &network.config).await {
+                Ok(Some(address)) => addresses.push((!network.routed, address)),
+                Ok(None) => {}
+                Err(_) => {
+                    self.up.remove(&path);
+                }
+            }
         }
-        Ok(self.addresses.clone())
+        addresses.sort_by_key(|(unrouted, _)| *unrouted);
+        let mut listed = Vec::with_capacity(addresses.len());
+        for (_, address) in addresses {
+            if !listed.contains(&address) {
+                listed.push(address);
+            }
+        }
+        Ok(listed)
     }
 }
 
-async fn addresses(conn: &Connection, active: &[OwnedObjectPath]) -> Vec<std::net::Ipv4Addr> {
-    let mut addresses = Vec::new();
-    for path in active.iter().cloned() {
-        let read = async {
-            let active = ActiveConnectionProxy::builder(conn)
-                .path(path)
-                .cache_properties(CacheProperties::No)
-                .build()
-                .await?;
-            // Tunnels and loopback must not divert LAN discovery onto a VPN.
-            if active.state().await? != 2
-                || !matches!(
-                    active.connection_type().await?.as_str(),
-                    "802-3-ethernet" | "802-11-wireless" | "bridge" | "bond" | "vlan"
-                )
-            {
-                return Ok(None);
-            }
-            let ip4 = Ip4ConfigProxy::builder(conn)
-                .path(active.ip4_config().await?)
-                .cache_properties(CacheProperties::No)
-                .build()
-                .await?;
-            Ok::<_, zbus::Error>(ip4.address_data().await?.iter().take(64).find_map(|entry| {
-                let address = <&str>::try_from(entry.get("address")?)
-                    .ok()?
-                    .parse::<std::net::Ipv4Addr>()
-                    .ok()?;
-                (!address.is_loopback() && !address.is_unspecified() && !address.is_multicast())
-                    .then_some(address)
-            }))
-        };
-        // One disappearing connection must not hide the other active networks.
-        if let Ok(Some(address)) = read.await
-            && !addresses.contains(&address)
-        {
-            addresses.push(address);
+async fn network_manager(conn: &Connection) -> zbus::Result<NetworkManagerProxy<'static>> {
+    NetworkManagerProxy::builder(conn)
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await
+}
+
+/// The network of the connection at `path`, `Some(None)` when no receiver is
+/// searched for on its kind, and `None` while it is not up.
+async fn lan_network(
+    conn: &Connection,
+    path: &OwnedObjectPath,
+) -> zbus::Result<Option<Option<Network>>> {
+    let active = ActiveConnectionProxy::builder(conn)
+        .path(path)
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await?;
+    // Tunnels and loopback must not divert LAN discovery onto a VPN.
+    if !matches!(
+        active.connection_type().await?.as_str(),
+        "802-3-ethernet" | "802-11-wireless" | "bridge" | "bond" | "vlan"
+    ) {
+        return Ok(Some(None));
+    }
+    if active.state().await? != CONNECTION_ACTIVATED {
+        return Ok(None);
+    }
+    let config = active.ip4_config().await?;
+    let routed = !ip4_config(conn, &config).await?.gateway().await?.is_empty();
+    Ok(Some(Some(Network { config, routed })))
+}
+
+async fn ip4_config<'a>(
+    conn: &Connection,
+    path: &'a OwnedObjectPath,
+) -> zbus::Result<Ip4ConfigProxy<'a>> {
+    Ip4ConfigProxy::builder(conn)
+        .path(path)
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await
+}
+
+async fn lan_address(
+    conn: &Connection,
+    config: &OwnedObjectPath,
+) -> zbus::Result<Option<Ipv4Addr>> {
+    let ip4 = ip4_config(conn, config).await?;
+    Ok(ip4.address_data().await?.iter().take(64).find_map(|entry| {
+        let address: Ipv4Addr = <&str>::try_from(entry.get("address")?).ok()?.parse().ok()?;
+        (!address.is_loopback() && !address.is_unspecified() && !address.is_multicast())
+            .then_some(address)
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::stand_in_bus;
+
+    struct Manager(Vec<&'static str>);
+
+    #[zbus::interface(name = "org.freedesktop.NetworkManager")]
+    impl Manager {
+        #[zbus(property)]
+        fn active_connections(&self) -> Vec<OwnedObjectPath> {
+            let paths = self.0.iter();
+            paths.map(|path| (*path).try_into().unwrap()).collect()
         }
     }
-    addresses
+
+    struct Active {
+        kind: &'static str,
+        state: u32,
+        config: &'static str,
+    }
+
+    #[zbus::interface(name = "org.freedesktop.NetworkManager.Connection.Active")]
+    impl Active {
+        #[zbus(property, name = "Type")]
+        fn connection_type(&self) -> &str {
+            self.kind
+        }
+        #[zbus(property)]
+        fn state(&self) -> u32 {
+            self.state
+        }
+        #[zbus(property)]
+        fn ip4_config(&self) -> OwnedObjectPath {
+            self.config.try_into().unwrap()
+        }
+    }
+
+    /// An address, and the gateway it goes out through.
+    struct Config(&'static str, &'static str);
+
+    #[zbus::interface(name = "org.freedesktop.NetworkManager.IP4Config")]
+    impl Config {
+        #[zbus(property)]
+        fn address_data(&self) -> Vec<HashMap<String, Variant<'static>>> {
+            vec![HashMap::from([("address".into(), self.0.into())])]
+        }
+        #[zbus(property)]
+        fn gateway(&self) -> &str {
+            self.1
+        }
+    }
+
+    #[tokio::test]
+    async fn addresses_follow_the_networks() {
+        let active = |kind, state, config| Active {
+            kind,
+            state,
+            config,
+        };
+        let (client, service) = stand_in_bus(|bus| {
+            let up = vec!["/c/bridge", "/c/lan", "/c/again", "/c/vpn", "/c/wifi"];
+            bus.serve_at(MANAGER, Manager(up))
+                .serve_at("/c/bridge", active("bridge", 2, "/ip/bridge"))
+                .serve_at("/c/again", active("bond", 2, "/ip/lan"))
+                .serve_at("/c/lan", active("802-3-ethernet", 2, "/ip/lan"))
+                .serve_at("/c/vpn", active("wireguard", 2, "/ip/vpn"))
+                .serve_at("/c/wifi", active("802-11-wireless", 1, "/ip/wifi"))
+                .serve_at("/ip/bridge", Config("172.17.0.1", ""))
+                .serve_at("/ip/lan", Config("192.0.2.1", "192.0.2.254"))
+                .serve_at("/ip/vpn", Config("198.51.100.1", ""))
+                .serve_at("/ip/wifi", Config("203.0.113.1", "203.0.113.254"))
+        })
+        .await;
+        let mut lan = LanAddresses {
+            nm: Some(network_manager(&client).await.unwrap()),
+            ..Default::default()
+        };
+        let bridge = Ipv4Addr::new(172, 17, 0, 1);
+        assert_eq!(
+            lan.read().await.unwrap(),
+            [Ipv4Addr::new(192, 0, 2, 1), bridge],
+            "the network a television is on comes first, once"
+        );
+
+        let objects = service.object_server();
+        let wifi = objects.interface::<_, Active>("/c/wifi").await.unwrap();
+        wifi.get_mut().await.state = CONNECTION_ACTIVATED;
+        let renewed = objects.interface::<_, Config>("/ip/lan").await.unwrap();
+        renewed.get_mut().await.0 = "192.0.2.77";
+        let lan_ip = Ipv4Addr::new(192, 0, 2, 77);
+        let wifi_ip = Ipv4Addr::new(203, 0, 113, 1);
+        assert_eq!(lan.read().await.unwrap(), [lan_ip, wifi_ip, bridge]);
+
+        // A connection that left and one whose configuration was replaced are
+        // both looked at afresh.
+        let manager = objects.interface::<_, Manager>(MANAGER).await.unwrap();
+        manager.get_mut().await.0 = vec!["/c/lan"];
+        assert_eq!(lan.read().await.unwrap(), [lan_ip]);
+        wifi.get_mut().await.config = "/ip/bridge";
+        manager.get_mut().await.0 = vec!["/c/lan", "/c/wifi"];
+        assert_eq!(lan.read().await.unwrap(), [lan_ip, bridge]);
+
+        let wired = objects.interface::<_, Active>("/c/lan").await.unwrap();
+        wired.get_mut().await.config = "/ip/wifi";
+        assert!(objects.remove::<Config, _>("/ip/lan").await.unwrap());
+        assert_eq!(lan.read().await.unwrap(), [bridge]);
+        assert_eq!(lan.read().await.unwrap(), [wifi_ip, bridge]);
+    }
+
+    const MANAGER: &str = "/org/freedesktop/NetworkManager";
 }

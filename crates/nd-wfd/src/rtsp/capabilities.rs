@@ -282,7 +282,7 @@ pub fn parse_video_formats(value: &str) -> SinkCaps {
 
     let fields: Vec<&str> = value.split_whitespace().collect();
     if fields.len() < 7 {
-        tracing::warn!(%value, "wfd_video_formats with too few fields");
+        tracing::warn!(?value, "wfd_video_formats with too few fields");
         return caps;
     }
 
@@ -572,6 +572,9 @@ mod tests {
             "wfd_video_formats: 00 00 01 01 00000204 00000000 00000000 00 0000 0000 00 none none";
         let caps = parse_caps(body);
         assert!(caps.best_mode().is_none(), "there is no progressive mode");
+        let limit = (1920, 1080);
+        assert_eq!(caps.preferred_mode(limit, limit, 60), None);
+        assert_eq!(caps.best_mode_for(limit, limit), None);
     }
 
     #[test]

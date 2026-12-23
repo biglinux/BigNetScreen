@@ -26,11 +26,14 @@ use nd_core::{NdError, Result};
 /// desktop is laid out after the session ends.
 const METHOD_TEMPORARY: u32 = 1;
 
+/// How many times to try placing the extra screen.
+const EXTEND_ATTEMPTS: u32 = 3;
+
 /// How many times to retry restoring the layout.
 const RESTORE_ATTEMPTS: u32 = 8;
 
-/// The wait between restore attempts, while the monitor set settles.
-const RESTORE_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
+/// The wait between attempts, while the monitor set settles.
+const RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
 
 #[zbus::proxy(
     interface = "org.gnome.Mutter.DisplayConfig",
@@ -103,8 +106,9 @@ type LogicalMonitorConfig = (
 #[derive(Debug, Clone)]
 pub struct LayoutSnapshot {
     logical: Vec<LogicalMonitorConfig>,
-    /// The rightmost edge, in logical pixels: where a new screen goes.
-    right_edge: i32,
+    /// The top right corner of the monitor furthest right, in logical pixels:
+    /// where a new screen goes, since it has to touch another one.
+    right_corner: (i32, i32),
     layout_mode: u32,
     supports_layout_mode: bool,
     global_scale: Option<f64>,
@@ -139,7 +143,7 @@ impl LayoutSnapshot {
             .collect();
 
         let mut config = Vec::new();
-        let mut right_edge = 0;
+        let mut right_corner = (0, 0);
         for (x, y, scale, transform, primary, assigned, _) in logical {
             let mut connectors = Vec::new();
             for (connector, _, _, _) in &assigned {
@@ -155,15 +159,16 @@ impl LayoutSnapshot {
                 continue;
             }
             if let Some(width) = logical_width(&monitors, &assigned, scale, transform, layout_mode)
+                && x + width > right_corner.0
             {
-                right_edge = right_edge.max(x + width);
+                right_corner = (x + width, y);
             }
             config.push((x, y, scale, transform, primary, connectors));
         }
 
         (!config.is_empty()).then_some(Self {
             logical: config,
-            right_edge,
+            right_corner,
             layout_mode,
             supports_layout_mode,
             global_scale,
@@ -191,6 +196,14 @@ impl LayoutSnapshot {
         {
             first.4 = true;
         }
+        // A layout starts at the origin: it moves there when the screen that
+        // left was the first.
+        let left = self.logical.iter().map(|logical| logical.0).min()?;
+        let top = self.logical.iter().map(|logical| logical.1).min()?;
+        for logical in &mut self.logical {
+            logical.0 -= left;
+            logical.1 -= top;
+        }
         (!self.logical.is_empty()).then_some(self)
     }
 
@@ -215,17 +228,10 @@ impl LayoutSnapshot {
             .await
             .map_err(|e| NdError::Capture(e.to_string()))?;
 
-        // The serial changed when the monitor set changed; a stale one is
-        // rejected outright.
-        let (serial, ..) = proxy
-            .get_current_state()
-            .await
-            .map_err(|e| NdError::Capture(e.to_string()))?;
-
         let mut logical = self.logical.clone();
         logical.push((
-            self.right_edge,
-            0,
+            self.right_corner.0,
+            self.right_corner.1,
             self.global_scale.unwrap_or(1.0),
             0,
             false,
@@ -236,10 +242,26 @@ impl LayoutSnapshot {
             )],
         ));
 
-        proxy
-            .apply_monitors_config(serial, METHOD_TEMPORARY, &logical, self.properties())
-            .await
-            .map_err(|e| NdError::Capture(format!("could not arrange the extra screen: {e}")))
+        let mut last = String::new();
+        for attempt in 1..=EXTEND_ATTEMPTS {
+            // A serial from before the monitor set last changed is refused.
+            let (serial, ..) = proxy
+                .get_current_state()
+                .await
+                .map_err(|e| NdError::Capture(e.to_string()))?;
+            match proxy
+                .apply_monitors_config(serial, METHOD_TEMPORARY, &logical, self.properties())
+                .await
+            {
+                Ok(()) => return Ok(()),
+                Err(err) => last = err.to_string(),
+            }
+            tracing::debug!(attempt, %last, "the extra screen was not placed; retrying");
+            tokio::time::sleep(RETRY_DELAY).await;
+        }
+        Err(NdError::Capture(format!(
+            "could not arrange the extra screen: {last}"
+        )))
     }
 
     /// Puts the arrangement back exactly as it was.
@@ -279,7 +301,7 @@ impl LayoutSnapshot {
                 // Let that transient topology settle before treating it as a
                 // physical hotplug and preserving the compositor's layout.
                 if attempt < RESTORE_ATTEMPTS {
-                    tokio::time::sleep(RESTORE_RETRY_DELAY).await;
+                    tokio::time::sleep(RETRY_DELAY).await;
                     continue;
                 }
                 tracing::info!("monitor topology changed; preserving the compositor layout");
@@ -294,7 +316,7 @@ impl LayoutSnapshot {
                 Err(err) => {
                     last = err.to_string();
                     tracing::debug!(attempt, %err, "layout restore rejected; retrying");
-                    tokio::time::sleep(RESTORE_RETRY_DELAY).await;
+                    tokio::time::sleep(RETRY_DELAY).await;
                 }
             }
         }
@@ -306,7 +328,8 @@ impl LayoutSnapshot {
 }
 
 /// The monitor properties `ApplyMonitorsConfig` takes back, as `GetCurrentState`
-/// reported them, so reapplying a layout keeps underscanning and color mode.
+/// reported them, so reapplying a layout keeps underscanning, color mode and
+/// RGB range.
 fn applied_properties(
     monitors: &[MonitorInfo],
     connector: &str,
@@ -321,11 +344,10 @@ fn applied_properties(
     {
         properties.insert("underscanning".into(), Variant::from(value));
     }
-    if let Some(value) = current
-        .get("color-mode")
-        .and_then(|v| u32::try_from(v).ok())
-    {
-        properties.insert("color-mode".into(), Variant::from(value));
+    for name in ["color-mode", "rgb-range"] {
+        if let Some(value) = current.get(name).and_then(|v| u32::try_from(v).ok()) {
+            properties.insert(name.into(), Variant::from(value));
+        }
     }
     properties
 }
@@ -370,7 +392,7 @@ fn logical_width(
 /// well after `Start` returns. Looking right away finds nothing.
 ///
 /// There is no API that reports the connector, so it is found by elimination:
-/// the one that was not there before.
+/// the virtual one that was not there before.
 pub async fn wait_for_virtual_connector(
     conn: &Connection,
     before: &[String],
@@ -389,10 +411,8 @@ pub async fn wait_for_virtual_connector(
 
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
-        if let Some(found) = connectors(conn)
-            .await
-            .into_iter()
-            .find(|connector| !before.contains(connector))
+        if let Ok(connected) = connectors(conn).await
+            && let Some(found) = new_virtual_connector(connected, before)
         {
             return Some(found);
         }
@@ -415,6 +435,14 @@ pub async fn wait_for_virtual_connector(
     }
 }
 
+/// Mutter names its virtual outputs `Meta-N`. A cable plugged in meanwhile
+/// brings another name: a screen nobody chose to share.
+fn new_virtual_connector(connected: Vec<String>, before: &[String]) -> Option<String> {
+    connected
+        .into_iter()
+        .find(|connector| connector.starts_with("Meta-") && !before.contains(connector))
+}
+
 /// The connector of the monitor GNOME considers primary.
 ///
 /// Returns `None` only when the display configuration cannot be read at all.
@@ -435,17 +463,22 @@ pub async fn primary_connector(conn: &Connection) -> Option<String> {
 }
 
 /// The connectors currently attached.
-pub async fn connectors(conn: &Connection) -> Vec<String> {
-    let Ok(proxy) = DisplayConfigProxy::new(conn).await else {
-        return Vec::new();
+///
+/// # Errors
+///
+/// [`NdError::Capture`] when the display configuration cannot be read.
+pub async fn connectors(conn: &Connection) -> Result<Vec<String>> {
+    let state = async {
+        DisplayConfigProxy::new(conn)
+            .await?
+            .get_current_state()
+            .await
     };
-    let Ok((_, monitors, ..)) = proxy.get_current_state().await else {
-        return Vec::new();
-    };
-    monitors
-        .iter()
-        .map(|((connector, ..), ..)| connector.clone())
-        .collect()
+    let (_, monitors, ..) = state.await.map_err(crate::cap_err)?;
+    Ok(monitors
+        .into_iter()
+        .map(|((connector, ..), ..)| connector)
+        .collect())
 }
 
 /// How many logical monitors the desktop has: the screens the portal's picker
@@ -504,5 +537,42 @@ mod tests {
         assert_eq!(logical_width(&monitors, &assigned, 2.0, 1, 2), Some(1080));
         assert_eq!(logical_width(&monitors, &assigned, 2.0, 0, 1), Some(960));
         assert_eq!(logical_width(&monitors, &assigned, 0.0, 0, 1), None);
+    }
+
+    #[test]
+    fn plugged_screen_is_no_virtual_one() {
+        let names = |names: &[&str]| names.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let before = names(&["eDP-1", "Meta-0"]);
+        let plugged = names(&["eDP-1", "Meta-0", "HDMI-1"]);
+        assert_eq!(new_virtual_connector(plugged, &before), None);
+        let created = names(&["eDP-1", "Meta-0", "HDMI-1", "Meta-1"]);
+        assert_eq!(
+            new_virtual_connector(created, &before).as_deref(),
+            Some("Meta-1")
+        );
+    }
+
+    #[test]
+    fn layout_starts_at_origin_without_virtual_screen() {
+        let screen = |x, name: &str, primary| {
+            let assigned = vec![(name.to_string(), "mode".to_string(), HashMap::new())];
+            (x, 0, 1.0, 0, primary, assigned)
+        };
+        let snapshot = LayoutSnapshot {
+            logical: vec![
+                screen(0, "Meta-0", true),
+                screen(1920, "DP-1", false),
+                screen(4480, "DP-2", false),
+            ],
+            right_corner: (6400, 0),
+            layout_mode: 1,
+            supports_layout_mode: false,
+            global_scale: None,
+            connectors: vec!["Meta-0".into(), "DP-1".into(), "DP-2".into()],
+        };
+        let left = snapshot.without("Meta-0").unwrap();
+        let positions: Vec<_> = left.logical.iter().map(|l| (l.0, l.4)).collect();
+        assert_eq!(positions, [(0, true), (2560, false)]);
+        assert_eq!(left.connectors, ["DP-1", "DP-2"]);
     }
 }

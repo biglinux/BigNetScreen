@@ -209,10 +209,10 @@ pub async fn seek(control: &Service, seconds: f64) -> Result<()> {
 pub async fn position(control: &Service) -> Result<(f64, Option<f64>)> {
     let response = upnp::soap(control, "GetPositionInfo", "<InstanceID>0</InstanceID>").await?;
     let seconds = upnp::tag_text(&response, "RelTime")
-        .and_then(parse_clock)
+        .and_then(|text| parse_clock(&text))
         .unwrap_or(0.0);
     let duration = upnp::tag_text(&response, "TrackDuration")
-        .and_then(parse_clock)
+        .and_then(|text| parse_clock(&text))
         .filter(|duration| *duration > 0.0);
     Ok((seconds, duration))
 }
@@ -244,15 +244,15 @@ fn parse_clock(text: &str) -> Option<f64> {
 pub async fn transport_state(control: &Service) -> Result<TransportState> {
     let response = upnp::soap(control, "GetTransportInfo", "<InstanceID>0</InstanceID>").await?;
     Ok(upnp::tag_text(&response, "CurrentTransportState")
-        .map(TransportState::parse)
+        .map(|state| TransportState::parse(&state))
         .unwrap_or(TransportState::Idle))
 }
 
 /// The item description a renderer expects alongside our stream's URI,
 /// unescaped (see [`set_av_transport_uri`]).
 fn stream_didl(url: &str, title: &str, media: MediaType) -> String {
-    // No resolution: it is optional in DIDL-Lite and not known until the TV's GET
-    // starts capture; advertising logical portal coordinates would be false.
+    // No resolution: it is optional in DIDL-Lite, and the size a portal announces
+    // may be in logical coordinates.
     format!(
         "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" \
          xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
@@ -344,6 +344,8 @@ mod tests {
         assert_eq!(parse_clock("0:00:07.500"), Some(7.5));
         assert_eq!(parse_clock("NOT_IMPLEMENTED"), None);
         assert_eq!(parse_clock("1:02:03:04"), None);
+        assert_eq!(parse_clock("inf:00:00"), None);
+        assert_eq!(parse_clock("0:00:NaN"), None);
         assert_eq!(parse_clock(""), None);
     }
 

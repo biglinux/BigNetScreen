@@ -5,6 +5,7 @@ use std::sync::Arc;
 use tokio::sync::watch;
 
 use nd_capture::Requester;
+use nd_core::NdError;
 use nd_core::capture::SourceType;
 use nd_core::sink::Sink;
 
@@ -77,7 +78,12 @@ pub async fn run(
     };
     let result = async {
         let source = tokio::select! {
-            result = backend.start(source_type) => result.map_err(|e| e.to_string())?,
+            result = backend.start(source_type) => match result {
+                Ok(source) => source,
+                // The person closed the desktop's dialog.
+                Err(NdError::Cancelled) => return Ok(()),
+                Err(err) => return Err(err.to_string()),
+            },
             _ = cancel.changed() => return Ok(()),
         };
         stream_until_cancelled(&sink, source, &mut cancel).await

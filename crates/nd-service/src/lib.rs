@@ -61,6 +61,7 @@ pub fn web_page_text(title: String, overrides: &[(String, String)]) -> nd_webrtc
             .unwrap_or_else(|| fallback.to_string())
     };
     nd_webrtc::PageText {
+        lang: pick("lang", "en"),
         title,
         prompt: pick(
             "prompt",

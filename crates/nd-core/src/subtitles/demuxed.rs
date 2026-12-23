@@ -124,7 +124,7 @@ pub(super) fn demuxed_cues(
         let text = match caps.map(|s| s.name().as_str()) {
             Some("application/x-ass" | "application/x-ssa") => plain_text(&ass_text(&text)),
             _ if caps.and_then(|s| s.get::<&str>("format").ok()) == Some("pango-markup") => {
-                plain_text(&unescape_markup(&text))
+                plain_text(&crate::xml::unescape(&text))
             }
             _ => plain_text(&text),
         };
@@ -159,16 +159,6 @@ fn shown(
         segment.to_stream_time(start?)?,
         end.and(cut).and_then(|end| segment.to_stream_time(end)),
     ))
-}
-
-/// Pango markup's text with its entities read back; the tags stay for
-/// [`plain_text`] to keep or drop.
-fn unescape_markup(text: &str) -> String {
-    text.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&")
 }
 
 #[cfg(test)]

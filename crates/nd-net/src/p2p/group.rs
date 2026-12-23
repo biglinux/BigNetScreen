@@ -239,12 +239,17 @@ impl P2pDevice {
                 .map_err(NdError::network)?;
             // `IpInterface` is the link's real name; `Interface` serves as a
             // fallback while the device is still coming up.
-            let mut name = device.ip_interface().await.ok().filter(|n| !n.is_empty());
-            if name.is_none() {
-                name = device.interface().await.ok().filter(|n| !n.is_empty());
-            }
-            if let Some(name) = name {
-                return Ok(Some(name));
+            let read = async {
+                match device.ip_interface().await? {
+                    name if name.is_empty() => device.interface().await,
+                    name => Ok(name),
+                }
+            };
+            match read.await {
+                Ok(name) if name.is_empty() => {}
+                Ok(name) => return Ok(Some(name)),
+                Err(e) if is_gone(&e) => {}
+                Err(e) => return Err(NdError::network(e)),
             }
         }
         Ok(None)
