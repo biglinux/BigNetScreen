@@ -44,7 +44,7 @@ pub(super) fn streaming_sink(id: &str) -> Arc<dyn Sink> {
 
 pub(super) fn engine() -> Engine {
     let (tx, _rx) = watch::channel(Snapshot::initial(Settings::default()));
-    Engine::new(tx)
+    Engine::new(tx, Settings::default())
 }
 
 #[test]
@@ -209,6 +209,39 @@ async fn settings_saved_by_others_are_kept() {
     reloaded.try_recv().unwrap().unwrap();
     assert_eq!(engine.settings.fps, 50);
     std::fs::remove_file(&path).unwrap();
+}
+
+/// The defaults send sound, which the person may have turned off. In a
+/// process of its own: the settings are read once for all its tests.
+#[tokio::test]
+async fn unread_settings_refuse_a_share() {
+    const CHILD: &str = "BNS_TEST_UNREAD_SETTINGS";
+    if std::env::var_os(CHILD).is_none() {
+        let home = std::env::temp_dir().join(format!("bns-unread-{}", std::process::id()));
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "engine::tests::unread_settings_refuse_a_share"])
+            .env(CHILD, "1")
+            .env("XDG_CONFIG_HOME", &home)
+            .output()
+            .unwrap();
+        std::fs::remove_dir_all(&home).unwrap();
+        let said = String::from_utf8_lossy(&child.stdout);
+        assert!(said.contains("1 passed"), "{said}");
+        return;
+    }
+    std::fs::create_dir_all(settings::path().unwrap()).unwrap();
+    let mut engine = engine();
+    engine
+        .registry
+        .insert("tv".into(), sink_of("tv", SinkKind::Chromecast));
+    let requester = Requester::Other;
+    let cast = engine.begin_cast("tv".into(), SourceType::Monitor, None, requester, vec![]);
+    let files = engine.send_media("tv".into(), Vec::new(), None);
+    for refused in [cast, files] {
+        let why = refused.unwrap_err();
+        assert!(why.ends_with(refusal::SETTINGS_UNREADABLE), "{why}");
+    }
+    assert!(engine.active_cast.is_none());
 }
 
 #[test]

@@ -132,16 +132,18 @@ async fn idle_service_exits_despite_receivers() {
 
 #[tokio::test(start_paused = true)]
 async fn running_session_keeps_service_alive() {
-    let (tx, rx) = watch::channel(idle_snapshot());
-    let mut busy = idle_snapshot();
-    busy.session.id = "receiver".into();
-    tx.send(busy).unwrap();
-    let result = tokio::time::timeout(
-        Duration::from_secs(30),
-        idle_after(rx, Duration::from_secs(10)),
-    )
-    .await;
-    assert!(result.is_err(), "a live session must hold the service open");
+    let mut casting = idle_snapshot();
+    casting.session.id = "receiver".into();
+    // Files a receiver fetches itself have no stream of this computer.
+    let mut playing = idle_snapshot();
+    playing.media.active = true;
+    for busy in [casting, playing] {
+        let (tx, rx) = watch::channel(idle_snapshot());
+        tx.send(busy).unwrap();
+        let leaving = idle_after(rx, Duration::from_secs(10));
+        let result = tokio::time::timeout(Duration::from_secs(30), leaving).await;
+        assert!(result.is_err(), "a live session must hold the service open");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -457,14 +459,17 @@ async fn flood_of_calls_holds_no_answer() {
         }
     });
     for _ in 0..3 {
+        // Unread meanwhile, calls wait for the release.
+        tokio::time::sleep(Duration::from_millis(200)).await;
         // As if the last call were long past, to reach the release.
         calls.last = None;
         assert!(!leaves(&mut calls, &service).await);
     }
     // A service started meanwhile keeps the name.
-    service.release_name(BUS_NAME).await.unwrap();
+    let released = calls.during(service.release_name(BUS_NAME)).await;
+    released.unwrap();
     let other = zbus::Connection::session().await.unwrap();
-    other.request_name(BUS_NAME).await.unwrap();
+    calls.during(other.request_name(BUS_NAME)).await.unwrap();
     calls.last = None;
     assert!(leaves(&mut calls, &service).await);
     let bus = zbus::fdo::DBusProxy::new(&other).await.unwrap();

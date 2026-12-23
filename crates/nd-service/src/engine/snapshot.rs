@@ -202,7 +202,7 @@ mod tests {
     #[test]
     fn file_refusal_shows_on_row() {
         let (tx, snapshots) = watch::channel(Snapshot::initial(Settings::default()));
-        let mut engine = Engine::new(tx);
+        let mut engine = Engine::new(tx, Settings::default());
         engine.registry.insert("a".into(), sink("a"));
         engine.registry.insert("b".into(), sink("b"));
         engine.order = vec!["a".into(), "b".into()];

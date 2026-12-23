@@ -355,7 +355,6 @@ impl Queue {
 /// Dropping a session stops playback and closes its file server.
 pub struct MediaSession {
     shared: Arc<Shared>,
-    _task: tokio::task::JoinHandle<()>,
     cancel: watch::Sender<bool>,
     commands: mpsc::Sender<MediaCommand>,
 }
@@ -534,10 +533,16 @@ impl MediaSession {
         });
         let (cancel, cancelled) = watch::channel(false);
         let (commands, incoming) = mpsc::channel(32);
-        let task = tokio::spawn(run(files, shared.clone(), cancelled, incoming));
+        let playing = tokio::spawn(run(files, shared.clone(), cancelled, incoming));
+        let session = shared.clone();
+        tokio::spawn(async move {
+            // Unreported, a panic would leave this session running for good.
+            if let Err(err) = playing.await {
+                session.finish(Err(NdError::Protocol(err.to_string())));
+            }
+        });
         Ok(Self {
             shared,
-            _task: task,
             cancel,
             commands,
         })
@@ -754,6 +759,14 @@ mod tests {
             text_subtitle: false,
             remux: None,
         })
+    }
+
+    #[tokio::test]
+    async fn panic_finishes_the_session() {
+        let run = |_, _, _, _| async { panic!("a decoder went away") };
+        let session = MediaSession::spawn(vec![fixture("a.mp4")], run).unwrap();
+        let error = finished(&session).await.error.unwrap();
+        assert!(error.contains("a decoder went away"), "{error}");
     }
 
     #[test]
