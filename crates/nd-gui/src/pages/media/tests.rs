@@ -242,6 +242,11 @@ fn playback_enables_its_controls() {
     window.present();
     flush();
     save_snapshot(&page, &window);
+    page.emit(MediaMsg::Interrupted);
+    flush();
+    assert!(!page.model().playing());
+    assert_eq!(page.model().chosen.len(), 2, "to be sent again");
+    page.emit(MediaMsg::Status(Some(paused_in_first(&files))));
     page.emit(MediaMsg::Status(None));
     flush();
     assert!(

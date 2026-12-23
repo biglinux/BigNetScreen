@@ -237,7 +237,6 @@ async fn serve_until_over(
         &sink,
         gst_pipeline,
         &started,
-        playback,
         status,
         cancel.clone(),
     );
@@ -339,7 +338,7 @@ async fn serve_until_over(
                     continue;
                 }
                 if let Some(playback) = playback.take() {
-                    playback.restore_pause().await?;
+                    playback.release_hold().await?;
                 }
                 let paused = heading_for_pause(gst_pipeline);
                 if paused == paused_here.load(Ordering::SeqCst) {
@@ -365,8 +364,12 @@ async fn serve_until_over(
                     let told_to_play = async {
                         if handed_over { Ok(()) } else { (&mut handshake).await }
                     };
+                    // A file can end before the hand-over that lets its pause in.
+                    if let Some(playback) = playback {
+                        playback.release_hold().await?;
+                    }
                     tokio::select! {
-                        () = play_out(server, &sink, control, told_to_play) => {}
+                        () = play_out(server, &sink, control, gst_pipeline, &paused_here, told_to_play) => {}
                         _ = cancel.changed() => {}
                     }
                     return Ok(());
@@ -383,7 +386,6 @@ async fn serve_stream(
     sink: &gst::Element,
     gst_pipeline: &gst::Pipeline,
     started: &AtomicBool,
-    playback: Option<&FilePlaybackControl>,
     status: &SinkStatus,
     cancel: tokio::sync::watch::Receiver<bool>,
 ) -> Result<()> {
@@ -393,9 +395,6 @@ async fn serve_stream(
         // on the television, and the moment the interface should stop saying
         // "preparing".
         status.set(SinkState::Streaming);
-        if let Some(playback) = playback {
-            playback.receiver_reads();
-        }
         gst_pipeline
             .set_state(gst::State::Playing)
             .map(|_| ())
@@ -439,11 +438,14 @@ impl Start {
 
 /// Waits until the renderer has shown what it still held when the file ended:
 /// a `Stop` sent at once would cut it. A clip can end before the renderer was
-/// `told_to_play`; one that refuses it then is passed over.
+/// `told_to_play`; one that refuses it then is passed over. A pause, the app's
+/// or the renderer's own, does not count towards [`PLAY_OUT_LIMIT`].
 async fn play_out(
     server: &StreamServer,
     sink: &gst::Element,
     control: &Service,
+    file_pipeline: &gst::Pipeline,
+    paused_here: &AtomicBool,
     told_to_play: impl Future<Output = Result<()>>,
 ) {
     let flushed = AtomicBool::new(false);
@@ -452,6 +454,7 @@ async fn play_out(
         flushed.store(true, Ordering::SeqCst);
         std::future::pending().await
     };
+    let held = AtomicBool::new(false);
     let stopped = async {
         match told_to_play.await {
             Ok(()) => {}
@@ -471,7 +474,23 @@ async fn play_out(
             // flushed, idle has to last longer than it may between loading
             // and playing.
             let whole = flushed.load(Ordering::SeqCst);
-            match avtransport::transport_state(control).await {
+            let paused = heading_for_pause(file_pipeline);
+            if paused != paused_here.swap(paused, Ordering::SeqCst) {
+                let told = if paused {
+                    avtransport::pause(control).await
+                } else {
+                    avtransport::play(control).await
+                };
+                if let Err(err) = told {
+                    tracing::warn!(%err, "the renderer did not follow the pause");
+                }
+            }
+            let state = avtransport::transport_state(control).await;
+            held.store(
+                paused || matches!(state, Ok(TransportState::Paused)),
+                Ordering::SeqCst,
+            );
+            match state {
                 Ok(TransportState::Idle) => {}
                 state => {
                     played |= matches!(state, Ok(TransportState::Playing));
@@ -492,8 +511,18 @@ async fn play_out(
             () = flush => {}
         }
     };
-    if tokio::time::timeout(PLAY_OUT_LIMIT, ended).await.is_err() {
-        tracing::debug!("the renderer did not say it had finished the file");
+    let limit = async {
+        let mut left = PLAY_OUT_LIMIT;
+        while !left.is_zero() {
+            tokio::time::sleep(PLAY_OUT_POLL_INTERVAL).await;
+            if !held.load(Ordering::SeqCst) {
+                left = left.saturating_sub(PLAY_OUT_POLL_INTERVAL);
+            }
+        }
+    };
+    tokio::select! {
+        () = ended => {}
+        () = limit => tracing::debug!("the renderer did not say it had finished the file"),
     }
 }
 

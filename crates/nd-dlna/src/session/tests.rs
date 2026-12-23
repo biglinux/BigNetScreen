@@ -545,6 +545,65 @@ async fn play_whole_film(name: &str, held: Duration, unread_connection: bool) ->
     screening.show_alone(renderer).await
 }
 
+/// The set still shows the end of a film sent whole: a pause holds it for
+/// longer than a set that says nothing is waited for.
+#[tokio::test]
+async fn pause_holds_the_films_end() {
+    let screening = Screening::of("end-paused", 3).await;
+    let playback = FilePlaybackControl::default();
+    let start = PlaybackStart {
+        seconds: 0.0,
+        paused: false,
+        volume: 1.0,
+        muted: false,
+        height: 0,
+    };
+    let renderer = async {
+        let mut last_byte = None;
+        let mut asked = Vec::new();
+        let mut paused_at: Option<Instant> = None;
+        loop {
+            let (mut socket, headers, body) = next_request(&screening.listener).await;
+            let action = action(&headers);
+            let resumed = asked.ends_with(&["Pause".to_string(), "Play".to_string()]);
+            let mut reply = String::new();
+            match action {
+                "SetAVTransportURI" => last_byte = Some(watch(fetch(&body).await)),
+                "GetTransportInfo" => {
+                    let sent = last_byte.as_ref().is_some_and(|at| at.get().is_some());
+                    if sent && paused_at.is_none() {
+                        playback.command(&MediaCommand::SetPaused(true)).unwrap();
+                        paused_at = Some(Instant::now());
+                    }
+                    let held = asked.last().is_some_and(|last| last == "Pause");
+                    if held
+                        && paused_at.unwrap().elapsed()
+                            > PLAY_OUT_LIMIT + PLAY_OUT_POLL_INTERVAL * 2
+                    {
+                        playback.command(&MediaCommand::SetPaused(false)).unwrap();
+                    }
+                    reply = transport_state(match (resumed, held) {
+                        (true, _) => "STOPPED",
+                        (_, true) => "PAUSED_PLAYBACK",
+                        _ => "PLAYING",
+                    });
+                }
+                _ => asked.push(action.to_string()),
+            }
+            answer(&mut socket, "200 OK", &reply).await;
+            if action == "Stop" && last_byte.is_some() {
+                break asked;
+            }
+        }
+    };
+    let (_cancel, cancelled) = tokio::sync::watch::channel(false);
+    let watched = Some((playback.clone(), start));
+    let asked = screening
+        .show(watched, &SinkStatus::new(), cancelled, renderer)
+        .await;
+    assert_eq!(asked, ["Stop", "Play", "Pause", "Play", "Stop"]);
+}
+
 /// A set that fetches a one second clip at once and answers the hand-over
 /// long after its end is still told to play it.
 #[tokio::test]

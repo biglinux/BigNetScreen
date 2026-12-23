@@ -120,8 +120,10 @@ const STOP_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Takes `pipeline` to `Null`. `pipewiresrc` holds that for half a minute
 /// when its node was gone at the start: past `STOP_LIMIT` the rest happens
-/// on a thread of its own.
+/// on a thread of its own. The locked state, which has no other meaning
+/// without a parent, tells a pause arriving meanwhile that it comes too late.
 pub fn stop(pipeline: &gst::Pipeline) {
+    pipeline.set_locked_state(true);
     let owned = pipeline.clone();
     let (stopped, done) = std::sync::mpsc::channel();
     let stopping = std::thread::Builder::new()
@@ -214,7 +216,8 @@ fn finish_file_sources(pipeline: &gst::Pipeline) {
                 && queue.static_pad("sink").is_some_and(|pad| !pad.is_linked())
                 && let Some(pipeline) = decoder.parent().and_downcast::<gst::Pipeline>()
             {
-                pipeline.call_async(move |pipeline| drop_unfed_sound(pipeline, &queue));
+                // Before the decoder is ready, so that a seek finds it gone.
+                drop_unfed_sound(&pipeline, &queue);
             }
         });
     }
@@ -661,6 +664,40 @@ mod tests {
         stop(&pipeline);
         assert_eq!(state, gst::State::Null);
         assert!(queue.parent().is_none());
+    }
+
+    /// Guards: concurrency: a mixer with an input nothing feeds refuses a seek.
+    #[test]
+    fn unfed_sound_leaves_before_preroll() {
+        init().unwrap();
+        let path = std::env::temp_dir().join(format!("nd-unfed-{}.mkv", std::process::id()));
+        crate::pipeline::write_test_media(&format!(
+            "videotestsrc num-buffers=10 ! video/x-raw,width=64,height=48 ! matroskamux \
+             ! filesink location={}",
+            quoted(&path)
+        ));
+        let pipeline = gst::parse::launch(&format!(
+            "filesrc location={} ! decodebin name={FILE_DECODER_NAME} \
+             {FILE_DECODER_NAME}. ! queue ! fakesink \
+             audiotestsrc is-live=true ! audiomixer name={FILE_MIXER_NAME} ! fakesink \
+             queue name={FILE_AUDIO_QUEUE_NAME} ! audioconvert ! {FILE_MIXER_NAME}.",
+            quoted(&path)
+        ))
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let _guard = PipelineGuard::new(pipeline.clone());
+        finish_file_sources(&pipeline);
+        let queue = pipeline.by_name(FILE_AUDIO_QUEUE_NAME).unwrap();
+        let (ready, known) = std::sync::mpsc::channel();
+        pipeline
+            .by_name(FILE_DECODER_NAME)
+            .unwrap()
+            .connect_no_more_pads(move |_| ready.send(queue.parent().is_none()).unwrap());
+        pipeline.set_state(gst::State::Paused).unwrap();
+        let gone = known.recv_timeout(std::time::Duration::from_secs(20));
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(gone, Ok(true));
     }
 
     #[tokio::test]

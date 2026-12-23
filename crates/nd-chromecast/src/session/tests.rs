@@ -227,21 +227,24 @@ async fn early_pause_holds_the_stream() {
                 NS_MEDIA,
                 json!({"type": "MEDIA_STATUS", "status": [{"playerState": "PLAYING"}]}),
             );
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            let paused = control.state().paused;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let held = control.state();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let later = control.state();
             handle.stop();
-            paused
+            (held, later)
         };
         tokio::join!(watching, holding).1
     };
-    let (outcome, paused) = tokio::time::timeout(Duration::from_secs(40), async {
+    let (outcome, (held, later)) = tokio::time::timeout(Duration::from_secs(40), async {
         tokio::join!(session, person)
     })
     .await
     .unwrap();
     std::fs::remove_dir_all(film.parent().unwrap()).unwrap();
     outcome.unwrap();
-    assert!(paused);
+    assert!(later.paused);
+    assert_eq!(held.seconds, later.seconds, "the film went on");
 }
 
 /// The whole fallback with a file, up to what the receiver says while it
@@ -458,13 +461,19 @@ fn dropped_stream_ends_the_session() {
 }
 
 #[test]
-fn ordinary_media_status_passes() {
-    let event = CastEvent {
-        source_id: "transport-test".into(),
-        namespace: NS_MEDIA.to_string(),
-        payload: json!({"type": "MEDIA_STATUS", "status": [{"playerState": "PLAYING"}]}),
-    };
-    assert!(media_error(&event).is_none());
+fn ordinary_media_messages_pass() {
+    for payload in [
+        json!({"type": "MEDIA_STATUS", "status": [{"playerState": "PLAYING"}]}),
+        // To a change of rate whose answer nobody awaits any more.
+        json!({"type": "INVALID_REQUEST", "requestId": 9, "reason": "INVALID_COMMAND"}),
+    ] {
+        let event = CastEvent {
+            source_id: "transport-test".into(),
+            namespace: NS_MEDIA.to_string(),
+            payload,
+        };
+        assert!(media_error(&event).is_none(), "{:?}", event.payload);
+    }
 }
 
 #[test]

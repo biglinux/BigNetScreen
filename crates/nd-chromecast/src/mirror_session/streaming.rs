@@ -298,9 +298,6 @@ pub(super) async fn stream(
         .push(feedback::spawn_reader(socket, routes, signals.clone())?);
 
     tracing::info!(%target, streams = senders.len(), "starting Cast mirroring");
-    if let Some(controls) = controls {
-        controls.receiver_reads();
-    }
     pipeline::play(&gst_pipeline).await?;
     let tracks = senders.into_iter().zip(inboxes);
     start_workers(
@@ -321,7 +318,7 @@ pub(super) async fn stream(
         _ = picture_shown.wait_for(|shown| *shown) => status.set(SinkState::Streaming),
     }
     if let Some(controls) = controls {
-        controls.restore_pause().await?;
+        controls.release_hold().await?;
     }
     outcome.await
 }

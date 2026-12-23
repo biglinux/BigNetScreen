@@ -76,6 +76,11 @@ pub(super) fn banner_refusal(reason: &str) -> String {
     if nd_chromecast::identity::refused_for_identity(reason) {
         return tr!("This receiver may not be the device used before. Open Details.");
     }
+    if reason.ends_with(refusal::SETTINGS_UNREADABLE) {
+        return tr!(
+            "The settings file could not be read, so nothing was shared. Open Details to see why."
+        );
+    }
     describe_refusal(reason)
 }
 
@@ -108,9 +113,6 @@ pub(super) fn known_refusal(reason: &str) -> Option<String> {
              does not have."
         ),
         refusal::STREAM_RUNNING => tr!("A stream is already running"),
-        refusal::SETTINGS_UNREADABLE => tr!(
-            "The settings file could not be read, so nothing was shared. Open Details to see why."
-        ),
         nd_chromecast::identity::IDENTITY_CHANGED => tr!(
             "This receiver did not prove it is the same device used before, so the screen was \
              not sent. Someone on the network may be impersonating it. If you replaced or reset \

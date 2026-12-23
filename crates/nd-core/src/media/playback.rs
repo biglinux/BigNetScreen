@@ -60,10 +60,11 @@ pub struct FilePlaybackControl {
     /// Whether the end of stream reached each of the pipeline's sinks, by name.
     ended: Arc<Mutex<BTreeMap<String, bool>>>,
     keeps_timeline: Arc<AtomicBool>,
-    /// The pause or resume last asked for since [`Self::attach`].
+    /// The pause or resume last asked for, kept when another pipeline takes
+    /// the file over.
     pause_asked: Arc<AtomicBool>,
-    /// The session holds the pipeline until a receiver reads the stream, so a
-    /// pause or resume is only noted.
+    /// The receiver does not show the file yet, so a pause or resume is only
+    /// noted.
     awaits_receiver: Arc<AtomicBool>,
     subtitle_style: Arc<crate::subtitles::SubtitleStyle>,
 }
@@ -81,12 +82,17 @@ impl FilePlaybackControl {
         style_subtitle_text(pipeline, &self.subtitle_style);
         self.watch_end(pipeline);
         self.keeps_timeline.store(false, Ordering::Relaxed);
-        self.pause_asked.store(false, Ordering::Relaxed);
-        self.awaits_receiver.store(false, Ordering::Relaxed);
         self.pipeline
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .set(Some(pipeline));
+    }
+
+    /// Attaches to a `pipeline` the session starts itself: a pause or resume
+    /// waits for [`Self::release_hold`].
+    pub fn attach_held(&self, pipeline: &gst::Pipeline) {
+        self.awaits_receiver.store(true, Ordering::SeqCst);
+        self.attach(pipeline);
     }
 
     /// Whether the file played out, as opposed to a session ended by its
@@ -159,9 +165,8 @@ impl FilePlaybackControl {
         }
     }
 
-    /// Attaches to `pipeline`, held until [`Self::receiver_reads`], and, given
-    /// a start, applies it on a worker before a receiver can consume any
-    /// buffers. `Ok(false)` when `cancel` fired first; the pipeline is then
+    /// [`Self::attach_held`], and, given a start, applies it on a worker before
+    /// a receiver can consume any buffers. `Ok(false)` when `cancel` fired first; the pipeline is then
     /// stopped.
     ///
     /// # Errors
@@ -173,8 +178,7 @@ impl FilePlaybackControl {
         start: Option<PlaybackStart>,
         cancel: &mut tokio::sync::watch::Receiver<bool>,
     ) -> crate::Result<bool> {
-        self.attach(pipeline);
-        self.awaits_receiver.store(true, Ordering::Relaxed);
+        self.attach_held(pipeline);
         let Some(start) = start else {
             return Ok(true);
         };
@@ -191,11 +195,6 @@ impl FilePlaybackControl {
                 Ok(false)
             }
         }
-    }
-
-    /// Says that the session is about to start the pipeline for its receiver.
-    pub fn receiver_reads(&self) {
-        self.awaits_receiver.store(false, Ordering::Relaxed);
     }
 
     /// Prepare on a worker before a receiver can consume any buffers. A stream
@@ -219,9 +218,7 @@ impl FilePlaybackControl {
             self.command(&MediaCommand::SetMute(start.muted))?;
         }
         if start.seconds > 0.0 {
-            pipeline
-                .set_state(gst::State::Paused)
-                .map_err(|e| crate::NdError::Gst(e.to_string()))?;
+            set_paused(&pipeline, true)?;
             let decoder = pipeline
                 .by_name(crate::pipeline::FILE_DECODER_NAME)
                 .ok_or_else(|| crate::NdError::Gst("media decoder is missing".into()))?;
@@ -259,8 +256,8 @@ impl FilePlaybackControl {
             return PlaybackState::default();
         }
         PlaybackState {
-            paused: if self.awaits_receiver.load(Ordering::Relaxed) {
-                self.pause_asked.load(Ordering::Relaxed)
+            paused: if self.awaits_receiver.load(Ordering::SeqCst) {
+                self.pause_asked.load(Ordering::SeqCst)
             } else {
                 pipeline.current_state() == gst::State::Paused
             },
@@ -338,25 +335,30 @@ impl FilePlaybackControl {
     }
 
     fn ask_paused(&self, pipeline: &gst::Pipeline, paused: bool) -> crate::Result<()> {
-        self.pause_asked.store(paused, Ordering::Relaxed);
-        if self.awaits_receiver.load(Ordering::Relaxed) {
+        // Asked first, held next, and the other way round in `release_hold`:
+        // one of the two applies it.
+        self.pause_asked.store(paused, Ordering::SeqCst);
+        if self.awaits_receiver.load(Ordering::SeqCst) {
             return Ok(());
         }
         set_paused(pipeline, paused)
     }
 
-    /// Pauses the file again if it was paused before its session started the
-    /// pipeline, which undoes a pause.
+    /// Says that the receiver shows the file, and pauses it if that was asked
+    /// for meanwhile.
     ///
     /// # Errors
     ///
     /// The pipeline is gone or refuses to pause.
-    pub async fn restore_pause(&self) -> crate::Result<()> {
-        if !self.pause_asked.load(Ordering::Relaxed) {
+    pub async fn release_hold(&self) -> crate::Result<()> {
+        self.awaits_receiver.store(false, Ordering::SeqCst);
+        if !self.pause_asked.load(Ordering::SeqCst) {
             return Ok(());
         }
-        let control = self.clone();
-        tokio::task::spawn_blocking(move || control.command(&MediaCommand::SetPaused(true)))
+        let pipeline = self
+            .pipeline()
+            .ok_or_else(|| crate::NdError::Gst("media pipeline is not ready".into()))?;
+        tokio::task::spawn_blocking(move || set_paused(&pipeline, true))
             .await
             .map_err(|err| crate::NdError::Gst(err.to_string()))?
     }
@@ -367,14 +369,20 @@ fn can_seek(decoder: &gst::Element) -> bool {
     decoder.query(&mut seeking) && seeking.result().0
 }
 
+/// Pauses or resumes `pipeline`, unless [`stop`](crate::pipeline::stop) took
+/// it first: set going again after that, it would be freed while it runs.
 fn set_paused(pipeline: &gst::Pipeline, paused: bool) -> crate::Result<()> {
     let state = if paused {
         gst::State::Paused
     } else {
         gst::State::Playing
     };
-    pipeline
-        .set_state(state)
+    let changed = pipeline.set_state(state);
+    if pipeline.is_locked_state() {
+        let _ = pipeline.set_state(gst::State::Null);
+        return Err(crate::NdError::Gst("the file has ended".into()));
+    }
+    changed
         .map(|_| ())
         .map_err(|err| crate::NdError::Gst(err.to_string()))
 }
@@ -549,6 +557,45 @@ mod tests {
                 count
             })
             .collect()
+    }
+
+    /// Guards: concurrency: freed while it runs, a pipeline takes the process
+    /// with it.
+    #[test]
+    fn late_pause_leaves_the_film_stopped() {
+        pipeline::init().unwrap();
+        let film = gst::parse::launch(&format!(
+            "videotestsrc is-live=true name={} ! fakesink",
+            pipeline::FILE_DECODER_NAME
+        ))
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let control = FilePlaybackControl::default();
+        control.attach(&film);
+        film.set_state(gst::State::Playing).unwrap();
+        film.state(gst::ClockTime::from_seconds(5)).0.unwrap();
+        let (stops, stopping) = std::sync::mpsc::channel();
+        film.bus().unwrap().set_sync_handler(move |_, message| {
+            // The pipeline holds its state lock here, so the pause waits for it.
+            if let gst::MessageView::StateChanged(change) = message.view()
+                && change.old() == gst::State::Playing
+                && stops.send(()).is_ok()
+            {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            gst::BusSyncReply::Drop
+        });
+        let paused = std::thread::scope(|scope| {
+            scope.spawn(|| pipeline::stop(&film));
+            stopping.recv().unwrap();
+            control.command(&MediaCommand::SetPaused(true))
+        });
+        let (_, state, _) = film.state(gst::ClockTime::ZERO);
+        // Before the check: a pipeline freed running ends the test run.
+        let _ = film.set_state(gst::State::Null);
+        assert_eq!(state, gst::State::Null);
+        assert!(paused.is_err());
     }
 
     #[test]

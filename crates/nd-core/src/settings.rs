@@ -390,7 +390,10 @@ impl Loaded {
         match self.read_error {
             Some(kind) if self.never_read => Err(std::io::Error::new(
                 kind,
-                "the settings file could not be read",
+                match path() {
+                    Some(path) => format!("{} could not be read: {kind}", path.display()),
+                    None => kind.to_string(),
+                },
             )),
             _ => Ok(self.settings.clone()),
         }

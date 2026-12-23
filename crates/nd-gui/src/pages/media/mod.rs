@@ -63,6 +63,8 @@ pub enum MediaMsg {
     /// Choose these files again, to send once the playback that emptied the
     /// queue has stopped.
     Requeue(Vec<MediaFile>),
+    /// Sending failed: what is left of the queue stays, to be sent again.
+    Interrupted,
     Clear,
     Control(MediaCommand),
 }
@@ -153,12 +155,14 @@ impl Component for MediaPage {
                 },
                 gtk::Button {
                     set_icon_name: "media-seek-backward-symbolic",
+                    set_valign: gtk::Align::Center,
                     set_tooltip_text: Some(&tr!("Back 10 seconds")),
                     #[watch]
                     set_sensitive: model.status.as_ref().is_some_and(|s| !s.finished && s.playback.can_seek),
                     connect_clicked => MediaMsg::Control(MediaCommand::SeekRelative(-10.0)),
                 },
                 gtk::Button {
+                    set_valign: gtk::Align::Center,
                     #[watch]
                     set_icon_name: if model.status.as_ref().is_some_and(|s| s.playback.paused) { "media-playback-start-symbolic" } else { "media-playback-pause-symbolic" },
                     #[watch]
@@ -169,6 +173,7 @@ impl Component for MediaPage {
                 },
                 gtk::Button {
                     set_icon_name: "media-seek-forward-symbolic",
+                    set_valign: gtk::Align::Center,
                     set_tooltip_text: Some(&tr!("Forward 10 seconds")),
                     #[watch]
                     set_sensitive: model.status.as_ref().is_some_and(|s| !s.finished && s.playback.can_seek),
@@ -176,6 +181,7 @@ impl Component for MediaPage {
                 },
                 gtk::Button {
                     set_icon_name: "media-skip-forward-symbolic",
+                    set_valign: gtk::Align::Center,
                     set_tooltip_text: Some(&tr!("Next file")),
                     #[watch]
                     set_sensitive: model.playing(),
@@ -360,6 +366,7 @@ impl Component for MediaPage {
                 }
             }
             MediaMsg::Requeue(files) => self.chosen = files,
+            MediaMsg::Interrupted => self.status = None,
             MediaMsg::Clear => {
                 self.inspection_generation += 1;
                 self.chosen.clear();

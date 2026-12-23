@@ -458,7 +458,7 @@ impl Worker {
 
 #[cfg(test)]
 mod tests {
-    use super::super::sender::tests::track_sender;
+    use super::super::sender::tests::{push, track_sender};
     use super::*;
 
     /// A film may bring one track to its end with nothing in it.
@@ -500,6 +500,33 @@ mod tests {
         assert!(!worker.receiver_played_out(delay / 2), "it holds it");
         assert!(worker.receiver_played_out(delay));
         pipeline.set_state(gst::State::Null).unwrap();
+    }
+
+    /// The next film would cut the picture the receiver still holds.
+    #[test]
+    fn stream_ends_once_shown() {
+        let (sender, frames, _peer, pipeline) = track_sender(true);
+        let delay = sender.playout_delay();
+        push(&frames, 0, true);
+        frames.end_of_stream().unwrap();
+        let (signals, mut finished) = SessionSignals::new(Arc::default(), 1);
+        let (_nacks, inbox) = std::sync::mpsc::sync_channel(1);
+        let begun = Instant::now();
+        let worker = Worker::new(sender, inbox, signals.clone(), None);
+        let thread = std::thread::spawn(move || worker.run());
+        while finished.try_recv().is_err() && begun.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let ended = begun.elapsed();
+        signals.stop.store(true, Ordering::Release);
+        thread.join().unwrap();
+        pipeline.set_state(gst::State::Null).unwrap();
+        // Nobody acknowledged the picture.
+        let shown = delay + LAST_ACK_TIMEOUT;
+        assert!(
+            ended >= shown && ended < Duration::from_secs(5),
+            "{ended:?}"
+        );
     }
 
     fn long_ago(limit: Duration) -> Instant {

@@ -104,10 +104,11 @@ pub(super) fn choose_screen(
         let (title, subtitle) = screen_label(name, description);
         let row = adw::ActionRow::builder()
             .use_markup(false)
-            .title(title)
-            .subtitle(subtitle)
             .activatable(true)
             .build();
+        // Once built: a builder may set the text before the markup is off.
+        row.set_title(title);
+        row.set_subtitle(subtitle);
         big_gtk_kit::list::offer_activation(&row);
         list.append(&row);
     }

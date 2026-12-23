@@ -211,7 +211,11 @@ impl<'a> DecodedQueue<'a> {
         if !self.read_tv_volume().await {
             return Ok(ItemEnd::Stop);
         }
-        let source = self.source(file, &control).await;
+        let mut cancelled = self.cancelled.clone();
+        let source = tokio::select! {
+            source = self.source(file, &control) => source,
+            () = stopped(&mut cancelled) => return Ok(ItemEnd::Stop),
+        };
         let sink = self.sink.clone();
         let playing = sink.start_stream(source);
         tokio::pin!(playing);
@@ -650,6 +654,23 @@ mod tests {
         let session = MediaSession::start_mirroring(sink, vec![fixture("odd.mp4")], None).unwrap();
         let error = finished(&session).await.error.unwrap();
         assert!(error.contains("no decoder"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn stop_leaves_a_silent_address() {
+        nd_core::pipeline::init().unwrap();
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/film.mp4", silent.local_addr().unwrap());
+        let film = MediaItem::url(address, "video/mp4".into(), "film".into(), false).unwrap();
+        let sink = RecordingSink::new();
+        let session = MediaSession::start_mirroring(sink.clone(), vec![film], None).unwrap();
+        let reading = tokio::time::timeout(Duration::from_secs(10), silent.accept()).await;
+        let _unanswered = reading.expect("the film is looked at").unwrap();
+        session.stop();
+        tokio::time::timeout(Duration::from_secs(2), finished(&session))
+            .await
+            .expect("Stop does not wait for the address");
+        assert!(sink.started.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

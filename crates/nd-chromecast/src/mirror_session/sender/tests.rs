@@ -64,7 +64,7 @@ fn pump_frame(sender: &mut StreamSender) {
     panic!("the pushed frame never reached the sender");
 }
 
-fn push(frames: &gst_app::AppSrc, index: u64, key: bool) {
+pub(in crate::mirror_session) fn push(frames: &gst_app::AppSrc, index: u64, key: bool) {
     push_at(frames, 33 * index, key);
 }
 
