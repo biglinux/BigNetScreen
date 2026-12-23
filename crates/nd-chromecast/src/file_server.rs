@@ -10,6 +10,9 @@
 //! - is served more than once: the receiver reconnects when it seeks, so the
 //!   server stays up for the whole session.
 //!
+//! A receiver may stop reading a file for as long as a pause lasts, so an
+//! idle file connection is only closed to make room for another.
+//!
 //! Anything reachable here is the person's own files. The path carries a
 //! random token, only the receiver's IP is answered, and the URL names an
 //! index into the list the session was started with, never a path: there is
@@ -21,8 +24,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Notify;
 
 use nd_core::{NdError, Result};
 
@@ -35,6 +39,12 @@ use nd_dlna::avtransport::FILE_FEATURES;
 /// enough not to hold a megabyte per connection.
 const CHUNK: usize = 64 * 1024;
 
+/// Connections answered at once.
+const MAX_CLIENTS: usize = 16;
+/// How long a receiver takes nothing before its connection may be closed to
+/// make room for another.
+const STALL: Duration = Duration::from_secs(5);
+
 pub use nd_core::media::MediaKind;
 
 /// A file that can be sent, with everything the receiver needs to know.
@@ -43,7 +53,7 @@ pub struct MediaFile {
     pub path: PathBuf,
     pub kind: MediaKind,
     pub content_type: &'static str,
-    /// Size in bytes, `0` when it could not be read.
+    /// Size in bytes when the file was chosen.
     pub size: u64,
     /// Whether a Chromecast can fetch this file as it is; otherwise it is
     /// decoded here and streamed. See [`Self::check_streams`].
@@ -177,7 +187,7 @@ fn extension(path: &Path) -> String {
 }
 
 /// The Default Media Receiver's supported formats. Anything outside them
-/// fails on the device, so it is refused where it can be explained.
+/// fails on the device, so it is decoded here instead.
 fn native_format(extension: &str) -> Option<(MediaKind, &'static str)> {
     Some(match extension {
         "jpg" | "jpeg" => (MediaKind::Photo, "image/jpeg"),
@@ -188,7 +198,8 @@ fn native_format(extension: &str) -> Option<(MediaKind, &'static str)> {
         "mp4" | "m4v" => (MediaKind::Video, "video/mp4"),
         "webm" => (MediaKind::Video, "video/webm"),
         "mp3" => (MediaKind::Music, "audio/mpeg"),
-        "m4a" | "aac" => (MediaKind::Music, "audio/mp4"),
+        "m4a" => (MediaKind::Music, "audio/mp4"),
+        "aac" => (MediaKind::Music, "audio/aac"),
         "wav" => (MediaKind::Music, "audio/wav"),
         "ogg" | "opus" => (MediaKind::Music, "audio/ogg"),
         "flac" => (MediaKind::Music, "audio/flac"),
@@ -269,10 +280,11 @@ impl FileServer {
             let files = files.clone();
             async move {
                 let mut clients = tokio::task::JoinSet::new();
+                let stalled = Arc::new(Notify::new());
                 let mut refused_any = false;
                 loop {
                     let accepted = tokio::select! {
-                        result = listener.accept(), if clients.len() < 16 => result,
+                        result = listener.accept() => result,
                         _ = clients.join_next(), if !clients.is_empty() => continue,
                     };
                     let (stream, peer) = match accepted {
@@ -292,19 +304,23 @@ impl FileServer {
                         }
                         continue;
                     }
+                    while clients.try_join_next().is_some() {}
+                    if clients.len() >= MAX_CLIENTS {
+                        // Wakes the connection that stalled first, or the
+                        // next one to stall when none has.
+                        stalled.notify_one();
+                        clients.join_next().await;
+                        // Withdrawn when one ended by itself instead.
+                        let _ = futures::FutureExt::now_or_never(stalled.notified());
+                    }
                     let files = files.clone();
                     let token = token.clone();
                     let subtitles = subtitles.clone();
+                    let stalled = stalled.clone();
                     clients.spawn(async move {
-                        match tokio::time::timeout(
-                            Duration::from_secs(3600),
-                            serve_one(stream, &files, &token, &subtitles),
-                        )
-                        .await
-                        {
-                            Ok(Ok(())) => {}
-                            Ok(Err(err)) => tracing::debug!(%err, "a file request failed"),
-                            Err(err) => tracing::debug!(%err, "file connection expired"),
+                        let served = serve_one(stream, &files, &token, &subtitles, &stalled);
+                        if let Err(err) = served.await {
+                            tracing::debug!(%err, "a file request failed");
                         }
                     });
                 }
@@ -370,12 +386,30 @@ const NOT_FOUND: &[u8] =
 const METHOD_NOT_ALLOWED: &[u8] =
     b"HTTP/1.1 405 Method Not Allowed\r\nAllow: GET, HEAD\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 
+/// Writes media to a receiver, which stops reading while it is paused: a
+/// write that stalls ends only when the connection does, or when another
+/// connection is told `stalled` to take its place.
+async fn write_media(stream: &mut TcpStream, bytes: &[u8], stalled: &Notify) -> Result<()> {
+    let write = stream.write_all(bytes);
+    tokio::pin!(write);
+    if let Ok(written) = tokio::time::timeout(STALL, &mut write).await {
+        return written.map_err(NdError::network);
+    }
+    tokio::select! {
+        written = &mut write => written.map_err(NdError::network),
+        () = stalled.notified() => Err(NdError::Network(
+            "a stalled connection gave its place to a new one".into(),
+        )),
+    }
+}
+
 /// Reads one request and answers it.
 async fn serve_one(
     mut stream: TcpStream,
     files: &[MediaFile],
     token: &str,
     subtitles: &Subtitles,
+    stalled: &Notify,
 ) -> Result<()> {
     let request = read_request(&mut stream).await?;
     let (method, target) =
@@ -392,7 +426,7 @@ async fn serve_one(
         && let Some(file) = files.get(index)
         && let Some(plan) = &file.remux
     {
-        return serve_remuxed(&mut stream, method, file, plan, part).await;
+        return serve_remuxed(&mut stream, method, file, plan, part, stalled).await;
     }
 
     // A wrong token and an unknown index both get 404, so a protected file
@@ -429,14 +463,13 @@ async fn serve_one(
             name.eq_ignore_ascii_case("range").then_some(value.trim())
         })
         .filter(|_| method == "GET");
-    let range = requested.and_then(|value| parse_range(value, total));
-    if requested.is_some() && range.is_none() {
+    let Ok(range) = requested.map_or(Ok(None), |value| parse_range(value, total)) else {
         let header = format!(
             "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{total}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
         );
         write_bounded(&mut stream, header.as_bytes()).await?;
         return Ok(());
-    }
+    };
     write_bounded(&mut stream, response_head(file, range, total).as_bytes()).await?;
     // A HEAD asks what the file is, not for the file. Some firmware sends one
     // before deciding whether it can play the item.
@@ -445,7 +478,7 @@ async fn serve_one(
     }
     let start = range.map_or(0, |(start, _)| start);
     let length = range.map_or(total, |(start, end)| end - start + 1);
-    send_bytes(&mut handle, &mut stream, start, length).await
+    send_bytes(&mut handle, &mut stream, start, length, stalled).await
 }
 
 /// The status line and headers for the whole file or one range of it.
@@ -478,6 +511,7 @@ async fn send_bytes(
     stream: &mut TcpStream,
     start: u64,
     length: u64,
+    stalled: &Notify,
 ) -> Result<()> {
     handle
         .seek(std::io::SeekFrom::Start(start))
@@ -496,7 +530,8 @@ async fn send_bytes(
                 "file truncated during HTTP transfer".into(),
             ));
         }
-        if write_bounded(stream, &buffer[..read]).await.is_err() {
+        if let Err(err) = write_media(stream, &buffer[..read], stalled).await {
+            tracing::debug!(%err, "the receiver stopped the transfer");
             break;
         }
         remaining -= read as u64;
@@ -566,6 +601,7 @@ async fn serve_remuxed(
     file: &MediaFile,
     plan: &Arc<nd_core::remux::RemuxPlan>,
     part: SegmentPart,
+    stalled: &Notify,
 ) -> Result<()> {
     if method != "GET" && method != "HEAD" {
         return write_bounded(stream, METHOD_NOT_ALLOWED).await;
@@ -614,10 +650,10 @@ async fn serve_remuxed(
     );
     write_bounded(stream, head.as_bytes()).await?;
     if method == "GET" {
-        // A bound per chunk, as for files: a segment of several megabytes
-        // may take longer than one bound on a slow link.
+        // By chunks, as files are: whether a receiver stalled is told per
+        // write, and a segment of several megabytes takes long on a slow link.
         for chunk in body.chunks(CHUNK) {
-            write_bounded(stream, chunk).await?;
+            write_media(stream, chunk, stalled).await?;
         }
     }
     Ok(())
@@ -638,32 +674,55 @@ fn parse_target(target: &str, token: &str) -> Option<usize> {
     index.parse().ok()
 }
 
-/// Parse a single explicit, open-ended or suffix byte range.
-fn parse_range(value: &str, size: u64) -> Option<(u64, u64)> {
-    let spec = value.trim().strip_prefix("bytes=")?;
-    let (start, end) = spec.split_once('-')?;
-    if size == 0 {
-        return None;
-    }
-    if start.trim().is_empty() {
-        let suffix = end.trim().parse::<u64>().ok()?;
-        return (suffix > 0).then_some((size.saturating_sub(suffix), size - 1));
-    }
-    let start: u64 = start.trim().parse().ok()?;
-    let end = match end.trim() {
-        "" => size - 1,
-        value => value.parse().ok()?,
+/// A valid byte range with nothing of the file in it.
+#[derive(Debug, PartialEq)]
+struct Unsatisfiable;
+
+/// The first and last byte a `Range` header asks for. `None` for one this
+/// server answers with the whole file, as RFC 9110 (14.2) has it for another
+/// unit, a malformed range and, by choice, several ranges at once.
+fn parse_range(value: &str, size: u64) -> std::result::Result<Option<(u64, u64)>, Unsatisfiable> {
+    let Some((unit, range)) = value.split_once('=') else {
+        return Ok(None);
     };
-    if start > end || start >= size {
-        return None;
+    let Some((start, end)) = range.split_once('-') else {
+        return Ok(None);
+    };
+    if !unit.trim().eq_ignore_ascii_case("bytes") {
+        return Ok(None);
     }
-    Some((start, end.min(size - 1)))
+    let (start, end) = (start.trim(), end.trim());
+    let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+    if !digits(start) || !digits(end) || (start.is_empty() && end.is_empty()) {
+        return Ok(None);
+    }
+    // Digits past `u64` are past the end of any file.
+    let number = |text: &str| text.parse::<u64>().unwrap_or(u64::MAX);
+    if start.is_empty() {
+        return match number(end) {
+            0 => Err(Unsatisfiable),
+            _ if size == 0 => Ok(None),
+            suffix => Ok(Some((size.saturating_sub(suffix), size - 1))),
+        };
+    }
+    let start = number(start);
+    let end = if end.is_empty() {
+        u64::MAX
+    } else {
+        number(end)
+    };
+    if start > end {
+        return Ok(None);
+    }
+    if start >= size {
+        return Err(Unsatisfiable);
+    }
+    Ok(Some((start, end.min(size - 1))))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::io::AsyncWriteExt;
 
     fn inspect_fixture(path: &Path) -> std::result::Result<MediaFile, String> {
         static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -822,6 +881,70 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn other_methods_are_refused() {
+        let (_server, authority, target, path) = fixture(b"film", "method").await;
+        let answer = fetch(
+            &authority,
+            &format!("POST /{target} HTTP/1.1\r\nHost: localhost\r\n\r\n"),
+        )
+        .await;
+        assert!(answer.starts_with("HTTP/1.1 405 "), "{answer}");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// Opens the film and reads nothing, as a television that pauses does.
+    async fn stalled_client(authority: &str, target: &str) -> TcpStream {
+        let mut client = TcpStream::connect(authority).await.unwrap();
+        client
+            .write_all(format!("GET /{target} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes())
+            .await
+            .unwrap();
+        client
+    }
+
+    /// How many bytes of head and body arrive until the connection ends.
+    async fn received(client: &mut TcpStream) -> u64 {
+        tokio::time::timeout(
+            Duration::from_secs(20),
+            tokio::io::copy(client, &mut tokio::io::sink()),
+        )
+        .await
+        .expect("the transfer must end")
+        .unwrap()
+    }
+
+    /// Far more than the kernel holds for a connection nobody reads.
+    const LONG_FILM: u64 = 256 * 1024 * 1024;
+
+    #[tokio::test]
+    async fn paused_readers_keep_their_connections() {
+        let (_server, authority, target, path) = fixture(b"", "paused").await;
+        let film = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        film.set_len(LONG_FILM).unwrap();
+        let mut first = stalled_client(&authority, &target).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let mut others = Vec::new();
+        for _ in 1..MAX_CLIENTS {
+            others.push(stalled_client(&authority, &target).await);
+        }
+        tokio::time::sleep(STALL + Duration::from_secs(2)).await;
+        // Every place is taken: the oldest paused reader makes room.
+        let range = "Range: bytes=0-3\r\n";
+        let answer = fetch(
+            &authority,
+            &format!("GET /{target} HTTP/1.1\r\nHost: localhost\r\n{range}\r\n"),
+        )
+        .await;
+        assert!(answer.starts_with("HTTP/1.1 206 "), "{answer}");
+        assert!(received(&mut first).await < LONG_FILM);
+        assert!(received(&mut others[0]).await > LONG_FILM);
+        // A file cut short is not passed off as whole.
+        film.set_len(1024).unwrap();
+        assert!(received(&mut others[1]).await < LONG_FILM);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
     async fn other_hosts_get_nothing() {
         // The file is for the receiver of the session only: a request from
         // any other address is dropped unanswered, token or not.
@@ -876,6 +999,19 @@ mod tests {
         assert_eq!(parse_target("/wrong/2", "abc123"), None);
         assert_eq!(parse_target("/abc123", "abc123"), None);
         assert_eq!(parse_target("/", "abc123"), None);
+        // The parts of a film sent as segments.
+        assert!(parse_segment_target("/abc123/2/0.ts", "abc123").is_some());
+        for refused in [
+            "/wrong/2/0.ts",
+            "/wrong/2/index.m3u8",
+            "/abc123/2/0.ts/x",
+            "/abc123/2/0.mp4",
+        ] {
+            assert!(
+                parse_segment_target(refused, "abc123").is_none(),
+                "{refused}"
+            );
+        }
     }
 
     #[test]
@@ -904,20 +1040,35 @@ mod tests {
 
     #[test]
     fn seek_requests_the_file_rest() {
-        assert_eq!(parse_range("bytes=0-99", 1000), Some((0, 99)));
-        assert_eq!(parse_range("bytes=500-", 1000), Some((500, 999)));
-        assert_eq!(parse_range("bytes=-100", 1000), Some((900, 999)));
-        assert_eq!(parse_range("bytes=-2000", 1000), Some((0, 999)));
-        assert_eq!(parse_range("bytes=-0", 1000), None);
-        // Beyond the end, backwards, or against an unknown size: no range,
-        // which makes the server answer 416 rather than a nonsensical 206.
-        assert_eq!(parse_range("bytes=2000-3000", 1000), None);
-        assert_eq!(parse_range("bytes=900-100", 1000), None);
-        assert_eq!(parse_range("bytes=0-10", 0), None);
-        assert_eq!(parse_range("items=0-10", 1000), None);
+        let range = |start, end| Ok(Some((start, end)));
+        assert_eq!(parse_range("bytes=0-99", 1000), range(0, 99));
+        assert_eq!(parse_range("Bytes=500-", 1000), range(500, 999));
+        assert_eq!(parse_range("bytes=-100", 1000), range(900, 999));
+        assert_eq!(parse_range("bytes=-2000", 1000), range(0, 999));
         // Clamped to the file rather than refused: a receiver asking for more
         // than there is should get what there is.
-        assert_eq!(parse_range("bytes=0-9999", 1000), Some((0, 999)));
+        assert_eq!(parse_range("bytes=0-9999", 1000), range(0, 999));
+        // RFC 9110, 14.1.2: nothing of the file is in these.
+        for beyond in [
+            "bytes=2000-3000",
+            "bytes=1000-",
+            "bytes=-0",
+            "bytes=99999999999999999999-",
+        ] {
+            assert_eq!(parse_range(beyond, 1000), Err(Unsatisfiable), "{beyond}");
+        }
+        assert_eq!(parse_range("bytes=0-10", 0), Err(Unsatisfiable));
+        // 14.2: ignored, the whole file is sent.
+        for ignored in [
+            "items=0-10",
+            "bytes=900-100",
+            "bytes=0-1,5-9",
+            "bytes=x-",
+            "bytes=-",
+            "bytes",
+        ] {
+            assert_eq!(parse_range(ignored, 1000), Ok(None), "{ignored}");
+        }
     }
 
     #[test]
@@ -944,8 +1095,19 @@ mod tests {
         let decoded = inspect_fixture(Path::new("/tmp/film.mkv")).unwrap();
         assert_eq!(decoded.kind, MediaKind::Video);
         assert!(!decoded.plays_natively());
+        let raw_aac = inspect_fixture(Path::new("/tmp/song.aac")).unwrap();
+        assert_eq!(raw_aac.content_type, "audio/aac");
         assert!(inspect_fixture(Path::new("/tmp/notes.txt")).is_err());
         assert!(inspect_fixture(Path::new("/tmp/notes")).is_err());
+    }
+
+    #[test]
+    fn folder_with_media_name_refused() {
+        let folder = crate::identity::test_store("folder").join("film.mp4");
+        std::fs::create_dir_all(&folder).unwrap();
+        let inspected = MediaFile::inspect(&folder);
+        std::fs::remove_dir_all(folder.parent().unwrap()).unwrap();
+        assert!(inspected.is_err(), "{inspected:?}");
     }
 
     /// A Chromecast plays a file's first audio track and no subtitle.
