@@ -219,9 +219,9 @@ pub async fn release_stale() {
     close_stale(&conn, lease).await;
 }
 
-async fn close_stale(conn: &Connection, lease: FirewallLease) {
+async fn close_stale(conn: &Connection, lease: FirewallLease) -> Option<FirewallLease> {
     tracing::info!(zone = %lease.zone, "closing firewall ports left open by a previous run");
-    close(conn, lease).await;
+    close(conn, lease).await
 }
 
 async fn connect() -> Option<Connection> {
@@ -240,20 +240,28 @@ async fn connect() -> Option<Connection> {
 /// # Errors
 ///
 /// A missing firewalld is not an error. It fails when firewalld cannot say
-/// which zone the interface is in, or on an error while applying a rule,
-/// after undoing the rules this call had applied.
+/// which zone the interface is in or keeps a previous run's ports open in
+/// another one, or on an error while applying a rule, after undoing the rules
+/// this call had applied.
 pub async fn ensure_ports_open(interface: &str) -> Result<FirewallLease> {
     let _operation = OPERATION.lock().await;
     let Some(conn) = connect().await else {
         return Ok(FirewallLease::noop());
     };
-    if let Some(stale) = on_record(recorded).await.flatten() {
-        close_stale(&conn, stale).await;
-    }
-    open(&conn, interface).await
+    let left = match on_record(recorded).await.flatten() {
+        Some(stale) => close_stale(&conn, stale).await,
+        None => None,
+    };
+    open(&conn, interface, left).await
 }
 
-async fn open(conn: &Connection, interface: &str) -> Result<FirewallLease> {
+/// `left` is what a previous run opened and could not be closed: the record
+/// holds one lease, so the new one takes those ports over.
+async fn open(
+    conn: &Connection,
+    interface: &str,
+    left: Option<FirewallLease>,
+) -> Result<FirewallLease> {
     let zone_proxy = match FirewallZoneProxy::new(conn).await {
         Ok(p) => p,
         Err(err) => {
@@ -265,9 +273,18 @@ async fn open(conn: &Connection, interface: &str) -> Result<FirewallLease> {
         return Ok(FirewallLease::noop());
     };
 
-    let mut lease = FirewallLease {
-        zone,
-        ports: Vec::new(),
+    let mut lease = match left {
+        Some(left) if left.zone == zone => left,
+        Some(left) => {
+            return Err(NdError::Network(format!(
+                "firewalld still has the ports of an earlier cast open in the zone {}",
+                left.zone
+            )));
+        }
+        None => FirewallLease {
+            zone,
+            ports: Vec::new(),
+        },
     };
     for (port, proto) in wfd_ports() {
         let zone = &lease.zone;
@@ -288,7 +305,10 @@ async fn open(conn: &Connection, interface: &str) -> Result<FirewallLease> {
             return Err(NdError::Network(message));
         }
         tracing::info!(%zone, %port, %proto, "port opened in firewalld");
-        lease.ports.push((port, proto));
+        let rule = (port, proto);
+        if !lease.ports.contains(&rule) {
+            lease.ports.push(rule);
+        }
         // Recorded after each rule, so a crash between the two leaves the
         // first one on record.
         let record = lease.clone();
@@ -359,16 +379,17 @@ pub async fn release(lease: FirewallLease) {
     }
 }
 
-async fn close(conn: &Connection, lease: FirewallLease) {
+/// Closes the ports of `lease` and returns those still open, if any.
+async fn close(conn: &Connection, lease: FirewallLease) -> Option<FirewallLease> {
     let zone_proxy = match FirewallZoneProxy::new(conn).await {
         Ok(proxy) => proxy,
         Err(err) => {
             tracing::warn!(%err, zone = %lease.zone, "firewalld unreachable; ports left open for the next run");
-            return;
+            return Some(lease);
         }
     };
 
-    let mut complete = true;
+    let mut left = Vec::new();
     for (port, proto) in &lease.ports {
         // A reload may already have removed the runtime rule. Absence is a
         // successful cleanup, unlike a failed query or permission denial.
@@ -376,7 +397,7 @@ async fn close(conn: &Connection, lease: FirewallLease) {
             Ok(false) => continue,
             Ok(true) => {}
             Err(err) => {
-                complete = false;
+                left.push((port.clone(), proto.clone()));
                 tracing::warn!(zone = %lease.zone, %port, %proto, %err, "could not verify firewall cleanup");
                 continue;
             }
@@ -384,14 +405,19 @@ async fn close(conn: &Connection, lease: FirewallLease) {
         match zone_proxy.remove_port(&lease.zone, port, proto).await {
             Ok(_) => tracing::info!(zone = %lease.zone, %port, %proto, "port closed"),
             Err(err) => {
-                complete = false;
+                left.push((port.clone(), proto.clone()));
                 tracing::warn!(zone = %lease.zone, %port, %proto, %err, "failed to close the port; retaining lease");
             }
         }
     }
-    if complete {
+    if left.is_empty() {
         on_record(move || forget_released(&lease)).await;
+        return None;
     }
+    Some(FirewallLease {
+        zone: lease.zone,
+        ports: left,
+    })
 }
 
 #[cfg(test)]
@@ -476,15 +502,26 @@ mod tests {
         let zone = service.object_server().interface::<_, Zone>(PATH);
         let zone = zone.await.unwrap();
 
-        let lease = open(&client, "p2p-wlan0-0").await.unwrap();
+        let lease = open(&client, "p2p-wlan0-0", None).await.unwrap();
         assert_eq!(zone.get().await.open.len(), 2);
         assert_eq!(recorded(), Some(lease.clone()));
 
-        close(&client, lease.clone()).await;
+        let left = close(&client, lease.clone()).await;
+        assert_eq!(left.as_ref(), Some(&lease));
         assert_eq!(recorded(), Some(lease.clone()), "forgot a port left open");
 
+        let elsewhere = left.clone().map(|left| FirewallLease {
+            zone: "public".into(),
+            ..left
+        });
+        assert!(open(&client, "p2p-wlan0-0", elsewhere).await.is_err());
+        assert_eq!(recorded(), Some(lease.clone()), "forgot a port left open");
+        // The next cast finds the port open, and it is still ours to close.
+        let taken_over = open(&client, "p2p-wlan0-0", left).await.unwrap();
+        assert_eq!(taken_over, lease);
+
         zone.get_mut().await.stuck = false;
-        close(&client, lease).await;
+        assert_eq!(close(&client, taken_over).await, None);
         assert_eq!(zone.get().await.open, [rtsp], "the person's own rule");
         assert_eq!(recorded(), None);
         std::fs::remove_dir(lease_path().unwrap().parent().unwrap()).unwrap();
