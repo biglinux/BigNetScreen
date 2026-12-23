@@ -304,6 +304,9 @@ impl Component for SharePage {
                             add_prefix = &gtk::Image {
                                 set_icon_name: Some(crate::pages::icon_for(SinkKind::Ndi)),
                                 set_pixel_size: 22,
+                            #[watch]
+                            set_activatable: !model.discovery.awaits_service(),
+                            connect_activated => ShareMsg::Web,
                                 set_valign: gtk::Align::Center,
                                 add_css_class: "device-icon",
                             },
@@ -324,6 +327,9 @@ impl Component for SharePage {
 
     fn init(
         _init: Self::Init,
+                            #[watch]
+                            set_activatable: !model.discovery.awaits_service(),
+                            connect_activated => ShareMsg::Ndi,
         root: Self::Root,
         sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {

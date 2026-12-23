@@ -38,6 +38,10 @@ impl FactoryComponent for DeviceRow {
         adw::ActionRow {
             add_css_class: "device-row",
             set_use_markup: false,
+            // Not `activatable-widget`: it names the button after the row.
+            #[watch]
+            set_activatable: self.offers_action(),
+            connect_activated => DeviceRowMsg::Act,
             #[watch]
             set_title: &self.entry.name,
             #[watch]
@@ -84,7 +88,7 @@ impl FactoryComponent for DeviceRow {
                     },
                 },
                 #[watch]
-                set_sensitive: self.entry.blocked.is_none(),
+                set_sensitive: self.offers_action(),
                 #[watch]
                 set_tooltip_text: match self.action() {
                     Some(RowAction::TrustAgain) => Some(tr!(
@@ -148,14 +152,20 @@ impl DeviceRow {
         }
     }
 
-    /// Protocol, address, and what the receiver is doing or why it failed, when
-    /// known.
+    /// The row's button can act.
+    fn offers_action(&self) -> bool {
+        self.entry.blocked.is_none() && self.action().is_some()
+    }
+
+    /// Protocol, address, and what is worth knowing before sharing here again.
+    /// The reason of a failure stays in the banner's Details.
     fn subtitle(&self) -> String {
         if identity_refused(&self.entry) {
             return tr!("Did not prove it is the same device used before");
         }
         if self.entry.state == SinkState::Error && !self.entry.detail.is_empty() {
-            return self.entry.detail.clone();
+            let failed = tr!("the last sharing failed");
+            return format!("{} · {failed}", self.entry.subtitle());
         }
         match latency_hint(self.entry.kind) {
             Some(hint) if self.entry.castable => format!("{} · {hint}", self.entry.subtitle()),
@@ -195,5 +205,35 @@ pub fn sync_rows(factory: &mut FactoryVecDeque<DeviceRow>, entries: Vec<DeviceEn
                 guard.push_back(entry);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nd_core::sink::SinkKind;
+
+    #[test]
+    fn failed_receiver_keeps_its_address() {
+        let row = DeviceRow {
+            entry: DeviceEntry {
+                id: "tv".into(),
+                name: "TV".into(),
+                protocol: "Chromecast".into(),
+                address: "192.168.0.50".into(),
+                kind: SinkKind::Chromecast,
+                castable: true,
+                state: SinkState::Error,
+                detail: "protocol: tcp connect error (os error 111)".into(),
+                mode: String::new(),
+                blocked: None,
+            },
+        };
+        let subtitle = row.subtitle();
+        assert!(
+            subtitle.starts_with("Chromecast · 192.168.0.50 · "),
+            "{subtitle}"
+        );
+        assert!(!subtitle.contains("os error"), "{subtitle}");
     }
 }
