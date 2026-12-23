@@ -370,10 +370,26 @@ pub(crate) fn discover(source: &MediaSource) -> Option<gstreamer_pbutils::Discov
         MediaSource::File(path) => gst::glib::filename_to_uri(path, None).ok()?.to_string(),
         MediaSource::Url(uri) => uri.clone(),
     };
-    gstreamer_pbutils::Discoverer::new(gst::ClockTime::from_seconds(5))
-        .ok()?
-        .discover_uri(&uri)
-        .ok()
+    let discoverer = gstreamer_pbutils::Discoverer::new(gst::ClockTime::from_seconds(5)).ok()?;
+    discoverer.connect_source_setup(|_, source| {
+        if let Some(decoder) = source.parent() {
+            skip_hardware_decoders(&decoder);
+        }
+    });
+    discoverer.discover_uri(&uri).ok()
+}
+
+/// Leaves the graphics card alone while a file is only described: opening its
+/// decoder takes longer than reading the file, and one file waits for another.
+fn skip_hardware_decoders(uridecodebin: &gst::Object) {
+    uridecodebin.connect("autoplug-select", false, |arguments| {
+        let hardware = arguments[3]
+            .get::<gst::ElementFactory>()
+            .is_ok_and(|factory| factory.has_type(gst::ElementFactoryType::HARDWARE));
+        let answers = gst::glib::Type::from_name("GstAutoplugSelectResult")
+            .and_then(gst::glib::EnumClass::with_type)?;
+        answers.to_value_by_nick(if hardware { "skip" } else { "try" })
+    });
 }
 
 /// `seconds + offset`, clamped to `0..=duration`; `None` for a non-finite
