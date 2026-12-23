@@ -515,9 +515,7 @@ impl Engine {
         let card_changed = (new.virtual_audio && new.system_audio)
             != (self.settings.virtual_audio && self.settings.system_audio);
         self.settings = new;
-        let retry_audio =
-            self.status.is(StatusKind::Error) && self.status.detail.starts_with(SOUND_CARD_FAILED);
-        self.audio_pending |= card_changed || retry_audio;
+        self.audio_pending |= card_changed || self.sound_card_failed();
         // The receiver list a client is showing is the result of the old
         // protocol choice, so discovery restarts now.
         if discovery_changed || protocol_changed {
@@ -526,11 +524,12 @@ impl Engine {
         let result = self.reconcile_audio().await;
         if let Err(err) = &result {
             self.status = Status::error(err.clone());
-        } else if retry_audio && !self.audio_pending {
-            self.status = Status::of(StatusKind::Idle);
-            self.refresh_status();
         }
         result
+    }
+
+    fn sound_card_failed(&self) -> bool {
+        self.status.is(StatusKind::Error) && self.status.detail.starts_with(SOUND_CARD_FAILED)
     }
 
     /// Starts files for an external player and makes `sender` their owner.
@@ -564,7 +563,12 @@ impl Engine {
         } else {
             nd_core::virtual_sink::remove().await
         };
-        result.map_err(|err| format!("{SOUND_CARD_FAILED}: {err}"))
+        result.map_err(|err| format!("{SOUND_CARD_FAILED}: {err}"))?;
+        if !self.audio_pending && self.sound_card_failed() {
+            self.status = Status::of(StatusKind::Idle);
+            self.refresh_status();
+        }
+        Ok(())
     }
 
     fn event(&mut self, event: Event) {
