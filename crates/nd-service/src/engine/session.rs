@@ -70,9 +70,19 @@ impl Engine {
         self.cast_cancel = Some(cancel);
 
         let events = self.events.clone();
+        let cast = tokio::spawn(crate::cast::run(
+            sink,
+            id.clone(),
+            source,
+            screen,
+            requester,
+            cancelled,
+        ));
         tokio::spawn(async move {
-            let outcome =
-                crate::cast::run(sink, id.clone(), source, screen, requester, cancelled).await;
+            // Unreported, a panic would leave this cast running for good.
+            let outcome = cast
+                .await
+                .unwrap_or_else(|err| crate::cast::Outcome::failed(err.to_string()));
             let _ = events
                 .send(Event::CastFinished {
                     id,
