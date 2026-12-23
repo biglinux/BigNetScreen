@@ -602,6 +602,9 @@ mod tests {
         let controller = AppModel::builder().launch(());
         controller.widget().present();
         assert_eq!(controller.model().discovery, Discovery::Connecting);
+        // What a share leaves behind when the service dies during it.
+        let options = controller.model().options.sender().clone();
+        options.emit(OptionsMsg::Sharing(true));
         assert!(!controller.widgets().search_button.is_sensitive());
         let context = gtk::glib::MainContext::default();
         for _ in 0..50 {
@@ -611,6 +614,8 @@ mod tests {
             context.block_on(gtk::glib::timeout_future(Duration::from_millis(100)));
         }
         assert_eq!(controller.model().discovery, Discovery::NotInstalled);
+        context.block_on(gtk::glib::timeout_future(Duration::from_millis(100)));
+        assert!(!controller.model().options.model().sharing);
         assert!(!controller.widgets().search_button.is_sensitive());
         // The empty list says it; the header does not repeat it.
         assert_eq!(controller.model().header_title(), "BigNetScreen");

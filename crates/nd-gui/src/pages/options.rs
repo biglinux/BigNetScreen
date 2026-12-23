@@ -182,7 +182,7 @@ pub struct OptionsPanel {
     share: Share,
     virtual_available: bool,
     /// A share is running: it keeps the sound it started with.
-    sharing: bool,
+    pub(crate) sharing: bool,
     rows: [Row; 5],
     cards: HoverCards,
     share_card: ShareCard,

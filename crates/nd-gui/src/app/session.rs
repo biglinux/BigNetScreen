@@ -242,6 +242,7 @@ impl AppModel {
         self.starting = false;
         self.state = ServiceState::default();
         self.options.emit(OptionsMsg::VirtualAvailable(false));
+        self.options.emit(OptionsMsg::Sharing(false));
         self.push_devices();
         self.push_session();
         self.push_media_status();
