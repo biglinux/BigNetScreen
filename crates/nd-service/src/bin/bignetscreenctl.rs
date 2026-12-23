@@ -351,6 +351,7 @@ fn describe(status: &Status, session: &Session) -> String {
                 Some(SourceType::Monitor) => "the screen",
                 Some(SourceType::Window) => "a window",
                 Some(SourceType::Virtual) => "a virtual screen",
+                None if session.source.is_empty() => "files",
                 None => &session.source,
             };
             let mut line = format!("sharing {source} with {}", status.display_name);
@@ -449,6 +450,8 @@ mod tests {
             describe(&status, &session),
             "sharing the screen with TV at 1920x1080, 30 FPS"
         );
+        let files = describe(&status, &Session::idle());
+        assert_eq!(files, "sharing files with TV");
         let refused = Status::error(format!("protocol: {}", refusal::UNKNOWN_RECEIVER));
         assert_eq!(
             describe(&refused, &Session::idle()),

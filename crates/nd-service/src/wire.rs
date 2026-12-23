@@ -31,7 +31,7 @@ use nd_core::sink::{Sink, SinkAccess, SinkKind, SinkState, StreamLink};
 pub struct Receiver {
     pub id: String,
     pub display_name: String,
-    /// `chromecast`, `airplay`, `wfd-p2p`, `wfd-mice`, `ndi`, `webrtc`, `dummy`.
+    /// `chromecast`, `dlna`, `airplay`, `wfd-p2p`, `wfd-mice`, `ndi`, `webrtc`, `dummy`.
     pub kind: String,
     /// IP or MAC, empty when the protocol announces neither.
     pub address: String,
@@ -76,7 +76,7 @@ pub struct Session {
     pub kind: String,
     pub address: String,
     pub state: String,
-    /// What was captured: `monitor`, `window` or `virtual`.
+    /// What was captured: `monitor`, `window` or `virtual`; empty for files.
     pub source: String,
     pub width: u32,
     pub height: u32,

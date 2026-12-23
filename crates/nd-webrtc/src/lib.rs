@@ -528,10 +528,18 @@ mod tests {
             set_up.lock().unwrap().push(encoder);
             Some(false.into())
         });
-        while session.picture_size().is_none() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        session.rate_for(session.picture_size().unwrap(), 30);
+        let picture = async {
+            loop {
+                if let Some(size) = session.picture_size() {
+                    return size;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let size = tokio::time::timeout(Duration::from_secs(30), picture)
+            .await
+            .expect("the capture has a picture size");
+        session.rate_for(size, 30);
 
         // The PIN buys the token, like the page does.
         let (mut sender, connection) = {

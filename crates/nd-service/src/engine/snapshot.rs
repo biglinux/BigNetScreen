@@ -5,7 +5,7 @@ use nd_core::settings::Settings;
 use nd_core::sink::SinkState;
 
 use super::Engine;
-use crate::wire::{self, Issue, Media, Receiver, Session, Status, StatusKind};
+use crate::wire::{self, Issue, Media, Receiver, Session, Status, StatusKind, refusal};
 
 /// Everything a client needs to draw, in one value.
 #[derive(Clone, Debug, PartialEq)]
@@ -19,6 +19,8 @@ pub struct Snapshot {
     pub media_owner: Option<MediaOwner>,
     pub media_volume: Option<f64>,
     pub media_muted: Option<bool>,
+    /// How many calls are still reading the files they were given.
+    pub reading: u32,
     pub virtual_available: bool,
     pub settings: Settings,
     pub last_client_activity: Option<tokio::time::Instant>,
@@ -45,10 +47,23 @@ impl Snapshot {
             media_owner: None,
             media_volume: None,
             media_muted: None,
+            reading: 0,
             virtual_available: false,
             settings,
             last_client_activity: None,
             restart_requested: false,
+        }
+    }
+
+    /// Why files for `target` would be refused as things stand.
+    pub(crate) fn file_refusal(&self, target: &str) -> Option<&'static str> {
+        match self.receivers.iter().find(|receiver| receiver.id == target) {
+            None => Some(refusal::UNKNOWN_RECEIVER),
+            Some(receiver) if !receiver.castable => Some(refusal::NOT_CASTABLE),
+            Some(_) if !self.session.is_idle() || self.media.active => {
+                Some(refusal::STREAM_RUNNING)
+            }
+            Some(_) => None,
         }
     }
 }
@@ -67,11 +82,7 @@ impl Engine {
             .order
             .iter()
             .filter_map(|id| {
-                let sink = if self.active_cast.as_ref() == Some(id) {
-                    self.active_sink.as_ref()
-                } else {
-                    self.registry.get(id)
-                }?;
+                let sink = self.running_sink(id).or_else(|| self.registry.get(id))?;
                 let mut receiver = Receiver::of(sink.as_ref());
                 if let Some((refused, why)) = &self.refused
                     && refused == id
@@ -85,7 +96,12 @@ impl Engine {
         let session = match &self.active_sink {
             Some(sink) => wire::session_of(
                 sink.as_ref(),
-                self.cast_source.as_str(),
+                // Files decoded here are no capture.
+                if self.media_session.is_some() {
+                    ""
+                } else {
+                    self.cast_source.as_str()
+                },
                 self.measured
                     .flatten()
                     .map(|rtt| rtt.as_millis() as u64)
@@ -116,6 +132,7 @@ impl Engine {
             media_owner: self.media_owner.clone(),
             media_volume,
             media_muted,
+            reading: self.reading,
             virtual_available: self.virtual_available,
             settings: self.settings.clone(),
             last_client_activity: self.last_client_activity,
