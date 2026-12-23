@@ -14,7 +14,7 @@ mod recording_sink;
 #[cfg(test)]
 mod television;
 
-pub(crate) use cast_queue::active_status;
+pub(crate) use cast_queue::{active_status, idle_reason};
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
@@ -30,10 +30,9 @@ use nd_core::{NdError, Result};
 use nd_dlna::avtransport;
 use nd_dlna::renderer::{Accepted, Renderer, accepts, accepts_film};
 
-use crate::cast::{CastChannel, DEFAULT_MEDIA_RECEIVER};
+use crate::cast::{CastChannel, DEFAULT_MEDIA_RECEIVER, Held};
 use crate::file_server::{FileServer, MediaFile, MediaKind};
 use decoded_queue::DecodedQueue;
-use upnp_queue::Held;
 
 /// How long a photo stays on screen before the queue moves on.
 const PHOTO_SECONDS: u64 = 8;
@@ -416,7 +415,7 @@ impl MediaSession {
                     }
                 };
                 let outcome = if shared.stopping.load(Ordering::SeqCst) {
-                    Ok(())
+                    Ok(Held::Ours)
                 } else {
                     let queue = cast_queue::play_queue(
                         &channel,
@@ -431,7 +430,7 @@ impl MediaSession {
                     );
                     tokio::select! {
                         result = queue => result,
-                        _ = cancelled.changed() => Ok(()),
+                        _ = cancelled.changed() => Ok(Held::Ours),
                     }
                 };
                 drop(server);

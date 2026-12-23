@@ -36,7 +36,8 @@ use nd_core::sink::{SinkState, SinkStatus};
 use nd_core::stream_server::{CAST_MEDIA, StreamServer};
 use nd_core::{NdError, Result};
 
-use crate::cast::{CastChannel, CastEvent, DEFAULT_MEDIA_RECEIVER, LaunchedApp, NS_MEDIA};
+use crate::cast::{CastChannel, CastEvent, DEFAULT_MEDIA_RECEIVER, Held, LaunchedApp, NS_MEDIA};
+use crate::media::{active_status, idle_reason};
 use drain::{BufferDrain, LAG_PROBE_INTERVAL};
 
 /// How long to wait for the receiver to open the `GET` after the `LOAD`.
@@ -151,7 +152,10 @@ pub async fn run_with_video(
     if *cancel.borrow() {
         return Ok(());
     }
-    let channel = CastChannel::connect_to(receiver_ip, receiver_port, receiver).await?;
+    let channel = tokio::select! {
+        channel = CastChannel::connect_to(receiver_ip, receiver_port, receiver) => channel?,
+        _ = cancel.changed() => return Ok(()),
+    };
     if *cancel.borrow() {
         channel.close().await;
         return Ok(());
@@ -164,7 +168,7 @@ pub async fn run_with_video(
         }
     };
     let result = if *cancel.borrow() {
-        Ok(())
+        Ok(Held::Ours)
     } else {
         // A file has no real time to be brought back to, and its pause would
         // read as a delay.
@@ -272,10 +276,16 @@ async fn serve_receiver(
     mut drain: Option<&mut BufferDrain>,
     status: &SinkStatus,
     mut cancel: tokio::sync::watch::Receiver<bool>,
-) -> Result<()> {
-    channel
+) -> Result<Held> {
+    let loaded = channel
         .load_media(app, &server.url(), CAST_MEDIA.content_type)
         .await?;
+    let media = LoadedStream {
+        url: server.url(),
+        session_id: loaded
+            .pointer("/status/0/mediaSessionId")
+            .and_then(Value::as_i64),
+    };
     tracing::info!("LOAD sent; waiting for the receiver to fetch the stream");
     status.set(SinkState::WaitStreaming);
 
@@ -310,7 +320,7 @@ async fn serve_receiver(
 
     loop {
         tokio::select! {
-            result = &mut serve => break result,
+            result = &mut serve => break result.map(|()| Held::Ours),
 
             // Checked inside the branch, not as a `select!` guard: a guard is
             // only re-evaluated when `select!` is re-entered, and `serve` stays
@@ -334,13 +344,13 @@ async fn serve_receiver(
                     break Err(NdError::Gst(message));
                 }
                 Some(pipeline::PipelineEvent::Eos) => {
-                    if drain.is_none() {
-                        tokio::select! {
-                            () = play_out(channel, app, server, &stream.sink) => {}
-                            _ = cancel.changed() => {}
-                        }
+                    if drain.is_some() {
+                        break Ok(Held::Ours);
                     }
-                    break Ok(());
+                    tokio::select! {
+                        held = play_out(channel, app, server, &stream.sink, &media) => break Ok(held),
+                        _ = cancel.changed() => break Ok(Held::Ours),
+                    }
                 }
                 None => {
                     break Err(NdError::Gst("the Chromecast pipeline event stream closed".into()));
@@ -350,7 +360,7 @@ async fn serve_receiver(
             // A receiver that refuses the media says so here and keeps the
             // connection open, parked on its home screen.
             event = channel.next_event() => {
-                if let Some(outcome) = receiver_event(event, app, drain.as_deref_mut()) {
+                if let Some(outcome) = receiver_event(event, app, &media, drain.as_deref_mut()) {
                     break outcome;
                 }
             }
@@ -361,7 +371,26 @@ async fn serve_receiver(
                 }
             }
 
-            _ = cancel.changed() => break Ok(()),
+            _ = cancel.changed() => break Ok(Held::Ours),
+        }
+    }
+}
+
+/// Our stream as the receiver loaded it.
+struct LoadedStream {
+    url: String,
+    /// Not every receiver names it in its answer to a live LOAD.
+    session_id: Option<i64>,
+}
+
+impl LoadedStream {
+    /// Whose item the receiver holds once `payload` says it dropped our
+    /// stream: stopped there, or replaced by another sender's.
+    fn dropped(&self, payload: &Value) -> Option<Held> {
+        match idle_reason(active_status(payload, self.session_id?, &self.url)?)? {
+            "INTERRUPTED" => Some(Held::Another),
+            "CANCELLED" => Some(Held::Ours),
+            _ => None,
         }
     }
 }
@@ -373,10 +402,16 @@ async fn play_out(
     app: &LaunchedApp,
     server: &StreamServer,
     sink: &gst::Element,
-) {
+    media: &LoadedStream,
+) -> Held {
     let played = async {
         server.finish(sink).await;
         while let Some(event) = channel.next_event().await {
+            if event.namespace == NS_MEDIA
+                && let Some(held) = media.dropped(&event.payload)
+            {
+                return held;
+            }
             let idle = event.namespace == NS_MEDIA
                 && event
                     .payload
@@ -384,13 +419,17 @@ async fn play_out(
                     .and_then(Value::as_str)
                     == Some("IDLE");
             if idle || event.closes(app) {
-                return;
+                break;
             }
         }
+        Held::Ours
     };
-    if tokio::time::timeout(PLAY_OUT_LIMIT, played).await.is_err() {
-        tracing::debug!("the receiver did not say it had finished the file");
-    }
+    tokio::time::timeout(PLAY_OUT_LIMIT, played)
+        .await
+        .unwrap_or_else(|_| {
+            tracing::debug!("the receiver did not say it had finished the file");
+            Held::Ours
+        })
 }
 
 /// What a message from the receiver means for the session: `Some` ends it.
@@ -400,21 +439,25 @@ async fn play_out(
 fn receiver_event(
     event: Option<CastEvent>,
     app: &LaunchedApp,
+    media: &LoadedStream,
     drain: Option<&mut BufferDrain>,
-) -> Option<Result<()>> {
+) -> Option<Result<Held>> {
     let Some(event) = event else {
         return Some(Err(NdError::Protocol(
             "the receiver closed the control channel".into(),
         )));
     };
     if event.closes(app) {
-        return Some(Ok(()));
+        return Some(Ok(Held::Ours));
     }
     if event.source_id != app.transport_id || event.namespace != NS_MEDIA {
         return None;
     }
     if let Some(drain) = drain {
         drain.observe(&event.payload);
+    }
+    if let Some(held) = media.dropped(&event.payload) {
+        return Some(Ok(held));
     }
     media_error(&event).map(|err| Err(NdError::Protocol(err)))
 }
@@ -473,13 +516,14 @@ pub fn cancellation() -> (SessionHandle, tokio::sync::watch::Receiver<bool>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::cast::test_receiver::TestReceiver;
     use serde_json::json;
 
-    /// Writes a film of `seconds` in a folder of the test's own.
-    fn test_film(test: &str, seconds: u32) -> std::path::PathBuf {
+    /// Writes a film in a folder of the test's own, its picture `seconds` long
+    /// and its sound `sound_seconds`.
+    pub(crate) fn test_film(test: &str, seconds: u32, sound_seconds: u32) -> std::path::PathBuf {
         pipeline::init().unwrap();
         let folder = crate::identity::test_store(test);
         std::fs::create_dir_all(&folder).unwrap();
@@ -491,7 +535,7 @@ mod tests {
              audiotestsrc num-buffers={} ! audio/x-raw,rate=48000 ! vorbisenc ! mux.",
             path.display(),
             seconds * 30,
-            seconds * 48_000 / 1024,
+            sound_seconds * 48_000 / 1024,
         ))
         .unwrap()
         .downcast::<gst::Pipeline>()
@@ -513,7 +557,7 @@ mod tests {
     async fn file_keeps_sound_controls_and_end() {
         use nd_core::media::{FilePlaybackControl, MediaKind, MediaSource, TrackChoice};
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let film = test_film("http-film", 3);
+        let film = test_film("http-film", 3, 3);
         let receiver = TestReceiver::start("http-film-receiver", |_| {
             Some(json!({"type": "MEDIA_STATUS", "status": [{
                 "mediaSessionId": 1, "playerState": "PLAYING", "currentTime": 0.0,
@@ -588,6 +632,41 @@ mod tests {
         assert_eq!(controls.volume, Some(1.0), "the file's own sound");
         assert!(!stopped_early, "the last seconds are still on the receiver");
         assert!(control.played_to_end());
+        assert!(!control.keeps_timeline(), "a seek starts the file again");
+    }
+
+    #[tokio::test]
+    async fn stop_ends_a_connection_attempt() {
+        // It takes the connection and never speaks.
+        let mute = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = mute.local_addr().unwrap();
+        let (ip, port) = (address.ip(), address.port());
+        let video = pipeline::VideoSource::Test;
+        let status = SinkStatus::new();
+        for mirroring in [true, false] {
+            let (handle, cancelled) = cancellation();
+            let session = async {
+                let (video, size) = (video.clone(), (320, 240));
+                if mirroring {
+                    crate::mirror_session::run(
+                        ip, port, "mute", video, None, size, &status, cancelled,
+                    )
+                    .await
+                } else {
+                    run_with_video(ip, port, "mute", video, None, size, &status, cancelled).await
+                }
+            };
+            let person = async {
+                let _held = mute.accept().await.unwrap();
+                handle.stop();
+                // Less than the connection's own limit.
+                tokio::time::sleep(Duration::from_secs(3)).await;
+            };
+            tokio::select! {
+                ended = session => ended.unwrap(),
+                () = person => panic!("still connecting, mirroring: {mirroring}"),
+            }
+        }
     }
 
     #[test]
@@ -614,15 +693,49 @@ mod tests {
                 "playerState": "IDLE", "idleReason": "ERROR",
             }]}),
         };
-        let outcome = receiver_event(Some(failed("ours", NS_MEDIA)), &app, None);
+        let media = LoadedStream {
+            url: "http://192.0.2.1/stream".into(),
+            session_id: Some(7),
+        };
+        let outcome = receiver_event(Some(failed("ours", NS_MEDIA)), &app, &media, None);
         assert!(matches!(outcome, Some(Err(_))), "{outcome:?}");
         for event in [
             failed("another", NS_MEDIA),
             failed("ours", "urn:x-cast:other"),
         ] {
-            assert!(receiver_event(Some(event), &app, None).is_none());
+            assert!(receiver_event(Some(event), &app, &media, None).is_none());
         }
-        assert!(matches!(receiver_event(None, &app, None), Some(Err(_))));
+        assert!(matches!(
+            receiver_event(None, &app, &media, None),
+            Some(Err(_))
+        ));
+        let mut replaced = failed("ours", NS_MEDIA);
+        replaced.payload["status"][0]["mediaSessionId"] = json!(7);
+        replaced.payload["status"][0]["idleReason"] = json!("INTERRUPTED");
+        let outcome = receiver_event(Some(replaced), &app, &media, None);
+        assert!(matches!(outcome, Some(Ok(Held::Another))), "{outcome:?}");
+    }
+
+    #[test]
+    fn dropped_stream_ends_the_session() {
+        let media = |session_id| LoadedStream {
+            url: "http://192.0.2.1/stream".into(),
+            session_id,
+        };
+        let idle = |reason: &str| {
+            json!({"type": "MEDIA_STATUS", "status": [{
+                "mediaSessionId": 7, "playerState": "IDLE", "idleReason": reason,
+            }]})
+        };
+        let ours = media(Some(7));
+        assert!(matches!(ours.dropped(&idle("CANCELLED")), Some(Held::Ours)));
+        let replaced = ours.dropped(&idle("INTERRUPTED"));
+        assert!(matches!(replaced, Some(Held::Another)));
+        assert!(ours.dropped(&idle("FINISHED")).is_none());
+        // What our own LOAD replaced.
+        for other in [media(Some(8)), media(None)] {
+            assert!(other.dropped(&idle("INTERRUPTED")).is_none());
+        }
     }
 
     #[test]

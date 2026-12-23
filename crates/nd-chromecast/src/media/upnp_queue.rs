@@ -15,6 +15,7 @@ use nd_dlna::avtransport::{self, TransportState};
 use nd_dlna::renderer::Renderer;
 
 use super::{MediaItem, Queue, Shared, next_command, rewind};
+use crate::cast::Held;
 use crate::file_server::{FileServer, MediaFile, MediaKind};
 
 /// How long a television gets to start playing an item it was handed.
@@ -38,12 +39,6 @@ enum ItemEnd {
     Stop,
     /// The television plays another control point's item.
     Replaced,
-}
-
-/// Whose item the television holds once the queue is over: ours is stopped.
-pub(super) enum Held {
-    Ours,
-    Another,
 }
 
 pub(super) async fn play_upnp_queue(
@@ -266,6 +261,11 @@ impl UpnpItem {
                     return Ok(Some(ItemEnd::Replaced));
                 }
             }
+            _ if !self.ever_played && self.handed_over.elapsed() > UPNP_START_TIMEOUT => {
+                return Ok(Some(ItemEnd::Failed(format!(
+                    "the TV did not start playing {title}"
+                ))));
+            }
             TransportState::Transitioning => self.idle_polls = 0,
             TransportState::Idle if self.ever_played => {
                 self.idle_polls += 1;
@@ -280,12 +280,7 @@ impl UpnpItem {
                     return Ok(Some(ItemEnd::Next));
                 }
             }
-            _ if self.handed_over.elapsed() > UPNP_START_TIMEOUT => {
-                return Ok(Some(ItemEnd::Failed(format!(
-                    "the TV did not start playing {title}"
-                ))));
-            }
-            _ => {}
+            TransportState::Idle => {}
         }
         Ok(None)
     }
@@ -490,6 +485,28 @@ mod tests {
             panic!("a television gone for a minute must end the session");
         };
         assert!(error.to_string().contains("stopped answering"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn endless_loading_fails_the_item() {
+        let tv = Television::start(|_, _| {
+            Answer::Of("<CurrentTransportState>TRANSITIONING</CurrentTransportState>".into())
+        })
+        .await;
+        let renderer = Renderer::new(&tv.renderer).unwrap();
+        let mut item = UpnpItem::new(String::new(), PlaybackState::default(), None);
+        let mut queue = Queue::new(Vec::new());
+        let end = item.poll(&renderer, "song", &mut queue).await.unwrap();
+        assert!(end.is_none(), "it may still be loading");
+        item.handed_over = Instant::now()
+            .checked_sub(UPNP_START_TIMEOUT + Duration::from_secs(1))
+            .unwrap();
+        let end = item.poll(&renderer, "song", &mut queue).await.unwrap();
+        assert!(matches!(end, Some(ItemEnd::Failed(_))));
+        // A slow stretch later in the film is no failure.
+        item.ever_played = true;
+        let end = item.poll(&renderer, "song", &mut queue).await.unwrap();
+        assert!(end.is_none());
     }
 
     #[tokio::test]
