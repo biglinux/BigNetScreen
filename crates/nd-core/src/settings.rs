@@ -421,6 +421,10 @@ fn save(path: &Path, loaded: &Loaded) -> std::io::Result<()> {
             ),
         ));
     }
+    // The file may hold what another program saved since it was read.
+    if !loaded.unsaved {
+        return Ok(());
+    }
     crate::persistence::write_private(path, loaded.settings.to_file().as_bytes())
 }
 
@@ -531,7 +535,8 @@ pub fn set_in_memory(settings: &Settings) {
     crate::latency::set(settings.latency);
 }
 
-/// Saves the latest in-memory settings. Blocking: call off the GUI thread.
+/// Saves the latest in-memory settings, writing only when some are unsaved.
+/// Blocking: call off the GUI thread.
 /// Serializing before reading prevents a delayed writer restoring old values.
 ///
 /// # Errors
@@ -828,6 +833,23 @@ mod tests {
     }
 
     #[test]
+    fn saved_settings_leave_the_file_alone() {
+        let path = std::env::temp_dir().join(format!("nd-settings-saved-{}", std::process::id()));
+        let edited = "auto_discovery = false\n";
+        std::fs::write(&path, edited).unwrap();
+        let mut loaded = Loaded::default();
+        save(&path, &loaded).unwrap();
+        let left = std::fs::read_to_string(&path).unwrap();
+        loaded.unsaved = true;
+        save(&path, &loaded).unwrap();
+        let written = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(left, edited);
+        assert_eq!(Settings::from_file(&written), loaded.settings);
+        assert!(Settings::from_file(&written).auto_discovery);
+    }
+
+    #[test]
     fn unreadable_file_never_replaced() {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
         let dir =
@@ -835,9 +857,11 @@ mod tests {
         std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
 
         let missing = dir.join("missing.conf");
-        let loaded = load(&missing);
+        let mut loaded = load(&missing);
         assert!(loaded.read_error.is_none(), "a missing file is a first run");
+        loaded.unsaved = true;
         save(&missing, &loaded).unwrap();
+        assert!(missing.exists());
 
         let invalid_utf8 = dir.join("invalid.conf");
         std::fs::write(&invalid_utf8, b"device_name = \xff\xfe\n").unwrap();
