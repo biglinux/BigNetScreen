@@ -5,6 +5,7 @@
 use super::device_auth::*;
 use super::wire::*;
 use super::*;
+use crate::mirror::NS_WEBRTC;
 use prost::Message as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use std::sync::atomic::AtomicBool;
@@ -146,7 +147,7 @@ pub(super) async fn prove_identity<S: AsyncRead + AsyncWrite + Unpin>(
 }
 
 /// A receiver that runs one app for one connection. The test answers its
-/// media requests, and [`Self::say`] speaks unasked.
+/// media and mirroring requests, and [`Self::say`] speaks unasked.
 pub(crate) struct TestReceiver {
     pub(crate) address: std::net::SocketAddr,
     heard: Arc<Mutex<Vec<Value>>>,
@@ -201,7 +202,7 @@ impl TestReceiver {
                 let asked: Value =
                     serde_json::from_str(message.payload_utf8.as_deref().unwrap()).unwrap();
                 let answer = match asked["type"].as_str().unwrap() {
-                    _ if message.namespace == NS_MEDIA => {
+                    _ if [NS_MEDIA, NS_WEBRTC].contains(&message.namespace.as_str()) => {
                         log.lock().unwrap().push(asked.clone());
                         media(&asked)
                     }
@@ -247,13 +248,16 @@ impl TestReceiver {
 
     /// Sends a message of the app nobody asked for.
     pub(crate) fn say(&self, namespace: &str, payload: Value) {
-        self.said
-            .send(CastEvent {
-                source_id: TEST_APP.into(),
-                namespace: namespace.into(),
-                payload,
-            })
-            .unwrap();
+        self.say_as(CastEvent {
+            source_id: TEST_APP.into(),
+            namespace: namespace.into(),
+            payload,
+        });
+    }
+
+    /// Sends a message nobody asked for, whoever it says it is from.
+    pub(crate) fn say_as(&self, event: CastEvent) {
+        self.said.send(event).unwrap();
     }
 
     /// The app closes the sender's connection, as when another sender takes
@@ -262,7 +266,7 @@ impl TestReceiver {
         self.say(NS_CONNECTION, json!({"type": "CLOSE"}));
     }
 
-    /// The media requests received so far, and the STOP of the app.
+    /// The requests to the app received so far, and its STOP.
     pub(crate) fn heard(&self) -> Vec<Value> {
         self.heard.lock().unwrap().clone()
     }

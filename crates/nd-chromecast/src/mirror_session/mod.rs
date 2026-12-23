@@ -19,6 +19,8 @@
 
 mod feedback;
 mod pacing;
+#[cfg(test)]
+mod receiver_tests;
 mod sender;
 mod worker;
 
