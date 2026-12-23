@@ -263,11 +263,9 @@ impl Drop for SessionReservation<'_> {
 }
 
 impl MdnsSink {
-    /// `None` for an announcement to ignore: one with no usable address, which
-    /// must not replace a working one of the same device in the list, or one
-    /// whose name holds a control character. The name is the receiver's id, and
-    /// an id D-Bus cannot carry would take the whole receiver list with it; any
-    /// other character is kept, as remembered identities are keyed by the id.
+    /// `None` for an announcement without a usable address, or whose name holds
+    /// a control character: the name is the receiver's id, and one D-Bus cannot
+    /// carry would take the whole receiver list with it.
     fn from_service(service: &ResolvedService, kind: SinkKind) -> Option<Self> {
         let fullname = service.get_fullname().to_string();
         if fullname.chars().any(char::is_control) {
