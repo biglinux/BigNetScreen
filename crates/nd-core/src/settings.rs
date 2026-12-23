@@ -389,6 +389,8 @@ struct Loaded {
     /// Set when the file exists but could not be read: [`persist`] leaves it
     /// alone, since the settings in force are defaults, not what it holds.
     read_error: Option<std::io::ErrorKind>,
+    /// Set while the settings in force hold a change the file does not.
+    unsaved: bool,
 }
 
 static CURRENT: RwLock<Option<Loaded>> = RwLock::new(None);
@@ -404,6 +406,7 @@ fn load(path: &Path) -> Loaded {
         Ok(text) => Loaded {
             settings: Settings::from_file(&text),
             read_error: None,
+            unsaved: false,
         },
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Loaded::default(),
         Err(err) => {
@@ -415,6 +418,7 @@ fn load(path: &Path) -> Loaded {
             Loaded {
                 settings: Settings::default(),
                 read_error: Some(err.kind()),
+                unsaved: false,
             }
         }
     }
@@ -474,6 +478,19 @@ pub fn reload() -> Settings {
     current.insert(load_current()).settings.clone()
 }
 
+/// [`reload`], keeping a change made here that is still to be saved: for a
+/// process that shows the settings while another may edit the file.
+///
+/// A file that could not be read before and can be now wins over the changes
+/// made meanwhile, which [`persist`] refused to save.
+pub fn refresh() -> Settings {
+    let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
+    match current.as_ref() {
+        Some(loaded) if loaded.unsaved && loaded.read_error.is_none() => loaded.settings.clone(),
+        _ => current.insert(load_current()).settings.clone(),
+    }
+}
+
 /// Applies new settings and writes them to disk.
 ///
 /// Returns a persistence error so the caller can keep the change visible.
@@ -493,7 +510,9 @@ pub fn set(settings: Settings) -> std::io::Result<()> {
 /// write per pixel of movement. [`set`] does both at once.
 pub fn set_in_memory(settings: &Settings) {
     let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
-    current.get_or_insert_with(load_current).settings = settings.clone();
+    let loaded = current.get_or_insert_with(load_current);
+    loaded.unsaved |= loaded.settings != *settings;
+    loaded.settings = settings.clone();
     crate::latency::set(settings.latency);
 }
 
@@ -508,7 +527,16 @@ pub fn persist() -> std::io::Result<()> {
     static WRITER: Mutex<()> = Mutex::new(());
     let _writer = WRITER.lock().unwrap_or_else(|err| err.into_inner());
     let path = path().ok_or_else(|| std::io::Error::other("no configuration directory"))?;
-    save(&path, &current_loaded())
+    let written = current_loaded();
+    save(&path, &written)?;
+    if let Some(loaded) = CURRENT
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_mut()
+    {
+        loaded.unsaved = loaded.settings != written.settings;
+    }
+    Ok(())
 }
 
 /// Resets everything to the defaults, on disk as well.
@@ -537,6 +565,7 @@ mod tests {
             ..restore
         });
         assert_eq!(current().device_name, SENTINEL);
+        assert_eq!(refresh().device_name, SENTINEL, "unsaved, so kept");
         assert_ne!(reload().device_name, SENTINEL);
         set_in_memory(&restore);
     }
@@ -730,6 +759,7 @@ mod tests {
         *CURRENT.write().unwrap() = Some(Loaded {
             settings: Settings::default(),
             read_error: Some(std::io::ErrorKind::PermissionDenied),
+            unsaved: false,
         });
         set_in_memory(&Settings::default());
         let kept = current_loaded().read_error;
