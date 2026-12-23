@@ -365,7 +365,7 @@ pub(crate) fn mp3_or_aac(stream: &gst::StructureRef) -> bool {
 }
 
 /// What GStreamer can tell of a file without playing it; up to five seconds,
-/// twice for one that only the graphics card decodes.
+/// twice for one whose picture only the graphics card decodes.
 pub(crate) fn discover(source: &MediaSource) -> Option<gstreamer_pbutils::DiscovererInfo> {
     crate::pipeline::init().ok()?;
     let uri = match source {
@@ -382,10 +382,11 @@ pub(crate) fn discover(source: &MediaSource) -> Option<gstreamer_pbutils::Discov
         }
     });
     let described = discoverer.discover_uri(&uri).ok();
-    let complete = described
-        .as_ref()
-        .is_some_and(|info| info.result() == gstreamer_pbutils::DiscovererResult::Ok);
-    if complete || !skipped.load(Ordering::Relaxed) {
+    let undecoded = described.as_ref().is_none_or(|info| {
+        info.result() == gstreamer_pbutils::DiscovererResult::MissingPlugins
+            && info.video_streams().is_empty()
+    });
+    if !undecoded || !skipped.load(Ordering::Relaxed) {
         return described;
     }
     let discoverer = gstreamer_pbutils::Discoverer::new(timeout).ok()?;
