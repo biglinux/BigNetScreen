@@ -44,6 +44,10 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Invocation, String> {
 /// fresh start; short enough that a forgotten service is not a resident cost.
 const IDLE_GRACE: Duration = Duration::from_secs(180);
 
+/// How long the process waits, once done, for files still being read: a read
+/// from a network folder that went away never ends.
+const READS_GRACE: Duration = Duration::from_secs(2);
+
 fn main() -> ExitCode {
     let foreground = match parse(
         std::env::args_os()
@@ -64,7 +68,14 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match serve(foreground) {
+    let served = tokio::runtime::Runtime::new()
+        .map_err(Into::into)
+        .and_then(|runtime| {
+            let served = runtime.block_on(serve(foreground));
+            runtime.shutdown_timeout(READS_GRACE);
+            served
+        });
+    match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("bignetscreend: {err}");
@@ -73,7 +84,6 @@ fn main() -> ExitCode {
     }
 }
 
-#[tokio::main]
 async fn serve(foreground: bool) -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -126,6 +136,11 @@ async fn serve(foreground: bool) -> Result<(), Box<dyn std::error::Error>> {
         }
         _ = nd_service::dbus::idle_after(engine.subscribe(), IDLE_GRACE), if !foreground => {
             tracing::info!("idle; exiting until something asks again");
+            // From here on a call starts a new service instead of reaching one
+            // that no longer answers.
+            if let Err(err) = connection.release_name(nd_service::BUS_NAME).await {
+                tracing::warn!(%err, "could not release the bus name");
+            }
         }
     }
     let mut snapshots = engine.subscribe();
