@@ -40,6 +40,20 @@ fn is_reply_named(err: &zbus::Error, names: &[&str]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// A bus of two: the connection the code under test gets, and the one
+    /// that answers it with the objects `serve` adds.
+    pub(crate) async fn stand_in_bus(
+        serve: impl FnOnce(zbus::connection::Builder<'static>) -> zbus::connection::Builder<'static>,
+    ) -> (zbus::Connection, zbus::Connection) {
+        use zbus::connection::Builder;
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let service = Builder::unix_stream(theirs)
+            .server(zbus::Guid::generate())
+            .p2p();
+        let client = Builder::unix_stream(ours).p2p();
+        futures::try_join!(client.build(), serve(service).build()).unwrap()
+    }
+
     /// A D-Bus error reply named `name`, as a proxy call returns it.
     pub(crate) fn method_error(name: &str) -> zbus::Error {
         let call = zbus::Message::method_call("/", "Call").build(&()).unwrap();

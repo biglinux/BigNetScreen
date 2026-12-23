@@ -17,6 +17,9 @@ use zbus::Connection;
 
 use nd_core::{NdError, Result};
 
+#[cfg(test)]
+use tests::lease_path;
+
 /// Port of the WFD RTSP server.
 pub const RTSP_PORT: u16 = 7236;
 
@@ -26,6 +29,8 @@ pub const RTSP_PORT: u16 = 7236;
     default_path = "/org/fedoraproject/FirewallD1"
 )]
 trait FirewallD {
+    // firewalld names its methods in lower camel case, unlike most services.
+    #[zbus(name = "getDefaultZone")]
     fn get_default_zone(&self) -> zbus::Result<String>;
 }
 
@@ -35,8 +40,10 @@ trait FirewallD {
     default_path = "/org/fedoraproject/FirewallD1"
 )]
 trait FirewallZone {
+    #[zbus(name = "getZoneOfInterface")]
     fn get_zone_of_interface(&self, interface: &str) -> zbus::Result<String>;
 
+    #[zbus(name = "addPort")]
     fn add_port(
         &self,
         zone: &str,
@@ -45,8 +52,10 @@ trait FirewallZone {
         timeout: i32,
     ) -> zbus::Result<String>;
 
+    #[zbus(name = "removePort")]
     fn remove_port(&self, zone: &str, port: &str, protocol: &str) -> zbus::Result<String>;
 
+    #[zbus(name = "queryPort")]
     fn query_port(&self, zone: &str, port: &str, protocol: &str) -> zbus::Result<bool>;
 }
 
@@ -122,7 +131,12 @@ impl FirewallLease {
     }
 }
 
+/// Held by each operation on the ports and their record: the start of a cast
+/// may meet the clean-up of a run that died, whose lease looks the same.
+static OPERATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Where the open rules are remembered between runs.
+#[cfg(not(test))]
 fn lease_path() -> Option<PathBuf> {
     nd_core::persistence::app_dir(nd_core::persistence::BaseDir::State)
         .map(|dir| dir.join("firewall-lease"))
@@ -195,11 +209,19 @@ fn forget() {
 /// Meant for startup and for right before opening new ports; both are no-ops
 /// when nothing was left behind.
 pub async fn release_stale() {
+    let _operation = OPERATION.lock().await;
     let Some(lease) = on_record(recorded).await.flatten() else {
         return;
     };
+    let Some(conn) = connect().await else {
+        return;
+    };
+    close_stale(&conn, lease).await;
+}
+
+async fn close_stale(conn: &Connection, lease: FirewallLease) {
     tracing::info!(zone = %lease.zone, "closing firewall ports left open by a previous run");
-    release(lease).await;
+    close(conn, lease).await;
 }
 
 async fn connect() -> Option<Connection> {
@@ -221,19 +243,25 @@ async fn connect() -> Option<Connection> {
 /// which zone the interface is in, or on an error while applying a rule,
 /// after undoing the rules this call had applied.
 pub async fn ensure_ports_open(interface: &str) -> Result<FirewallLease> {
+    let _operation = OPERATION.lock().await;
     let Some(conn) = connect().await else {
         return Ok(FirewallLease::noop());
     };
-    release_stale().await;
+    if let Some(stale) = on_record(recorded).await.flatten() {
+        close_stale(&conn, stale).await;
+    }
+    open(&conn, interface).await
+}
 
-    let zone_proxy = match FirewallZoneProxy::new(&conn).await {
+async fn open(conn: &Connection, interface: &str) -> Result<FirewallLease> {
+    let zone_proxy = match FirewallZoneProxy::new(conn).await {
         Ok(p) => p,
         Err(err) => {
             tracing::info!(%err, "firewalld is not on the bus; nothing to do");
             return Ok(FirewallLease::noop());
         }
     };
-    let Some(zone) = zone_of(&conn, &zone_proxy, interface).await? else {
+    let Some(zone) = zone_of(conn, &zone_proxy, interface).await? else {
         return Ok(FirewallLease::noop());
     };
 
@@ -256,7 +284,7 @@ pub async fn ensure_ports_open(interface: &str) -> Result<FirewallLease> {
             Err(err) => Err(format!("firewalld queryPort failed: {err}")),
         };
         if let Err(message) = opened {
-            release(lease).await;
+            close(conn, lease).await;
             return Err(NdError::Network(message));
         }
         tracing::info!(%zone, %port, %proto, "port opened in firewalld");
@@ -324,11 +352,15 @@ pub async fn release(lease: FirewallLease) {
     if lease.is_noop() {
         return;
     }
+    let _operation = OPERATION.lock().await;
     // Any early return keeps the on-disk record for the next run.
-    let Some(conn) = connect().await else {
-        return;
-    };
-    let zone_proxy = match FirewallZoneProxy::new(&conn).await {
+    if let Some(conn) = connect().await {
+        close(&conn, lease).await;
+    }
+}
+
+async fn close(conn: &Connection, lease: FirewallLease) {
+    let zone_proxy = match FirewallZoneProxy::new(conn).await {
         Ok(proxy) => proxy,
         Err(err) => {
             tracing::warn!(%err, zone = %lease.zone, "firewalld unreachable; ports left open for the next run");
@@ -366,6 +398,17 @@ pub async fn release(lease: FirewallLease) {
 mod tests {
     use super::*;
 
+    /// A record of the tests' own, in place of the person's.
+    pub(super) fn lease_path() -> Option<PathBuf> {
+        use std::os::unix::fs::DirBuilderExt;
+        static DIR: std::sync::LazyLock<PathBuf> = std::sync::LazyLock::new(|| {
+            let dir = std::env::temp_dir().join(format!("nd-firewall-{}", std::process::id()));
+            std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+            dir
+        });
+        Some(DIR.join("lease"))
+    }
+
     #[test]
     fn lease_record_round_trips() {
         let lease = FirewallLease {
@@ -383,6 +426,68 @@ mod tests {
                 ports: Vec::new(),
             })
         );
+    }
+
+    /// A zone's open ports; closing `stuck` is refused.
+    struct Zone {
+        open: Vec<String>,
+        stuck: bool,
+    }
+
+    #[zbus::interface(name = "org.fedoraproject.FirewallD1.zone")]
+    impl Zone {
+        #[zbus(name = "getZoneOfInterface")]
+        fn zone_of(&self, _interface: &str) -> &str {
+            "trusted"
+        }
+        #[zbus(name = "queryPort")]
+        fn query(&self, _zone: &str, port: String, _protocol: &str) -> bool {
+            self.open.contains(&port)
+        }
+        #[zbus(name = "addPort")]
+        fn add(&mut self, zone: String, port: String, _protocol: &str, _timeout: i32) -> String {
+            self.open.push(port);
+            zone
+        }
+        #[zbus(name = "removePort")]
+        fn remove(
+            &mut self,
+            zone: String,
+            port: &str,
+            _protocol: &str,
+        ) -> zbus::fdo::Result<String> {
+            if self.stuck {
+                return Err(zbus::fdo::Error::AccessDenied("refused".into()));
+            }
+            self.open.retain(|open| open != port);
+            Ok(zone)
+        }
+    }
+
+    #[tokio::test]
+    async fn only_opened_ports_are_closed() {
+        const PATH: &str = "/org/fedoraproject/FirewallD1";
+        let rtsp = RTSP_PORT.to_string();
+        let (client, service) = crate::tests::stand_in_bus(|bus| {
+            let open = vec![rtsp.clone()];
+            bus.serve_at(PATH, Zone { open, stuck: true })
+        })
+        .await;
+        let zone = service.object_server().interface::<_, Zone>(PATH);
+        let zone = zone.await.unwrap();
+
+        let lease = open(&client, "p2p-wlan0-0").await.unwrap();
+        assert_eq!(zone.get().await.open.len(), 2);
+        assert_eq!(recorded(), Some(lease.clone()));
+
+        close(&client, lease.clone()).await;
+        assert_eq!(recorded(), Some(lease.clone()), "forgot a port left open");
+
+        zone.get_mut().await.stuck = false;
+        close(&client, lease).await;
+        assert_eq!(zone.get().await.open, [rtsp], "the person's own rule");
+        assert_eq!(recorded(), None);
+        std::fs::remove_dir(lease_path().unwrap().parent().unwrap()).unwrap();
     }
 
     #[test]
