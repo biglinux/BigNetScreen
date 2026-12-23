@@ -12,16 +12,6 @@ pub const MIRROR_VIDEO_SINK: &str = "mirror-video";
 /// The same, for the audio track.
 pub const MIRROR_AUDIO_SINK: &str = "mirror-audio";
 
-/// The rate-control budget the Cast mirroring encoder is held to, in frames
-/// (see [`StreamConfig::vbv_frames`]).
-///
-/// Mirroring puts each frame on the wire as its own burst of UDP datagrams,
-/// so the size of one frame is something the network sees directly. Without a
-/// budget, switching a browser tab makes one enormous frame, and the receiver
-/// shows none of the change until its last packet arrives. The encoder cannot
-/// know that a frame is a burst on a paced link, so this transport tells it.
-pub const CAST_VBV_FRAMES: u32 = 3;
-
 /// The Cast mirroring pipeline, ending in one `appsink` per track.
 ///
 /// No muxer and no receiver-side player, which is what spares this path the

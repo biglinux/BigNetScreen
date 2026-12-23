@@ -11,6 +11,7 @@
 //!   latency policy for every transmission path lives;
 //! - the preferences ([`settings`], [`latency`]) and the HTTP server Cast and
 //!   DLNA receivers fetch the stream from ([`stream_server`]);
+//! - the burst ceiling Cast mirroring and Miracast send UDP by ([`pacing`]);
 //! - text escaped for the XML and HTML documents sent to receivers ([`xml`]).
 
 pub mod capture;
@@ -20,6 +21,7 @@ pub mod latency;
 mod matroska;
 pub mod media;
 pub mod meta;
+pub mod pacing;
 pub mod persistence;
 pub mod pipeline;
 pub mod provider;

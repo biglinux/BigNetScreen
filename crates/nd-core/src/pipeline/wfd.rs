@@ -6,8 +6,14 @@
 //! sink.
 
 use std::net::IpAddr;
+use std::sync::Arc;
 
-use super::{H264Profile, StreamConfig, VideoSource, VideoTarget};
+use gst::prelude::*;
+use gstreamer as gst;
+
+use super::{H264Profile, PACED_VBV_FRAMES, StreamConfig, VideoSource, VideoTarget};
+use crate::pacing::BurstPacer;
+use crate::{NdError, Result};
 
 /// Local RTP port used as the source of the WFD stream.
 pub const LOCAL_RTP_PORT: u16 = 16384;
@@ -36,7 +42,72 @@ fn rtp_sink_syncs_to_clock(source: &VideoSource) -> bool {
             .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
 }
 
-/// A WFD session's RTP destination.
+/// The quantizer floor for `vah264enc` on this path (see
+/// [`StreamConfig::min_qp`]).
+///
+/// The sink loses part of a large key frame, paced or not. Without a floor
+/// `vah264enc` makes a key frame of about 500 KB from a 1080p desktop; at 32
+/// it stays under 100 KB. Each step of 4 cuts a key frame to about two thirds,
+/// at a visible cost in sharpness.
+pub const WFD_MIN_QP: u32 = 32;
+
+/// The ceiling on this path's video bitrate when the radio is shared (see
+/// [`WfdTransport::shared_radio`]), in kbit/s.
+///
+/// A laptop's one radio often serves the home network on another channel at
+/// the same time and leaves the sink's channel for up to 200 ms at once. The
+/// stream must leave room to catch up after each absence: at 15 Mbit/s the
+/// send queue fills and the sink freezes. Other Wi-Fi Display sources send 4
+/// to 8 Mbit/s.
+pub const SHARED_RADIO_MAX_BITRATE_KBPS: u32 = 10_000;
+
+/// Seconds between scheduled key frames on this path.
+///
+/// Each key frame is the largest burst a session sends, and on a shared radio
+/// one a second costs frames and breaks up the picture. A sink that loses data
+/// can ask for a key frame with M13, which the session answers with one.
+/// GNOME Network Displays spaces key frames ten seconds apart for sinks that
+/// declare they ask; this path does so for every sink.
+pub const WFD_GOP_SECONDS: u32 = 10;
+
+/// The RTP `udpsink`'s name, where [`pace_rtp`] holds each packet.
+const RTP_SINK_NAME: &str = "rtpsink";
+
+/// Holds each RTP packet until it fits the burst budget of [`crate::pacing`],
+/// the one Cast mirroring sends by.
+///
+/// A send-only `udpsink` hands every packet to the socket as it comes, so a
+/// key frame leaves as one burst, and the sink loses part of a large one.
+///
+/// On a capture the wait backs up into the multiplexer, where the leaky video
+/// and audio queues drop a frame or a little sound rather than delay them; a
+/// file's decoder waits instead. Each frame must stay small:
+/// [`PACED_VBV_FRAMES`] holds NVENC and x264 to three frames, [`WFD_MIN_QP`]
+/// bounds `vah264enc`, and the other encoders take neither.
+///
+/// # Errors
+///
+/// [`NdError::Gst`] when `pipeline` has no RTP sink by this module's name.
+pub fn pace_rtp(pipeline: &gst::Pipeline) -> Result<()> {
+    let pad = pipeline
+        .by_name(RTP_SINK_NAME)
+        .and_then(|sink| sink.static_pad("sink"))
+        .ok_or_else(|| NdError::Gst(format!("no `{RTP_SINK_NAME}` to pace")))?;
+    let pacer = BurstPacer::new(Arc::default());
+    // Buffers only: `rtpmp2tpay` pushes one packet at a time, and a buffer
+    // list reaches the socket in one call however long the probe waits.
+    pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+        if let Some(gst::PadProbeData::Buffer(buffer)) = &info.data
+            && let Err(err) = pacer.wait_for_room(buffer.size())
+        {
+            tracing::warn!(%err, bytes = buffer.size(), "an RTP packet left unpaced");
+        }
+        gst::PadProbeReturn::Ok
+    });
+    Ok(())
+}
+
+/// A WFD session's RTP destination and the link that carries it.
 #[derive(Clone, Copy, Debug)]
 pub struct WfdTransport {
     /// The sink's address on the Wi-Fi Direct or LAN link.
@@ -45,6 +116,9 @@ pub struct WfdTransport {
     pub rtp_port: u16,
     /// Local source RTP port.
     pub local_rtp_port: u16,
+    /// Whether the radio carrying the link also serves another network, which
+    /// holds the bitrate to [`SHARED_RADIO_MAX_BITRATE_KBPS`].
+    pub shared_radio: bool,
 }
 
 impl WfdTransport {
@@ -53,6 +127,7 @@ impl WfdTransport {
             sink_ip,
             rtp_port,
             local_rtp_port: LOCAL_RTP_PORT,
+            shared_radio: false,
         }
     }
 }
@@ -78,10 +153,19 @@ pub fn wfd_pipeline_description(
     source: &VideoSource,
     transport: &WfdTransport,
 ) -> String {
+    let bitrate_kbps = if transport.shared_radio {
+        cfg.scaled_bitrate_kbps().min(SHARED_RADIO_MAX_BITRATE_KBPS)
+    } else {
+        cfg.scaled_bitrate_kbps()
+    };
     // The caps below pin the profile, so the encoder must not be told
     // otherwise: CABAC under constrained baseline is a stream the sink refuses.
     let cfg = &StreamConfig {
         profile: H264Profile::ConstrainedBaseline,
+        bitrate_kbps,
+        gop_seconds: WFD_GOP_SECONDS,
+        vbv_frames: PACED_VBV_FRAMES,
+        min_qp: WFD_MIN_QP,
         ..*cfg
     };
     let rtcp_port = transport.rtp_port.wrapping_add(1);
@@ -96,7 +180,7 @@ pub fn wfd_pipeline_description(
          rtpmp2tpay ssrc=1 perfect-rtptime=false timestamp-offset=0 seqnum-offset=0 ! \
          rtpbin.send_rtp_sink_0 \
          rtpbin.send_rtp_src_0 ! \
-         udpsink host={ip} port={port} bind-port={local} sync={sync} async=false \
+         udpsink name={RTP_SINK_NAME} host={ip} port={port} bind-port={local} sync={sync} async=false \
          rtpbin.send_rtcp_src_0 ! \
          udpsink host={ip} port={rtcp_port} bind-port={local_rtcp} sync=false async=false \
          {audio}",
@@ -117,9 +201,15 @@ pub fn wfd_pipeline_description(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pipeline::H264Encoder;
     use std::net::Ipv4Addr;
 
     fn wfd_desc(cfg: &StreamConfig) -> String {
+        let transport = WfdTransport::new(IpAddr::V4(Ipv4Addr::new(192, 168, 49, 1)), 19000);
+        wfd_desc_over(cfg, &transport)
+    }
+
+    fn wfd_desc_over(cfg: &StreamConfig, transport: &WfdTransport) -> String {
         let src = VideoSource::PipeWire {
             fd: Some(7),
             node_id: 42,
@@ -127,8 +217,7 @@ mod tests {
             size: None,
             min_buffers: None,
         };
-        let transport = WfdTransport::new(IpAddr::V4(Ipv4Addr::new(192, 168, 49, 1)), 19000);
-        wfd_pipeline_description(cfg, &src, &transport)
+        wfd_pipeline_description(cfg, &src, transport)
     }
 
     #[test]
@@ -140,6 +229,45 @@ mod tests {
             desc.contains("pipewiresrc name=capture fd=7 path=42"),
             "{desc}"
         );
+    }
+
+    #[test]
+    fn vah264enc_gets_the_quantizer_floor() {
+        let cfg = StreamConfig {
+            encoder: H264Encoder::VaH264,
+            ..Default::default()
+        };
+        assert!(wfd_desc(&cfg).contains(&format!("min-qp={WFD_MIN_QP} ")));
+    }
+
+    #[test]
+    fn key_frames_every_ten_seconds() {
+        let cfg = StreamConfig {
+            fps: 60,
+            encoder: H264Encoder::VaH264,
+            ..Default::default()
+        };
+        assert!(wfd_desc(&cfg).contains("key-int-max=600 "));
+    }
+
+    #[test]
+    fn shared_radio_caps_the_bitrate() {
+        let shared = WfdTransport {
+            shared_radio: true,
+            ..WfdTransport::new(IpAddr::V4(Ipv4Addr::new(192, 168, 49, 1)), 19000)
+        };
+        let full_hd_60 = StreamConfig {
+            fps: 60,
+            ..Default::default()
+        };
+        assert!(wfd_desc(&full_hd_60).contains("bitrate=15000 "));
+        assert!(wfd_desc_over(&full_hd_60, &shared).contains("bitrate=10000 "));
+        let hd_30 = StreamConfig {
+            width: 1280,
+            height: 720,
+            ..Default::default()
+        };
+        assert!(wfd_desc_over(&hd_30, &shared).contains("bitrate=9000 "));
     }
 
     #[test]
@@ -177,6 +305,43 @@ mod tests {
         let desc = wfd_desc(&StreamConfig::default());
         assert!(desc.contains("perfect-rtptime=false"), "{desc}");
         assert!(desc.contains("ssrc=1"), "{desc}");
+    }
+
+    #[test]
+    fn pacer_finds_the_rtp_sink() {
+        assert!(
+            wfd_desc(&StreamConfig::default()).contains(&format!("udpsink name={RTP_SINK_NAME} ")),
+        );
+        crate::pipeline::init().unwrap();
+        let paced = gst::parse::launch(&format!("fakesrc ! fakesink name={RTP_SINK_NAME}"))
+            .unwrap()
+            .downcast::<gst::Pipeline>()
+            .unwrap();
+        assert!(pace_rtp(&paced).is_ok());
+        let unnamed = gst::parse::launch("fakesrc ! fakesink")
+            .unwrap()
+            .downcast::<gst::Pipeline>()
+            .unwrap();
+        assert!(pace_rtp(&unnamed).is_err());
+    }
+
+    #[test]
+    fn largest_mode_fits_the_pacer() {
+        // 1920x1200 at 60 Hz is the largest WFD mode. Framed in MPEG-TS (188
+        // bytes per 184) and RTP (12 per 1316), with the AAC track, it must
+        // stay below what the pacer drains, or the backlog grows all session.
+        use crate::pacing::{BURST_BUDGET_BYTES, BURST_INTERVAL};
+        let cfg = StreamConfig {
+            width: 1920,
+            height: 1200,
+            fps: 60,
+            ..Default::default()
+        };
+        let payload_bps = u64::from(cfg.scaled_bitrate_kbps()) * 1000 + 128_000;
+        let sent_bps = payload_bps * 188 / 184 * 1328 / 1316;
+        let drained_bps =
+            (BURST_BUDGET_BYTES * 8) as u64 * 1000 / BURST_INTERVAL.as_millis() as u64;
+        assert!(sent_bps < drained_bps, "{sent_bps} against {drained_bps}");
     }
 
     #[test]

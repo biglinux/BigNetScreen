@@ -165,18 +165,19 @@ pub struct SinkCaps {
     pub audio_codecs: Option<String>,
     /// The RTP port where the sink wants to receive the stream.
     pub rtp_port: u16,
-    /// The native mode the sink declares: its actual panel.
+    /// The mode the sink calls native, usually its panel; `None` for `00`.
     ///
     /// The first field of `wfd_video_formats`, index in the high 5 bits and
-    /// table in the low 3. Without it, a 16:10 source screen would pick
-    /// 1680x1050 (VESA) for a Full HD projector, which then rescales
-    /// everything.
+    /// table in the low 3. Its aspect ratio guides the choice: without it, a
+    /// 16:10 source screen would pick 1680x1050 (VESA) for a Full HD
+    /// projector, which then rescales everything. Its size is not a limit.
     pub native: Option<WfdMode>,
 }
 
 impl SinkCaps {
-    /// The best mode for `source` among those within `limit` and `fps`, or
-    /// `None` when the sink offers nothing inside them.
+    /// The best mode among those within `limit` and `fps`, or `None` when the
+    /// sink offers nothing inside them; `source` sets the target aspect only
+    /// when the sink declares no native mode.
     pub fn preferred_mode(
         &self,
         source: (u32, u32),
@@ -212,10 +213,12 @@ impl SinkCaps {
             .or_else(|| self.best_mode())
     }
 
-    /// The best mode for a specific source screen.
+    /// The best mode for the sink's native aspect, or for `source` when the
+    /// sink declares no native mode.
     ///
     /// The criteria, in order:
-    /// 1. the aspect ratio closest to the captured screen. A mode
+    /// 1. the aspect ratio closest to the sink's native mode, or to the
+    ///    captured screen when the sink declares none. A mode
     ///    with another aspect forces letterboxing or distorts the picture,
     ///    which is worse than losing a few pixels;
     /// 2. the largest area, without exceeding the requested cap;
@@ -225,19 +228,14 @@ impl SinkCaps {
     /// leads to 1920x1200p30 on a 16:9 screen: more pixels, but with bars and
     /// half the smoothness of 1920x1080p60.
     pub fn best_mode_for(&self, source: (u32, u32), max: (u32, u32)) -> Option<WfdMode> {
-        // The sink's native mode beats everything when it fits the cap: it is
-        // the panel's real resolution, and sending anything else only makes
-        // the device rescale (losing sharpness) or refuse.
-        if let Some(native) = self.native
-            && !native.interlaced
-            && native.width <= max.0
-            && native.height <= max.1
-            && self.modes.contains(&native)
-        {
-            return Some(native);
-        }
-
-        let (src_w, src_h) = source;
+        // The sink's native mode gives the panel's shape, a better aspect
+        // target than the captured screen. It is not a ceiling: the
+        // specification leaves the choice among advertised modes to the
+        // source, and a 4K TV may declare 1280x720p30 native while
+        // advertising 1920x1080p60.
+        let (src_w, src_h) = self
+            .native
+            .map_or(source, |native| (native.width, native.height));
         if src_w == 0 || src_h == 0 {
             return self.best_mode_within(max.0, max.1);
         }
@@ -259,9 +257,9 @@ impl SinkCaps {
         };
 
         pool.into_iter().min_by_key(|m| {
-            // The aspect difference in thousandths, using integer arithmetic.
+            // |m.width / m.height - src_w / src_h| in thousandths, in integers.
             let cross = (m.width as i64 * src_h as i64) - (src_w as i64 * m.height as i64);
-            let aspect_diff = cross.abs() * 1000 / (src_w as i64 * src_h as i64);
+            let aspect_diff = cross.abs() * 1000 / (m.height as i64 * src_h as i64);
             (
                 aspect_diff,
                 std::cmp::Reverse(m.pixels()),
@@ -290,7 +288,12 @@ pub fn parse_video_formats(value: &str) -> SinkCaps {
     caps.profile = u8::from_str_radix(fields[2], 16).unwrap_or(0x01);
     caps.level = u8::from_str_radix(fields[3], 16).unwrap_or(0x02);
 
-    if let Ok(native) = u8::from_str_radix(fields[0], 16) {
+    // `00` is CEA 640x480p60, the mode every sink must support and the value
+    // the specification asks of a source in M4: it says nothing about the
+    // panel, and as an aspect target it would pick 4:3 for a 16:9 screen.
+    if let Ok(native) = u8::from_str_radix(fields[0], 16)
+        && native != 0
+    {
         caps.native = mode_from_native(native);
     }
 
@@ -428,7 +431,7 @@ mod tests {
 
     #[test]
     fn native_mode_wins_over_source_aspect() {
-        // On a 16:10 source screen, the projector's panel mode (16:9) must
+        // On a 16:10 source screen, the projector's panel aspect (16:9) must
         // win: sending 1680x1050 makes the device rescale or refuse.
         let caps = parse_caps(M3_BODY);
         let mode = caps
@@ -438,7 +441,38 @@ mod tests {
     }
 
     #[test]
-    fn oversized_native_mode_is_ignored() {
+    fn larger_mode_beats_smaller_native() {
+        // A Panasonic VIERA GX880 (4K) declares 1280x720p30 native while
+        // advertising every CEA mode at level 4.2.
+        let body = "wfd_video_formats: 28 00 01 10 0001ffff 00000003 00000000 00 0000 0000 00 0780 0438\r\n";
+        let caps = parse_caps(body);
+        let mode = caps.preferred_mode((1920, 1080), (1920, 1080), 60).unwrap();
+        assert_eq!((mode.width, mode.height, mode.fps), (1920, 1080, 60));
+        let mode = caps.preferred_mode((1920, 1080), (1920, 1080), 30).unwrap();
+        assert_eq!((mode.width, mode.height, mode.fps), (1920, 1080, 30));
+    }
+
+    #[test]
+    fn nearest_ratio_wins_at_any_size() {
+        // A 1920x1200p30 native target under a 1080p cap: 16:9 (1.78) is
+        // nearer 16:10 (1.6) than 4:3 (1.33), however small the 4:3 mode.
+        let body = "wfd_video_formats: e1 00 01 10 00000101 10000000 00000000\r\n";
+        let caps = parse_caps(body);
+        let mode = caps.best_mode_for((1920, 1080), (1920, 1080)).unwrap();
+        assert_eq!((mode.width, mode.height, mode.fps), (1920, 1080, 60));
+    }
+
+    #[test]
+    fn zero_native_names_no_panel() {
+        let body = "wfd_video_formats: 00 00 01 10 0001ffff 00000000 00000000 00 0000 0000 00 none none\r\n";
+        let caps = parse_caps(body);
+        assert_eq!(caps.native, None);
+        let mode = caps.preferred_mode((1920, 1080), (1920, 1080), 60).unwrap();
+        assert_eq!((mode.width, mode.height, mode.fps), (1920, 1080, 60));
+    }
+
+    #[test]
+    fn cap_beats_larger_native_mode() {
         let caps = parse_caps(M3_BODY);
         let mode = caps
             .best_mode_for((1920, 1080), (1280, 720))

@@ -216,11 +216,17 @@ impl H264Encoder {
             }
             // The VA-API defaults (VBR and B-frames) reorder frames and add
             // more latency than x264, so both are overridden.
-            H264Encoder::VaH264 => format!(
-                "vah264enc name=enc rate-control=cbr bitrate={kbps} key-int-max={gop} \
-                 b-frames=0 ref-frames=1 num-slices=1 target-usage=6 \
-                 aud=true cabac={cabac}"
-            ),
+            H264Encoder::VaH264 => {
+                let min_qp = match cfg.min_qp {
+                    0 => String::new(),
+                    qp => format!(" min-qp={qp}"),
+                };
+                format!(
+                    "vah264enc name=enc rate-control=cbr bitrate={kbps} key-int-max={gop} \
+                     b-frames=0 ref-frames=1 num-slices=1 target-usage=6 \
+                     aud=true cabac={cabac}{min_qp}"
+                )
+            }
             H264Encoder::VaapiH264 => format!(
                 "vaapih264enc name=enc rate-control=cbr bitrate={kbps} keyframe-period={gop} \
                  max-bframes=0 refs=1 num-slices=1 quality-level=7 cabac={cabac} aud=true"
@@ -298,7 +304,7 @@ pub fn force_key_unit() -> gst::Event {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pipeline::CAST_VBV_FRAMES;
+    use crate::pipeline::PACED_VBV_FRAMES;
 
     #[test]
     fn vbv_limit_only_when_asked() {
@@ -327,17 +333,33 @@ mod tests {
     }
 
     #[test]
+    fn quantizer_floor_only_when_asked() {
+        let mut cfg = StreamConfig {
+            encoder: H264Encoder::VaH264,
+            ..Default::default()
+        };
+        assert!(!cfg.encoder.encoder_description(&cfg).contains("min-qp"));
+        cfg.min_qp = 32;
+        assert!(
+            cfg.encoder
+                .encoder_description(&cfg)
+                .ends_with(" min-qp=32")
+        );
+    }
+
+    #[test]
     fn key_frames_on_request_only() {
-        // A periodic IDR bounds recovery where the receiver cannot ask. Cast
-        // can: it sends a picture loss indication and the sender answers, and
-        // NACK repairs loss before that. A scheduled IDR on top makes the
-        // picture pulse: each IDR is a whole picture inside a rate-control
-        // budget a few frames wide, so it lands softer than its neighbours.
+        // A periodic IDR bounds recovery where the receiver cannot ask, as on
+        // the MPEG-TS over HTTP paths. Cast can: it sends a picture loss
+        // indication and the sender answers, and NACK repairs loss before
+        // that. A scheduled IDR on top makes the picture pulse: each IDR is a
+        // whole picture inside a rate-control budget a few frames wide, so it
+        // lands softer than its neighbors.
         let direct = StreamConfig {
             fps: 60,
             ..Default::default()
         };
-        assert_eq!(direct.gop(), 60, "a direct link keeps its one second");
+        assert_eq!(direct.gop(), 60, "the default is one second");
 
         // Nought means no schedule: the encoder decides, and a key frame is
         // produced when the receiver asks. Each encoder spells it its own way,
@@ -390,7 +412,7 @@ mod tests {
             fps: 30,
             bitrate_kbps: 10_000,
             encoder: H264Encoder::NvH264,
-            vbv_frames: CAST_VBV_FRAMES,
+            vbv_frames: PACED_VBV_FRAMES,
             ..Default::default()
         };
         assert_eq!(cfg.vbv_ms(), 100);
@@ -416,7 +438,7 @@ mod tests {
         // Nought is the default and means the property is never written,
         // which is what every path that hands its frames to a muxer gets.
         const _: () = assert!(
-            CAST_VBV_FRAMES >= 2,
+            PACED_VBV_FRAMES >= 2,
             "a one-frame buffer overshoots worse than no limit"
         );
         let untouched = StreamConfig {

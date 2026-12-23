@@ -32,13 +32,22 @@ pub struct StreamConfig {
     /// worse than no limit, because an IDR cannot fit and the rate control
     /// overshoots; two or three keep key frames small.
     pub vbv_frames: u32,
+    /// A floor on every frame's quantizer for `vah264enc`, or `0` to leave
+    /// the encoder's own.
+    ///
+    /// Its rate buffer is never under half a second of bitrate
+    /// (`gstvah264enc.c`), so [`Self::vbv_frames`] cannot bound a frame there.
+    /// The floor is the one bound it takes (see [`super::WFD_MIN_QP`]).
+    pub min_qp: u32,
     /// Seconds between forced key frames, or `0` for none at all.
     ///
-    /// One by default: on a direct link a periodic IDR bounds recovery after
-    /// loss, because the receiver has no way to ask for one. Cast mirroring
-    /// asks, with NACK and picture loss indications, so it sets `0`: an IDR
-    /// squeezed into a budget a few frames wide lands softer than its
-    /// neighbours, and one a second makes the picture pulse.
+    /// One by default, for the MPEG-TS over HTTP paths: their receiver joins at
+    /// a key frame and has no way to ask for one, so a periodic IDR bounds
+    /// recovery after loss. Cast mirroring asks, with NACK and picture loss
+    /// indications, so it sets `0`: an IDR squeezed into a budget a few frames
+    /// wide lands softer than its neighbors, and one a second makes the
+    /// picture pulse. A Miracast sink can ask with M13, and that path spaces
+    /// them by [`super::WFD_GOP_SECONDS`].
     pub gop_seconds: u32,
     /// The H.264 feature set the receiver on this path is known to decode.
     ///
@@ -59,11 +68,22 @@ impl Default for StreamConfig {
             audio: AudioSource::Silence,
             intra_refresh: false,
             vbv_frames: 0,
+            min_qp: 0,
             gop_seconds: 1,
             profile: H264Profile::ConstrainedBaseline,
         }
     }
 }
+
+/// The rate-control budget, in frames (see [`StreamConfig::vbv_frames`]), of
+/// a path that sends UDP by [`crate::pacing`]: Cast mirroring and Miracast.
+///
+/// Such a path puts each frame on the wire as one paced burst of datagrams,
+/// so the size of one frame is something the network sees directly. Without a
+/// budget, switching a browser tab makes one enormous frame, and the receiver
+/// shows none of the change until its last packet arrives. The encoder cannot
+/// know that a frame is a burst on a paced link, so the transport tells it.
+pub const PACED_VBV_FRAMES: u32 = 3;
 
 /// The video queue before the encoder: about one frame.
 pub const VIDEO_QUEUE_BUFFERS: u32 = 3;

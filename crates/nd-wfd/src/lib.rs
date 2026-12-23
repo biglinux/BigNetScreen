@@ -450,7 +450,16 @@ pub mod cast {
         // all.
         let lease = firewall::ensure_ports_open(&interface).await?;
 
-        let result = serve(link, &interface, source, status, cancel).await;
+        // Unknown counts as shared: the cap costs some sharpness, a shared
+        // radio without it freezes the picture.
+        let shared_radio = device
+            .radio_shared_with_station()
+            .await
+            .unwrap_or_else(|err| {
+                tracing::warn!(%err, "could not tell whether the Wi-Fi radio is shared");
+                true
+            });
+        let result = serve(link, &interface, shared_radio, source, status, cancel).await;
 
         firewall::release(lease).await;
         result
@@ -468,6 +477,7 @@ pub mod cast {
     async fn serve(
         link: LinkAddress,
         interface: &str,
+        shared_radio: bool,
         source: CaptureSource,
         status: &SinkStatus,
         mut cancel: tokio::sync::watch::Receiver<bool>,
@@ -514,7 +524,8 @@ pub mod cast {
         tracing::info!(%addr, "the sink connected");
 
         status.set(SinkState::WaitStreaming);
-        // The captured screen's aspect ratio guides the WFD mode choice.
+        // The captured screen's aspect ratio guides the WFD mode choice when
+        // the sink declares no native mode.
         let mut cfg = WfdCastConfig::new(our_ip, addr.ip(), source.video_source())
             .with_audio(source.audio_source())
             .with_source_size(source.size_or((1920, 1080)));
@@ -522,6 +533,7 @@ pub mod cast {
             .media
             .as_ref()
             .and_then(|media| media.control.clone());
+        cfg.shared_radio = shared_radio;
 
         status.set(SinkState::Streaming);
         // The RTSP session runs until TEARDOWN, an error, or the user stopping it.

@@ -71,6 +71,13 @@ const DEVICE_TYPE_WIFI_P2P: u32 = 30;
 /// `NM_DEVICE_STATE_DISCONNECTED`: below it the device is unmanaged or
 /// unavailable.
 const DEVICE_STATE_DISCONNECTED: u32 = 30;
+/// `NM_DEVICE_STATE_PREPARE`, where connecting begins.
+const DEVICE_STATE_PREPARE: u32 = 40;
+/// `NM_DEVICE_STATE_ACTIVATED`: the device carries a connection.
+const DEVICE_STATE_ACTIVATED: u32 = 100;
+/// The name NetworkManager shows for a radio's P2P device: this prefix and
+/// the station interface's name.
+const P2P_DEVICE_PREFIX: &str = "p2p-dev-";
 
 /// wpa_supplicant's global interface.
 ///
@@ -316,6 +323,65 @@ impl P2pDevice {
                  restricts this to root); pickier receivers may not appear"
             ),
         }
+    }
+
+    /// Whether this P2P device's radio also serves a network as a station,
+    /// connected or connecting.
+    ///
+    /// One radio then serves both links, and on two channels it leaves the
+    /// sink's for up to 200 ms at once. NetworkManager does not say which
+    /// channel a group uses, so a station counts as sharing even in the rare
+    /// case of a common channel.
+    ///
+    /// # Errors
+    ///
+    /// When NetworkManager cannot list its devices or read one of them, or the
+    /// P2P device's name does not name a Wi-Fi device it lists.
+    pub async fn radio_shared_with_station(&self) -> Result<bool> {
+        let device = |path: OwnedObjectPath| {
+            DeviceProxy::builder(&self.conn)
+                .path(path)
+                .cache_properties(CacheProperties::No)
+        };
+        let p2p_name = device(self.path.clone())
+            .build()
+            .await
+            .map_err(NdError::network)?
+            .interface()
+            .await
+            .map_err(NdError::network)?;
+        let Some(station) = p2p_name.strip_prefix(P2P_DEVICE_PREFIX) else {
+            return Err(NdError::Network(format!(
+                "the P2P device {p2p_name} does not name its station"
+            )));
+        };
+        let paths = self
+            .nm
+            .get_all_devices()
+            .await
+            .map_err(|e| classify(e, "GetAllDevices"))?;
+        for path in paths {
+            let proxy = device(path).build().await.map_err(NdError::network)?;
+            // A device that goes away while the list is read (a VPN, a tether)
+            // cannot be the station; any other failure leaves the answer open.
+            let read = async {
+                if proxy.device_type().await? != DEVICE_TYPE_WIFI
+                    || proxy.interface().await? != station
+                {
+                    return Ok(None);
+                }
+                proxy.state().await.map(Some)
+            };
+            match read.await {
+                Ok(None) => {}
+                Ok(Some(state)) => {
+                    return Ok((DEVICE_STATE_PREPARE..=DEVICE_STATE_ACTIVATED).contains(&state));
+                }
+                Err(e) if is_gone(&e) => {}
+                Err(e) => return Err(NdError::network(e)),
+            }
+        }
+        Err(NdError::Network(format!("no Wi-Fi device named {station}")))
     }
 
     /// Starts (or renews) the scan for Wi-Fi Direct peers.

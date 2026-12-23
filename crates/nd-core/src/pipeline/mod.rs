@@ -45,9 +45,7 @@ pub use encoder_selection::{
     Acceleration, GpuDriver, MonitoredPipeline, best_encoder, build_monitored, encoder_candidates,
     probe_encoders, working_encoder,
 };
-pub use mirror::{
-    CAST_VBV_FRAMES, MIRROR_AUDIO_SINK, MIRROR_VIDEO_SINK, mirror_pipeline_description,
-};
+pub use mirror::{MIRROR_AUDIO_SINK, MIRROR_VIDEO_SINK, mirror_pipeline_description};
 pub use scale::{
     SCALE_CAPS, VideoTarget, delivered_capture_size, gpu_path_requested, negotiated_video_size,
     pin_video_size,
@@ -59,14 +57,15 @@ pub use source::{
 };
 pub use stream_config::{
     AUDIO_QUEUE_BUFFERS, AUDIO_QUEUE_MS, MIRROR_AUDIO_QUEUE_BUFFERS, MIRROR_AUDIO_QUEUE_MS,
-    StreamConfig, VIDEO_QUEUE_BUFFERS, VIDEO_QUEUE_MS,
+    PACED_VBV_FRAMES, StreamConfig, VIDEO_QUEUE_BUFFERS, VIDEO_QUEUE_MS,
 };
 pub use ts_http::{
     CHROMECAST_MAX_RESOLUTION, DLNA_MAX_RESOLUTION, TS_HTTP_SINK_NAME, dlna_backlog_bytes,
     ts_http_pipeline_description,
 };
 pub use wfd::{
-    LOCAL_RTP_PORT, WFD_AUDIO_PID, WFD_VIDEO_PID, WfdTransport, wfd_pipeline_description,
+    LOCAL_RTP_PORT, SHARED_RADIO_MAX_BITRATE_KBPS, WFD_AUDIO_PID, WFD_GOP_SECONDS, WFD_MIN_QP,
+    WFD_VIDEO_PID, WfdTransport, pace_rtp, wfd_pipeline_description,
 };
 
 /// The memoised result of `gst::init()`.

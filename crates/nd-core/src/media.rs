@@ -751,7 +751,7 @@ mod tests {
         let description = pipeline::wfd_pipeline_description(cfg, source, &transport)
             .replace(
                 &format!(
-                    "udpsink host=127.0.0.1 port=19000 bind-port={} sync=true async=false",
+                    "udpsink name=rtpsink host=127.0.0.1 port=19000 bind-port={} sync=true async=false",
                     transport.local_rtp_port
                 ),
                 "fakesink name=wire-out sync=true async=false signal-handoffs=true",

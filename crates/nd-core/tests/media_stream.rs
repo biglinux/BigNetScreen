@@ -195,8 +195,8 @@ fn seek_moves_sound_with_picture() {
             subtitle: None,
         };
         let description = format!(
-            "{} ! appsink name=picture sync=false max-buffers=1 drop=true {} \
-             ! appsink name=sound sync=false max-buffers=1 drop=true",
+            "{} ! appsink name=picture sync=false max-buffers=0 {} \
+             ! appsink name=sound sync=false max-buffers=0",
             video.description(),
             AudioSource::MediaFile { track }.description()
         );
@@ -225,16 +225,35 @@ fn seek_moves_sound_with_picture() {
         };
         // Two seconds in, so a sound that keeps its clock is two ahead.
         while running("picture").is_none_or(|time| time < gst::ClockTime::from_seconds(2)) {}
+        // The sinks queue every buffer, so the first after the seek is still
+        // there however late it is read. Emptied here, they hold nothing from
+        // before the seek that the check below could take for it: the sound
+        // sink would otherwise still hold its buffers from 0 s.
+        for name in ["picture", "sound"] {
+            let sink = guard.pipeline().by_name(name).unwrap();
+            while sink
+                .emit_by_name::<Option<gst::Sample>>("try-pull-sample", &[&gst::ClockTime::ZERO])
+                .is_some()
+            {}
+        }
         control
             .command(&MediaCommand::SeekTo(10.0))
             .unwrap_or_else(|err| panic!("the seek must be taken ({film:?}, {track:?}): {err}"));
-        // What the sinks held from before the seek drains first.
+        // Buffers queued between the emptying and the seek go first. A sound
+        // that kept its clock never comes back near zero, and the live
+        // silence keeps it flowing, so the wait is bounded.
         let after = |name: &str| {
-            let mut time = running(name).unwrap();
-            while time > gst::ClockTime::from_mseconds(500) {
-                time = running(name).unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                let time = running(name).unwrap();
+                if time <= gst::ClockTime::from_mseconds(500) {
+                    break time;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "{name} never started again after the seek: at {time} ({film:?}, {track:?})"
+                );
             }
-            time
         };
         let (picture, sound) = (after("picture"), after("sound"));
         drop(guard);

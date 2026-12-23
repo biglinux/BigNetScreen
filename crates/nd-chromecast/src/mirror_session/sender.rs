@@ -16,11 +16,11 @@ use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
 
+use nd_core::pacing::{BURST_BUDGET_BYTES, BURST_INTERVAL, BurstPacer};
 use nd_core::pipeline::{MIRROR_AUDIO_SINK, MIRROR_VIDEO_SINK};
 use nd_core::{NdError, Result};
 
 use super::feedback::NackBatch;
-use super::pacing::{BURST_BUDGET_BYTES, BURST_INTERVAL, BurstPacer};
 use crate::flow::{AckWindow, MAX_UNACKED_FRAMES};
 use crate::link::Link;
 use crate::mirror::{self, OfferedStream, StreamKeys};
@@ -633,7 +633,7 @@ impl StreamSender {
         // instead of restarting a large whole-frame NACK at packet zero.
         while bytes + crate::rtp::MAX_PACKET_SIZE <= BURST_BUDGET_BYTES
             && started.elapsed() < BURST_INTERVAL
-            && !self.pacer.stop.load(Ordering::Acquire)
+            && !self.pacer.is_stopped()
         {
             let Some(key @ (frame_id, id)) = self.repair_queue.pop_front() else {
                 break;

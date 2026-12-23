@@ -5,7 +5,7 @@ pkgdesc="Share your screen over Chromecast, Miracast, DLNA, NDI and WebRTC"
 # makepkg sources this file again under fakeroot; one build time keeps both reads equal.
 pkgver=$(date -d "@$SOURCE_DATE_EPOCH" +%y.%m.%d)
 pkgrel=$(date -d "@$SOURCE_DATE_EPOCH" +%H%M)
-arch=('x86_64' 'aarch64')
+arch=('x86_64')
 url="https://github.com/big-comm/BigNetScreen"
 license=('GPL-3.0-or-later')
 
@@ -15,7 +15,8 @@ depends=(
   'gstreamer'
   'gst-plugins-base'
   'gst-plugins-good'
-  'gst-plugins-bad'      # mpegtsmux, openh264, va
+  'gst-plugins-bad'      # mpegtsmux, openh264
+  'gst-plugin-va'        # vah264enc, vapostproc: encoding on Intel and AMD GPUs
   'gst-plugins-ugly'     # x264enc
   'gst-libav'            # avenc_aac
   'gst-plugin-pipewire'  # pipewiresrc

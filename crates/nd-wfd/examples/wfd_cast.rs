@@ -132,6 +132,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut cfg = WfdCastConfig::new(our_ip, addr.ip(), video)
             .with_source_size(source_size)
             .with_audio(audio);
+        cfg.shared_radio = device.radio_shared_with_station().await.unwrap_or(true);
         // `WFD_MAX_RES=1280x720` caps the negotiated mode, for bisecting
         // interoperability problems with a specific sink.
         if let Ok(spec) = std::env::var("WFD_MAX_RES")
