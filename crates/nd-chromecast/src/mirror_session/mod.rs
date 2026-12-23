@@ -230,12 +230,7 @@ async fn mirror_capture(
         ignore_refused_tracks(controls, &session);
     }
     // What goes on the wall is what the receiver agreed to.
-    let silent = matches!(
-        cfg.audio,
-        pipeline::AudioSource::Silence | pipeline::AudioSource::MediaFile { track: None }
-    );
-    let without_sound = !silent && session.audio().is_none();
-    show_link(status, cfg, control, without_sound);
+    show_link(status, cfg, control, loses_sound(cfg.audio, &session));
 
     let (stop, mut stopped) = tokio::sync::watch::channel(*cancel.borrow());
     let streaming = stream(
@@ -248,6 +243,12 @@ async fn mirror_capture(
         &mut stopped,
     );
     while_app_runs(channel, app, streaming, stop, cancel).await
+}
+
+/// Whether there is sound to send and the receiver takes none.
+fn loses_sound(audio: pipeline::AudioSource, session: &Negotiated) -> bool {
+    use pipeline::AudioSource::{MediaFile, Silence};
+    !matches!(audio, Silence | MediaFile { track: None }) && session.audio().is_none()
 }
 
 /// Counts the file as played once the tracks the receiver takes have.
