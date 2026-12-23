@@ -223,11 +223,6 @@ impl MonitoredPipeline {
     pub fn frames_encoded(&self) -> u64 {
         self.frames.load(Ordering::Relaxed)
     }
-
-    /// Shuts the pipeline down (used when this encoder is discarded).
-    pub fn shutdown(self) {
-        let _ = self.pipeline.set_state(gst::State::Null);
-    }
 }
 
 /// Builds a pipeline and installs the probe that counts encoded frames.
@@ -501,7 +496,7 @@ mod tests {
             .expect("playing");
         std::thread::sleep(std::time::Duration::from_millis(600));
         let frames = monitored.frames_encoded();
-        monitored.shutdown();
+        super::super::stop(&monitored.pipeline);
         assert!(frames > 0, "the probe counted no frames at all");
     }
 
@@ -522,7 +517,7 @@ mod tests {
             .expect("playing");
         std::thread::sleep(std::time::Duration::from_millis(300));
         let frames = monitored.frames_encoded();
-        monitored.shutdown();
+        super::super::stop(&monitored.pipeline);
         assert_eq!(frames, 0, "there should be no frames");
     }
 

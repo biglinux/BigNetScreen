@@ -16,8 +16,8 @@ Each line is `key = value`. A line starting with `#` is a comment; a `#` after a
 value belongs to the value. A number outside the range of `fps`, `mic_volume`,
 `custom_width` or `custom_height` becomes the nearest one allowed. An unknown key or a value that does
 not parse keeps the default, so a typo never stops the application. A file that
-exists but cannot be read is left untouched: the session runs on defaults, and the
-window saves nothing until it comes to the front with the file readable again.
+exists but cannot be read is left untouched: the settings read before stay in force,
+or the defaults when there were none, and the window saves nothing until it comes to the front with the file readable again.
 
 | Key | Values | Default | Meaning |
 | --- | --- | --- | --- |

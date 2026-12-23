@@ -459,10 +459,16 @@ pub fn current() -> Settings {
 /// [`current`] answers from the cache and never looks at the disk again, which
 /// suits a process that owns its preferences. The session service is told
 /// when the window changed them, and reloads with this, latency profile
-/// included.
+/// included. A file that cannot be read leaves the settings in force as they
+/// are: the defaults send sound the person may have turned off.
 pub fn reload() -> Settings {
     let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
-    current.insert(load_current()).settings.clone()
+    let loaded = match (current.take(), path()) {
+        (Some(in_force), Some(path)) => unless_unreadable(load(&path), in_force),
+        _ => load_current(),
+    };
+    crate::latency::set(loaded.settings.latency);
+    current.insert(loaded).settings.clone()
 }
 
 /// [`reload`], keeping a change made here that is still to be saved: for a
@@ -486,7 +492,10 @@ fn refreshed(in_force: Loaded, path: &Path) -> Loaded {
     if in_force.unsaved && in_force.read_error.is_none() {
         return in_force;
     }
-    let file = load(path);
+    unless_unreadable(load(path), in_force)
+}
+
+fn unless_unreadable(file: Loaded, in_force: Loaded) -> Loaded {
     if file.read_error.is_some() {
         Loaded {
             read_error: file.read_error,

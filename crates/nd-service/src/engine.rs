@@ -70,9 +70,11 @@ pub enum Command {
     Stop,
     Rescan,
     KeepAlive,
-    /// A call starts, or ends, reading the files it was given: the service
-    /// stays while one is open.
-    Reading(bool),
+    /// A call starts reading the files it was given: the service stays until
+    /// it ends. The answer changes at the next [`Self::Stop`], and goes with
+    /// the files for them to be refused after one.
+    StartReading(oneshot::Sender<watch::Receiver<()>>),
+    EndReading,
     /// Exit once nothing is being shared, so the next call starts a process
     /// that loads runtimes installed since this one started.
     RestartWhenIdle,
@@ -81,6 +83,7 @@ pub enum Command {
     SendMedia {
         target: String,
         files: Vec<MediaFile>,
+        stops: watch::Receiver<()>,
         reply: oneshot::Sender<Result<(), String>>,
     },
     ControlMedia(MediaCommand, oneshot::Sender<Result<(), String>>),
@@ -89,6 +92,8 @@ pub enum Command {
         target: String,
         files: Vec<MediaItem>,
         start: nd_core::media::PlaybackStart,
+        /// None for addresses, which take no reading.
+        stops: Option<watch::Receiver<()>>,
         reply: oneshot::Sender<Result<String, String>>,
     },
     ControlPlayer {
@@ -173,11 +178,17 @@ impl Handle {
     /// # Errors
     ///
     /// The reason the engine refused the files, or that it has stopped.
-    pub async fn send_media(&self, target: String, files: Vec<MediaFile>) -> Result<(), String> {
+    pub(crate) async fn send_media(
+        &self,
+        target: String,
+        files: Vec<MediaFile>,
+        stops: watch::Receiver<()>,
+    ) -> Result<(), String> {
         let (reply, answer) = oneshot::channel();
         self.send(Command::SendMedia {
             target,
             files,
+            stops,
             reply,
         })
         .await?;
@@ -197,6 +208,17 @@ pub fn start() -> Handle {
     };
     tokio::spawn(Engine::new(snapshots_tx).run(command_rx));
     handle
+}
+
+/// What a caller is told when a Stop came while its files were read.
+pub(crate) const STOPPED_READING: &str = "stopped before the files were ready";
+
+/// Refuses files that were still being read when a Stop came.
+fn still_wanted(stops: Option<&watch::Receiver<()>>) -> Result<(), String> {
+    if stops.is_some_and(|stops| stops.has_changed().unwrap_or(true)) {
+        return Err(STOPPED_READING.into());
+    }
+    Ok(())
 }
 
 struct Engine {
@@ -220,6 +242,8 @@ struct Engine {
     /// The receiver files are being sent to.
     media_target: Option<Arc<dyn Sink>>,
     reading: u32,
+    /// Told of each Stop a client asks for.
+    stops: watch::Sender<()>,
     /// A receiver refused for proving another identity while files were sent
     /// to it, and why. Its row says so, like a refused screen does, until the
     /// next attempt to it: that is where the person can trust it again.
@@ -256,6 +280,7 @@ impl Engine {
             media_session: None,
             media_target: None,
             reading: 0,
+            stops: watch::Sender::new(()),
             refused: None,
             media_owner: None,
             measured: None,
@@ -370,7 +395,10 @@ impl Engine {
             } => {
                 let _ = reply.send(self.begin_cast(id, source, screen, requester, page_text));
             }
-            Command::Stop => self.stop_everything(),
+            Command::Stop => {
+                self.stops.send_replace(());
+                self.stop_everything();
+            }
             Command::Rescan => self.rescan(),
             Command::RestartWhenIdle => self.restart_requested = true,
             Command::SetAutoDiscovery(on, reply) => {
@@ -382,13 +410,13 @@ impl Engine {
             Command::SendMedia {
                 target,
                 files,
+                stops,
                 reply,
             } => {
-                let _ = reply.send(self.send_media(
-                    target,
-                    files.into_iter().map(MediaItem::File).collect(),
-                    None,
-                ));
+                let files = files.into_iter().map(MediaItem::File).collect();
+                let sent =
+                    still_wanted(Some(&stops)).and_then(|()| self.send_media(target, files, None));
+                let _ = reply.send(sent);
             }
             Command::ControlMedia(command, reply) => {
                 let result = match &self.media_session {
@@ -402,9 +430,12 @@ impl Engine {
                 target,
                 files,
                 start,
+                stops,
                 reply,
             } => {
-                let _ = reply.send(self.start_player(sender, target, files, start));
+                let started = still_wanted(stops.as_ref())
+                    .and_then(|()| self.start_player(sender, target, files, start));
+                let _ = reply.send(started);
             }
             Command::ControlPlayer {
                 sender,
@@ -420,8 +451,11 @@ impl Engine {
                     self.stop_everything();
                 }
             }
-            Command::Reading(true) => self.reading += 1,
-            Command::Reading(false) => self.reading -= 1,
+            Command::StartReading(reply) => {
+                self.reading += 1;
+                let _ = reply.send(self.stops.subscribe());
+            }
+            Command::EndReading => self.reading -= 1,
             Command::KeepAlive | Command::Shutdown => {}
         }
     }
@@ -465,7 +499,7 @@ impl Engine {
         persisted
     }
 
-    /// Takes preferences a client has just saved, acting at once on the ones
+    /// Takes the preferences this process has just read or saved, acting at once on the ones
     /// that cannot wait for the next session.
     async fn apply_settings(&mut self, new: Settings) -> Result<(), String> {
         let protocol_changed = new.protocol != self.settings.protocol;
@@ -473,7 +507,6 @@ impl Engine {
         let card_changed = (new.virtual_audio && new.system_audio)
             != (self.settings.virtual_audio && self.settings.system_audio);
         self.settings = new;
-        settings::set_in_memory(&self.settings);
         let retry_audio =
             self.status.is(StatusKind::Error) && self.status.detail.starts_with(SOUND_CARD_FAILED);
         self.audio_pending |= card_changed || retry_audio;
@@ -840,8 +873,37 @@ mod tests {
         let mut engine = engine();
         engine.command(Command::Stop).await;
         assert!(engine.last_client_activity.is_some());
-        for (open, reading) in [(true, 1), (true, 2), (false, 1), (false, 0)] {
-            engine.command(Command::Reading(open)).await;
+        let mut calls = Vec::new();
+        for reading in [1, 2] {
+            let (reply, mut stops) = oneshot::channel();
+            engine.command(Command::StartReading(reply)).await;
+            calls.push(stops.try_recv().unwrap());
+            engine.publish();
+            assert_eq!(engine.snapshots.borrow().reading, reading);
+        }
+        for call in &calls {
+            assert!(!call.has_changed().unwrap(), "the Stop before it");
+        }
+        engine.command(Command::Stop).await;
+        // Files read across a Stop are refused, even when they were ready
+        // before the engine came to it.
+        let (reply, mut later) = oneshot::channel();
+        engine.command(Command::StartReading(reply)).await;
+        for (stops, stopped) in [(calls.remove(0), true), (later.try_recv().unwrap(), false)] {
+            let (reply, mut sent) = oneshot::channel();
+            let files = Command::SendMedia {
+                target: "nobody".into(),
+                files: Vec::new(),
+                stops,
+                reply,
+            };
+            engine.command(files).await;
+            let refusal = sent.try_recv().unwrap().unwrap_err();
+            assert_eq!(refusal == STOPPED_READING, stopped, "{refusal}");
+        }
+        engine.command(Command::EndReading).await;
+        for reading in [1, 0] {
+            engine.command(Command::EndReading).await;
             engine.publish();
             assert_eq!(engine.snapshots.borrow().reading, reading);
         }

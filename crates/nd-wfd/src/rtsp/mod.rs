@@ -635,14 +635,9 @@ async fn probe_encoder(
 ) -> Result<pipeline::MonitoredPipeline> {
     let encoder = stream_cfg.encoder;
     let monitored = pipeline::build_monitored(desc, stream_cfg.latency_ms(), encoder)?;
-    if let Err(err) = pipeline::pace_rtp(&monitored.pipeline) {
-        monitored.shutdown();
-        return Err(err);
-    }
-
     let startup_guard = pipeline::PipelineGuard::new(monitored.pipeline.clone());
+    pipeline::pace_rtp(&monitored.pipeline)?;
     if let Err(err) = pipeline::play(&monitored.pipeline).await {
-        monitored.shutdown();
         return Err(NdError::Gst(format!(
             "the {encoder:?} encoder refused to start: {err}"
         )));
@@ -650,7 +645,6 @@ async fn probe_encoder(
     tokio::time::sleep(ENCODER_PROBE).await;
     let frames = monitored.frames_encoded();
     if frames == 0 {
-        monitored.shutdown();
         return Err(NdError::Gst(format!(
             "the {encoder:?} encoder produced no frames"
         )));
