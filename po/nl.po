@@ -583,7 +583,7 @@ msgstr "Geen ontvangers gevonden"
 msgid "No receivers yet"
 msgstr "Nog geen ontvangers"
 
-#: crates/nd-gui/src/pages/options.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/options.rs
 msgid "No sound"
 msgstr "Geen geluid"
 
@@ -907,8 +907,8 @@ msgid ""
 "reach this network."
 msgstr ""
 "Het volgende apparaat dat voor deze ontvanger antwoordt, wordt vertrouwd en "
-"onthouden. Doe dit alleen als je het apparaat hebt vervangen of gereset "
-"en niemand anders toegang heeft tot dit netwerk."
+"onthouden. Doe dit alleen als je het apparaat hebt vervangen of gereset en "
+"niemand anders toegang heeft tot dit netwerk."
 
 #: crates/nd-gui/src/pages/media/mod.rs
 msgid "The receiver did not accept that."

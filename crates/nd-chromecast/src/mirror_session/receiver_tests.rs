@@ -196,6 +196,7 @@ async fn mirror_file(
     receiver: &TestReceiver,
     path: std::path::PathBuf,
     control: &FilePlaybackControl,
+    status: &SinkStatus,
 ) -> Result<()> {
     use nd_core::media::{MediaKind, MediaSource, TrackChoice};
     let (channel, app) = receiver.open(MIRRORING_APP_ID).await;
@@ -207,7 +208,10 @@ async fn mirror_file(
             source: MediaSource::File(path),
             kind: MediaKind::Video,
             title: "film".into(),
-            tracks: TrackChoice::default(),
+            tracks: TrackChoice {
+                audio: Some(0),
+                ..Default::default()
+            },
         },
         size,
     );
@@ -223,7 +227,7 @@ async fn mirror_file(
             &source.video_source(),
             source.media.as_ref(),
             size,
-            &SinkStatus::new(),
+            status,
             &mut cancel,
         ),
     )
@@ -238,9 +242,20 @@ async fn picture_alone_plays_the_film_out() {
     let film = crate::session::tests::test_film("mirror-film", 2, 4);
     let (receiver, _) = local_receiver("mirror-film-receiver", 0).await;
     let control = FilePlaybackControl::default();
-    let ended = mirror_file(&receiver, film.clone(), &control).await;
+    let status = SinkStatus::new();
+    let announced = async {
+        loop {
+            if let Some(link) = status.link() {
+                break link;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let session = mirror_file(&receiver, film.clone(), &control, &status);
+    let (ended, link) = tokio::join!(session, announced);
     std::fs::remove_dir_all(film.parent().unwrap()).unwrap();
     ended.unwrap();
+    assert!(link.without_sound, "the person is told");
     assert!(control.played_to_end());
     assert!(control.keeps_timeline(), "a seek goes on in the session");
 }
@@ -252,7 +267,7 @@ async fn film_keeps_its_sound() {
     let film = crate::session::tests::test_film("mirror-sound", 1, 1);
     let (receiver, _) = local_receiver("mirror-sound-receiver", 1).await;
     let control = FilePlaybackControl::default();
-    let ended = mirror_file(&receiver, film.clone(), &control).await;
+    let ended = mirror_file(&receiver, film.clone(), &control, &SinkStatus::new()).await;
     std::fs::remove_dir_all(film.parent().unwrap()).unwrap();
     assert!(ended.as_ref().is_err_and(is_unsupported), "{ended:?}");
 }
@@ -265,7 +280,8 @@ async fn seek_brings_ended_picture_back() {
     let film = crate::session::tests::test_film("mirror-ended", 1, 4);
     let (receiver, pictures) = local_receiver("mirror-ended-receiver", 2).await;
     let control = FilePlaybackControl::default();
-    let session = mirror_file(&receiver, film.clone(), &control);
+    let status = SinkStatus::new();
+    let session = mirror_file(&receiver, film.clone(), &control, &status);
     let person = async {
         while control.state().seconds < 2.0 {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -300,7 +316,7 @@ async fn failed_capture_offers_nothing() {
     std::fs::write(&film, b"not a film").unwrap();
     let (receiver, _) = local_receiver("mirror-no-film", 1).await;
     let control = FilePlaybackControl::default();
-    let ended = mirror_file(&receiver, film, &control).await;
+    let ended = mirror_file(&receiver, film, &control, &SinkStatus::new()).await;
     std::fs::remove_dir_all(folder).unwrap();
     assert!(matches!(ended, Err(NdError::Gst(_))), "{ended:?}");
     assert!(receiver.heard().is_empty(), "{:?}", receiver.heard());

@@ -548,7 +548,7 @@ msgstr "לא נמצאו מקלטים"
 msgid "No receivers yet"
 msgstr "אין עדיין מקלטים"
 
-#: crates/nd-gui/src/pages/options.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/options.rs
 msgid "No sound"
 msgstr "ללא שמע"
 

@@ -230,7 +230,12 @@ async fn mirror_capture(
         ignore_refused_tracks(controls, &session);
     }
     // What goes on the wall is what the receiver agreed to.
-    show_link(status, cfg, control);
+    let silent = matches!(
+        cfg.audio,
+        pipeline::AudioSource::Silence | pipeline::AudioSource::MediaFile { track: None }
+    );
+    let without_sound = !silent && session.audio().is_none();
+    show_link(status, cfg, control, without_sound);
 
     let (stop, mut stopped) = tokio::sync::watch::channel(*cancel.borrow());
     let streaming = stream(

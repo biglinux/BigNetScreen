@@ -40,7 +40,7 @@ msgstr "关于 BigNetScreen"
 msgid "Add a folder"
 msgstr "添加文件夹"
 
-#: crates/nd-gui/src/pages/share.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/share.rs
 msgid "Address copied"
 msgstr "地址已复制"
 
@@ -98,12 +98,10 @@ msgstr "自动发现已关闭"
 msgid "Available"
 msgstr "可用"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Back 10 seconds"
 msgstr "后退 10 秒"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Balanced"
 msgstr "均衡"
@@ -177,7 +175,6 @@ msgstr "Chromecast、DLNA 和 AirPlay 接收设备位于本地网络中"
 msgid "Clear queue"
 msgstr "清空播放队列"
 
-#: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/app/dialogs.rs
 #: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/pages/options.rs
 msgid "Close"
 msgstr "关闭"
@@ -195,8 +192,7 @@ msgid "Connecting to the sharing service…"
 msgstr "正在连接共享服务…"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/session.rs
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Connecting…"
 msgstr "正在连接…"
 
@@ -262,7 +258,7 @@ msgstr "发现和设备"
 msgid "Discovery details"
 msgstr "发现详细信息"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Discovery only"
 msgstr "仅发现"
 
@@ -296,7 +292,7 @@ msgstr "此电脑播放的所有声音，包括通知"
 msgid "Extra screen"
 msgstr "额外屏幕"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Failed"
 msgstr "失败"
 
@@ -304,7 +300,6 @@ msgstr "失败"
 msgid "Files"
 msgstr "文件"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Film"
 msgstr "电影"
@@ -335,8 +330,7 @@ msgid ""
 "answers next"
 msgstr "忘记为此接收设备记住的设备，并信任下一个响应的设备"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Forward 10 seconds"
 msgstr "前进 10 秒"
 
@@ -407,7 +401,6 @@ msgid "Looking for receivers…"
 msgstr "正在查找接收设备…"
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Low"
 msgstr "低"
 
@@ -435,7 +428,6 @@ msgstr "中（720p）"
 msgid "Microphone"
 msgstr "麦克风"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Microphone volume"
 msgstr "麦克风音量"
@@ -529,8 +521,7 @@ msgstr "无法加载 NDI 支持。请重新安装 BigNetScreen 以恢复。"
 msgid "Network response: {} ms. This is not the picture delay."
 msgstr "网络响应：{} ms。这不是画面延迟。"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Next file"
 msgstr "下一个文件"
 
@@ -542,8 +533,7 @@ msgstr "{} 中没有音乐。请使用“选择文件”从其他位置选取。
 msgid "No photos in {}. Use “Select files” to pick them elsewhere."
 msgstr "{} 中没有照片。请使用“选择文件”从其他位置选取。"
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "No receivers found"
 msgstr "未找到接收设备"
 
@@ -551,7 +541,7 @@ msgstr "未找到接收设备"
 msgid "No receivers yet"
 msgstr "暂无接收设备"
 
-#: crates/nd-gui/src/pages/options.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/options.rs
 msgid "No sound"
 msgstr "无声音"
 
@@ -560,7 +550,6 @@ msgid "No videos in {}. Use “Select files” to pick them elsewhere."
 msgstr "{} 中没有视频。请使用“选择文件”从其他位置选取。"
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Not used for files"
 msgstr "不适用于文件"
 
@@ -568,8 +557,6 @@ msgstr "不适用于文件"
 msgid "Now playing"
 msgstr "正在播放"
 
-#: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Off"
 msgstr "关"
@@ -668,8 +655,7 @@ msgstr "恢复默认设置？"
 msgid "Restore defaults"
 msgstr "恢复默认设置"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Resume"
 msgstr "继续播放"
 
@@ -711,8 +697,7 @@ msgstr "正在发送文件…"
 msgid "Settings"
 msgstr "设置"
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/options.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/share.rs
 msgid "Share"
 msgstr "共享"
@@ -733,7 +718,7 @@ msgstr "与电视、投影仪和网页浏览器共享您的屏幕"
 msgid "Sharing could not be completed"
 msgstr "无法完成共享"
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/wording.rs
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr "无法完成共享。打开“详细信息”查看原因。"
 
@@ -792,7 +777,6 @@ msgid "Stop the current sharing?"
 msgstr "停止当前共享？"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
-#: crates/nd-gui/src/app/service_link.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "正在停止…"
@@ -930,8 +914,7 @@ msgstr "此接收设备可能不是之前使用的设备。请打开“详细信
 msgid "Too many attempts. Wait a while and try again."
 msgstr "尝试次数过多。请稍等片刻再试。"
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/share.rs
 msgid "Trust again"
 msgstr "重新信任"
 

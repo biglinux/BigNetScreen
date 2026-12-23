@@ -521,8 +521,8 @@ msgid ""
 msgstr ""
 "NDI потребує пропрієтарної бібліотеки, якої немає в BigNetScreen. Установити "
 "ndi-sdk з AUR і потрібні інструменти для збирання? Система запросить "
-"автентифікацію адміністратора. Інші способи трансляції працюють і без "
-"цієї бібліотеки."
+"автентифікацію адміністратора. Інші способи трансляції працюють і без цієї "
+"бібліотеки."
 
 #: crates/nd-gui/src/app/dialogs.rs
 msgid ""
@@ -576,7 +576,7 @@ msgstr "Приймачів не знайдено"
 msgid "No receivers yet"
 msgstr "Приймачів поки немає"
 
-#: crates/nd-gui/src/pages/options.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/options.rs
 msgid "No sound"
 msgstr "Без звуку"
 

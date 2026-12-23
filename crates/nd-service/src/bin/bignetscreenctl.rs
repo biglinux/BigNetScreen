@@ -14,7 +14,7 @@ use futures::StreamExt;
 
 use nd_core::capture::SourceType;
 use nd_service::dbus::ServiceProxy;
-use nd_service::wire::{Session, Status, StatusKind, refusal, source_from_name};
+use nd_service::wire::{Session, Status, StatusKind, WITHOUT_SOUND, refusal, source_from_name};
 
 const USAGE: &str = "\
 bignetscreenctl: share a screen from the command line
@@ -361,6 +361,9 @@ fn describe(status: &Status, session: &Session) -> String {
                     " at {}x{}, {} FPS",
                     session.width, session.height, session.fps
                 ));
+            }
+            if status.detail == WITHOUT_SOUND {
+                line.push_str(", without sound");
             }
             if session.round_trip_ms > 0 {
                 line.push_str(&format!(" ({} ms away)", session.round_trip_ms));

@@ -42,7 +42,7 @@ msgstr "Om BigNetScreen"
 msgid "Add a folder"
 msgstr "Lägg till en mapp"
 
-#: crates/nd-gui/src/pages/share.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/share.rs
 msgid "Address copied"
 msgstr "Adressen har kopierats"
 
@@ -103,12 +103,10 @@ msgstr "Automatisk upptäckt är avstängd"
 msgid "Available"
 msgstr "Tillgänglig"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Back 10 seconds"
 msgstr "10 sekunder bakåt"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Balanced"
 msgstr "Balanserad"
@@ -183,7 +181,6 @@ msgstr "Chromecast-, DLNA- och AirPlay-mottagare finns i det lokala nätverket"
 msgid "Clear queue"
 msgstr "Töm kön"
 
-#: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/app/dialogs.rs
 #: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/pages/options.rs
 msgid "Close"
 msgstr "Stäng"
@@ -201,8 +198,7 @@ msgid "Connecting to the sharing service…"
 msgstr "Ansluter till delningstjänsten…"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/session.rs
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Connecting…"
 msgstr "Ansluter…"
 
@@ -272,7 +268,7 @@ msgstr "Upptäckt och enheter"
 msgid "Discovery details"
 msgstr "Detaljer om upptäckt"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Discovery only"
 msgstr "Endast upptäckt"
 
@@ -308,7 +304,7 @@ msgstr "Allt som den här datorn spelar upp, även aviseringar"
 msgid "Extra screen"
 msgstr "Extra skärm"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Failed"
 msgstr "Misslyckades"
 
@@ -316,7 +312,6 @@ msgstr "Misslyckades"
 msgid "Files"
 msgstr "Filer"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Film"
 msgstr "Film"
@@ -349,8 +344,7 @@ msgstr ""
 "Glöm enheten som har sparats för den här mottagaren och lita på den som "
 "svarar härnäst"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Forward 10 seconds"
 msgstr "10 sekunder framåt"
 
@@ -425,7 +419,6 @@ msgid "Looking for receivers…"
 msgstr "Söker efter mottagare…"
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Low"
 msgstr "Låg"
 
@@ -453,7 +446,6 @@ msgstr "Medel (720p)"
 msgid "Microphone"
 msgstr "Mikrofon"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Microphone volume"
 msgstr "Mikrofonvolym"
@@ -559,8 +551,7 @@ msgstr ""
 msgid "Network response: {} ms. This is not the picture delay."
 msgstr "Nätverkssvar: {} ms. Detta är inte bildens fördröjning."
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Next file"
 msgstr "Nästa fil"
 
@@ -574,8 +565,7 @@ msgid "No photos in {}. Use “Select files” to pick them elsewhere."
 msgstr ""
 "Inga foton i {}. Använd ”Välj filer” för att välja filer någon annanstans."
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "No receivers found"
 msgstr "Inga mottagare hittades"
 
@@ -583,7 +573,7 @@ msgstr "Inga mottagare hittades"
 msgid "No receivers yet"
 msgstr "Inga mottagare ännu"
 
-#: crates/nd-gui/src/pages/options.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/options.rs
 msgid "No sound"
 msgstr "Inget ljud"
 
@@ -593,7 +583,6 @@ msgstr ""
 "Inga videor i {}. Använd ”Välj filer” för att välja filer någon annanstans."
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Not used for files"
 msgstr "Används inte för filer"
 
@@ -601,8 +590,6 @@ msgstr "Används inte för filer"
 msgid "Now playing"
 msgstr "Spelar nu"
 
-#: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Off"
 msgstr "Av"
@@ -704,8 +691,7 @@ msgstr "Återställ standardinställningarna?"
 msgid "Restore defaults"
 msgstr "Återställ standardvärden"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Resume"
 msgstr "Återuppta"
 
@@ -748,8 +734,7 @@ msgstr "Skickar filer…"
 msgid "Settings"
 msgstr "Inställningar"
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/options.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/share.rs
 msgid "Share"
 msgstr "Dela"
@@ -770,7 +755,7 @@ msgstr "Dela din skärm med tv-apparater, projektorer och webbläsare"
 msgid "Sharing could not be completed"
 msgstr "Delningen kunde inte slutföras"
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/wording.rs
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr "Delningen kunde inte slutföras. Öppna ”Detaljer” för att se varför."
 
@@ -831,7 +816,6 @@ msgid "Stop the current sharing?"
 msgstr "Stoppa den pågående delningen?"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
-#: crates/nd-gui/src/app/service_link.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Stoppar…"
@@ -982,8 +966,7 @@ msgstr ""
 msgid "Too many attempts. Wait a while and try again."
 msgstr "För många försök. Vänta en stund och försök igen."
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/share.rs
 msgid "Trust again"
 msgstr "Lita på igen"
 

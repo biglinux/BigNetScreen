@@ -27,7 +27,7 @@ use nd_core::provider::DiscoveryEvent;
 use nd_core::settings::{self, Settings};
 use nd_core::sink::{Sink, SinkState};
 
-use crate::wire::{Issue, Status, StatusKind, refusal};
+use crate::wire::{Issue, Status, StatusKind, WITHOUT_SOUND, refusal};
 
 mod discovery;
 mod session;
@@ -668,6 +668,9 @@ impl Engine {
                 _ => StatusKind::Connecting,
             };
             self.status = Status::about(kind, sink.info().display_name);
+            if kind == StatusKind::Streaming && sink.link().is_some_and(|link| link.without_sound) {
+                self.status.detail = WITHOUT_SOUND.into();
+            }
             return;
         }
         if self.media_session.is_some() {

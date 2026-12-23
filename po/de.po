@@ -589,7 +589,7 @@ msgstr "Keine Empfänger gefunden"
 msgid "No receivers yet"
 msgstr "Noch keine Empfänger"
 
-#: crates/nd-gui/src/pages/options.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/options.rs
 msgid "No sound"
 msgstr "Kein Ton"
 

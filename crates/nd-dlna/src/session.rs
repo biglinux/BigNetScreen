@@ -557,6 +557,7 @@ fn adopt_negotiated_size(
         fps: cfg.fps,
         endpoint: Some(control.endpoint.addr),
         receivers: None,
+        without_sound: false,
     });
     let delivered = pipeline::delivered_capture_size(gst_pipeline);
     tracing::info!(

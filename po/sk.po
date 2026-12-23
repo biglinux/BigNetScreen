@@ -572,7 +572,7 @@ msgstr "Nenašli sa žiadne prijímače"
 msgid "No receivers yet"
 msgstr "Zatiaľ žiadne prijímače"
 
-#: crates/nd-gui/src/pages/options.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/options.rs
 msgid "No sound"
 msgstr "Bez zvuku"
 

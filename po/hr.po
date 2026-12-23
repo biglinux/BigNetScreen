@@ -43,7 +43,7 @@ msgstr "O programu BigNetScreen"
 msgid "Add a folder"
 msgstr "Dodaj mapu"
 
-#: crates/nd-gui/src/pages/share.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/share.rs
 msgid "Address copied"
 msgstr "Adresa je kopirana"
 
@@ -104,12 +104,10 @@ msgstr "Automatsko otkrivanje je isključeno"
 msgid "Available"
 msgstr "Dostupno"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Back 10 seconds"
 msgstr "Natrag 10 sekundi"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Balanced"
 msgstr "Uravnoteženo"
@@ -184,7 +182,6 @@ msgstr "Prijamnici Chromecast, DLNA i AirPlay nalaze se u lokalnoj mreži"
 msgid "Clear queue"
 msgstr "Isprazni red čekanja"
 
-#: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/app/dialogs.rs
 #: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/pages/options.rs
 msgid "Close"
 msgstr "Zatvori"
@@ -202,8 +199,7 @@ msgid "Connecting to the sharing service…"
 msgstr "Povezivanje s uslugom dijeljenja…"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/session.rs
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Connecting…"
 msgstr "Povezivanje…"
 
@@ -274,7 +270,7 @@ msgstr "Otkrivanje i uređaji"
 msgid "Discovery details"
 msgstr "Pojedinosti o otkrivanju"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Discovery only"
 msgstr "Samo otkrivanje"
 
@@ -310,7 +306,7 @@ msgstr "Sve što ovo računalo reproducira, uključujući obavijesti"
 msgid "Extra screen"
 msgstr "Dodatni zaslon"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Failed"
 msgstr "Neuspješno"
 
@@ -318,7 +314,6 @@ msgstr "Neuspješno"
 msgid "Files"
 msgstr "Datoteke"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Film"
 msgstr "Film"
@@ -351,8 +346,7 @@ msgstr ""
 "Zaboravi uređaj zapamćen za ovaj prijamnik i vjeruj onome koji se sljedeći "
 "javi"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Forward 10 seconds"
 msgstr "Naprijed 10 sekundi"
 
@@ -425,7 +419,6 @@ msgid "Looking for receivers…"
 msgstr "Tražim prijamnike…"
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Low"
 msgstr "Nisko"
 
@@ -453,7 +446,6 @@ msgstr "Srednja (720p)"
 msgid "Microphone"
 msgstr "Mikrofon"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Microphone volume"
 msgstr "Jačina mikrofona"
@@ -558,8 +550,7 @@ msgstr ""
 msgid "Network response: {} ms. This is not the picture delay."
 msgstr "Odziv mreže: {} ms. To nije kašnjenje slike."
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Next file"
 msgstr "Sljedeća datoteka"
 
@@ -575,8 +566,7 @@ msgstr ""
 "Nema fotografija u mapi {}. Upotrijebite „Odaberi datoteke“ da biste ih "
 "odabrali s drugog mjesta."
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "No receivers found"
 msgstr "Nisu pronađeni prijamnici"
 
@@ -584,7 +574,7 @@ msgstr "Nisu pronađeni prijamnici"
 msgid "No receivers yet"
 msgstr "Još nema prijamnika"
 
-#: crates/nd-gui/src/pages/options.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/options.rs
 msgid "No sound"
 msgstr "Bez zvuka"
 
@@ -595,7 +585,6 @@ msgstr ""
 "odabrali s drugog mjesta."
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Not used for files"
 msgstr "Ne primjenjuje se na datoteke"
 
@@ -603,8 +592,6 @@ msgstr "Ne primjenjuje se na datoteke"
 msgid "Now playing"
 msgstr "Trenutačno se reproducira"
 
-#: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Off"
 msgstr "Isključeno"
@@ -707,8 +694,7 @@ msgstr "Vratiti zadane postavke?"
 msgid "Restore defaults"
 msgstr "Vrati zadane postavke"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Resume"
 msgstr "Nastavi"
 
@@ -752,8 +738,7 @@ msgstr "Slanje datoteka…"
 msgid "Settings"
 msgstr "Postavke"
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/options.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/share.rs
 msgid "Share"
 msgstr "Dijeli"
@@ -774,7 +759,7 @@ msgstr "Dijelite zaslon s televizorima, projektorima i web preglednicima"
 msgid "Sharing could not be completed"
 msgstr "Dijeljenje nije moguće dovršiti"
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/wording.rs
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr ""
 "Dijeljenje nije moguće dovršiti. Otvorite „Pojedinosti“ da biste vidjeli "
@@ -837,7 +822,6 @@ msgid "Stop the current sharing?"
 msgstr "Zaustaviti trenutno dijeljenje?"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
-#: crates/nd-gui/src/app/service_link.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Zaustavljanje…"
@@ -989,8 +973,7 @@ msgstr ""
 msgid "Too many attempts. Wait a while and try again."
 msgstr "Previše pokušaja. Pričekajte malo i pokušajte ponovno."
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/share.rs
 msgid "Trust again"
 msgstr "Ponovno vjeruj"
 

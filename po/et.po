@@ -42,7 +42,7 @@ msgstr "Teave BigNetScreeni kohta"
 msgid "Add a folder"
 msgstr "Lisa kaust"
 
-#: crates/nd-gui/src/pages/share.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/share.rs
 msgid "Address copied"
 msgstr "Aadress on kopeeritud"
 
@@ -103,12 +103,10 @@ msgstr "Automaatne tuvastamine on välja lülitatud"
 msgid "Available"
 msgstr "Saadaval"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Back 10 seconds"
 msgstr "10 sekundit tagasi"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Balanced"
 msgstr "Tasakaalustatud"
@@ -183,7 +181,6 @@ msgstr "Chromecasti, DLNA ja AirPlay vastuvõtjad on kohtvõrgus"
 msgid "Clear queue"
 msgstr "Tühjenda järjekord"
 
-#: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/app/dialogs.rs
 #: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/pages/options.rs
 msgid "Close"
 msgstr "Sulge"
@@ -201,8 +198,7 @@ msgid "Connecting to the sharing service…"
 msgstr "Ühendumine jagamisteenusega…"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/session.rs
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Connecting…"
 msgstr "Ühendamine…"
 
@@ -272,7 +268,7 @@ msgstr "Tuvastamine ja seadmed"
 msgid "Discovery details"
 msgstr "Tuvastamise üksikasjad"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Discovery only"
 msgstr "Ainult tuvastamine"
 
@@ -309,7 +305,7 @@ msgstr "Kõik, mida see arvuti esitab, ka teavitused"
 msgid "Extra screen"
 msgstr "Lisaekraan"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Failed"
 msgstr "Ebaõnnestus"
 
@@ -317,7 +313,6 @@ msgstr "Ebaõnnestus"
 msgid "Files"
 msgstr "Failid"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Film"
 msgstr "Film"
@@ -350,8 +345,7 @@ msgstr ""
 "Unusta selle vastuvõtja jaoks meelde jäetud seade ja usalda seda, mis vastab "
 "järgmisena"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Forward 10 seconds"
 msgstr "10 sekundit edasi"
 
@@ -424,7 +418,6 @@ msgid "Looking for receivers…"
 msgstr "Otsin vastuvõtjaid…"
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Low"
 msgstr "Madal"
 
@@ -452,7 +445,6 @@ msgstr "Keskmine (720p)"
 msgid "Microphone"
 msgstr "Mikrofon"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Microphone volume"
 msgstr "Mikrofoni helitugevus"
@@ -557,8 +549,7 @@ msgstr ""
 msgid "Network response: {} ms. This is not the picture delay."
 msgstr "Võrgu vastus: {} ms. See ei ole pildi viivitus."
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Next file"
 msgstr "Järgmine fail"
 
@@ -572,8 +563,7 @@ msgid "No photos in {}. Use “Select files” to pick them elsewhere."
 msgstr ""
 "Kaustas {} pole fotosid. Kasuta nuppu „Vali failid“, et valida need mujalt."
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "No receivers found"
 msgstr "Vastuvõtjaid ei leitud"
 
@@ -581,7 +571,7 @@ msgstr "Vastuvõtjaid ei leitud"
 msgid "No receivers yet"
 msgstr "Vastuvõtjaid veel pole"
 
-#: crates/nd-gui/src/pages/options.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/options.rs
 msgid "No sound"
 msgstr "Ilma helita"
 
@@ -591,7 +581,6 @@ msgstr ""
 "Kaustas {} pole videoid. Kasuta nuppu „Vali failid“, et valida need mujalt."
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Not used for files"
 msgstr "Failide puhul ei kasutata"
 
@@ -599,8 +588,6 @@ msgstr "Failide puhul ei kasutata"
 msgid "Now playing"
 msgstr "Esitatakse"
 
-#: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Off"
 msgstr "Väljas"
@@ -701,8 +688,7 @@ msgstr "Kas taastada vaikeseaded?"
 msgid "Restore defaults"
 msgstr "Taasta vaikeseaded"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Resume"
 msgstr "Jätka"
 
@@ -745,8 +731,7 @@ msgstr "Failide saatmine…"
 msgid "Settings"
 msgstr "Seaded"
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/options.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/share.rs
 msgid "Share"
 msgstr "Jaga"
@@ -767,7 +752,7 @@ msgstr "Jaga oma ekraani telerite, projektorite ja veebibrauseritega"
 msgid "Sharing could not be completed"
 msgstr "Jagamist ei õnnestunud lõpule viia"
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/wording.rs
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr "Jagamist ei õnnestunud lõpule viia. Põhjuse nägemiseks ava Üksikasjad."
 
@@ -828,7 +813,6 @@ msgid "Stop the current sharing?"
 msgstr "Kas lõpetada praegune jagamine?"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
-#: crates/nd-gui/src/app/service_link.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Peatan…"
@@ -975,8 +959,7 @@ msgstr "See vastuvõtja ei pruugi olla varem kasutatud seade. Ava Üksikasjad."
 msgid "Too many attempts. Wait a while and try again."
 msgstr "Liiga palju katseid. Oota veidi ja proovi uuesti."
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/share.rs
 msgid "Trust again"
 msgstr "Usalda uuesti"
 

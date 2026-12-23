@@ -42,7 +42,7 @@ msgstr "À propos de BigNetScreen"
 msgid "Add a folder"
 msgstr "Ajouter un dossier"
 
-#: crates/nd-gui/src/pages/share.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/share.rs
 msgid "Address copied"
 msgstr "Adresse copiée"
 
@@ -104,12 +104,10 @@ msgstr "La découverte automatique est désactivée"
 msgid "Available"
 msgstr "Disponible"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Back 10 seconds"
 msgstr "Reculer de 10 secondes"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Balanced"
 msgstr "Équilibrée"
@@ -185,7 +183,6 @@ msgstr "Les récepteurs Chromecast, DLNA et AirPlay sont sur le réseau local"
 msgid "Clear queue"
 msgstr "Vider la file d’attente"
 
-#: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/app/dialogs.rs
 #: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/pages/options.rs
 msgid "Close"
 msgstr "Fermer"
@@ -203,8 +200,7 @@ msgid "Connecting to the sharing service…"
 msgstr "Connexion au service de partage…"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/session.rs
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Connecting…"
 msgstr "Connexion…"
 
@@ -276,7 +272,7 @@ msgstr "Découverte et appareils"
 msgid "Discovery details"
 msgstr "Détails de la découverte"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Discovery only"
 msgstr "Découverte uniquement"
 
@@ -313,7 +309,7 @@ msgstr "Tout ce que diffuse cet ordinateur, notifications comprises"
 msgid "Extra screen"
 msgstr "Écran supplémentaire"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Failed"
 msgstr "Échec"
 
@@ -321,7 +317,6 @@ msgstr "Échec"
 msgid "Files"
 msgstr "Fichiers"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Film"
 msgstr "Film"
@@ -355,8 +350,7 @@ msgstr ""
 "Oublier l’appareil mémorisé pour ce récepteur et faire confiance à celui qui "
 "répondra ensuite"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Forward 10 seconds"
 msgstr "Avancer de 10 secondes"
 
@@ -431,7 +425,6 @@ msgid "Looking for receivers…"
 msgstr "Recherche de récepteurs…"
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Low"
 msgstr "Faible"
 
@@ -459,7 +452,6 @@ msgstr "Moyenne (720p)"
 msgid "Microphone"
 msgstr "Microphone"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Microphone volume"
 msgstr "Volume du micro"
@@ -569,8 +561,7 @@ msgstr ""
 msgid "Network response: {} ms. This is not the picture delay."
 msgstr "Réponse du réseau : {} ms. Il ne s’agit pas de la latence de l’image."
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Next file"
 msgstr "Fichier suivant"
 
@@ -586,8 +577,7 @@ msgstr ""
 "Aucune photo dans {}. Utilisez « Sélectionner des fichiers » pour en choisir "
 "ailleurs."
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "No receivers found"
 msgstr "Aucun récepteur trouvé"
 
@@ -595,7 +585,7 @@ msgstr "Aucun récepteur trouvé"
 msgid "No receivers yet"
 msgstr "Aucun récepteur pour l’instant"
 
-#: crates/nd-gui/src/pages/options.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/options.rs
 msgid "No sound"
 msgstr "Pas de son"
 
@@ -606,7 +596,6 @@ msgstr ""
 "ailleurs."
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Not used for files"
 msgstr "Non utilisé pour les fichiers"
 
@@ -614,8 +603,6 @@ msgstr "Non utilisé pour les fichiers"
 msgid "Now playing"
 msgstr "En lecture"
 
-#: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Off"
 msgstr "Désactivé"
@@ -718,8 +705,7 @@ msgstr "Rétablir les paramètres par défaut ?"
 msgid "Restore defaults"
 msgstr "Rétablir les valeurs par défaut"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Resume"
 msgstr "Reprendre"
 
@@ -764,8 +750,7 @@ msgstr "Envoi de fichiers…"
 msgid "Settings"
 msgstr "Paramètres"
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/options.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/share.rs
 msgid "Share"
 msgstr "Partager"
@@ -788,7 +773,7 @@ msgstr ""
 msgid "Sharing could not be completed"
 msgstr "Le partage n’a pas pu aboutir"
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/wording.rs
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr ""
 "Le partage n’a pas pu aboutir. Ouvrez Détails pour en connaître la raison."
@@ -850,7 +835,6 @@ msgid "Stop the current sharing?"
 msgstr "Arrêter le partage en cours ?"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
-#: crates/nd-gui/src/app/service_link.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Arrêt…"
@@ -1007,8 +991,7 @@ msgstr ""
 msgid "Too many attempts. Wait a while and try again."
 msgstr "Trop de tentatives. Patientez un moment, puis réessayez."
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/share.rs
 msgid "Trust again"
 msgstr "Refaire confiance"
 

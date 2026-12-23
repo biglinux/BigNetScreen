@@ -42,7 +42,7 @@ msgstr "Informazioni su BigNetScreen"
 msgid "Add a folder"
 msgstr "Aggiungi una cartella"
 
-#: crates/nd-gui/src/pages/share.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/share.rs
 msgid "Address copied"
 msgstr "Indirizzo copiato"
 
@@ -104,12 +104,10 @@ msgstr "Il rilevamento automatico è disattivato"
 msgid "Available"
 msgstr "Disponibile"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Back 10 seconds"
 msgstr "Indietro di 10 secondi"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Balanced"
 msgstr "Bilanciato"
@@ -184,7 +182,6 @@ msgstr "I ricevitori Chromecast, DLNA e AirPlay sono nella rete locale"
 msgid "Clear queue"
 msgstr "Svuota la coda"
 
-#: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/app/dialogs.rs
 #: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/pages/options.rs
 msgid "Close"
 msgstr "Chiudi"
@@ -202,8 +199,7 @@ msgid "Connecting to the sharing service…"
 msgstr "Connessione al servizio di condivisione…"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/session.rs
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Connecting…"
 msgstr "Connessione…"
 
@@ -275,7 +271,7 @@ msgstr "Rilevamento e dispositivi"
 msgid "Discovery details"
 msgstr "Dettagli del rilevamento"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Discovery only"
 msgstr "Solo rilevamento"
 
@@ -312,7 +308,7 @@ msgstr "Tutto ciò che questo computer riproduce, notifiche incluse"
 msgid "Extra screen"
 msgstr "Schermo aggiuntivo"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Failed"
 msgstr "Non riuscito"
 
@@ -320,7 +316,6 @@ msgstr "Non riuscito"
 msgid "Files"
 msgstr "File"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Film"
 msgstr "Film"
@@ -353,8 +348,7 @@ msgstr ""
 "Dimentica il dispositivo memorizzato per questo ricevitore e fidati di "
 "quello che risponde successivamente"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Forward 10 seconds"
 msgstr "Avanti di 10 secondi"
 
@@ -429,7 +423,6 @@ msgid "Looking for receivers…"
 msgstr "Ricerca dei ricevitori…"
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Low"
 msgstr "Basso"
 
@@ -457,7 +450,6 @@ msgstr "Media (720p)"
 msgid "Microphone"
 msgstr "Microfono"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Microphone volume"
 msgstr "Volume del microfono"
@@ -564,8 +556,7 @@ msgstr ""
 msgid "Network response: {} ms. This is not the picture delay."
 msgstr "Risposta della rete: {} ms. Non è il ritardo dell’immagine."
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Next file"
 msgstr "File successivo"
 
@@ -577,8 +568,7 @@ msgstr "Nessuna musica in {}. Usa «Seleziona file» per sceglierla altrove."
 msgid "No photos in {}. Use “Select files” to pick them elsewhere."
 msgstr "Nessuna foto in {}. Usa «Seleziona file» per sceglierle altrove."
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "No receivers found"
 msgstr "Nessun ricevitore trovato"
 
@@ -586,7 +576,7 @@ msgstr "Nessun ricevitore trovato"
 msgid "No receivers yet"
 msgstr "Ancora nessun ricevitore"
 
-#: crates/nd-gui/src/pages/options.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/options.rs
 msgid "No sound"
 msgstr "Nessun audio"
 
@@ -595,7 +585,6 @@ msgid "No videos in {}. Use “Select files” to pick them elsewhere."
 msgstr "Nessun video in {}. Usa «Seleziona file» per sceglierli altrove."
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Not used for files"
 msgstr "Non usato per i file"
 
@@ -603,8 +592,6 @@ msgstr "Non usato per i file"
 msgid "Now playing"
 msgstr "In riproduzione"
 
-#: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Off"
 msgstr "Disattivato"
@@ -706,8 +693,7 @@ msgstr "Ripristinare le impostazioni predefinite?"
 msgid "Restore defaults"
 msgstr "Ripristina impostazioni predefinite"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Resume"
 msgstr "Riprendi"
 
@@ -750,8 +736,7 @@ msgstr "Invio di file in corso…"
 msgid "Settings"
 msgstr "Impostazioni"
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/options.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/share.rs
 msgid "Share"
 msgstr "Condividi"
@@ -772,7 +757,7 @@ msgstr "Condividi lo schermo con TV, proiettori e browser web"
 msgid "Sharing could not be completed"
 msgstr "Impossibile completare la condivisione"
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/wording.rs
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr ""
 "Impossibile completare la condivisione. Apri Dettagli per scoprire il motivo."
@@ -834,7 +819,6 @@ msgid "Stop the current sharing?"
 msgstr "Interrompere la condivisione in corso?"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
-#: crates/nd-gui/src/app/service_link.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Arresto…"
@@ -992,8 +976,7 @@ msgstr ""
 msgid "Too many attempts. Wait a while and try again."
 msgstr "Troppi tentativi. Attendi un po’ e riprova."
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/share.rs
 msgid "Trust again"
 msgstr "Fidati di nuovo"
 

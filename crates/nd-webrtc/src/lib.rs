@@ -179,6 +179,7 @@ impl WebRtcPublisher {
                         fps,
                         endpoint: None,
                         receivers: Some(session.receivers()),
+                        without_sound: false,
                     });
                 }
                 // The session holds the sender, so the count cannot close first.

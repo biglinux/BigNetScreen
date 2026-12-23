@@ -146,6 +146,8 @@ pub struct StreamLink {
     /// on the point-to-point protocols, where "streaming" already means one
     /// receiver is on the other end.
     pub receivers: Option<u32>,
+    /// There is sound to send and the receiver takes the picture alone.
+    pub without_sound: bool,
 }
 
 impl StreamLink {

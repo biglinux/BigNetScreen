@@ -132,7 +132,7 @@ pub async fn run_with_video(
     let audio = media.map_or_else(pipeline::AudioSource::detect, MediaPlayback::audio_source);
     let cfg = stream_config(size, audio).await?;
     let control = SocketAddr::new(receiver_ip, receiver_port);
-    show_link(status, &cfg, control);
+    show_link(status, &cfg, control, false);
     let mut stream = TsPipeline::build(&cfg, &video)?;
     if !prepare_file(media, stream.guard.pipeline(), &mut cancel).await? {
         return Ok(());
@@ -175,13 +175,19 @@ pub async fn run_with_video(
 
 /// Tells the interface what is sent, and where: the control address, which it
 /// measures the link against.
-pub(crate) fn show_link(status: &SinkStatus, cfg: &StreamConfig, control: SocketAddr) {
+pub(crate) fn show_link(
+    status: &SinkStatus,
+    cfg: &StreamConfig,
+    control: SocketAddr,
+    without_sound: bool,
+) {
     status.set_link(nd_core::sink::StreamLink {
         width: cfg.width,
         height: cfg.height,
         fps: cfg.fps,
         endpoint: Some(control),
         receivers: None,
+        without_sound,
     });
 }
 
