@@ -602,6 +602,30 @@ mod tests {
     }
 
     #[test]
+    fn only_our_app_ends_the_session() {
+        let app = LaunchedApp {
+            transport_id: "ours".into(),
+            session_id: "session".into(),
+        };
+        let failed = |source: &str, namespace: &str| CastEvent {
+            source_id: source.into(),
+            namespace: namespace.into(),
+            payload: json!({"type": "MEDIA_STATUS", "status": [{
+                "playerState": "IDLE", "idleReason": "ERROR",
+            }]}),
+        };
+        let outcome = receiver_event(Some(failed("ours", NS_MEDIA)), &app, None);
+        assert!(matches!(outcome, Some(Err(_))), "{outcome:?}");
+        for event in [
+            failed("another", NS_MEDIA),
+            failed("ours", "urn:x-cast:other"),
+        ] {
+            assert!(receiver_event(Some(event), &app, None).is_none());
+        }
+        assert!(matches!(receiver_event(None, &app, None), Some(Err(_))));
+    }
+
+    #[test]
     fn ordinary_media_status_passes() {
         let event = CastEvent {
             source_id: "transport-test".into(),

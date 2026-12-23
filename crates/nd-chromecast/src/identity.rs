@@ -266,6 +266,19 @@ mod tests {
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
+    /// Read as empty, it would trust any device again.
+    #[test]
+    fn unreadable_store_refuses_receivers() {
+        let (_store, path) = store("unreadable");
+        std::fs::create_dir_all(&path).unwrap();
+        assert!(check_in(&path, "tv", Some(b"key")).is_err());
+        assert!(check_in(&path, "tv", None).is_err());
+        assert!(forget_in(&path, "tv").is_err());
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, b"\xff\xfe").unwrap();
+        assert!(check_in(&path, "tv", Some(b"key")).is_err());
+    }
+
     #[test]
     fn forgotten_receiver_pins_next_key() {
         let (_store, path) = store("forget");

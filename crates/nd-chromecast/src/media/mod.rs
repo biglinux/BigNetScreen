@@ -757,6 +757,45 @@ mod tests {
     }
 
     #[test]
+    fn handed_over_urls_are_checked() {
+        let item = |uri: &str, content_type: &str, title: &str| {
+            MediaItem::url(uri.into(), content_type.into(), title.into(), false)
+        };
+        let good = "https://example.invalid/film";
+        for uri in [good, "http://192.0.2.1:8080/a?b=c"] {
+            assert!(item(uri, "video/mp4", "Film").is_ok(), "{uri}");
+        }
+        let long = |length| "a".repeat(length);
+        for (uri, content_type, title) in [
+            ("file:///etc/passwd", "video/mp4", "Film"),
+            ("rtsp://example.invalid/film", "video/mp4", "Film"),
+            ("https:///film", "video/mp4", "Film"),
+            ("film.mp4", "video/mp4", "Film"),
+            ("https://example.invalid/a\nb", "video/mp4", "Film"),
+            (&format!("{good}{}", long(8192)), "video/mp4", "Film"),
+            (good, "video", "Film"),
+            (good, "video/mp4\"", "Film"),
+            (good, "video/mp\u{e9}", "Film"),
+            (good, &format!("video/{}", long(128)), "Film"),
+            (good, "video/mp4", "Fi\nlm"),
+            (good, "video/mp4", &long(1025)),
+        ] {
+            let refused = item(uri, content_type, title);
+            assert!(refused.is_err(), "{uri:.60} {content_type:.60} {title:.60}");
+        }
+    }
+
+    #[tokio::test]
+    async fn queue_size_is_bounded() {
+        let start = |count| {
+            MediaSession::spawn(vec![fixture("a.mp4"); count], |_, _, _, _| async {}).is_ok()
+        };
+        assert!(!start(0));
+        assert!(start(nd_core::media::MAX_FILES));
+        assert!(!start(nd_core::media::MAX_FILES + 1));
+    }
+
+    #[test]
     fn remote_items_hide_url_credentials() {
         let remote = MediaItem::url(
             "https://example.invalid/radio?token=private".into(),

@@ -694,6 +694,47 @@ mod tests {
     }
 
     #[test]
+    fn reply_must_come_from_the_asked() {
+        let pending = Pending::default();
+        let (sender, mut answered) = oneshot::channel();
+        pending.lock().unwrap().insert(
+            7,
+            PendingReply {
+                namespace: NS_RECEIVER.into(),
+                source_id: PLATFORM_DEST.into(),
+                sender,
+            },
+        );
+        let reply = |source: &str, namespace: &str, id: i32| CastEvent {
+            source_id: source.into(),
+            namespace: namespace.into(),
+            payload: json!({"requestId": id}),
+        };
+        for stranger in [
+            reply("another-app", NS_RECEIVER, 7),
+            reply(PLATFORM_DEST, NS_MEDIA, 7),
+            reply(PLATFORM_DEST, NS_RECEIVER, 8),
+        ] {
+            assert!(deliver_reply(&pending, stranger).is_some());
+            assert!(answered.try_recv().is_err());
+        }
+        assert!(deliver_reply(&pending, reply(PLATFORM_DEST, NS_RECEIVER, 7)).is_none());
+        assert!(answered.try_recv().is_ok());
+    }
+
+    #[test]
+    fn launched_app_needs_both_ids() {
+        for (transport, session, accepted) in [("t", "s", true), ("", "s", false), ("t", "", false)]
+        {
+            let reply = json!({"status": {"applications": [
+                {"appId": "app", "transportId": transport, "sessionId": session},
+            ]}});
+            let app = LaunchedApp::from_launch_reply(&reply, "app");
+            assert_eq!(app.is_ok(), accepted, "{transport:?} {session:?}");
+        }
+    }
+
+    #[test]
     fn stop_confirmation_is_scoped() {
         let stopped = json!({"type":"RECEIVER_STATUS", "status":{"applications":[]}});
         assert!(session_absent(&stopped, "ours"));

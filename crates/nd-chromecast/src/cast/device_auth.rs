@@ -315,4 +315,33 @@ mod tests {
         );
         assert!(result.is_err(), "a malformed certificate was accepted");
     }
+
+    #[test]
+    fn chain_and_validity_are_checked() {
+        let verifier = CastCertVerifier(Arc::new(rustls::crypto::ring::default_provider()));
+        let receiver =
+            CertificateDer::from_slice(include_bytes!("../../tests/fixtures/test-receiver.der"));
+        let issuer = CertificateDer::from_slice(include_bytes!("../../tests/fixtures/test-ca.der"));
+        let stranger =
+            CertificateDer::from_slice(include_bytes!("../../tests/fixtures/test-device-a.der"));
+        let verdict = |root: &CertificateDer<'_>, now| {
+            verifier.verify_server_cert(
+                &receiver,
+                std::slice::from_ref(root),
+                &ServerName::try_from("192.168.0.1").unwrap(),
+                &[],
+                now,
+            )
+        };
+        assert!(verdict(&issuer, UnixTime::now()).is_ok());
+        assert!(
+            verdict(&stranger, UnixTime::now()).is_err(),
+            "not its issuer"
+        );
+        // The fixtures are valid from September 2026 to August 2126.
+        for (year, seconds) in [(2001, 1_000_000_000), (2128, 5_000_000_000)] {
+            let now = UnixTime::since_unix_epoch(std::time::Duration::from_secs(seconds));
+            assert!(verdict(&issuer, now).is_err(), "{year}");
+        }
+    }
 }

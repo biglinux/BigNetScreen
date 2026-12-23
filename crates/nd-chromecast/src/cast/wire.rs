@@ -177,6 +177,20 @@ mod tests {
                 .unwrap();
             assert!(read_message(&mut frame.as_slice()).await.is_err());
         }
+        let good = CastMessage::text(PLATFORM_DEST, SOURCE_ID, NS_RECEIVER, "{}");
+        let unnamed = CastMessage {
+            source_id: String::new(),
+            ..good.clone()
+        };
+        let newer = CastMessage {
+            protocol_version: 1,
+            ..good.clone()
+        };
+        for (message, accepted) in [(good, true), (unnamed, false), (newer, false)] {
+            let frame = message.to_frame().unwrap();
+            let read = read_message(&mut frame.as_slice()).await;
+            assert_eq!(read.is_ok(), accepted, "{message:?}");
+        }
     }
 
     #[test]
