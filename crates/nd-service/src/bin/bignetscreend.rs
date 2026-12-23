@@ -5,9 +5,9 @@
 //! work; `--foreground` only changes whether it exits when idle.
 
 use futures::StreamExt;
-use nd_service::dbus::{CALL_ON_ITS_WAY, Calls, idle_after};
+use nd_service::dbus::{Calls, idle_after};
 use std::process::ExitCode;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::signal::unix::{SignalKind, signal};
 
 const USAGE: &str = "\
@@ -137,7 +137,8 @@ async fn serve_until_over(
             // A service started later takes the name over; this one would
             // otherwise keep its sessions with no client able to reach it.
             Some(_) = name_lost.next() => {
-                let owner = bus.get_name_owner(nd_service::BUS_NAME.try_into()?).await;
+                let owner = bus.get_name_owner(nd_service::BUS_NAME.try_into()?);
+                let owner = calls.during(owner).await;
                 // It is also told of the name this service gave up and took back.
                 if owner.ok().as_ref() != connection.unique_name() {
                     tracing::info!("another service took the bus name over; stopping this one");
@@ -153,14 +154,7 @@ async fn serve_until_over(
                 return Ok(());
             }
             () = idle_after(engine.subscribe(), IDLE_GRACE), if !foreground => {
-                let now = Instant::now();
-                // The call that asked for a restart is no reason to stay.
-                let since = if engine.snapshot().restart_requested {
-                    now
-                } else {
-                    now.checked_sub(CALL_ON_ITS_WAY).unwrap_or(now)
-                };
-                match calls.release_name(connection, since).await {
+                match calls.release_name(connection).await {
                     Ok(false) => tracing::info!("called while leaving; staying"),
                     Ok(true) => {
                         tracing::info!("idle; exiting until something asks again");

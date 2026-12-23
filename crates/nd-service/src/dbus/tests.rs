@@ -405,30 +405,73 @@ async fn living_room() -> (
     (service, incoming, publisher)
 }
 
-/// The call is read from the bus and handled after the service went idle.
+/// Whether the service, idle on the bus, leaves after `called`.
+async fn leaves(calls: &mut Calls, service: &zbus::Connection) -> bool {
+    let leaving = calls.release_name(service);
+    tokio::time::timeout(Duration::from_secs(5), leaving)
+        .await
+        .expect("the bus answers")
+        .unwrap()
+}
+
+/// The engine has not heard of the call when the service goes idle, and with a
+/// restart asked for it goes idle again at once.
 #[tokio::test]
 #[ignore = "requires BNS_TEST_PRIVATE_BUS=1 and a private dbus-run-session"]
 async fn late_call_keeps_the_service() {
-    let (service, mut incoming, _snapshots) = living_room().await;
+    let (service, _incoming, _snapshots) = living_room().await;
     let bus = zbus::fdo::DBusProxy::new(&service).await.unwrap();
     let owner = async || bus.get_name_owner(BUS_NAME.try_into().unwrap()).await.ok();
     let mut calls = Calls::on(&service);
     let client = zbus::Connection::session().await.unwrap();
     let proxy = ServiceProxy::new(&client).await.unwrap();
-    let idle_since = std::time::Instant::now();
     proxy.keep_alive().await.unwrap();
-    assert!(matches!(incoming.recv().await, Some(Command::KeepAlive)));
-    let leaves = calls.release_name(&service, idle_since).await.unwrap();
-    assert!(!leaves);
+    proxy.restart_when_idle().await.unwrap();
+    let called = std::time::Instant::now();
+    assert!(!leaves(&mut calls, &service).await);
     assert_eq!(owner().await.as_ref(), service.unique_name());
+    // By now the engine has the call, or it never will.
+    assert!(called.elapsed() >= Duration::from_millis(900));
 
-    // A service that took the name meanwhile keeps it.
-    let taken = calls.release_name(&service, std::time::Instant::now());
-    assert!(taken.await.unwrap(), "no call since");
+    proxy.restart_when_idle().await.unwrap();
+    proxy.player_api().await.unwrap();
+    assert!(leaves(&mut calls, &service).await);
     assert_eq!(owner().await, None);
-    client.request_name(BUS_NAME).await.unwrap();
-    assert!(calls.release_name(&service, idle_since).await.unwrap());
-    assert_eq!(owner().await.as_ref(), client.unique_name());
+}
+
+/// More calls than the queue of a connection holds, all through the release.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires BNS_TEST_PRIVATE_BUS=1 and a private dbus-run-session"]
+async fn flood_of_calls_holds_no_answer() {
+    let (service, mut incoming, _snapshots) = living_room().await;
+    let answering = tokio::spawn(async move { while incoming.recv().await.is_some() {} });
+    let mut calls = Calls::on(&service);
+    let to = service.unique_name().unwrap().clone();
+    let client = zbus::Connection::session().await.unwrap();
+    let flood = tokio::spawn(async move {
+        loop {
+            let call = zbus::Message::method_call(OBJECT_PATH, "KeepAlive")
+                .destination(&to)
+                .interface(INTERFACE);
+            client.send(&call.build(&()).unwrap()).await.unwrap();
+        }
+    });
+    for _ in 0..3 {
+        // As if the last call were long past, to reach the release.
+        calls.last = None;
+        assert!(!leaves(&mut calls, &service).await);
+    }
+    // A service started meanwhile keeps the name.
+    service.release_name(BUS_NAME).await.unwrap();
+    let other = zbus::Connection::session().await.unwrap();
+    other.request_name(BUS_NAME).await.unwrap();
+    calls.last = None;
+    assert!(leaves(&mut calls, &service).await);
+    let bus = zbus::fdo::DBusProxy::new(&other).await.unwrap();
+    let owner = bus.get_name_owner(BUS_NAME.try_into().unwrap()).await;
+    assert_eq!(owner.ok().as_ref(), other.unique_name());
+    flood.abort();
+    answering.abort();
 }
 
 const FILE_START: (f64, bool, f64, bool, u32) = (1.0, true, 0.25, true, 720);

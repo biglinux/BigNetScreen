@@ -699,9 +699,10 @@ pub async fn serve(engine: engine::Handle) -> zbus::Result<zbus::Connection> {
 
 /// How long a call may take to reach the engine: `Cast` first asks the bus who
 /// called.
-pub const CALL_ON_ITS_WAY: std::time::Duration = std::time::Duration::from_secs(1);
+const CALL_ON_ITS_WAY: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// The calls that arrive on the service's connection.
+/// The calls to the service that arrive on its connection. Every wait goes on
+/// reading them: a full queue would hold back the bus's answers.
 pub struct Calls {
     messages: zbus::MessageStream,
     last: Option<std::time::Instant>,
@@ -722,49 +723,65 @@ impl Calls {
         }
     }
 
+    /// Follows the calls while `work` runs.
+    pub async fn during<T>(&mut self, work: impl Future<Output = T>) -> T {
+        let mut work = std::pin::pin!(work);
+        loop {
+            tokio::select! {
+                done = &mut work => return done,
+                Some(Ok(message)) = self.messages.next() => self.note(&message),
+            }
+        }
+    }
+
+    /// Reading a property or asking for a restart is no reason to stay.
     fn note(&mut self, message: &zbus::Message) {
-        if message.message_type() == zbus::message::Type::MethodCall {
+        let header = message.header();
+        if message.message_type() == zbus::message::Type::MethodCall
+            && header.interface().is_none_or(|name| name == INTERFACE)
+            && header.member().is_none_or(|name| name != "RestartWhenIdle")
+        {
             self.last = Some(std::time::Instant::now());
         }
     }
 
+    /// The time left for the last call to reach the engine.
+    fn on_its_way(&self) -> Option<std::time::Duration> {
+        CALL_ON_ITS_WAY
+            .checked_sub(self.last?.elapsed())
+            .filter(|rest| !rest.is_zero())
+    }
+
     /// Gives the bus name up, for the next call to start another service, and
-    /// tells whether this one can leave. One called from `since` on takes the
-    /// name back and stays: leaving would end what the call is starting.
+    /// tells whether this one can leave. It stays for a call on its way to the
+    /// engine: leaving would end what the call is starting.
     ///
     /// # Errors
     ///
     /// The bus's, when it can neither release the name nor give it back.
-    pub async fn release_name(
-        &mut self,
-        connection: &zbus::Connection,
-        since: std::time::Instant,
-    ) -> zbus::Result<bool> {
-        let mut release = std::pin::pin!(connection.release_name(BUS_NAME));
-        loop {
-            tokio::select! {
-                released = &mut release => {
-                    released?;
-                    break;
-                }
-                // A full queue would hold the bus's answer back.
-                Some(Ok(message)) = self.messages.next() => self.note(&message),
+    pub async fn release_name(&mut self, connection: &zbus::Connection) -> zbus::Result<bool> {
+        if self.on_its_way().is_none() {
+            self.during(connection.release_name(BUS_NAME)).await?;
+            // The bus delivers in order: every call to the name is here by now.
+            while let Some(Some(Ok(message))) = self.messages.next().now_or_never() {
+                self.note(&message);
+            }
+            if self.on_its_way().is_none() {
+                return Ok(true);
+            }
+            let flags = RequestNameFlags::ALLOW_REPLACEMENT | RequestNameFlags::DO_NOT_QUEUE;
+            let taken_back = connection.request_name_with_flags(BUS_NAME, flags);
+            match self.during(taken_back).await {
+                Ok(_) => {}
+                // A service just started has it, and clients reach only that one.
+                Err(zbus::Error::NameTaken) => return Ok(true),
+                Err(err) => return Err(err),
             }
         }
-        // The bus delivers in order: every call to the name is here by now.
-        while let Some(Some(Ok(message))) = self.messages.next().now_or_never() {
-            self.note(&message);
+        if let Some(rest) = self.on_its_way() {
+            let _ = tokio::time::timeout(rest, self.follow()).await;
         }
-        if self.last.is_none_or(|last| last < since) {
-            return Ok(true);
-        }
-        let flags = RequestNameFlags::ALLOW_REPLACEMENT | RequestNameFlags::DO_NOT_QUEUE;
-        match connection.request_name_with_flags(BUS_NAME, flags).await {
-            Ok(_) => Ok(false),
-            // A service just started has it, and clients reach only that one.
-            Err(zbus::Error::NameTaken) => Ok(true),
-            Err(err) => Err(err),
-        }
+        Ok(false)
     }
 }
 
