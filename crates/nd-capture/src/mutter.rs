@@ -27,6 +27,7 @@ use zbus::Connection;
 use zbus::{OwnedObjectPath, Variant};
 
 use nd_core::capture::{CaptureBackend, CaptureSource, SourceType};
+use nd_core::pipeline::PipelineGuard;
 use nd_core::{NdError, Result};
 
 use crate::cap_err;
@@ -121,8 +122,10 @@ struct ActiveSession {
     /// Keeps the virtual stream consumed. The screen exists only while someone
     /// is reading it, so a `fakesink` holds it open while the real pipeline
     /// reads the monitor stream.
-    keep_alive: Option<gstreamer::Pipeline>,
-    virtual_connector: Option<String>,
+    keep_alive: Option<PipelineGuard>,
+    /// The extra screen, once it stands beside the person's own layout:
+    /// before that, what the desktop shows is the compositor's default.
+    placed_connector: Option<String>,
 }
 
 impl ActiveSession {
@@ -132,7 +135,7 @@ impl ActiveSession {
             session,
             virtual_session: None,
             keep_alive: None,
-            virtual_connector: None,
+            placed_connector: None,
         }
     }
 }
@@ -272,7 +275,7 @@ impl MutterBackend {
         *self.layout.lock().await = layout_before.clone();
         let keep_alive = keep_virtual_stream_alive(node_id).await?;
         if let Some(active) = self.active.lock().await.as_mut() {
-            active.keep_alive = Some(keep_alive.clone());
+            active.keep_alive = Some(keep_alive);
         }
 
         let connector = crate::display_config::wait_for_virtual_connector(
@@ -286,18 +289,18 @@ impl MutterBackend {
                 "the virtual monitor never appeared in the display configuration".into(),
             )
         })?;
-        if let Some(layout) = layout_before {
-            arrange_virtual_screen(&conn, &connector, &layout).await;
+        if let Some(layout) = layout_before
+            && arrange_virtual_screen(&conn, &connector, &layout).await
+            && let Some(active) = self.active.lock().await.as_mut()
+        {
+            active.placed_connector = Some(connector.clone());
         }
 
         let (monitor_session, monitor_node) = self.open_monitor(&conn, &connector).await?;
-        *self.active.lock().await = Some(ActiveSession {
-            conn,
-            session: monitor_session,
-            virtual_session: Some(session_path),
-            keep_alive: Some(keep_alive),
-            virtual_connector: Some(connector.clone()),
-        });
+        if let Some(active) = self.active.lock().await.as_mut() {
+            active.session = monitor_session;
+            active.virtual_session = Some(session_path);
+        }
 
         tracing::info!(
             node_id = monitor_node,
@@ -414,7 +417,7 @@ async fn start_and_wait_for_node(
 /// A virtual monitor exists only while something consumes its stream. The
 /// caller reads the monitor stream instead, so without this the screen would
 /// vanish the moment it was created.
-async fn keep_virtual_stream_alive(node_id: u32) -> Result<gstreamer::Pipeline> {
+async fn keep_virtual_stream_alive(node_id: u32) -> Result<PipelineGuard> {
     let source = crate::pipeline_source(node_id);
     // Without `videoconvert` the pipeline fails to negotiate and
     // `gstpipewiresrc` reports "target not found". `videorate drop-only` in
@@ -433,22 +436,22 @@ async fn keep_virtual_stream_alive(node_id: u32) -> Result<gstreamer::Pipeline> 
     let mut last = String::new();
     for attempt in 1..=KEEP_ALIVE_ATTEMPTS {
         let (pipeline, _events) = nd_core::pipeline::build_pipeline(&desc, 0)?;
-        let starting = pipeline.clone();
+        // The guard goes into the task and comes back in its result, so a
+        // capture cancelled meanwhile still stops the pipeline.
+        let guard = PipelineGuard::new(pipeline);
         let started = tokio::task::spawn_blocking(move || {
             // `set_state` returning Ok only means the change was accepted;
             // asking for the state waits for it to happen, or to fail.
-            let started = starting
+            let starting = guard.pipeline();
+            starting
                 .set_state(gstreamer::State::Playing)
-                .and_then(|_| starting.state(gstreamer::ClockTime::from_seconds(3)).0);
-            if started.is_err() {
-                let _ = starting.set_state(gstreamer::State::Null);
-            }
-            started
+                .and_then(|_| starting.state(gstreamer::ClockTime::from_seconds(3)).0)
+                .map(|_| guard)
         })
         .await
         .map_err(cap_err)?;
         match started {
-            Ok(_) => return Ok(pipeline),
+            Ok(guard) => return Ok(guard),
             Err(err) => last = err.to_string(),
         }
         tracing::debug!(attempt, %last, "the virtual stream is not connectable yet");
@@ -461,16 +464,17 @@ async fn keep_virtual_stream_alive(node_id: u32) -> Result<gstreamer::Pipeline> 
 }
 
 /// Puts the new screen to the right of the saved layout, at its preferred
-/// mode, leaving the existing monitors' mode and scale as they were.
+/// mode, leaving the existing monitors' mode and scale as they were. Whether
+/// the compositor took it.
 async fn arrange_virtual_screen(
     conn: &Connection,
     connector: &str,
     layout: &crate::display_config::LayoutSnapshot,
-) {
+) -> bool {
     let Some((mode_id, width, height)) =
         crate::display_config::preferred_mode(conn, connector).await
     else {
-        return;
+        return false;
     };
     if width < 640 || height < 480 {
         tracing::warn!(
@@ -481,12 +485,18 @@ async fn arrange_virtual_screen(
         );
     }
     match layout.extend_with(conn, connector, &mode_id).await {
-        Ok(()) => tracing::info!(
-            %connector, width, height,
-            "extra screen placed to the right; the existing monitors keep \
-             their own mode and scale"
-        ),
-        Err(err) => tracing::warn!(%err, "could not arrange the extra screen"),
+        Ok(()) => {
+            tracing::info!(
+                %connector, width, height,
+                "extra screen placed to the right; the existing monitors keep \
+                 their own mode and scale"
+            );
+            true
+        }
+        Err(err) => {
+            tracing::warn!(%err, "could not arrange the extra screen");
+            false
+        }
     }
 }
 
@@ -557,7 +567,7 @@ impl CaptureBackend for MutterBackend {
         };
         let saved = self.layout.lock().await.take();
         // What the person rearranged during the capture is kept.
-        let rearranged = match &active.virtual_connector {
+        let rearranged = match &active.placed_connector {
             Some(connector) => crate::display_config::LayoutSnapshot::capture(&active.conn)
                 .await
                 .and_then(|current| current.without(connector)),
@@ -576,7 +586,7 @@ impl CaptureBackend for MutterBackend {
         // them first would remove the screen out from under the session that
         // was recording it.
         if let Some(keep_alive) = active.keep_alive
-            && let Err(err) = keep_alive.set_state(gstreamer::State::Null)
+            && let Err(err) = tokio::task::spawn_blocking(move || drop(keep_alive)).await
         {
             tracing::warn!(%err, "the virtual screen keep-alive did not stop");
         }

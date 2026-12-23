@@ -26,11 +26,14 @@ use nd_core::{NdError, Result};
 /// desktop is laid out after the session ends.
 const METHOD_TEMPORARY: u32 = 1;
 
+/// How many times to try placing the extra screen.
+const EXTEND_ATTEMPTS: u32 = 3;
+
 /// How many times to retry restoring the layout.
 const RESTORE_ATTEMPTS: u32 = 8;
 
-/// The wait between restore attempts, while the monitor set settles.
-const RESTORE_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
+/// The wait between attempts, while the monitor set settles.
+const RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
 
 #[zbus::proxy(
     interface = "org.gnome.Mutter.DisplayConfig",
@@ -225,13 +228,6 @@ impl LayoutSnapshot {
             .await
             .map_err(|e| NdError::Capture(e.to_string()))?;
 
-        // The serial changed when the monitor set changed; a stale one is
-        // rejected outright.
-        let (serial, ..) = proxy
-            .get_current_state()
-            .await
-            .map_err(|e| NdError::Capture(e.to_string()))?;
-
         let mut logical = self.logical.clone();
         logical.push((
             self.right_corner.0,
@@ -246,10 +242,26 @@ impl LayoutSnapshot {
             )],
         ));
 
-        proxy
-            .apply_monitors_config(serial, METHOD_TEMPORARY, &logical, self.properties())
-            .await
-            .map_err(|e| NdError::Capture(format!("could not arrange the extra screen: {e}")))
+        let mut last = String::new();
+        for attempt in 1..=EXTEND_ATTEMPTS {
+            // A serial from before the monitor set last changed is refused.
+            let (serial, ..) = proxy
+                .get_current_state()
+                .await
+                .map_err(|e| NdError::Capture(e.to_string()))?;
+            match proxy
+                .apply_monitors_config(serial, METHOD_TEMPORARY, &logical, self.properties())
+                .await
+            {
+                Ok(()) => return Ok(()),
+                Err(err) => last = err.to_string(),
+            }
+            tracing::debug!(attempt, %last, "the extra screen was not placed; retrying");
+            tokio::time::sleep(RETRY_DELAY).await;
+        }
+        Err(NdError::Capture(format!(
+            "could not arrange the extra screen: {last}"
+        )))
     }
 
     /// Puts the arrangement back exactly as it was.
@@ -289,7 +301,7 @@ impl LayoutSnapshot {
                 // Let that transient topology settle before treating it as a
                 // physical hotplug and preserving the compositor's layout.
                 if attempt < RESTORE_ATTEMPTS {
-                    tokio::time::sleep(RESTORE_RETRY_DELAY).await;
+                    tokio::time::sleep(RETRY_DELAY).await;
                     continue;
                 }
                 tracing::info!("monitor topology changed; preserving the compositor layout");
@@ -304,7 +316,7 @@ impl LayoutSnapshot {
                 Err(err) => {
                     last = err.to_string();
                     tracing::debug!(attempt, %err, "layout restore rejected; retrying");
-                    tokio::time::sleep(RESTORE_RETRY_DELAY).await;
+                    tokio::time::sleep(RETRY_DELAY).await;
                 }
             }
         }
@@ -380,7 +392,7 @@ fn logical_width(
 /// well after `Start` returns. Looking right away finds nothing.
 ///
 /// There is no API that reports the connector, so it is found by elimination:
-/// the one that was not there before.
+/// the virtual one that was not there before.
 pub async fn wait_for_virtual_connector(
     conn: &Connection,
     before: &[String],
@@ -400,9 +412,7 @@ pub async fn wait_for_virtual_connector(
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
         if let Ok(connected) = connectors(conn).await
-            && let Some(found) = connected
-                .into_iter()
-                .find(|connector| !before.contains(connector))
+            && let Some(found) = new_virtual_connector(connected, before)
         {
             return Some(found);
         }
@@ -423,6 +433,14 @@ pub async fn wait_for_virtual_connector(
             None => tokio::time::sleep(std::time::Duration::from_millis(250)).await,
         }
     }
+}
+
+/// Mutter names its virtual outputs `Meta-N`. A cable plugged in meanwhile
+/// brings another name: a screen nobody chose to share.
+fn new_virtual_connector(connected: Vec<String>, before: &[String]) -> Option<String> {
+    connected
+        .into_iter()
+        .find(|connector| connector.starts_with("Meta-") && !before.contains(connector))
 }
 
 /// The connector of the monitor GNOME considers primary.
@@ -519,6 +537,19 @@ mod tests {
         assert_eq!(logical_width(&monitors, &assigned, 2.0, 1, 2), Some(1080));
         assert_eq!(logical_width(&monitors, &assigned, 2.0, 0, 1), Some(960));
         assert_eq!(logical_width(&monitors, &assigned, 0.0, 0, 1), None);
+    }
+
+    #[test]
+    fn plugged_screen_is_no_virtual_one() {
+        let names = |names: &[&str]| names.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let before = names(&["eDP-1", "Meta-0"]);
+        let plugged = names(&["eDP-1", "Meta-0", "HDMI-1"]);
+        assert_eq!(new_virtual_connector(plugged, &before), None);
+        let created = names(&["eDP-1", "Meta-0", "HDMI-1", "Meta-1"]);
+        assert_eq!(
+            new_virtual_connector(created, &before).as_deref(),
+            Some("Meta-1")
+        );
     }
 
     #[test]
