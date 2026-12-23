@@ -285,20 +285,33 @@ mod tests {
     #[test]
     fn picture_keeps_its_size_and_shape() {
         assert!(available());
-        // The test source draws 320x240 in square pixels.
-        for (target, sent) in [
-            (VideoTarget::UpTo((1280, 720)), (320, 240)),
-            (VideoTarget::Exact((640, 360)), (640, 360)),
+        let ceiling = VideoTarget::UpTo((1280, 720));
+        let frame = VideoTarget::Exact((640, 360));
+        // A picture of 320x240, in pixels as wide as given, and its shape.
+        for (pixel, target, size, shape) in [
+            ("1/1", ceiling, Some((320, 240)), (4, 3)),
+            ("4/3", ceiling, None, (16, 9)),
+            ("4/3", frame, Some((640, 360)), (16, 9)),
         ] {
+            let source = format!(
+                "videotestsrc is-live=true ! \
+                 video/x-raw,width=320,height=240,pixel-aspect-ratio={pixel}"
+            );
             let desc = description(&pipeline::VideoSource::Test, None, target, 30)
-                .replace("ndisink", "fakesink");
+                .replace("ndisink", "fakesink")
+                .replace("videotestsrc is-live=true", &source);
             let built = gst::parse::launch(&desc).expect(&desc);
             let guard = PipelineGuard::new(built.downcast().unwrap());
             let running = guard.pipeline();
             running.set_state(gst::State::Playing).unwrap();
             let (started, ..) = running.state(gst::ClockTime::from_seconds(10));
             started.expect("the picture flows");
-            assert_eq!(pipeline::negotiated_video_size(running), Some(sent));
+            let sent = pipeline::negotiated_video_size(running).unwrap();
+            assert!(size.is_none_or(|size| size == sent), "{sent:?}");
+            assert!(
+                (sent.0 * shape.1).abs_diff(sent.1 * shape.0) < 32,
+                "{sent:?}"
+            );
             let scaled = running.by_name(SCALE_CAPS).unwrap().static_pad("src");
             let caps = scaled.unwrap().current_caps().unwrap();
             assert_eq!(
