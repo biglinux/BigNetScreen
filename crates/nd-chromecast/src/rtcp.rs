@@ -112,6 +112,51 @@ enum ReceiverPacket {
     Other(u8),
 }
 
+/// Whether a block has the length its kind and its own counts call for.
+fn has_its_length(block: &[u8]) -> bool {
+    let (kind, count) = (block[1], usize::from(block[0] & 0x1f));
+    let minimum = match kind {
+        PT_SENDER_REPORT => 28 + 24 * count,
+        PT_RECEIVER_REPORT => 8 + 24 * count,
+        PT_APPLICATION_DEFINED => 12,
+        PT_PAYLOAD_SPECIFIC | 205 => 12,
+        PT_EXTENDED_REPORTS => 8,
+        _ => 4,
+    };
+    if block.len() < minimum {
+        return false;
+    }
+    match kind {
+        PT_PAYLOAD_SPECIFIC if count == 1 => block.len() == 12,
+        PT_PAYLOAD_SPECIFIC
+            if count == 15 && block.get(12..16) == Some(CAST_IDENTIFIER.as_slice()) =>
+        {
+            block.len() >= 20 && block.len() >= 20 + usize::from(block[17]) * 4
+        }
+        PT_EXTENDED_REPORTS => extended_reports_fit(&block[8..]),
+        _ => true,
+    }
+}
+
+/// Whether the reports of an extended report block fill it exactly.
+fn extended_reports_fit(mut reports: &[u8]) -> bool {
+    while !reports.is_empty() {
+        let Some(&[kind, _, high, low]) = reports.first_chunk() else {
+            return false;
+        };
+        let size = (usize::from(u16::from_be_bytes([high, low])) + 1) * 4;
+        // Receiver Reference Time Report
+        if kind == 4 && size != 12 {
+            return false;
+        }
+        let Some(rest) = reports.get(size..) else {
+            return false;
+        };
+        reports = rest;
+    }
+    true
+}
+
 /// The blocks of a compound datagram, or `None` unless the whole datagram is
 /// valid: a valid prefix followed by a truncated block must not acknowledge
 /// frames or request IDRs. The slices exclude RTCP padding, legal only on the
@@ -140,40 +185,8 @@ fn validated_blocks(packet: &[u8]) -> Option<Vec<&[u8]>> {
             }
             block = &block[..block.len() - padding];
         }
-        let count = usize::from(header[0] & 0x1f);
-        let minimum = match header[1] {
-            PT_SENDER_REPORT => 28 + 24 * count,
-            PT_RECEIVER_REPORT => 8 + 24 * count,
-            PT_APPLICATION_DEFINED => 12,
-            PT_PAYLOAD_SPECIFIC | 205 => 12,
-            PT_EXTENDED_REPORTS => 8,
-            _ => 4,
-        };
-        if block.len() < minimum {
+        if !has_its_length(block) {
             return None;
-        }
-        if header[1] == PT_PAYLOAD_SPECIFIC && count == 1 && block.len() != 12 {
-            return None;
-        }
-        if header[1] == PT_PAYLOAD_SPECIFIC
-            && count == 15
-            && block.get(12..16) == Some(CAST_IDENTIFIER.as_slice())
-            && (block.len() < 20 || block.len() < 20 + usize::from(block[17]) * 4)
-        {
-            return None;
-        }
-        if header[1] == PT_EXTENDED_REPORTS {
-            let mut pos = 8;
-            while pos < block.len() {
-                let xr = block.get(pos..pos + 4)?;
-                let size = (usize::from(u16::from_be_bytes([xr[2], xr[3]])) + 1) * 4;
-                block.get(pos..pos + size)?;
-                if xr[0] == 4 && size != 12 {
-                    // Receiver Reference Time Report
-                    return None;
-                }
-                pos += size;
-            }
         }
         blocks.push(block);
         offset = end;

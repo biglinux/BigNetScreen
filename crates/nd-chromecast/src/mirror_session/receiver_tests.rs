@@ -7,7 +7,9 @@ use crate::cast::test_receiver::TestReceiver;
 use crate::mirror::NS_WEBRTC;
 use nd_core::media::FilePlaybackControl;
 use serde_json::{Value, json};
-use std::sync::atomic::AtomicUsize;
+use std::net::{Ipv4Addr, UdpSocket};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Held by each test that starts a session's threads: one of them counts the
 /// threads of the process.
@@ -36,13 +38,6 @@ fn answer_to(streams: usize, offer: &Value, port: u16, constraints: Value) -> Va
     })
 }
 
-async fn mirroring_app(receiver: &TestReceiver, name: &str) -> (CastChannel, LaunchedApp) {
-    let (ip, port) = (receiver.address.ip(), receiver.address.port());
-    let channel = CastChannel::connect_to(ip, port, name).await.unwrap();
-    let app = channel.launch(MIRRORING_APP_ID).await.unwrap();
-    (channel, app)
-}
-
 #[tokio::test]
 async fn only_the_apps_answer_counts() {
     let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -52,7 +47,7 @@ async fn only_the_apps_answer_counts() {
         Some(answer(offer, 2_000, Value::Null))
     })
     .await;
-    let (channel, app) = mirroring_app(&receiver, "mirror-stranger").await;
+    let (channel, app) = receiver.open(MIRRORING_APP_ID).await;
     let forged = json!({"offer": {"supportedStreams": [{}, {}]}, "seqNum": 1});
     receiver.say_as(CastEvent {
         source_id: "another-app".into(),
@@ -63,7 +58,7 @@ async fn only_the_apps_answer_counts() {
     assert_eq!(session.unwrap().target(), (ip, 2_000));
 
     let receiver = TestReceiver::start("mirror-closed", |_| None).await;
-    let (channel, app) = mirroring_app(&receiver, "mirror-closed").await;
+    let (channel, app) = receiver.open(MIRRORING_APP_ID).await;
     receiver.close_app();
     let session = mirror::negotiate(&channel, &app, ip, &cfg, 1).await;
     assert!(matches!(session, Err(NdError::Protocol(_))), "{session:?}");
@@ -73,7 +68,7 @@ async fn only_the_apps_answer_counts() {
         Some(json!({"type": "ANSWER_ERROR", "seqNum": 1}))
     })
     .await;
-    let (channel, app) = mirroring_app(&receiver, "mirror-refused").await;
+    let (channel, app) = receiver.open(MIRRORING_APP_ID).await;
     let session = mirror::negotiate(&channel, &app, ip, &cfg, 1).await;
     let Err(NdError::Unsupported(reason)) = session else {
         panic!("{session:?}");
@@ -141,7 +136,7 @@ async fn local_receiver(identity: &'static str, channels: u32) -> (TestReceiver,
 async fn picture_alone_reaches_the_receiver() {
     let _alone = ONE_SESSION.lock().await;
     let (receiver, _) = local_receiver("mirror-picture", 1).await;
-    let (channel, app) = mirroring_app(&receiver, "mirror-picture").await;
+    let (channel, app) = receiver.open(MIRRORING_APP_ID).await;
 
     let video = pipeline::VideoSource::Test;
     let size = (320, 240);
@@ -199,12 +194,11 @@ async fn picture_alone_reaches_the_receiver() {
 /// the session ends.
 async fn mirror_file(
     receiver: &TestReceiver,
-    identity: &str,
     path: std::path::PathBuf,
     control: &FilePlaybackControl,
 ) -> Result<()> {
     use nd_core::media::{MediaKind, MediaSource, TrackChoice};
-    let (channel, app) = mirroring_app(receiver, identity).await;
+    let (channel, app) = receiver.open(MIRRORING_APP_ID).await;
     let size = (320, 240);
     let source = nd_core::capture::CaptureSource::media_file(
         nd_core::capture::MediaPlayback {
@@ -244,7 +238,7 @@ async fn picture_alone_plays_the_film_out() {
     let film = crate::session::tests::test_film("mirror-film", 2, 4);
     let (receiver, _) = local_receiver("mirror-film-receiver", 0).await;
     let control = FilePlaybackControl::default();
-    let ended = mirror_file(&receiver, "mirror-film-receiver", film.clone(), &control).await;
+    let ended = mirror_file(&receiver, film.clone(), &control).await;
     std::fs::remove_dir_all(film.parent().unwrap()).unwrap();
     ended.unwrap();
     assert!(control.played_to_end());
@@ -258,7 +252,7 @@ async fn film_keeps_its_sound() {
     let film = crate::session::tests::test_film("mirror-sound", 1, 1);
     let (receiver, _) = local_receiver("mirror-sound-receiver", 1).await;
     let control = FilePlaybackControl::default();
-    let ended = mirror_file(&receiver, "mirror-sound-receiver", film.clone(), &control).await;
+    let ended = mirror_file(&receiver, film.clone(), &control).await;
     std::fs::remove_dir_all(film.parent().unwrap()).unwrap();
     assert!(ended.as_ref().is_err_and(is_unsupported), "{ended:?}");
 }
@@ -271,7 +265,7 @@ async fn seek_brings_ended_picture_back() {
     let film = crate::session::tests::test_film("mirror-ended", 1, 4);
     let (receiver, pictures) = local_receiver("mirror-ended-receiver", 2).await;
     let control = FilePlaybackControl::default();
-    let session = mirror_file(&receiver, "mirror-ended-receiver", film.clone(), &control);
+    let session = mirror_file(&receiver, film.clone(), &control);
     let person = async {
         while control.state().seconds < 2.0 {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -306,7 +300,7 @@ async fn failed_capture_offers_nothing() {
     std::fs::write(&film, b"not a film").unwrap();
     let (receiver, _) = local_receiver("mirror-no-film", 1).await;
     let control = FilePlaybackControl::default();
-    let ended = mirror_file(&receiver, "mirror-no-film", film, &control).await;
+    let ended = mirror_file(&receiver, film, &control).await;
     std::fs::remove_dir_all(folder).unwrap();
     assert!(matches!(ended, Err(NdError::Gst(_))), "{ended:?}");
     assert!(receiver.heard().is_empty(), "{:?}", receiver.heard());

@@ -234,8 +234,8 @@ impl Answer {
     }
 }
 
-/// Parses the receiver's ANSWER.
-pub(crate) fn parse_answer(payload: &Value, seq_num: i64) -> Result<Answer> {
+/// The `answer` of a message that accepts the offer sent as `seq_num`.
+fn accepted_answer(payload: &Value, seq_num: i64) -> Result<&Value> {
     let kind = payload.get("type").and_then(Value::as_str).unwrap_or("");
     if kind != "ANSWER" {
         return Err(NdError::Protocol(format!(
@@ -259,10 +259,14 @@ pub(crate) fn parse_answer(payload: &Value, seq_num: i64) -> Result<Answer> {
         _ => return Err(NdError::Protocol("ANSWER has no valid result".into())),
     }
 
-    let answer = payload
+    payload
         .get("answer")
-        .ok_or_else(|| NdError::Protocol("ANSWER without the `answer` field".into()))?;
+        .ok_or_else(|| NdError::Protocol("ANSWER without the `answer` field".into()))
+}
 
+/// Parses the receiver's ANSWER.
+pub(crate) fn parse_answer(payload: &Value, seq_num: i64) -> Result<Answer> {
+    let answer = accepted_answer(payload, seq_num)?;
     let udp_port = answer
         .get("udpPort")
         .and_then(Value::as_u64)

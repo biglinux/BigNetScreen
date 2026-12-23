@@ -23,6 +23,8 @@
 //! Google's own open source, which is the reference used here.
 
 use std::net::IpAddr;
+#[cfg(test)]
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -277,70 +279,42 @@ impl Negotiated {
     }
 }
 
+#[cfg(test)]
+impl Negotiated {
+    /// A session with the receiver at `target`, which accepted the first
+    /// tracks of the offer, one for each of its own `ssrcs`.
+    pub(crate) fn accepting(cfg: &MirrorConfig, target: SocketAddr, ssrcs: &[u32]) -> Self {
+        let (_, offer) = build_offer(cfg, 1).unwrap();
+        Self {
+            receiver_ip: target.ip(),
+            answer: Answer {
+                udp_port: target.port(),
+                send_indexes: (0..).take(ssrcs.len()).collect(),
+                ssrcs: ssrcs.to_vec(),
+                video_limits: None,
+                audio_limits: None,
+            },
+            offer,
+        }
+    }
+}
+
 /// Builds the offer's JSON.
 ///
 /// The field names follow what Open Screen serialises; the receiver is picky
 /// and silently ignores a malformed offer.
 pub(crate) fn build_offer(cfg: &MirrorConfig, seq_num: i64) -> Result<(Value, Offer)> {
-    let mut streams = Vec::new();
-    let mut json_streams = Vec::new();
-
-    let video_keys = StreamKeys::random()?;
     // Match Open Screen's priority ranges without reusing constants between
     // sessions. SSRCs identify streams; unlike AES keys they need no secrecy.
     let [v0, v1, v2, v3, a0, a1, a2, a3, ..] = random_bytes()?;
     let video_ssrc = 50_001 + u32::from_be_bytes([v0, v1, v2, v3]) % 50_000;
-    json_streams.push(json!({
-        "index": 0,
-        "type": "video_source",
-        "codecName": "h264",
-        "rtpProfile": "cast",
-        "rtpPayloadType": RTP_PAYLOAD_H264,
-        "ssrc": video_ssrc,
-        "targetDelay": cfg.target_delay_ms,
-        "aesKey": video_keys.key_hex(),
-        "aesIvMask": video_keys.iv_hex(),
-        "timeBase": format!("1/{VIDEO_TIME_BASE}"),
-        "maxFrameRate": format!("{}/1", cfg.fps),
-        "maxBitRate": cfg.max_bitrate,
-        "receiverRtcpEventLog": true,
-        "resolutions": [{ "width": cfg.width, "height": cfg.height }],
-    }));
-    streams.push(OfferedStream {
-        index: 0,
-        ssrc: video_ssrc,
-        payload_type: RTP_PAYLOAD_H264,
-        keys: video_keys,
-        is_video: true,
-    });
+    let audio_ssrc = 1 + u32::from_be_bytes([a0, a1, a2, a3]) % 50_000;
 
+    let mut offered = vec![offer_video(cfg, video_ssrc)?];
     if cfg.with_audio {
-        let audio_keys = StreamKeys::random()?;
-        let audio_ssrc = 1 + u32::from_be_bytes([a0, a1, a2, a3]) % 50_000;
-        json_streams.push(json!({
-            "index": 1,
-            "type": "audio_source",
-            "codecName": "opus",
-            "rtpProfile": "cast",
-            "rtpPayloadType": RTP_PAYLOAD_OPUS,
-            "ssrc": audio_ssrc,
-            "targetDelay": cfg.target_delay_ms,
-            "aesKey": audio_keys.key_hex(),
-            "aesIvMask": audio_keys.iv_hex(),
-            "timeBase": format!("1/{AUDIO_TIME_BASE}"),
-            "receiverRtcpEventLog": true,
-            "bitRate": OPUS_BITRATE,
-            "channels": OPUS_CHANNELS,
-            "sampleRate": AUDIO_TIME_BASE,
-        }));
-        streams.push(OfferedStream {
-            index: 1,
-            ssrc: audio_ssrc,
-            payload_type: RTP_PAYLOAD_OPUS,
-            keys: audio_keys,
-            is_video: false,
-        });
+        offered.push(offer_audio(cfg, audio_ssrc)?);
     }
+    let (json_streams, streams): (Vec<Value>, Vec<OfferedStream>) = offered.into_iter().unzip();
 
     let payload = json!({
         "type": "OFFER",
@@ -360,6 +334,64 @@ pub(crate) fn build_offer(cfg: &MirrorConfig, seq_num: i64) -> Result<(Value, Of
             target_delay_ms: cfg.target_delay_ms,
         },
     ))
+}
+
+/// The video stream as the offer lists it, and as it is kept.
+fn offer_video(cfg: &MirrorConfig, ssrc: u32) -> Result<(Value, OfferedStream)> {
+    let keys = StreamKeys::random()?;
+    let listed = json!({
+        "index": 0,
+        "type": "video_source",
+        "codecName": "h264",
+        "rtpProfile": "cast",
+        "rtpPayloadType": RTP_PAYLOAD_H264,
+        "ssrc": ssrc,
+        "targetDelay": cfg.target_delay_ms,
+        "aesKey": keys.key_hex(),
+        "aesIvMask": keys.iv_hex(),
+        "timeBase": format!("1/{VIDEO_TIME_BASE}"),
+        "maxFrameRate": format!("{}/1", cfg.fps),
+        "maxBitRate": cfg.max_bitrate,
+        "receiverRtcpEventLog": true,
+        "resolutions": [{ "width": cfg.width, "height": cfg.height }],
+    });
+    let kept = OfferedStream {
+        index: 0,
+        ssrc,
+        payload_type: RTP_PAYLOAD_H264,
+        keys,
+        is_video: true,
+    };
+    Ok((listed, kept))
+}
+
+/// The audio stream, as [`offer_video`].
+fn offer_audio(cfg: &MirrorConfig, ssrc: u32) -> Result<(Value, OfferedStream)> {
+    let keys = StreamKeys::random()?;
+    let listed = json!({
+        "index": 1,
+        "type": "audio_source",
+        "codecName": "opus",
+        "rtpProfile": "cast",
+        "rtpPayloadType": RTP_PAYLOAD_OPUS,
+        "ssrc": ssrc,
+        "targetDelay": cfg.target_delay_ms,
+        "aesKey": keys.key_hex(),
+        "aesIvMask": keys.iv_hex(),
+        "timeBase": format!("1/{AUDIO_TIME_BASE}"),
+        "receiverRtcpEventLog": true,
+        "bitRate": OPUS_BITRATE,
+        "channels": OPUS_CHANNELS,
+        "sampleRate": AUDIO_TIME_BASE,
+    });
+    let kept = OfferedStream {
+        index: 1,
+        ssrc,
+        payload_type: RTP_PAYLOAD_OPUS,
+        keys,
+        is_video: false,
+    };
+    Ok((listed, kept))
 }
 
 /// Runs the full negotiation against an already connected receiver. Each one
@@ -384,8 +416,33 @@ pub async fn negotiate(
         .send_json(NS_WEBRTC, &app.transport_id, &payload)
         .await?;
 
-    // The ANSWER carries no `requestId`, so it arrives as a spontaneous event
-    // rather than through the normal request correlation.
+    let payload = wait_for_answer(channel, app).await?;
+    let answer = parse_answer(&payload, seq_num)?;
+    answer.check_against(&offer)?;
+    tracing::info!(
+        port = answer.udp_port,
+        accepted = ?answer.send_indexes,
+        // What was asked of the receiver and what it declared it can decode:
+        // without both, a mode it imposed cannot be told from our own ceiling.
+        // `None` limits mean the receiver claimed none.
+        target_delay_ms = cfg.target_delay_ms,
+        profile = ?nd_core::latency::current(),
+        max_bitrate = cfg.max_bitrate,
+        offered = format_args!("{}x{}@{}", cfg.width, cfg.height, cfg.fps),
+        video_limits = ?answer.video_limits,
+        audio_limits = ?answer.audio_limits,
+        "mirroring negotiated"
+    );
+    Ok(Negotiated {
+        receiver_ip,
+        answer,
+        offer,
+    })
+}
+
+/// The ANSWER of the mirroring app. It carries no `requestId`, so it arrives
+/// as a spontaneous event rather than through the normal request correlation.
+async fn wait_for_answer(channel: &CastChannel, app: &LaunchedApp) -> Result<Value> {
     let deadline = tokio::time::Instant::now() + ANSWER_TIMEOUT;
     loop {
         let event = tokio::time::timeout_at(deadline, channel.next_event())
@@ -406,34 +463,10 @@ pub async fn negotiate(
         if event.namespace != NS_WEBRTC || event.source_id != app.transport_id {
             continue;
         }
-        let kind = event.payload.get("type").and_then(Value::as_str);
-        match kind {
-            Some("ANSWER") => {
-                let answer = parse_answer(&event.payload, seq_num)?;
-                answer.check_against(&offer)?;
-                tracing::info!(
-                    port = answer.udp_port,
-                    accepted = ?answer.send_indexes,
-                    // What was asked of the receiver and what it declared it
-                    // can decode: without both, a mode it imposed cannot be
-                    // told from our own ceiling. `None` limits mean the
-                    // receiver claimed none.
-                    target_delay_ms = cfg.target_delay_ms,
-                    profile = ?nd_core::latency::current(),
-                    max_bitrate = cfg.max_bitrate,
-                    offered = format_args!("{}x{}@{}", cfg.width, cfg.height, cfg.fps),
-                    video_limits = ?answer.video_limits,
-                    audio_limits = ?answer.audio_limits,
-                    "mirroring negotiated"
-                );
-                return Ok(Negotiated {
-                    receiver_ip,
-                    answer,
-                    offer,
-                });
-            }
+        match event.payload.get("type").and_then(Value::as_str) {
+            Some("ANSWER") => return Ok(event.payload),
             // The receiver reports problems here instead of closing the connection.
-            Some("ANSWER_ERROR") | Some("ERROR") | Some("INVALID") => {
+            Some("ANSWER_ERROR" | "ERROR" | "INVALID") => {
                 return Err(NdError::Unsupported(format!(
                     "the receiver refused the mirroring offer: {}",
                     event.payload
@@ -603,19 +636,8 @@ mod tests {
 
     #[test]
     fn negotiated_exposes_only_accepted_streams() {
-        let (_, offer) = build_offer(&MirrorConfig::default(), 1).unwrap();
-        let negotiated = Negotiated {
-            receiver_ip: "192.168.0.2".parse().unwrap(),
-            // The receiver accepted video only.
-            answer: Answer {
-                udp_port: 51810,
-                send_indexes: vec![0],
-                ssrcs: vec![100_002],
-                video_limits: None,
-                audio_limits: None,
-            },
-            offer,
-        };
+        let target = "192.0.2.2:51810".parse().unwrap();
+        let negotiated = Negotiated::accepting(&MirrorConfig::default(), target, &[100_002]);
         assert!(negotiated.video().is_some());
         assert!(negotiated.audio().is_none(), "audio was not accepted");
         assert_eq!(negotiated.target().1, 51810);

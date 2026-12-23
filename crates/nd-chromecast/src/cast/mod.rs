@@ -236,6 +236,9 @@ impl CastChannel {
         app_id: &str,
         cancel: &mut watch::Receiver<bool>,
     ) -> Result<Option<(Self, LaunchedApp)>> {
+        if *cancel.borrow() {
+            return Ok(None);
+        }
         let channel = tokio::select! {
             channel = Self::connect_to(address.ip(), address.port(), receiver) => channel?,
             _ = cancel.changed() => return Ok(None),
