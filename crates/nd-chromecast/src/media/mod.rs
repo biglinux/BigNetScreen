@@ -313,9 +313,9 @@ impl Queue {
         }
     }
 
-    /// Skips the current item, which the receiver cannot play for `reason`.
+    /// Skips the current item, which cannot be played for `reason`.
     fn fail(&mut self, reason: String) {
-        tracing::warn!("the receiver cannot play an item; skipping it");
+        tracing::warn!("an item cannot be played; skipping it");
         if self.pending.pop_front().is_some() {
             self.completed += 1;
         }
