@@ -175,11 +175,16 @@ async fn mirror(
         cancel,
     )
     .await;
-    // Joining the threads blocks; keep it off the async runtime.
+    end_workers(workers).await?;
+    result
+}
+
+/// Drops `workers` off the async runtime: stopping the pipeline and joining
+/// the threads block.
+async fn end_workers(workers: StreamWorkers) -> Result<()> {
     tokio::task::spawn_blocking(move || drop(workers))
         .await
-        .map_err(|e| NdError::Gst(format!("Cast worker shutdown failed: {e}")))?;
-    result
+        .map_err(|e| NdError::Gst(format!("Cast worker shutdown failed: {e}")))
 }
 
 /// Negotiates the running capture with the receiver at `control` and streams
@@ -447,7 +452,10 @@ async fn start_capture(
     let workers = StreamWorkers::new(&gst_pipeline);
     // Frames produced before the senders exist are dropped by the leaky
     // video queue; nothing reaches the network until the ANSWER arrives.
-    pipeline::play(&gst_pipeline).await?;
+    if let Err(err) = pipeline::play(&gst_pipeline).await {
+        end_workers(workers).await?;
+        return Err(err);
+    }
     Ok((events, workers))
 }
 
