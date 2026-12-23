@@ -7,7 +7,7 @@ Put your Linux screen on a TV, a projector or a web browser on the same network.
 [Português brasileiro](README.pt-BR.md)
 
 - Mirror the whole screen, one window or a virtual screen to a Chromecast, a Miracast or DLNA television, or any browser.
-- Send videos, music and photos to a Chromecast or DLNA television and control playback from the window.
+- Send videos, music and photos to a Chromecast, or a Miracast or DLNA television, and control playback from the window.
 - Keep sharing after the window closes: a background service holds the stream until you stop it.
 - Publish the screen over NDI for OBS and other production tools.
 
@@ -35,7 +35,7 @@ For a first test, use a private home or office network and a receiver close to t
 | Receiver | What it needs | What to expect |
 | --- | --- | --- |
 | Chromecast / Google Cast | Computer and receiver on the same trusted network | Low-delay mirroring where the receiver supports it, a buffered HTTP stream otherwise. Files and music too. |
-| Miracast / Wi-Fi Display | Native installation, a Wi-Fi card and receiver with Wi-Fi Direct | A direct wireless link through NetworkManager. |
+| Miracast / Wi-Fi Display | Native installation, a Wi-Fi card and receiver with Wi-Fi Direct | A direct wireless link through NetworkManager. Files and music too. |
 | DLNA television | Computer and television on the same trusted network | The television's player shows a live stream with a few seconds of buffer. Files and music too. |
 | Web browser | The GStreamer WebRTC and libnice plugins on this computer | A local page and a PIN; nothing to install on the viewer. |
 | NDI receiver | The NDI runtime | Publishing for production tools; nothing else needs NDI. |
@@ -54,7 +54,7 @@ Report a problem or a receiver that works or fails on the [issue tracker](https:
 
 ## Contributing
 
-The [architecture](ARCHITECTURE.md) maps the crates, and the [contributor guide](CONTRIBUTING.md) explains how to build, test and send a focused change. The current version is a release candidate; what makes a build stable is in the [release section](CONTRIBUTING.md#releasing).
+The [architecture](ARCHITECTURE.md) maps the crates, and the [contributor guide](CONTRIBUTING.md) explains how to build, test and send a focused change. What makes a build stable is in the [release section](CONTRIBUTING.md#releasing).
 
 ## License
 

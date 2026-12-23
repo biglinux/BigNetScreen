@@ -7,7 +7,7 @@ Leve a tela do Linux para uma TV, um projetor ou um navegador na mesma rede.
 [English](README.md)
 
 - Espelhe a tela inteira, uma janela ou uma tela virtual num Chromecast, numa televisão Miracast ou DLNA, ou em qualquer navegador.
-- Envie vídeos, músicas e fotos para um Chromecast ou uma televisão DLNA e controle a reprodução pela janela.
+- Envie vídeos, músicas e fotos para um Chromecast ou uma televisão Miracast ou DLNA e controle a reprodução pela janela.
 - Continue compartilhando depois de fechar a janela: um serviço em segundo plano mantém a transmissão até você parar.
 - Publique a tela por NDI para o OBS e outros programas de produção.
 
@@ -35,7 +35,7 @@ Para um primeiro teste, use uma rede doméstica ou de escritório privada e um r
 | Receptor | O que é necessário | O que esperar |
 | --- | --- | --- |
 | Chromecast / Google Cast | Computador e receptor na mesma rede confiável | Espelhamento com pouco atraso quando o receptor permite; senão, uma transmissão HTTP com buffer. Também arquivos e músicas. |
-| Miracast / Wi-Fi Display | Instalação nativa, placa Wi-Fi e receptor com Wi-Fi Direct | Um enlace sem fio direto pelo NetworkManager. |
+| Miracast / Wi-Fi Display | Instalação nativa, placa Wi-Fi e receptor com Wi-Fi Direct | Um enlace sem fio direto pelo NetworkManager. Também arquivos e músicas. |
 | Televisão DLNA | Computador e televisão na mesma rede confiável | O reprodutor da televisão mostra uma transmissão ao vivo com alguns segundos de buffer. Também arquivos e músicas. |
 | Navegador | Os plugins WebRTC e libnice do GStreamer neste computador | Uma página local e um PIN; nada a instalar em quem assiste. |
 | Receptor NDI | O runtime do NDI | Publicação para programas de produção; nada mais depende do NDI. |
@@ -54,7 +54,7 @@ Relate um problema, ou um receptor que funciona ou falha, no [rastreador de issu
 
 ## Contribuir
 
-A [arquitetura](ARCHITECTURE.md) mapeia os crates, e o [guia de contribuição](CONTRIBUTING.md) explica como compilar, testar e enviar uma mudança focada. A versão atual é uma release candidate; o que torna uma versão estável está na [seção de releases](CONTRIBUTING.md#releasing).
+A [arquitetura](ARCHITECTURE.md) mapeia os crates, e o [guia de contribuição](CONTRIBUTING.md) explica como compilar, testar e enviar uma mudança focada. O que torna uma versão estável está na [seção de releases](CONTRIBUTING.md#releasing).
 
 ## Licença
 

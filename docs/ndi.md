@@ -65,11 +65,13 @@ plugin is required.
 
 ## Use the stream
 
-1. In Settings, choose the computer name, resolution, FPS and audio inputs.
-2. Under Home → Publish with NDI, choose Screen, Window or Extra screen.
+1. In the sidebar, choose what to share (the whole screen, a window or an extra
+   screen), the sound, the microphone and the quality. The name receivers see is
+   **This computer's name**, in Settings.
+2. Under **Other ways to share**, press **Share** in the NDI row.
 3. On a receiver on the same LAN, select `BigNetScreen — <computer name>`.
    The receiver may prefix it with the sender's hostname.
-4. Disconnect stops publication and capture.
+4. **Stop sharing** ends the publication and the capture.
 
 For an OBS receiver on Linux, install OBS and DistroAV from Flathub:
 
