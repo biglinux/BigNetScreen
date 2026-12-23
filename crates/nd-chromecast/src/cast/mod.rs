@@ -540,7 +540,7 @@ async fn open_tls(ip: IpAddr, port: u16) -> Result<TlsStream<TcpStream>> {
     // up directly in the time until the picture appears.
     let _ = tcp.set_nodelay(true);
 
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = tls_provider();
     let config = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(NdError::protocol)?
@@ -554,6 +554,15 @@ async fn open_tls(ip: IpAddr, port: u16) -> Result<TlsStream<TcpStream>> {
         .await
         .map_err(|_| NdError::Network("the TLS handshake timed out".into()))?
         .map_err(NdError::network)
+}
+
+/// The cryptography of every Cast TLS connection.
+#[expect(
+    deprecated,
+    reason = "kept: receivers offer no post-quantum key exchange, which is all aws-lc would add"
+)]
+fn tls_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
 }
 
 /// Our side of the heartbeat; the receiver's PINGs are answered by
