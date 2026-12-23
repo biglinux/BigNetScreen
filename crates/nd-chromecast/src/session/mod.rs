@@ -403,9 +403,9 @@ struct LoadedStream {
 }
 
 impl LoadedStream {
-    /// Whose item the receiver holds once `payload` says it dropped our
-    /// stream: stopped there, or replaced by another sender's.
-    fn dropped(&mut self, payload: &Value) -> Option<Held> {
+    /// How the session ends once `payload` says the receiver dropped our
+    /// stream: stopped there, replaced by another sender's, or failed.
+    fn dropped(&mut self, payload: &Value) -> Option<Result<Held>> {
         let named = || {
             let entries = payload.get("status")?.as_array()?;
             let ours = |entry: &&Value| {
@@ -414,11 +414,31 @@ impl LoadedStream {
             entries.iter().find(ours)?.get("mediaSessionId")?.as_i64()
         };
         self.session_id = self.session_id.or_else(named);
-        match idle_reason(active_status(payload, self.session_id?, &self.url)?)? {
-            "INTERRUPTED" => Some(Held::Another),
-            "CANCELLED" => Some(Held::Ours),
-            _ => None,
+        let ours = self
+            .session_id
+            .and_then(|id| active_status(payload, id, &self.url));
+        match ours.and_then(idle_reason) {
+            Some("INTERRUPTED") => return Some(Ok(Held::Another)),
+            Some("CANCELLED") => return Some(Ok(Held::Ours)),
+            _ => {}
         }
+        // A receiver need not say whose failure it reports.
+        let unnamed = || {
+            let entry = payload.pointer("/status/0")?;
+            let another = entry
+                .pointer("/media/contentId")
+                .and_then(Value::as_str)
+                .is_some_and(|id| id != self.url);
+            let named = self.session_id.is_some() && entry.get("mediaSessionId").is_some();
+            (!named && !another).then_some(entry)
+        };
+        if ours.or_else(unnamed).and_then(idle_reason) == Some("ERROR") {
+            tracing::error!("the receiver stopped with a media error");
+            return Some(Err(NdError::Protocol(
+                "the receiver stopped playback with a media error".into(),
+            )));
+        }
+        None
     }
 }
 
@@ -436,7 +456,7 @@ async fn play_out(
         server.finish(sink).await;
         while let Some(event) = channel.next_event().await {
             if event.namespace == NS_MEDIA
-                && let Some(held) = media.dropped(&event.payload)
+                && let Some(Ok(held)) = media.dropped(&event.payload)
             {
                 return Some(held);
             }
@@ -487,8 +507,8 @@ fn receiver_event(
     if let Some(drain) = drain {
         drain.observe(&event.payload);
     }
-    if let Some(held) = media.dropped(&event.payload) {
-        return Some(Ok(held));
+    if let Some(outcome) = media.dropped(&event.payload) {
+        return Some(outcome);
     }
     media_error(&event).map(|err| Err(NdError::Protocol(err)))
 }
@@ -497,8 +517,8 @@ fn receiver_event(
 /// refused.
 ///
 /// The Default Media Receiver does not close the connection when it cannot
-/// play something: it answers `LOAD_FAILED`, or an idle `MEDIA_STATUS` with
-/// `idleReason` `ERROR`. Without interpreting that, the app would say
+/// play something: it answers `LOAD_FAILED`, or reports the stream it dropped
+/// ([`LoadedStream::dropped`]). Without interpreting that, the app would say
 /// "streaming" to a TV sitting on its home screen.
 fn media_error(event: &CastEvent) -> Option<String> {
     let kind = event.payload.get("type").and_then(Value::as_str)?;
@@ -515,23 +535,6 @@ fn media_error(event: &CastEvent) -> Option<String> {
                 "the receiver refused the media ({kind}: {detail}) — the container or \
                  the codec is not accepted by this device"
             ))
-        }
-        "MEDIA_STATUS" => {
-            let idle_error = event
-                .payload
-                .get("status")
-                .and_then(Value::as_array)
-                .and_then(|list| list.first())
-                .and_then(|st| st.get("idleReason"))
-                .and_then(Value::as_str)
-                == Some("ERROR");
-            if idle_error {
-                tracing::error!("the receiver stopped with a media error");
-                Some("the receiver stopped playback with a media error".into())
-            } else {
-                tracing::debug!("media status");
-                None
-            }
         }
         other => {
             tracing::debug!(kind = %other, "receiver event");
@@ -823,7 +826,10 @@ pub(crate) mod tests {
         };
         let outcome = receiver_event(Some(failed("ours", NS_MEDIA)), &app, &mut media, None);
         assert!(matches!(outcome, Some(Err(_))), "{outcome:?}");
+        let mut other_item = failed("ours", NS_MEDIA);
+        other_item.payload["status"][0]["mediaSessionId"] = json!(8);
         for event in [
+            other_item,
             failed("another", NS_MEDIA),
             failed("ours", "urn:x-cast:other"),
         ] {
@@ -852,10 +858,21 @@ pub(crate) mod tests {
             }]})
         };
         let mut ours = media(Some(7));
-        assert!(matches!(ours.dropped(&idle("CANCELLED")), Some(Held::Ours)));
+        assert!(matches!(
+            ours.dropped(&idle("CANCELLED")),
+            Some(Ok(Held::Ours))
+        ));
         let replaced = ours.dropped(&idle("INTERRUPTED"));
-        assert!(matches!(replaced, Some(Held::Another)));
+        assert!(matches!(replaced, Some(Ok(Held::Another))));
+        assert!(matches!(ours.dropped(&idle("ERROR")), Some(Err(_))));
         assert!(ours.dropped(&idle("FINISHED")).is_none());
+        // It plays, whatever its last item ended of.
+        let mut playing = idle("ERROR");
+        playing["status"][0]["playerState"] = json!("PLAYING");
+        assert!(ours.dropped(&playing).is_none());
+        // Another sender's failure, and one of a stream not named yet.
+        assert!(media(Some(8)).dropped(&idle("ERROR")).is_none());
+        assert!(matches!(media(None).dropped(&idle("ERROR")), Some(Err(_))));
         // What our own LOAD replaced.
         for mut other in [media(Some(8)), media(None)] {
             assert!(other.dropped(&idle("INTERRUPTED")).is_none());
@@ -872,8 +889,12 @@ pub(crate) mod tests {
             late.dropped(&playing("http://192.0.2.1/stream", 7))
                 .is_none()
         );
+        let mut other_url = playing("http://192.0.2.9/film", 6);
+        other_url["status"][0]["playerState"] = json!("IDLE");
+        other_url["status"][0]["idleReason"] = json!("ERROR");
+        assert!(media(None).dropped(&other_url).is_none());
         let replaced = late.dropped(&idle("INTERRUPTED"));
-        assert!(matches!(replaced, Some(Held::Another)));
+        assert!(matches!(replaced, Some(Ok(Held::Another))));
     }
 
     #[test]
