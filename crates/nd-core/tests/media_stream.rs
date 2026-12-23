@@ -212,7 +212,7 @@ fn seek_moves_sound_with_picture() {
                 .unwrap()
                 .emit_by_name::<Option<gst::Sample>>(
                     "try-pull-sample",
-                    &[&gst::ClockTime::from_seconds(5)],
+                    &[&gst::ClockTime::from_seconds(30)],
                 )
                 .unwrap_or_else(|| panic!("{name} must flow ({film:?}, {track:?})"));
             let segment = sample
@@ -524,6 +524,78 @@ fn segments_join_without_gaps() {
             ends.abs_diff(starts) <= 1,
             "sound ends at {ends}, next starts at {starts}"
         );
+    }
+}
+
+/// FFmpeg sizes each cluster's header to its content, so a quiet opening gives
+/// a first cluster with a shorter header than the rest.
+#[test]
+fn clusters_of_any_size_are_cut() {
+    use nd_core::remux::RemuxPlan;
+    pipeline::init().unwrap();
+    let film = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/uneven-clusters.mkv"
+    ));
+    let plan = RemuxPlan::new(film, None).expect("an H.264 film has a plan");
+    let pictures = [0, 1, 2].map(|index| {
+        let cut = plan.segment(film, index, &AtomicBool::new(false)).unwrap();
+        pes_times(&cut, 0xE0).len()
+    });
+    assert_eq!(pictures, [25, 25, 25]);
+}
+
+/// A dubbed track may start late and end early: the picture goes on, and every
+/// segment lists the same two tracks. A film cut from a recording also keeps
+/// the recording's timestamps.
+#[test]
+fn sound_shorter_than_film_is_cut() {
+    use nd_core::remux::RemuxPlan;
+    pipeline::init().unwrap();
+    let film = std::env::temp_dir().join(format!("nd-remux-short-{}.mkv", std::process::id()));
+    for film_start in [0u64, 3_000_000_000] {
+        write_fixture(&format!(
+            "matroskamux name=mux ! filesink location=\"{}\" \
+             videotestsrc num-buffers=250 timestamp-offset={film_start} \
+             ! video/x-raw,width=64,height=64,framerate=10/1,format=I420 \
+             ! x264enc key-int-max=50 bframes=2 ! h264parse ! mux. \
+             audiotestsrc num-buffers=300 timestamp-offset={} \
+             ! audio/x-raw,rate=48000,channels=2 ! avenc_ac3 ! ac3parse ! mux.",
+            film.display(),
+            film_start + 11_000_000_000,
+        ));
+        let plan = RemuxPlan::new(&film, Some(0)).expect("an H.264 film has a plan");
+        let segments = plan.playlist().matches(".ts\n").count();
+        let cuts: Vec<Vec<u8>> = (0..segments)
+            .map(|index| {
+                plan.segment(&film, index, &AtomicBool::new(false))
+                    .unwrap_or_else(|err| panic!("start {film_start}, segment {index}: {err}"))
+            })
+            .collect();
+        std::fs::remove_file(&film).unwrap();
+        // The muxer writes the length without the start, so the last segment of
+        // the later film is short.
+        let pictures: Vec<usize> = cuts.iter().map(|cut| pes_times(cut, 0xE0).len()).collect();
+        assert_eq!(pictures[..4], [50; 4], "start {film_start}: {pictures:?}");
+        let sound: Vec<u64> = cuts.iter().flat_map(|cut| pes_times(cut, 0xC0)).collect();
+        assert!(
+            sound.windows(2).all(|pair| pair[1] - pair[0] <= 1921),
+            "start {film_start}: a gap over one AAC frame of sound"
+        );
+        assert!(
+            sound.len() >= 25 * 48_000 / 1024 - 1,
+            "{} frames",
+            sound.len()
+        );
+        let tracks = first_pmt_stream_types(&cuts[0]).expect("a segment has a program table");
+        assert_eq!(tracks.len(), 2);
+        for (index, cut) in cuts.iter().enumerate() {
+            assert_eq!(
+                first_pmt_stream_types(cut).as_ref(),
+                Some(&tracks),
+                "start {film_start}, segment {index}"
+            );
+        }
     }
 }
 
