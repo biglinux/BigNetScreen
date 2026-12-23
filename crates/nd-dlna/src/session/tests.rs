@@ -504,7 +504,7 @@ async fn play_whole_film(name: &str, held: Duration, unread_connection: bool) ->
 /// long after its end is still told to play it.
 #[tokio::test]
 async fn clip_shorter_than_the_handshake_plays() {
-    let actions = play_clip("200 OK").await;
+    let actions = play_clip("200 OK", None).await;
     assert!(actions.iter().any(|action| action == "Play"), "{actions:?}");
 }
 
@@ -512,15 +512,28 @@ async fn clip_shorter_than_the_handshake_plays() {
 /// hand-over: the queue goes on to the next item.
 #[tokio::test]
 async fn refused_ended_clip_is_passed_over() {
-    let actions = play_clip("500 Internal Server Error").await;
+    let actions = play_clip("500 Internal Server Error", None).await;
     assert!(actions.iter().all(|action| action != "Play"), "{actions:?}");
+}
+
+/// A set may say `STOPPED` while it loads the clip it holds whole.
+#[tokio::test]
+async fn clip_still_loading_is_shown() {
+    let loading = Duration::from_millis(1500);
+    let actions = play_clip("200 OK", Some(loading)).await;
+    let at = |wanted| actions.iter().rposition(|action| action == wanted);
+    assert!(at("PLAYING").is_some(), "{actions:?}");
+    assert!(at("PLAYING") < at("Stop"), "{actions:?}");
 }
 
 /// Plays a one second clip on a set that fetches it at once and answers
 /// `SetAVTransportURI` with `answer_to_uri` after its end, and returns what the set
-/// was asked.
-async fn play_clip(answer_to_uri: &'static str) -> Vec<String> {
-    let screening = Screening::of(&format!("clip-{}", &answer_to_uri[..3]), 1).await;
+/// was asked, with `PLAYING` where it said so: for a second, `loading` after
+/// it was told to play.
+async fn play_clip(answer_to_uri: &'static str, loading: Option<Duration>) -> Vec<String> {
+    let name = format!("clip-{}-{}", &answer_to_uri[..3], loading.is_some());
+    let screening = Screening::of(&name, 1).await;
+    let told = OnceLock::new();
     let respond = async |mut socket: BufReader<TcpStream>| {
         let (headers, body) = read_request(&mut socket).await;
         let (mut outcome, mut reply) = ("200 OK", String::new());
@@ -530,7 +543,20 @@ async fn play_clip(answer_to_uri: &'static str) -> Vec<String> {
                 tokio::time::sleep(Duration::from_secs(4)).await;
                 outcome = answer_to_uri;
             }
-            "GetTransportInfo" => reply = transport_state("STOPPED"),
+            "Play" => {
+                let _ = told.set(Instant::now());
+            }
+            "GetTransportInfo" => {
+                let shown = told
+                    .get()
+                    .zip(loading)
+                    .and_then(|(told, loading): (&Instant, _)| told.elapsed().checked_sub(loading));
+                if shown.is_some_and(|shown| shown < Duration::from_secs(1)) {
+                    answer(&mut socket, outcome, &transport_state("PLAYING")).await;
+                    return "PLAYING".to_string();
+                }
+                reply = transport_state("STOPPED");
+            }
             _ => {}
         }
         answer(&mut socket, outcome, &reply).await;

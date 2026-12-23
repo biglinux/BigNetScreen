@@ -445,22 +445,24 @@ async fn play_out(
                 return;
             }
         }
+        let mut played = false;
         let mut idle_since = None;
         loop {
             tokio::time::sleep(PLAY_OUT_POLL_INTERVAL).await;
-            // A connection the renderer keeps and never reads is never
-            // flushed; its state then has to say the end for longer than it
-            // may between loading and playing.
+            // Before it plays, or while a connection it never reads is not
+            // flushed, idle has to last longer than it may between loading
+            // and playing.
             let whole = flushed.load(Ordering::SeqCst);
-            if !matches!(
-                avtransport::transport_state(control).await,
-                Ok(TransportState::Idle)
-            ) {
-                idle_since = None;
-                continue;
+            match avtransport::transport_state(control).await {
+                Ok(TransportState::Idle) => {}
+                state => {
+                    played |= matches!(state, Ok(TransportState::Playing));
+                    idle_since = None;
+                    continue;
+                }
             }
             let idle = idle_since.get_or_insert_with(tokio::time::Instant::now);
-            if whole || idle.elapsed() >= STATE_POLL_INTERVAL {
+            if (whole && played) || idle.elapsed() >= STATE_POLL_INTERVAL {
                 return;
             }
         }
