@@ -107,6 +107,30 @@ pub async fn play(pipeline: &gst::Pipeline) -> Result<()> {
     Ok(())
 }
 
+/// How long [`stop`] waits for the elements to let go.
+const STOP_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Takes `pipeline` to `Null`. `pipewiresrc` holds that for half a minute
+/// when its node was gone at the start: past [`STOP_LIMIT`] the rest happens
+/// on a thread of its own.
+pub fn stop(pipeline: &gst::Pipeline) {
+    let owned = pipeline.clone();
+    let (stopped, done) = std::sync::mpsc::channel();
+    let stopping = std::thread::Builder::new()
+        .name("pipeline-stop".into())
+        .spawn(move || {
+            if let Err(err) = owned.set_state(gst::State::Null) {
+                tracing::debug!(%err, "failed to take the pipeline to NULL");
+            }
+            let _ = stopped.send(());
+        });
+    if stopping.is_err() {
+        let _ = pipeline.set_state(gst::State::Null);
+    } else if done.recv_timeout(STOP_LIMIT).is_err() {
+        tracing::info!("the pipeline is still stopping");
+    }
+}
+
 /// The next error on `bus`, as one of reading `path`, and the element it
 /// came from.
 pub(crate) fn file_error(
@@ -317,6 +341,7 @@ pub fn build_configured_pipeline(
     if std::env::var("BIGNETSCREEN_LATENCY").is_ok() {
         instrument_latency(&pipeline);
     }
+    source::hold_to_virtual_card(&pipeline);
     finish_file_sources(&pipeline);
     start_mux_with_every_track(&pipeline);
 
@@ -460,11 +485,8 @@ impl PipelineGuard {
 
 impl Drop for PipelineGuard {
     fn drop(&mut self) {
-        if !self.armed {
-            return;
-        }
-        if let Err(err) = self.pipeline.set_state(gst::State::Null) {
-            tracing::debug!(%err, "failed to take the pipeline to NULL");
+        if self.armed {
+            stop(&self.pipeline);
         }
     }
 }
@@ -496,6 +518,22 @@ mod tests {
     use super::source::quoted;
     use super::*;
     use std::net::{IpAddr, Ipv4Addr};
+
+    #[test]
+    fn stuck_pipeline_stops_in_bounded_time() {
+        init().unwrap();
+        let (pipeline, _events) = build_pipeline("fakesrc ! fakesink", 0).unwrap();
+        let guard = PipelineGuard::new(pipeline.clone());
+        let bus = pipeline.bus().unwrap();
+        bus.unset_sync_handler();
+        bus.set_sync_handler(|_, _| {
+            std::thread::sleep(STOP_LIMIT * 2);
+            gst::BusSyncReply::Drop
+        });
+        let start = std::time::Instant::now();
+        drop(guard);
+        assert!(start.elapsed() < STOP_LIMIT * 3 / 2);
+    }
 
     #[tokio::test]
     async fn finite_music_ends_synthetic_tracks() {

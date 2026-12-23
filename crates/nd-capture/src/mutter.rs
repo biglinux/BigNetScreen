@@ -443,10 +443,17 @@ async fn keep_virtual_stream_alive(node_id: u32) -> Result<PipelineGuard> {
             // `set_state` returning Ok only means the change was accepted;
             // asking for the state waits for it to happen, or to fail.
             let starting = guard.pipeline();
-            starting
+            let state = starting
                 .set_state(gstreamer::State::Playing)
-                .and_then(|_| starting.state(gstreamer::ClockTime::from_seconds(3)).0)
-                .map(|_| guard)
+                .and_then(|_| starting.state(gstreamer::ClockTime::from_seconds(3)).0);
+            match state {
+                Ok(_) => Ok(guard),
+                Err(err) => {
+                    // The next attempt does not wait for this one to stop.
+                    std::thread::spawn(move || drop(guard));
+                    Err(err)
+                }
+            }
         })
         .await
         .map_err(cap_err)?;
