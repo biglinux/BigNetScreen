@@ -55,17 +55,25 @@ impl Snapshot {
         }
     }
 
-    /// Why files for `target` would be refused as things stand.
-    pub(crate) fn file_refusal(&self, target: &str) -> Option<&'static str> {
+    /// Why files for `target` would be refused as things stand, from a player
+    /// when `controlled`.
+    pub(crate) fn file_refusal(&self, target: &str, controlled: bool) -> Option<&'static str> {
         match self.receivers.iter().find(|receiver| receiver.id == target) {
             None => Some(refusal::UNKNOWN_RECEIVER),
             Some(receiver) if !receiver.castable => Some(refusal::NOT_CASTABLE),
             Some(_) if !self.session.is_idle() || self.media.active => {
                 Some(refusal::STREAM_RUNNING)
             }
+            Some(receiver) if controlled && !takes_player_controls(receiver) => {
+                Some(refusal::NO_PLAYER_CONTROLS)
+            }
             Some(_) => None,
         }
     }
+}
+
+fn takes_player_controls(receiver: &Receiver) -> bool {
+    wire::kind_from_name(&receiver.kind).is_some_and(|kind| kind.takes_player_controls())
 }
 
 /// The D-Bus connection and session that may issue player controls.
@@ -77,9 +85,9 @@ pub struct MediaOwner {
 }
 
 impl Engine {
-    pub(super) fn publish(&mut self) {
-        let receivers = self
-            .order
+    /// The receivers in the order they are shown, a refused one with its reason.
+    fn published_receivers(&self) -> Vec<Receiver> {
+        self.order
             .iter()
             .filter_map(|id| {
                 let sink = self.running_sink(id).or_else(|| self.registry.get(id))?;
@@ -92,8 +100,11 @@ impl Engine {
                 }
                 Some(receiver)
             })
-            .collect();
-        let session = match &self.active_sink {
+            .collect()
+    }
+
+    fn published_session(&self) -> Session {
+        match &self.active_sink {
             Some(sink) => wire::session_of(
                 sink.as_ref(),
                 // Files decoded here are no capture.
@@ -108,7 +119,10 @@ impl Engine {
                     .unwrap_or(0),
             ),
             None => Session::idle(),
-        };
+        }
+    }
+
+    pub(super) fn publish(&mut self) {
         let media_status = self.media_session.as_ref().map(|s| s.status());
         let media_volume = media_status
             .as_ref()
@@ -118,8 +132,8 @@ impl Engine {
             .and_then(|status| status.playback.muted);
         let media = media_status.map_or_else(Media::idle, published_media);
         let next = Snapshot {
-            receivers,
-            session,
+            receivers: self.published_receivers(),
+            session: self.published_session(),
             link_probe: match self.measured {
                 None => wire::link_probe::PENDING,
                 Some(None) => wire::link_probe::UNREACHABLE,
@@ -188,7 +202,7 @@ mod tests {
     #[test]
     fn file_refusal_shows_on_row() {
         let (tx, snapshots) = watch::channel(Snapshot::initial(Settings::default()));
-        let mut engine = Engine::new(tx);
+        let mut engine = Engine::new(tx, Settings::default());
         engine.registry.insert("a".into(), sink("a"));
         engine.registry.insert("b".into(), sink("b"));
         engine.order = vec!["a".into(), "b".into()];

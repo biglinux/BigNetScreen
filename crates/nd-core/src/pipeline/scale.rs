@@ -7,6 +7,8 @@
 //! receiver the capsfilter takes a range and the true size is only known once
 //! caps are negotiated ([`negotiated_video_size`]).
 
+use std::time::Duration;
+
 use gst::prelude::*;
 use gstreamer as gst;
 
@@ -71,6 +73,9 @@ pub fn gpu_path_requested() -> bool {
 /// full-size scale and colour conversion to show nothing new.
 const MAX_DUPLICATION_NS: u64 = 500_000_000;
 
+/// How often a pipeline is asked for its picture size until it has one.
+const SIZE_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
 /// The size the encoder will really be fed, once the pipeline has negotiated.
 ///
 /// The Cast OFFER carries this size, and nothing earlier knows it: the portal
@@ -85,32 +90,42 @@ pub fn negotiated_video_size(pipeline: &gst::Pipeline) -> Option<(u32, u32)> {
         .and_then(caps_size)
 }
 
-/// Narrows the mirroring capsfilter to one exact size.
+/// Waits for [`negotiated_video_size`], however long the capture takes to show
+/// its first picture.
+pub async fn measured_video_size(pipeline: &gst::Pipeline) -> (u32, u32) {
+    loop {
+        if let Some(size) = negotiated_video_size(pipeline) {
+            return size;
+        }
+        tokio::time::sleep(SIZE_POLL_INTERVAL).await;
+    }
+}
+
+/// Narrows the mirroring capsfilter to one exact size and frame rate, and
+/// nothing else: formats, memory and square pixels stay as the pipeline was
+/// built with.
 ///
 /// Only for a receiver whose ANSWER declares a decoder smaller than the screen.
 /// Left alone otherwise, so the capture reaches the encoder untouched.
 ///
 /// # Errors
 ///
-/// [`NdError::Gst`] when `pipeline` has no mirroring capsfilter or the caps do
-/// not parse.
+/// [`NdError::Gst`] when `pipeline` has no mirroring capsfilter or the mode is
+/// beyond what caps hold.
 pub fn pin_video_size(pipeline: &gst::Pipeline, cfg: &StreamConfig) -> Result<()> {
     let filter = pipeline
         .by_name(SCALE_CAPS)
         .ok_or_else(|| NdError::Gst("the mirroring capsfilter is missing".into()))?;
-    // Narrow the size and nothing else: the format stays a list so the picture
-    // still reaches the encoder in whatever it was captured as, even when the
-    // receiver has forced a scale.
-    let caps = format!(
-        "video/x-raw,format={fmt},width={w},height={h},framerate={fps}/1",
-        fmt = cfg.encoder.accepted_formats(),
-        w = cfg.width,
-        h = cfg.height,
-        fps = cfg.fps,
-    );
-    let caps = caps
-        .parse::<gst::Caps>()
-        .map_err(|err| NdError::Gst(format!("mirroring caps: {err}")))?;
+    let beyond = |err| NdError::Gst(format!("mirroring caps: {err}"));
+    let width = i32::try_from(cfg.width).map_err(beyond)?;
+    let height = i32::try_from(cfg.height).map_err(beyond)?;
+    let fps = i32::try_from(cfg.fps).map_err(beyond)?;
+    let mut caps = filter.property::<gst::Caps>("caps");
+    for structure in caps.make_mut().iter_mut() {
+        structure.set("width", width);
+        structure.set("height", height);
+        structure.set("framerate", gst::Fraction::new(fps, 1));
+    }
     filter.set_property("caps", &caps);
     Ok(())
 }
@@ -252,6 +267,48 @@ mod tests {
             Some((640, 360)),
             "the minimum ratio no longer breaks the ranged scaler; the pin may be redundant"
         );
+    }
+
+    /// A window's shape may change after its size was pinned: it gets bars. On
+    /// the graphics card the memory stays the card's.
+    #[test]
+    fn pinned_size_keeps_the_other_caps() {
+        init().unwrap();
+        let cfg = StreamConfig {
+            width: 800,
+            height: 600,
+            fps: 30,
+            ..Default::default()
+        };
+        let offered = StreamConfig { fps: 60, ..cfg };
+        let stage = offered.convert_scale(VideoTarget::UpTo((1920, 1080)));
+        let gpu = offered.gpu_convert((1920, 1080));
+        for stage in [stage.as_str(), &gpu] {
+            let filter = &stage[stage.find("capsfilter").unwrap()..];
+            let pipeline = gst::parse::launch(&format!("{filter} ! fakesink"))
+                .unwrap()
+                .downcast::<gst::Pipeline>()
+                .unwrap();
+            let caps = |pipeline: &gst::Pipeline| {
+                let filter = pipeline.by_name(SCALE_CAPS).unwrap();
+                filter.property::<gst::Caps>("caps")
+            };
+            let mut expected = caps(&pipeline);
+            pin_video_size(&pipeline, &cfg).unwrap();
+            let pinned = caps(&pipeline);
+            assert_eq!(caps_size(&pinned), Some((800, 600)));
+            let rate = pinned
+                .structure(0)
+                .unwrap()
+                .get::<gst::Fraction>("framerate");
+            assert_eq!(rate, Ok(gst::Fraction::new(30, 1)));
+            for field in ["width", "height", "framerate"] {
+                let pinned = pinned.structure(0).unwrap().value(field).unwrap();
+                let expected = expected.make_mut().structure_mut(0).unwrap();
+                expected.set_value(field, pinned.clone());
+            }
+            assert!(pinned.is_strictly_equal(&expected), "{pinned}");
+        }
     }
 
     #[test]

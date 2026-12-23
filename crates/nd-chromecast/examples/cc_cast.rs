@@ -17,26 +17,25 @@
 //!
 //! Find the IP with `cargo run -p nd-chromecast --example mdns_scan`.
 
+#[path = "terminal/logging.rs"]
+mod logging;
+#[path = "terminal/watched_session.rs"]
+mod watched_session;
+
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::time::Duration;
 
 use nd_chromecast::session;
 use nd_core::pipeline::VideoSource;
-use nd_core::sink::{SinkState, SinkStatus};
+use nd_core::sink::SinkStatus;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,nd_chromecast=debug")),
-        )
-        .init();
+    logging::start("info,nd_chromecast=debug");
 
     let mut args = std::env::args().skip(1);
     let Some(ip) = args.next() else {
-        eprintln!("uso: cc_cast <IP do Chromecast> [screen] [segundos]");
+        eprintln!("usage: cc_cast <Chromecast IP> [screen] [seconds]");
         eprintln!("     (find the IP with the mdns_scan example)");
         return Ok(());
     };
@@ -49,42 +48,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let status = Arc::new(SinkStatus::new());
     let (handle, cancel) = session::cancellation();
 
-    // Ends on its own after the deadline, so the receiver is not left stuck.
-    let stopper = handle.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(secs)).await;
-        eprintln!("\n>>> deadline reached; closing the session…");
-        stopper.stop();
-    });
-
-    // Ctrl-C exits cleanly (shuts the app on the TV down instead of leaving it stuck).
-    let on_signal = handle.clone();
-    tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            eprintln!("\n>>> interrupted; closing the session…");
-            on_signal.stop();
-        }
-    });
-
-    // Shows the state transitions while the session runs.
-    let watched = status.clone();
-    let reporter = tokio::spawn(async move {
-        let mut last: Option<SinkState> = None;
-        loop {
-            tokio::time::sleep(Duration::from_millis(250)).await;
-            let state = watched.state();
-            if last != Some(state) {
-                eprintln!("    estado: {state:?}");
-                last = Some(state);
-            }
-        }
-    });
+    watched_session::stop_later(handle, secs);
+    let reporter = watched_session::print_states(status.clone());
 
     eprintln!("streaming to {ip} for up to {secs}s…");
 
     let result = if use_screen {
-        let backend = nd_capture::select_backend().await;
-        let source = backend.start(nd_core::capture::SourceType::Monitor).await?;
+        let monitor = nd_core::capture::SourceType::Monitor;
+        let window = nd_capture::Requester::Window;
+        let backend = nd_capture::select_backend_for(monitor, None, None, window).await;
+        let source = backend.start(monitor).await?;
         eprintln!(
             "capture started (node {}, {:?})",
             source.node_id, source.size
@@ -107,6 +80,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             nd_chromecast::cast::PORT,
             &ip.to_string(),
             VideoSource::Test,
+            None,
             (1280, 720),
             &status,
             cancel,
@@ -116,17 +90,5 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     reporter.abort();
 
-    match result {
-        Ok(()) => {
-            eprintln!("session ended normally.");
-            Ok(())
-        }
-        Err(err) => {
-            eprintln!("failed: {err}");
-            if let Some(detail) = status.message() {
-                eprintln!("detalhe: {detail}");
-            }
-            Err(err.into())
-        }
-    }
+    watched_session::print_end(result, &status)
 }

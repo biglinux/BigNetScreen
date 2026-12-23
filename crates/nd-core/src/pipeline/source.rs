@@ -7,7 +7,7 @@
 
 use std::os::fd::RawFd;
 
-use gstreamer as gst;
+use gstreamer::{self as gst, prelude::*};
 
 use super::init;
 
@@ -47,10 +47,11 @@ pub const FILE_SUBTITLES_NAME: &str = "file-subtitles";
 /// The parser of a subtitle file read beside the video, which a seek moves
 /// with the decoder.
 pub const FILE_SUBTITLE_PARSER_NAME: &str = "file-subtitle-parser";
-/// The subtitle formats the file decoder hands out: text, and the pictures
-/// of DVD, DVB and Blu-ray subtitles.
-const SUBTITLE_CAPS: &str =
-    "capsfilter caps=\"text/x-raw; subpicture/x-dvd; subpicture/x-dvb; subpicture/x-pgs\"";
+/// The subtitle formats the file decoder hands out: text, the pictures of DVD,
+/// DVB and Blu-ray subtitles, and closed captions, which are not drawn but have
+/// a place among the tracks.
+const SUBTITLE_CAPS: &str = "capsfilter caps=\"text/x-raw; subpicture/x-dvd; \
+     subpicture/x-dvb; subpicture/x-pgs; closedcaption/x-cea-608; closedcaption/x-cea-708\"";
 
 /// Pins the captured frames to square pixels.
 ///
@@ -97,9 +98,9 @@ pub enum VideoSource {
     /// targeted.
     PipeWire {
         fd: Option<RawFd>,
-        /// The node ID, targeted only when the portal gave no serial.
+        /// The node ID, targeted only when there is no serial.
         node_id: u32,
-        /// The portal's `pipewire-serial`, which unlike a node ID is never
+        /// The node's `object.serial`, which unlike a node ID is never
         /// reused for another object.
         serial: Option<u64>,
         /// The smallest buffer pool to accept from the producer.
@@ -170,12 +171,43 @@ impl VideoSource {
     }
 }
 
+/// The `pulsesrc` that captures the virtual card.
+const VIRTUAL_CARD_CAPTURE_NAME: &str = "virtual-card";
+
+/// Fails `pipeline` when its capture of the virtual card is given another
+/// device: the sound server moves it to the default output, with everything
+/// the computer plays, when the card is missing or goes away.
+pub(super) fn hold_to_virtual_card(pipeline: &gst::Pipeline) {
+    let Some(capture) = pipeline.by_name(VIRTUAL_CARD_CAPTURE_NAME) else {
+        return;
+    };
+    capture.connect_notify(Some("current-device"), |capture, _| {
+        let device: Option<String> = capture.property("current-device");
+        if device.is_some_and(|device| !device.is_empty() && device != crate::virtual_sink::MONITOR)
+        {
+            // Not its own mute, which the sound server restores on every later
+            // capture of this program.
+            if let Some(pad) = capture.static_pad("src") {
+                pad.add_probe(gst::PadProbeType::BUFFER, |_, _| gst::PadProbeReturn::Drop);
+            }
+            gst::element_error!(
+                capture,
+                gst::ResourceError::NotFound,
+                ("the virtual sound card is gone")
+            );
+        }
+    });
+}
+
 /// `pipewiresrc` on exactly the node the capture session authorised.
 ///
 /// No caps are forced on the producer. `pipewiresrc` defaults `autoconnect` to
 /// true, and when the authorised node could not satisfy forced caps it went
 /// looking for another video peer and streamed the laptop's webcam. Turning
 /// `autoconnect` off is not the fix either: the element then never connects.
+/// `node.dont-fallback` is for a node gone before the capture starts (a screen
+/// unplugged while the receiver connects), whose place the session manager
+/// would also give to the webcam.
 fn pipewire_description(
     fd: Option<RawFd>,
     node_id: u32,
@@ -186,8 +218,8 @@ fn pipewire_description(
     let pool = min_buffers
         .map(|n| format!(" min-buffers={n}"))
         .unwrap_or_default();
-    // With a serial there is no fallback to the node ID, which may have been
-    // recycled for another producer: a plugin without `target-object` fails.
+    // Never the node ID beside the serial: it may have been recycled for
+    // another producer. A plugin without `target-object` fails.
     let target = match serial {
         Some(serial) => format!("target-object={serial}"),
         None => format!("path={node_id}"),
@@ -196,6 +228,7 @@ fn pipewire_description(
     // screen, so the encoder and the receiver's clock keep moving.
     format!(
         "pipewiresrc name={CAPTURE_SOURCE_NAME} {fd}{target} \
+         stream-properties=\"props,node.dont-fallback=true\" \
          do-timestamp=true keepalive-time={keepalive} resend-last=true{pool} ! \
          {SQUARE_PIXELS}",
         keepalive = capture_keepalive_ms()
@@ -318,11 +351,15 @@ pub enum Monitor {
 }
 
 impl Monitor {
-    fn device(self) -> &'static str {
+    /// The `pulsesrc` properties that select it.
+    fn device(self) -> String {
         match self {
             // Resolved by PulseAudio or PipeWire's Pulse server.
-            Monitor::Default => "@DEFAULT_MONITOR@",
-            Monitor::Virtual => crate::virtual_sink::MONITOR,
+            Monitor::Default => "device=@DEFAULT_MONITOR@".into(),
+            Monitor::Virtual => format!(
+                "name={VIRTUAL_CARD_CAPTURE_NAME} device={}",
+                crate::virtual_sink::MONITOR
+            ),
         }
     }
 
@@ -379,7 +416,7 @@ impl AudioSource {
             // `provide-clock=false`: the capture sets the pace, and a second
             // clock would fight it. `buffer-time`: see `CAPTURE_AUDIO_BUFFER_MS`.
             AudioSource::System(monitor) => format!(
-                "pulsesrc device={device} provide-clock=false do-timestamp=true{buffer}",
+                "pulsesrc {device} provide-clock=false do-timestamp=true{buffer}",
                 device = monitor.device(),
                 buffer = audio_buffer_property()
             ),
@@ -397,7 +434,7 @@ impl AudioSource {
             // system audio with it.
             AudioSource::SystemAndMic { monitor, volume } => format!(
                 "audiomixer name=micmix latency=20000000 \
-                 pulsesrc device={device} provide-clock=false do-timestamp=true{buffer} \
+                 pulsesrc {device} provide-clock=false do-timestamp=true{buffer} \
                  ! audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! micmix. \
                  pulsesrc device=@DEFAULT_SOURCE@ provide-clock=false do-timestamp=true{buffer} \
                  ! audioconvert ! audioresample ! volume volume={volume:.2} \
@@ -434,10 +471,8 @@ impl AudioSource {
 
 /// Quotes a string property's value for `gst_parse_launch`.
 ///
-/// The launch syntax has no escape for a backslash before the closing quote,
-/// so the value is a string GStreamer deserializes, in quotes of its own,
-/// where any byte can be written in octal. One that is not UTF-8 fails to
-/// parse.
+/// The launch syntax cannot escape a backslash before the closing quote, so
+/// each unsafe byte is written in octal. A value that is not UTF-8 fails to parse.
 pub(super) fn quoted(value: impl AsRef<std::ffi::OsStr>) -> String {
     use std::os::unix::ffi::OsStrExt;
     let mut out = String::from(r#""\""#);
@@ -455,7 +490,6 @@ pub(super) fn quoted(value: impl AsRef<std::ffi::OsStr>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gst::prelude::*;
 
     #[test]
     fn still_screen_keeps_frame_rate() {
@@ -582,6 +616,31 @@ mod tests {
             desc.contains("path=42"),
             "and the node must be named: {desc}"
         );
+        assert!(desc.contains("node.dont-fallback=true"), "{desc}");
+    }
+
+    /// `PULSE_SERVER` names a private server without the virtual card.
+    #[tokio::test]
+    #[ignore = "needs a private sound server without the virtual card"]
+    async fn missing_virtual_card_ends_the_capture() {
+        use futures::StreamExt;
+        let desc = format!(
+            "{} ! fakesink",
+            AudioSource::System(Monitor::Virtual).description()
+        );
+        let (pipeline, mut events) = super::super::build_pipeline(&desc, 0).unwrap();
+        let _guard = super::super::PipelineGuard::new(pipeline.clone());
+        pipeline.set_state(gst::State::Playing).unwrap();
+        let event = tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
+            .await
+            .expect("another output must not be captured instead");
+        assert!(
+            matches!(event, Some(crate::pipeline::PipelineEvent::Error { ref message, .. })
+                if message.contains("virtual sound card")),
+            "{event:?}"
+        );
+        let capture = pipeline.by_name(VIRTUAL_CARD_CAPTURE_NAME).unwrap();
+        assert!(!capture.property::<bool>("mute"), "kept for later captures");
     }
 
     #[test]

@@ -200,13 +200,22 @@ pub async fn seek(control: &Service, seconds: f64) -> Result<()> {
     Ok(())
 }
 
-/// Where the renderer is in the item, and how long the item is when it
-/// knows.
+/// What a renderer says of the item it holds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Position {
+    /// Zero when the renderer does not say.
+    pub seconds: f64,
+    pub duration: Option<f64>,
+    /// The item's address, `None` from a renderer that does not name it.
+    pub uri: Option<String>,
+}
+
+/// Where the renderer is in the item, how long the item is and which it is.
 ///
 /// # Errors
 ///
 /// The renderer was not reached, answered late or refused.
-pub async fn position(control: &Service) -> Result<(f64, Option<f64>)> {
+pub async fn position(control: &Service) -> Result<Position> {
     let response = upnp::soap(control, "GetPositionInfo", "<InstanceID>0</InstanceID>").await?;
     let seconds = upnp::tag_text(&response, "RelTime")
         .and_then(|text| parse_clock(&text))
@@ -214,7 +223,14 @@ pub async fn position(control: &Service) -> Result<(f64, Option<f64>)> {
     let duration = upnp::tag_text(&response, "TrackDuration")
         .and_then(|text| parse_clock(&text))
         .filter(|duration| *duration > 0.0);
-    Ok((seconds, duration))
+    let uri = upnp::tag_text(&response, "TrackURI")
+        .filter(|uri| !uri.is_empty())
+        .map(std::borrow::Cow::into_owned);
+    Ok(Position {
+        seconds,
+        duration,
+        uri,
+    })
 }
 
 /// `H:MM:SS`, the form `Seek` takes.

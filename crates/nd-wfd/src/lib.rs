@@ -183,13 +183,8 @@ fn announcement(
     match event {
         // Only peers advertising Wi-Fi Display are Miracast receivers.
         PeerEvent::Added(peer) if !peer.is_wfd => {
-            // Logged rather than dropped in silence. A receiver that is
-            // switched on but not in mirroring mode shows up here, and this
-            // line is the only way to tell "the TV was never seen" from "the
-            // TV was seen and is not offering itself". Amazon Fire TV only
-            // advertises WFD while its Display Mirroring screen is open, and
-            // that had people concluding the app could not see their device at
-            // all.
+            // Tells a receiver never seen from one not offering itself: a
+            // Fire TV advertises WFD only on its Display Mirroring screen.
             if seen_without_wfd.len() < nd_core::provider::MAX_RECEIVERS
                 && seen_without_wfd.insert(peer.path.clone())
             {
@@ -329,11 +324,11 @@ impl Sink for WfdSink {
 /// Orchestration of a complete Miracast session.
 pub mod cast {
     use super::*;
-    use std::net::IpAddr;
+    use std::net::{IpAddr, SocketAddr};
     use std::time::Duration;
 
     use nd_net::firewall::{self, FirewallLease};
-    use tokio::net::TcpListener;
+    use tokio::net::{TcpListener, TcpStream};
 
     use crate::rtsp::{RTSP_PORT, WfdCastConfig, cast_to_sink};
 
@@ -500,6 +495,30 @@ pub mod cast {
                 .any(|neighbour| neighbour.parse::<IpAddr>() == Ok(peer))
     }
 
+    /// The first connection to come over the Wi-Fi Direct link. It becomes the
+    /// RTP target, so one from elsewhere must not take the sink's place.
+    async fn accept_link_peer(
+        listener: &TcpListener,
+        link: LinkAddress,
+        interface: &str,
+    ) -> Result<(TcpStream, SocketAddr)> {
+        let mut refusal_logged = false;
+        loop {
+            let (stream, addr) = listener
+                .accept()
+                .await
+                .map_err(|e| NdError::Network(e.to_string()))?;
+            if is_link_peer(addr.ip(), link, &nd_net::p2p::peers_on_link(interface)) {
+                return Ok((stream, addr));
+            }
+            // Logged once: anyone on the LAN can repeat the connection.
+            if !refusal_logged {
+                tracing::warn!(%addr, "refused an RTSP connection from outside the Wi-Fi Direct link");
+                refusal_logged = true;
+            }
+        }
+    }
+
     async fn serve(
         link: LinkAddress,
         interface: &str,
@@ -520,33 +539,20 @@ pub mod cast {
         })?;
         tracing::info!(%our_ip, "RTSP/WFD server listening; waiting for the sink");
 
-        let deadline = tokio::time::Instant::now() + ACCEPT_TIMEOUT;
-        let mut refusal_logged = false;
-        let (stream, addr) = loop {
-            let accepted = tokio::select! {
-                result = tokio::time::timeout_at(deadline, listener.accept()) => result,
-                _ = cancel.changed() => return Ok(()),
-            };
-            let (stream, addr) = match accepted {
-                Ok(result) => result.map_err(|e| NdError::Network(e.to_string()))?,
-                Err(_) => {
-                    return Err(NdError::SinkNeverConnected {
-                        capture: Box::new(source),
-                        reason: never_connected_reason(interface),
-                    });
-                }
-            };
-            // The first accepted peer becomes the RTP target, so one from
-            // elsewhere must not take the sink's place.
-            if is_link_peer(addr.ip(), link, &nd_net::p2p::peers_on_link(interface)) {
-                break (stream, addr);
-            }
-            // Logged once: anyone on the LAN can repeat the connection.
-            if !refusal_logged {
-                tracing::warn!(%addr, "refused an RTSP connection from outside the Wi-Fi Direct link");
-                refusal_logged = true;
-            }
+        let accepted = tokio::select! {
+            accepted = tokio::time::timeout(
+                ACCEPT_TIMEOUT,
+                accept_link_peer(&listener, link, interface),
+            ) => accepted,
+            _ = cancel.changed() => return Ok(()),
         };
+        let Ok(accepted) = accepted else {
+            return Err(NdError::SinkNeverConnected {
+                capture: Box::new(source),
+                reason: never_connected_reason(interface),
+            });
+        };
+        let (stream, addr) = accepted?;
         tracing::info!(%addr, "the sink connected");
 
         status.set(SinkState::WaitStreaming);
@@ -555,10 +561,7 @@ pub mod cast {
         let mut cfg = WfdCastConfig::new(our_ip, addr.ip(), source.video_source())
             .with_audio(source.audio_source())
             .with_source_size(source.size_or((1920, 1080)));
-        cfg.media_control = source
-            .media
-            .as_ref()
-            .and_then(|media| media.control.clone());
+        cfg.media = source.media.clone();
         cfg.shared_radio = shared_radio;
 
         // The RTSP session runs until TEARDOWN, an error, or the user stopping it.

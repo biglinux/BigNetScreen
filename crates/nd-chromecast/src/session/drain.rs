@@ -186,12 +186,14 @@ impl DrainController {
 
 /// Follows the receiver's delay and changes its playback rate toward the
 /// target. The receiver advertises `PLAYBACK_RATE` among its commands; one
-/// that refuses it in practice switches draining off for the session.
+/// that refuses it in practice switches draining off for the session, which
+/// leaves the receiver at real time.
 pub(super) struct BufferDrain {
     lag: LagMeter,
     controller: DrainController,
-    /// The playback rate the receiver last confirmed.
-    rate: f64,
+    /// The playback rate the receiver last confirmed; `None` after a request
+    /// it may have applied without saying so.
+    rate: Option<f64>,
 }
 
 impl BufferDrain {
@@ -199,7 +201,7 @@ impl BufferDrain {
         Self {
             lag: LagMeter::new(),
             controller: DrainController::new(),
-            rate: 1.0,
+            rate: Some(1.0),
         }
     }
 
@@ -231,6 +233,9 @@ impl BufferDrain {
             }
         };
         self.lag.observe(&status);
+        if paused(&status) {
+            return;
+        }
         if self.lag.stalled {
             self.controller.on_stall();
         } else {
@@ -239,13 +244,25 @@ impl BufferDrain {
         let (Some(current), Some(session_id)) = (self.lag.last(), media_session_id(&status)) else {
             return;
         };
-        let Some(rate) = self
-            .controller
-            .wanted_rate(current)
-            .filter(|rate| (rate - self.rate).abs() > f64::EPSILON)
-        else {
+        let wanted = if self.controller.enabled {
+            self.controller.wanted_rate(current)
+        } else {
+            Some(1.0)
+        };
+        let Some(rate) = wanted.filter(|rate| self.rate != Some(*rate)) else {
             return;
         };
+        self.set_rate(channel, app, session_id, rate).await;
+    }
+
+    /// Asks for `rate`. A refusal ends draining for the session.
+    async fn set_rate(
+        &mut self,
+        channel: &CastChannel,
+        app: &LaunchedApp,
+        session_id: i64,
+        rate: f64,
+    ) {
         let reply = channel
             .request(
                 NS_MEDIA,
@@ -258,10 +275,10 @@ impl BufferDrain {
             )
             .await;
         if reply.as_ref().is_ok_and(rate_change_confirmed) {
-            self.rate = rate;
+            self.rate = Some(rate);
             tracing::info!(
                 rate,
-                delay_s = format!("{current:.2}"),
+                delay_s = self.lag.last().map(|lag| format!("{lag:.2}")),
                 "playback rate adjusted"
             );
         } else {
@@ -272,10 +289,17 @@ impl BufferDrain {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_string(),
-                Err(err) => err.to_string(),
+                Err(err) => {
+                    self.rate = None;
+                    err.to_string()
+                }
             };
-            tracing::warn!(%refusal, "the receiver refused to change the rate");
-            self.controller.enabled = false;
+            // Asked again at every probe while the rate is not back to normal.
+            if std::mem::replace(&mut self.controller.enabled, false) {
+                tracing::warn!(%refusal, "the receiver refused to change the rate");
+            } else {
+                tracing::debug!(%refusal, "the receiver keeps its rate");
+            }
         }
     }
 
@@ -337,6 +361,12 @@ impl LagMeter {
         else {
             return;
         };
+        // Paused on the television's remote: standing still is no stall.
+        if paused(payload) {
+            self.previous = None;
+            self.stalled = false;
+            return;
+        }
         // While it is buffering, `currentTime` stands still and the arithmetic
         // means nothing yet.
         if current <= 0.0 {
@@ -364,11 +394,7 @@ impl LagMeter {
             self.samples.pop_front();
         }
         self.samples.push_back(lag);
-        tracing::info!(
-            delay_s = format!("{lag:.2}"),
-            position_s = format!("{current:.2}"),
-            "receiver delay"
-        );
+        tracing::debug!(delay_s = lag, position_s = current, "receiver delay");
     }
 
     /// The most recent measured sample.
@@ -385,6 +411,13 @@ impl LagMeter {
         sorted.sort_by(f64::total_cmp);
         Some(sorted[sorted.len() / 2])
     }
+}
+
+fn paused(payload: &Value) -> bool {
+    payload
+        .pointer("/status/0/playerState")
+        .and_then(Value::as_str)
+        == Some("PAUSED")
 }
 
 /// Extracts the `mediaSessionId` from a `MEDIA_STATUS` (required to command media).
@@ -406,6 +439,7 @@ fn rate_change_confirmed(reply: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cast::test_receiver::TestReceiver;
 
     fn controller(target: f64) -> DrainController {
         DrainController {
@@ -599,6 +633,104 @@ mod tests {
             meter.observe(&json!({"status": [{"currentTime": 8.0}]}));
         }
         assert_eq!(meter.samples.len(), MAX_LAG_SAMPLES);
+    }
+
+    /// Probes a receiver whose position stands at 8 s, two seconds after it
+    /// was last seen there, `probes` times. `answer` is given each rate asked
+    /// for. The rates, and the drain.
+    async fn probed(
+        identity: &'static str,
+        player: &str,
+        controller: DrainController,
+        rate: f64,
+        probes: u32,
+        mut answer: impl FnMut(f64) -> Option<Value> + Send + 'static,
+    ) -> (Vec<f64>, BufferDrain) {
+        let playing = json!({"type": "MEDIA_STATUS", "status": [{
+            "mediaSessionId": 7, "currentTime": 8.0, "playerState": player,
+        }]});
+        let receiver = TestReceiver::start(identity, move |asked| {
+            match asked["playbackRate"].as_f64() {
+                Some(rate) => answer(rate),
+                None => Some(playing.clone()),
+            }
+        })
+        .await;
+        let (channel, app) = receiver.open(crate::cast::DEFAULT_MEDIA_RECEIVER).await;
+        let ago = |seconds| {
+            std::time::Instant::now()
+                .checked_sub(Duration::from_secs(seconds))
+                .unwrap()
+        };
+        let mut drain = BufferDrain {
+            lag: LagMeter::new(),
+            controller,
+            rate: Some(rate),
+        };
+        for _ in 0..probes {
+            drain.lag.previous = Some((ago(2), 8.0));
+            drain.probe(&channel, &app, ago(20)).await;
+        }
+        let rates = receiver
+            .heard()
+            .iter()
+            .filter_map(|asked| asked["playbackRate"].as_f64())
+            .collect();
+        (rates, drain)
+    }
+
+    #[tokio::test]
+    async fn giving_up_restores_real_time() {
+        let last_chance = DrainController {
+            frozen: true,
+            ..controller(0.9)
+        };
+        let mut answers = 0;
+        let (rates, drain) = probed("drain-stall", "PLAYING", last_chance, 1.2, 3, move |_| {
+            answers += 1;
+            Some(if answers == 1 {
+                json!({"type": "INVALID_REQUEST"})
+            } else {
+                json!({"type": "MEDIA_STATUS"})
+            })
+        })
+        .await;
+        assert!(!drain.controller.enabled);
+        // Refused once, confirmed, and then left alone.
+        assert_eq!(rates, [1.0, 1.0]);
+        assert_eq!(drain.rate, Some(1.0));
+    }
+
+    #[tokio::test]
+    async fn paused_receiver_keeps_draining() {
+        let probes = MAX_STALL_PROBES + 1;
+        let (rates, drain) = probed(
+            "drain-paused",
+            "PAUSED",
+            controller(0.9),
+            1.0,
+            probes,
+            |_| Some(json!({"type": "MEDIA_STATUS"})),
+        )
+        .await;
+        assert!(rates.is_empty(), "{rates:?}");
+        assert!(drain.controller.enabled);
+        assert_eq!((drain.controller.target, drain.controller.stalls), (0.9, 0));
+    }
+
+    /// The receiver may have applied the rate it did not confirm.
+    #[tokio::test]
+    async fn unconfirmed_rate_is_taken_back() {
+        let (rates, _) = probed(
+            "drain-lost-reply",
+            "PLAYING",
+            controller(0.9),
+            1.0,
+            2,
+            |rate| (rate == 1.0).then(|| json!({"type": "MEDIA_STATUS"})),
+        )
+        .await;
+        assert_eq!(rates, [1.2, 1.0]);
     }
 
     #[test]

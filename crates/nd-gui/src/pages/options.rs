@@ -101,6 +101,31 @@ struct Row {
     card: adw::Clamp,
 }
 
+impl Row {
+    /// Shows `reason` in place of the value when the row does not apply, and
+    /// `notice` in the card.
+    fn explain(&self, reason: Option<&String>, notice: Option<&String>) {
+        if let Some(reason) = reason {
+            self.reason.set_label(reason);
+        }
+        if let Some(notice) = notice {
+            self.notice.set_label(notice);
+        }
+        // The row stays usable so its card still opens and says why; a
+        // disabled row would dim the reason past reading.
+        self.choices.set_sensitive(reason.is_none());
+        self.notice_focus.set_visible(notice.is_some());
+        self.value.set_visible(reason.is_none());
+        self.reason.set_visible(reason.is_some());
+        let description = match reason {
+            Some(reason) => reason.as_str().into(),
+            None => self.value.label(),
+        };
+        self.row
+            .update_property(&[gtk::accessible::Property::Description(&description)]);
+    }
+}
+
 /// A card's choices, each tile standing for one value.
 struct Tiles<T>(Vec<(T, gtk::CheckButton)>);
 
@@ -157,7 +182,7 @@ pub struct OptionsPanel {
     share: Share,
     virtual_available: bool,
     /// A share is running: it keeps the sound it started with.
-    sharing: bool,
+    pub(crate) sharing: bool,
     rows: [Row; 5],
     cards: HoverCards,
     share_card: ShareCard,
@@ -216,11 +241,7 @@ impl Component for OptionsPanel {
                     set_selection_mode: gtk::SelectionMode::None,
                     add_css_class: "boxed-list",
                     add_css_class: "options-list",
-                    connect_row_activated[sender] => move |_, row| {
-                        if let Ok(index) = row.widget_name().parse() {
-                            sender.input(OptionsMsg::Card(CardEvent::Activated(index)));
-                        }
-                    },
+                    connect_row_activated[sender] => move |_, row| open_card(row, &sender),
                 },
                 gtk::Label {
                     set_label: &tr!("Audio"),
@@ -234,11 +255,7 @@ impl Component for OptionsPanel {
                     set_selection_mode: gtk::SelectionMode::None,
                     add_css_class: "boxed-list",
                     add_css_class: "options-list",
-                    connect_row_activated[sender] => move |_, row| {
-                        if let Ok(index) = row.widget_name().parse() {
-                            sender.input(OptionsMsg::Card(CardEvent::Activated(index)));
-                        }
-                    },
+                    connect_row_activated[sender] => move |_, row| open_card(row, &sender),
                 },
             },
         }
@@ -355,6 +372,9 @@ impl Component for OptionsPanel {
         let before = self.settings.clone();
         match message {
             OptionsMsg::Settings(settings) => {
+                if settings == self.settings {
+                    return;
+                }
                 self.settings = settings;
                 self.show();
                 return;
@@ -393,6 +413,9 @@ impl Component for OptionsPanel {
                 open_sound_settings(root);
                 return;
             }
+            // The tile `show` marked: `virtual_audio` keeps its value while
+            // the sound is off.
+            OptionsMsg::Sound(sound) if sound == Sound::of(&self.settings) => return,
             OptionsMsg::Sound(sound) => {
                 self.settings.system_audio = sound != Sound::Off;
                 self.settings.virtual_audio = sound == Sound::Routed;
@@ -469,33 +492,14 @@ impl OptionsPanel {
             } else {
                 None
             };
-            let applies = reason.is_none();
             let notice = reason.or((files && index != 0).then_some(&converted_files));
-            if let Some(reason) = reason {
-                row.reason.set_label(reason);
-            }
-            if let Some(notice) = notice {
-                row.notice.set_label(notice);
-            }
-            // The row stays usable so its card still opens and says why;
-            // a disabled row would dim the reason past reading.
-            row.choices.set_sensitive(applies);
-            row.notice_focus.set_visible(notice.is_some());
-            row.value.set_visible(applies);
-            row.reason.set_visible(!applies);
-            let description = if applies {
-                row.value.label()
-            } else {
-                row.reason.label()
-            };
-            row.row
-                .update_property(&[gtk::accessible::Property::Description(&description)]);
             let added = match index {
                 1 => current != Sound::Off,
                 2 => s.microphone,
                 _ => false,
             };
-            set_applied(row, added && applies);
+            row.explain(reason, notice);
+            set_applied(row, added && reason.is_none());
         }
     }
 }
@@ -739,6 +743,13 @@ impl QualityCard {
     }
 }
 
+/// Opens the card of a row, named after its place in [`OptionsPanel::rows`].
+fn open_card(row: &gtk::ListBoxRow, sender: &ComponentSender<OptionsPanel>) {
+    if let Ok(index) = row.widget_name().parse() {
+        sender.input(OptionsMsg::Card(CardEvent::Activated(index)));
+    }
+}
+
 /// A row of the sidebar: an icon tile, the setting's name and its value,
 /// opening a card with `description` over `choices`.
 fn row(icon: &str, title: &str, description: &str, choices: &impl IsA<gtk::Widget>) -> Row {
@@ -783,6 +794,7 @@ fn row(icon: &str, title: &str, description: &str, choices: &impl IsA<gtk::Widge
         .css_classes(["option-row"])
         .build();
     row.update_property(&[gtk::accessible::Property::Label(title)]);
+    big_gtk_kit::list::offer_activation(&row);
 
     let about = gtk::Label::builder()
         .label(description)
@@ -922,5 +934,35 @@ fn open_sound_settings(root: &gtk::ScrolledWindow) {
             big_gtk_kit::alert::Alert::new(Some(root), Some(&tr!("Sound settings")), Some(&reason));
         dialog.add_response("close", &tr!("Close"));
         dialog.present();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires a graphical GTK session"]
+    fn shown_settings_come_back_unchanged() {
+        adw::init().unwrap();
+        let changed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let seen = changed.clone();
+        let panel = OptionsPanel::builder()
+            .launch(gtk::Overlay::new())
+            .connect_receiver(move |_, _| seen.set(true));
+        let settings = Settings {
+            system_audio: false,
+            virtual_audio: true,
+            microphone: true,
+            quality: Quality::Low,
+            fps: 60,
+            latency: Profile::Film,
+            ..Settings::default()
+        };
+        panel.emit(OptionsMsg::Settings(settings.clone()));
+        let moment = gtk::glib::timeout_future(std::time::Duration::from_millis(100));
+        gtk::glib::MainContext::default().block_on(moment);
+        assert_eq!(panel.model().settings, settings);
+        assert!(!changed.get());
     }
 }

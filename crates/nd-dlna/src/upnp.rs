@@ -2,8 +2,8 @@
 //!
 //! ## Why a hand-written HTTP client
 //!
-//! The whole conversation with a renderer is one `GET` for the device
-//! description and SOAP `POST`s of roughly 600 bytes each. A general HTTP
+//! The whole conversation with a renderer is a `GET` for each description, the
+//! device's and its volume service's, and SOAP `POST`s of roughly 600 bytes. A general HTTP
 //! client would be the largest dependency in the workspace for that, and the
 //! crate already hand-writes the server side of HTTP for the same reason.
 //!
@@ -182,23 +182,7 @@ async fn read_response<R: AsyncRead + Unpin>(stream: &mut R) -> Result<String> {
     let mut chunk = [0u8; 4096];
 
     // Headers first: the body cannot be framed before they are known.
-    let head_end = loop {
-        if let Some(at) = find_blank_line(&raw) {
-            break at;
-        }
-        let read = stream.read(&mut chunk).await.map_err(NdError::network)?;
-        if read == 0 {
-            return Err(NdError::Protocol(
-                "the device closed the connection mid-header".into(),
-            ));
-        }
-        raw.extend_from_slice(&chunk[..read]);
-        if raw.len() > MAX_RESPONSE_BYTES {
-            return Err(NdError::Protocol(
-                "the device sent oversized headers".into(),
-            ));
-        }
-    };
+    let head_end = read_head(stream, &mut raw, &mut chunk).await?;
 
     let head = String::from_utf8_lossy(&raw[..head_end]).into_owned();
     let chunked = header(&head, "transfer-encoding")
@@ -228,7 +212,7 @@ async fn read_response<R: AsyncRead + Unpin>(stream: &mut R) -> Result<String> {
         let read = stream.read(&mut chunk).await.map_err(NdError::network)?;
         if read == 0 {
             if chunked || want.is_some() {
-                return Err(NdError::Protocol(
+                return Err(NdError::Network(
                     "the device closed the connection mid-reply".into(),
                 ));
             }
@@ -237,6 +221,31 @@ async fn read_response<R: AsyncRead + Unpin>(stream: &mut R) -> Result<String> {
         raw.extend_from_slice(&chunk[..read]);
     }
     Ok(String::from_utf8_lossy(&raw).into_owned())
+}
+
+/// Reads into `raw` until the headers are whole and returns where they end.
+async fn read_head<R: AsyncRead + Unpin>(
+    stream: &mut R,
+    raw: &mut Vec<u8>,
+    chunk: &mut [u8],
+) -> Result<usize> {
+    loop {
+        if let Some(at) = find_blank_line(raw) {
+            return Ok(at);
+        }
+        let read = stream.read(chunk).await.map_err(NdError::network)?;
+        if read == 0 {
+            return Err(NdError::Network(
+                "the device closed the connection mid-header".into(),
+            ));
+        }
+        raw.extend_from_slice(&chunk[..read]);
+        if raw.len() > MAX_RESPONSE_BYTES {
+            return Err(NdError::Protocol(
+                "the device sent oversized headers".into(),
+            ));
+        }
+    }
 }
 
 fn find_blank_line(bytes: &[u8]) -> Option<usize> {
@@ -268,21 +277,21 @@ fn joined_chunks(mut chunks: &[u8]) -> Result<Option<Vec<u8>>> {
         if size == 0 {
             return Ok(Some(body));
         }
-        let data = &chunks[line_end + 2..];
-        if data.len() < size + 2 {
+        let content = &chunks[line_end + 2..];
+        if content.len() < size + 2 {
             return Ok(None);
         }
-        body.extend_from_slice(&data[..size]);
-        chunks = &data[size + 2..];
+        body.extend_from_slice(&content[..size]);
+        chunks = &content[size + 2..];
     }
 }
 
-/// Fetches a device description.
+/// Fetches the description of a device or of one of its services.
 ///
 /// # Errors
 ///
-/// [`NdError::Network`] when the device is not reached in time, and
-/// [`NdError::Protocol`] when its answer is not a complete HTTP success.
+/// [`NdError::Network`] when the device does not answer whole and in time, and
+/// [`NdError::Protocol`] when its answer is not an HTTP success.
 pub async fn describe(location: &Endpoint) -> Result<String> {
     request(location, "", "").await
 }
@@ -388,6 +397,8 @@ pub struct Service {
     /// Private, so that only a type that passed [`is_standard_service`] can
     /// reach a request header.
     service_type: String,
+    /// Where the device describes the service's values (`SCPDURL`).
+    pub description: Option<Endpoint>,
 }
 
 impl Service {
@@ -411,6 +422,9 @@ impl Service {
                 return Some(Self {
                     endpoint: base.resolve(&tag_text(block, "controlURL")?)?,
                     service_type: service_type.into_owned(),
+                    description: tag_text(block, "SCPDURL")
+                        .filter(|url| !url.is_empty())
+                        .and_then(|url| base.resolve(&url)),
                 });
             }
         }
@@ -426,6 +440,7 @@ impl Service {
         Some(Self {
             endpoint: Endpoint::parse(control_url)?,
             service_type: service_type.to_string(),
+            description: None,
         })
     }
 
@@ -439,6 +454,7 @@ impl Service {
         nd_core::sink::UpnpService {
             control_url: self.endpoint.url(),
             service_type: self.service_type.clone(),
+            description_url: self.description.as_ref().map(Endpoint::url),
         }
     }
 }
@@ -555,20 +571,30 @@ mod tests {
 
     #[tokio::test]
     async fn cut_reply_is_refused() {
-        for reply in [
-            "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n<ok/>",
-            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n<ok/>\r\n",
-            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nwat\r\n<ok/>",
-            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\n<",
-            "HTTP/1.1 200 OK\r\nContent-Length: 5",
+        // A lost connection is not the device refusing what it was asked.
+        for (reply, lost) in [
+            ("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n<ok/>", true),
+            (
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n<ok/>\r\n",
+                true,
+            ),
+            (
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nwat\r\n<ok/>",
+                false,
+            ),
+            (
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\n<",
+                false,
+            ),
+            ("HTTP/1.1 200 OK\r\nContent-Length: 5", true),
         ] {
-            assert!(
-                read_response(&mut reply.as_bytes()).await.is_err(),
-                "{reply:?}"
-            );
+            let err = read_response(&mut reply.as_bytes()).await.unwrap_err();
+            assert_eq!(matches!(err, NdError::Network(_)), lost, "{reply:?}: {err}");
         }
+        // Refused at the cap, not once the device closes the connection.
         let endless = "x".repeat(MAX_RESPONSE_BYTES + 1);
-        assert!(read_response(&mut endless.as_bytes()).await.is_err());
+        let err = read_response(&mut endless.as_bytes()).await.unwrap_err();
+        assert!(matches!(err, NdError::Protocol(_)), "{err}");
     }
 
     /// Trimmed from the real Panasonic 75GX880 at `/dmr/ddd.xml`.
@@ -608,6 +634,14 @@ mod tests {
             Some("/dmr/control_0".into())
         );
         assert_eq!(found(PANASONIC, "ContentDirectory"), None);
+        // A vendor's service of the same name comes first and is not driven.
+        let vendor = "<service><serviceType>urn:example-com:service:AVTransport:1</serviceType>\
+                      <controlURL>/vendor</controlURL></service>";
+        let extended = PANASONIC.replace("<serviceList>", &format!("<serviceList>{vendor}"));
+        assert_eq!(
+            found(&extended, "AVTransport"),
+            found(PANASONIC, "AVTransport")
+        );
     }
 
     /// Trimmed from a Philips 50PUG6513/78 at `/dmr.xml`, which announces

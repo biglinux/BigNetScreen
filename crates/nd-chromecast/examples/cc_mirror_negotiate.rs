@@ -6,19 +6,17 @@
 //! reports which UDP port it expects RTP on. This is the step that confirms
 //! the low-latency path before investing in packetisation.
 
+#[path = "terminal/logging.rs"]
+mod logging;
+
 use std::net::IpAddr;
 
 use nd_chromecast::cast::CastChannel;
-use nd_chromecast::mirror::{self, MIRRORING_APP_ID, MirrorConfig};
+use nd_chromecast::mirror::{self, MIRRORING_APP_ID, MirrorConfig, Negotiated};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,nd_chromecast=debug")),
-        )
-        .init();
+    logging::start("info,nd_chromecast=debug");
 
     let ip: IpAddr = std::env::args()
         .nth(1)
@@ -50,22 +48,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     );
 
-    match mirror::negotiate(&channel, &app, ip, &cfg).await {
-        Ok(session) => {
-            println!("\n✅ espelhamento negociado");
-            println!("   receiver UDP port: {}", session.answer.udp_port);
-            println!(
-                "   streams aceitas:       {:?}",
-                session.answer.send_indexes
-            );
-            println!("   receiver SSRCs:    {:?}", session.answer.ssrcs);
-            if let Some(v) = session.video() {
-                println!("   video: ssrc={} pt={}", v.ssrc, v.payload_type);
-            }
-            if let Some(a) = session.audio() {
-                println!("   audio: ssrc={} pt={}", a.ssrc, a.payload_type);
-            }
-        }
+    match mirror::negotiate(&channel, &app, ip, &cfg, 1).await {
+        Ok(session) => print_session(&session),
         Err(err) => {
             println!("\n❌ failed: {err}");
             return Err(err.into());
@@ -74,4 +58,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let _ = channel.stop_app(&app).await;
     Ok(())
+}
+
+fn print_session(session: &Negotiated) {
+    println!("\n✅ mirroring negotiated");
+    println!("   receiver UDP port: {}", session.answer.udp_port);
+    println!("   accepted streams:  {:?}", session.answer.send_indexes);
+    println!("   receiver SSRCs:    {:?}", session.answer.ssrcs);
+    if let Some(v) = session.video() {
+        println!("   video: ssrc={} pt={}", v.ssrc, v.payload_type);
+    }
+    if let Some(a) = session.audio() {
+        println!("   audio: ssrc={} pt={}", a.ssrc, a.payload_type);
+    }
 }

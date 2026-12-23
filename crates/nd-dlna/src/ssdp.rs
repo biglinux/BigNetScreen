@@ -21,7 +21,7 @@ use tokio::sync::mpsc;
 use nd_core::provider::{DiscoveryEvent, Provider};
 use nd_core::sink::Sink;
 use nd_core::{NdError, Result};
-use nd_net::p2p::LanAddresses;
+use nd_net::p2p::{LanAddress, LanAddresses};
 
 use crate::DlnaSink;
 use crate::upnp::Endpoint;
@@ -127,21 +127,37 @@ async fn search_announcements(
     deliver: Option<mpsc::Sender<Announcement>>,
     lan: &mut LanAddresses,
 ) -> Result<Vec<Announcement>> {
-    let mut addresses = tokio::time::timeout(Duration::from_secs(2), lan.read())
+    let listed = tokio::time::timeout(Duration::from_secs(2), lan.read())
         .await
         .ok()
         .and_then(std::result::Result::ok)
         .unwrap_or_default();
-    // NetworkManager is optional for LAN sharing, including under Flatpak.
-    if addresses.is_empty() {
-        addresses.push(Ipv4Addr::UNSPECIFIED);
-    }
     search_on(
-        &addresses,
+        &search_sources(&listed, nd_net::default_route::lan_address),
         SocketAddr::from(([239, 255, 255, 250], 1900)),
         deliver,
     )
     .await
+}
+
+/// The local addresses to search from. NetworkManager is optional, under
+/// Flatpak among others, and a LAN it does not manage leaves it listing only
+/// the bridges of containers: `default_route` then names the LAN.
+fn search_sources(
+    listed: &[LanAddress],
+    default_route: impl FnOnce() -> Option<Ipv4Addr>,
+) -> Vec<Ipv4Addr> {
+    let mut sources: Vec<Ipv4Addr> = listed.iter().map(|address| address.ip).collect();
+    if listed.iter().all(|address| !address.routed)
+        && let Some(lan) = default_route()
+        && !sources.contains(&lan)
+    {
+        sources.insert(0, lan);
+    }
+    if sources.is_empty() {
+        sources.push(Ipv4Addr::UNSPECIFIED);
+    }
+    sources
 }
 
 /// Sends the `M-SEARCH` from each local address and returns the sockets that
@@ -387,6 +403,30 @@ mod tests {
     /// [`REPLY`] as the device answers from loopback, its own address.
     fn loopback_reply() -> String {
         REPLY.replace("192.168.1.59", "127.0.0.1")
+    }
+
+    #[test]
+    fn unlisted_lan_is_searched_too() {
+        let bridge = LanAddress {
+            ip: Ipv4Addr::new(172, 17, 0, 1),
+            routed: false,
+        };
+        let wired = LanAddress {
+            ip: Ipv4Addr::new(192, 168, 1, 20),
+            routed: true,
+        };
+        let tether = Ipv4Addr::new(192, 168, 44, 5);
+        for (listed, default_route, searched) in [
+            (vec![bridge], Some(tether), vec![tether, bridge.ip]),
+            (vec![bridge], None, vec![bridge.ip]),
+            (vec![bridge], Some(bridge.ip), vec![bridge.ip]),
+            (vec![wired, bridge], Some(tether), vec![wired.ip, bridge.ip]),
+            (vec![], Some(tether), vec![tether]),
+            (vec![], None, vec![Ipv4Addr::UNSPECIFIED]),
+        ] {
+            let sources = search_sources(&listed, || default_route);
+            assert_eq!(sources, searched, "{listed:?}, {default_route:?}");
+        }
     }
 
     #[tokio::test]

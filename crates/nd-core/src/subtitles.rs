@@ -9,6 +9,8 @@ pub(crate) mod cues;
 mod demuxed;
 mod mp4;
 
+use std::sync::atomic::AtomicBool;
+
 use gst::prelude::*;
 use gstreamer as gst;
 
@@ -230,43 +232,17 @@ pub const MAX_SUBTITLE_BYTES: u64 = 16 * 1024 * 1024;
 ///
 /// The file cannot be read, or holds no subtitles `subparse` understands.
 pub fn webvtt(path: &std::path::Path) -> crate::Result<String> {
+    let refused = |why: &str| crate::NdError::Unsupported(format!("{}: {why}", path.display()));
     crate::pipeline::init()?;
-    let metadata = std::fs::metadata(path)
-        .map_err(|err| crate::NdError::Unsupported(format!("{}: {err}", path.display())))?;
-    if !metadata.is_file() || metadata.len() > MAX_SUBTITLE_BYTES {
-        return Err(crate::NdError::Unsupported(format!(
-            "{}: not a subtitle file under {MAX_SUBTITLE_BYTES} bytes",
-            path.display()
-        )));
+    let metadata = std::fs::metadata(path).map_err(|err| refused(&err.to_string()))?;
+    if !metadata.is_file() {
+        return Err(refused("not a file"));
     }
-    let pipeline = gst::Pipeline::new();
-    let elements = [
-        gst::ElementFactory::make("filesrc")
-            .property("location", path)
-            .build(),
-        gst::ElementFactory::make("subparse").build(),
-        gst::ElementFactory::make("webvttenc").build(),
-        gst::ElementFactory::make("appsink")
-            .property("sync", false)
-            .build(),
-    ];
-    let elements = elements
-        .into_iter()
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| crate::NdError::Gst(err.to_string()))?;
-    pipeline
-        .add_many(&elements)
-        .and_then(|()| gst::Element::link_many(&elements))
-        .map_err(|err| crate::NdError::Gst(err.to_string()))?;
-    let sink = elements
-        .last()
-        .cloned()
-        .ok_or_else(|| crate::NdError::Gst("no subtitle sink".into()))?;
-    let guard = crate::pipeline::PipelineGuard::new(pipeline);
-    guard
-        .pipeline()
-        .set_state(gst::State::Playing)
-        .map_err(|err| crate::NdError::Gst(err.to_string()))?;
+    if metadata.len() > MAX_SUBTITLE_BYTES {
+        return Err(refused("too large for a subtitle file"));
+    }
+    let (guard, sink) =
+        subtitle_converter(path).map_err(|err| crate::NdError::Gst(err.to_string()))?;
     let bus = guard
         .pipeline()
         .bus()
@@ -293,25 +269,43 @@ pub fn webvtt(path: &std::path::Path) -> crate::Result<String> {
         text.push_str(&String::from_utf8_lossy(&map));
         // WebVTT adds a few bytes a line to what it converts.
         if text.len() as u64 > MAX_SUBTITLE_BYTES * 2 {
-            return Err(crate::NdError::Unsupported(format!(
-                "{}: subtitles over {MAX_SUBTITLE_BYTES} bytes",
-                path.display()
-            )));
+            return Err(refused("too much text for subtitles"));
         }
     }
     if let Some(error) = failure() {
         return Err(error);
     }
     if !text.contains("-->") {
-        return Err(crate::NdError::Unsupported(format!(
-            "{}: no subtitles in it",
-            path.display()
-        )));
+        return Err(refused("no subtitles in it"));
     }
     if !text.starts_with("WEBVTT") {
         text.insert_str(0, "WEBVTT\n\n");
     }
     Ok(text)
+}
+
+/// A pipeline turning the subtitle file `path` into WebVTT, already playing,
+/// and the sink the text ends in.
+fn subtitle_converter(
+    path: &std::path::Path,
+) -> Result<(crate::pipeline::PipelineGuard, gst::Element), gst::glib::BoolError> {
+    let guard = crate::pipeline::PipelineGuard::new(gst::Pipeline::new());
+    let pipeline = guard.pipeline();
+    let source = gst::ElementFactory::make("filesrc")
+        .property("location", path)
+        .build()?;
+    let parser = gst::ElementFactory::make("subparse").build()?;
+    let encoder = gst::ElementFactory::make("webvttenc").build()?;
+    let sink = gst::ElementFactory::make("appsink")
+        .property("sync", false)
+        .build()?;
+    let chain = [&source, &parser, &encoder, &sink];
+    pipeline.add_many(chain)?;
+    gst::Element::link_many(chain)?;
+    pipeline
+        .set_state(gst::State::Playing)
+        .map_err(|err| gst::glib::bool_error!("{err}"))?;
+    Ok((guard, sink))
 }
 
 /// The containers whose subtitle tracks [`embedded_webvtt`] reads.
@@ -337,13 +331,18 @@ impl Container {
 
 /// The `place`-th subtitle track of a Matroska or MP4 file in WebVTT. The
 /// file's index leads to the track's lines where it lists them; otherwise the
-/// whole file is read, which takes as long as copying it. Blocking.
+/// whole file is read, which takes as long as copying it, until `cancel` is
+/// set. Blocking.
 ///
 /// # Errors
 ///
-/// The file is neither Matroska nor MP4, cannot be read, or the track holds
-/// no text.
-pub fn embedded_webvtt(path: &std::path::Path, place: u32) -> crate::Result<String> {
+/// The file is neither Matroska nor MP4, cannot be read, the track holds no
+/// text, or `cancel` was set.
+pub fn embedded_webvtt(
+    path: &std::path::Path,
+    place: u32,
+    cancel: &AtomicBool,
+) -> crate::Result<String> {
     let unreadable =
         |why: String| crate::NdError::Unsupported(format!("{}: {why}", path.display()));
     // Opening a FIFO would wait for a writer.
@@ -360,7 +359,7 @@ pub fn embedded_webvtt(path: &std::path::Path, place: u32) -> crate::Result<Stri
     };
     let lines = match indexed {
         Some(lines) => lines,
-        None => demuxed::demuxed_cues(path, container, place)?,
+        None => demuxed::demuxed_cues(path, container, place, cancel)?,
     };
     if lines.iter().all(|cue| cue.text.trim().is_empty()) {
         return Err(unreadable(format!("subtitle track {place} holds no text")));
@@ -381,9 +380,10 @@ mod tests {
     }
 
     #[test]
-    fn indexed_tracks_are_read_through_the_index() {
+    fn indexed_tracks_use_the_index() {
         for name in ["subtitles-indexed.mkv", "subtitles.mp4"] {
             let path = fixture(name);
+            let read = |place| embedded_webvtt(&path, place, &AtomicBool::new(false));
             let file = std::fs::File::open(&path).unwrap();
             let indexed = match Container::of(&file) {
                 Some(Container::Matroska) => crate::matroska::subtitle_cues(&file, 1),
@@ -396,10 +396,27 @@ mod tests {
                 "subtitles.mp4" => MAIN_TRACK.replace("<i>line</i>", "line"),
                 _ => MAIN_TRACK.to_owned(),
             };
-            assert_eq!(embedded_webvtt(&path, 1).unwrap(), main, "{name}");
-            assert_eq!(embedded_webvtt(&path, 0).unwrap(), OTHER_TRACK, "{name}");
-            assert!(embedded_webvtt(&path, 2).is_err(), "{name}: no third track");
+            assert_eq!(read(1).unwrap(), main, "{name}");
+            assert_eq!(read(0).unwrap(), OTHER_TRACK, "{name}");
+            assert!(read(2).is_err(), "{name}: no third track");
         }
+    }
+
+    /// The place of a track is the demuxer's, which counts DVD pictures and
+    /// closed captions among the subtitles.
+    #[test]
+    fn picture_track_keeps_its_place() {
+        let whole = std::fs::read(fixture("subtitles.mp4")).unwrap();
+        let handler = whole.windows(4).position(|kind| kind == b"sbtl").unwrap();
+        let path = std::env::temp_dir().join(format!("nd-pictures-{}", std::process::id()));
+        for kind in [b"subp", b"clcp"] {
+            let mut film = whole.clone();
+            film[handler..handler + 4].copy_from_slice(kind);
+            std::fs::write(&path, film).unwrap();
+            let read = embedded_webvtt(&path, 0, &AtomicBool::new(false));
+            assert_eq!(read.unwrap(), OTHER_TRACK);
+        }
+        std::fs::remove_file(&path).unwrap();
     }
 
     /// GStreamer's Matroska muxer indexes no subtitle blocks: the whole file
@@ -427,9 +444,11 @@ mod tests {
             crate::matroska::subtitle_cues(&file, 0).is_none(),
             "no index to the lines"
         );
-        let read = embedded_webvtt(&film, 0);
+        let read = embedded_webvtt(&film, 0, &AtomicBool::new(false));
+        let cancelled = embedded_webvtt(&film, 0, &AtomicBool::new(true));
         std::fs::remove_file(&film).unwrap();
         std::fs::remove_file(&lines).unwrap();
+        assert!(matches!(cancelled, Err(crate::NdError::Unsupported(_))));
         // GStreamer's muxer drops the italics when it writes the line.
         assert_eq!(read.unwrap(), MAIN_TRACK.replace("<i>line</i>", "line"));
     }
@@ -463,6 +482,34 @@ mod tests {
             }
         }
         std::fs::remove_file(&scratch).unwrap();
+    }
+
+    #[test]
+    fn unusable_subtitle_file_refused() {
+        use crate::NdError;
+        let scratch = std::env::temp_dir().join(format!("nd-unusable-{}", std::process::id()));
+        std::fs::create_dir(&scratch).unwrap();
+        let prose = scratch.join("prose.srt");
+        std::fs::write(&prose, "no line has a time\n").unwrap();
+
+        // Refused before GStreamer opens it, which on a FIFO would never end.
+        assert!(matches!(webvtt(&scratch), Err(NdError::Unsupported(_))));
+        for container in [Container::Matroska, Container::Mp4] {
+            let read = |path| demuxed::demuxed_cues(path, container, 0, &AtomicBool::new(false));
+            assert!(matches!(read(&scratch), Err(NdError::Unsupported(_))));
+            assert!(matches!(read(&prose), Err(NdError::Gst(_))));
+        }
+        assert!(webvtt(&prose).is_err());
+        let long = scratch.join("long.srt");
+        std::fs::write(&long, "1\n00:00:00,000 --> 00:00:01,000\nline\n\n").unwrap();
+        let file = std::fs::File::options().write(true).open(&long).unwrap();
+        file.set_len(MAX_SUBTITLE_BYTES + 1).unwrap();
+        assert!(matches!(webvtt(&long), Err(NdError::Unsupported(_))));
+        let fifo = scratch.join("film.mkv");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        assert!(made.unwrap().success());
+        assert!(embedded_webvtt(&fifo, 0, &AtomicBool::new(false)).is_err());
+        std::fs::remove_dir_all(&scratch).unwrap();
     }
 
     #[test]

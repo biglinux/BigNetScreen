@@ -5,13 +5,16 @@
 //! for real, and run alongside the unit tests it would starve the
 //! timing-sensitive Miracast playback test of CPU.
 
-use std::sync::atomic::AtomicBool;
-
 use gst::prelude::*;
 use gstreamer as gst;
 use nd_core::pipeline::{
     self, AudioSource, PipelineGuard, StreamConfig, VideoSource, VideoTarget, WfdTransport,
 };
+use nd_core::subtitles::{Argb, SubtitleStyle};
+
+use support::{first_pmt_stream_types, play, pull, write_fixture, write_fixture_with};
+
+mod support;
 
 /// A Panasonic that reads a first table without the sound gives up on the
 /// stream when the next table adds it, and a Miracast sink drops a programme
@@ -33,6 +36,24 @@ fn first_pmt_lists_every_track() {
         title: "first table".into(),
         subtitle: None,
     };
+    let incomplete: Vec<String> = multiplexes(&file)
+        .into_iter()
+        .filter_map(|(name, cfg, description, delivery)| {
+            let types = first_table(name, &cfg, &description, delivery);
+            let complete = types.contains(&0x1b) && types.contains(&0x0f);
+            (!complete).then(|| format!("{name}: {types:x?}"))
+        })
+        .collect();
+    std::fs::remove_file(&path).unwrap();
+    assert!(
+        incomplete.is_empty(),
+        "the first program table must list H.264 and AAC: {incomplete:?}"
+    );
+}
+
+/// Each pipeline that multiplexes, `file` in the first, with where its
+/// delivery to the receiver begins.
+fn multiplexes(file: &VideoSource) -> [(&'static str, StreamConfig, String, &'static str); 4] {
     let file_cfg = StreamConfig {
         width: 320,
         height: 240,
@@ -47,74 +68,58 @@ fn first_pmt_lists_every_track() {
         audio: AudioSource::Silence,
         ..Default::default()
     };
-    let screen = VideoSource::Test;
-    let frame = VideoTarget::Exact((320, 240));
     let wfd = WfdTransport::new(std::net::Ipv4Addr::LOCALHOST.into(), 19_000);
+    let over_http = |cfg: &StreamConfig, source: &VideoSource, mux_bitrate_bps| {
+        let frame = VideoTarget::Exact((320, 240));
+        pipeline::ts_http_pipeline_description(cfg, source, frame, mux_bitrate_bps)
+    };
+    let screen = VideoSource::Test;
+    let film = over_http(&file_cfg, file, None);
+    let dlna = over_http(&screen_cfg, &screen, Some(15_000_000));
+    let cast = over_http(&screen_cfg, &screen, None);
+    let miracast = pipeline::wfd_pipeline_description(&screen_cfg, &screen, &wfd);
+    [
+        ("file", file_cfg, film, "multisocketsink"),
+        ("DLNA screen", screen_cfg, dlna, "multisocketsink"),
+        ("Cast screen", screen_cfg, cast, "multisocketsink"),
+        ("Miracast screen", screen_cfg, miracast, "rtpmp2tpay"),
+    ]
+}
 
-    // Each pipeline that multiplexes, with where its delivery to the receiver begins.
-    let mut incomplete = Vec::new();
-    for (name, cfg, description, delivery) in [
-        (
-            "file",
-            &file_cfg,
-            pipeline::ts_http_pipeline_description(&file_cfg, &file, frame, None),
-            "multisocketsink",
-        ),
-        (
-            "DLNA screen",
-            &screen_cfg,
-            pipeline::ts_http_pipeline_description(&screen_cfg, &screen, frame, Some(15_000_000)),
-            "multisocketsink",
-        ),
-        (
-            "Cast screen",
-            &screen_cfg,
-            pipeline::ts_http_pipeline_description(&screen_cfg, &screen, frame, None),
-            "multisocketsink",
-        ),
-        (
-            "Miracast screen",
-            &screen_cfg,
-            pipeline::wfd_pipeline_description(&screen_cfg, &screen, &wfd),
-            "rtpmp2tpay",
-        ),
-    ] {
-        let start = description.find(delivery).unwrap();
-        let end = description[start..].find(&cfg.audio.description()).unwrap() + start;
-        let description = format!(
-            "{}appsink name=ts sync=false {}",
-            &description[..start],
-            &description[end..]
+/// The stream types of the first program table `description` multiplexes, read
+/// where `delivery` stood.
+fn first_table(name: &str, cfg: &StreamConfig, description: &str, delivery: &str) -> Vec<u8> {
+    let start = description
+        .find(delivery)
+        .expect("the description delivers");
+    let end = description[start..]
+        .find(&cfg.audio.description())
+        .expect("the sound follows")
+        + start;
+    let description = format!(
+        "{}appsink name=ts sync=false {}",
+        &description[..start],
+        &description[end..]
+    );
+    let (built, _events) =
+        pipeline::build_pipeline(&description, cfg.latency_ms()).expect("the pipeline must build");
+    let guard = PipelineGuard::new(built);
+    play(&guard);
+    let mut ts = Vec::new();
+    loop {
+        let sample = pull(&guard, "ts", 5)
+            .unwrap_or_else(|| panic!("{name}: the multiplex must produce data"));
+        ts.extend_from_slice(
+            &sample
+                .buffer()
+                .expect("a sample has a buffer")
+                .map_readable()
+                .expect("a buffer is readable"),
         );
-        let (built, _events) = pipeline::build_pipeline(&description, cfg.latency_ms()).unwrap();
-        let guard = PipelineGuard::new(built);
-        guard.pipeline().set_state(gst::State::Playing).unwrap();
-        let sink = guard.pipeline().by_name("ts").unwrap();
-
-        // Pull the multiplex until its first program table has gone by.
-        let mut ts = Vec::new();
-        let stream_types = loop {
-            let sample = sink
-                .emit_by_name::<Option<gst::Sample>>(
-                    "try-pull-sample",
-                    &[&gst::ClockTime::from_seconds(5)],
-                )
-                .unwrap_or_else(|| panic!("{name}: the multiplex must produce data"));
-            ts.extend_from_slice(&sample.buffer().unwrap().map_readable().unwrap());
-            if let Some(types) = first_pmt_stream_types(&ts) {
-                break types;
-            }
-        };
-        drop(guard);
-        if !(stream_types.contains(&0x1b) && stream_types.contains(&0x0f)) {
-            incomplete.push(format!("{name}: {stream_types:x?}"));
+        if let Some(types) = first_pmt_stream_types(&ts) {
+            return types;
         }
     }
-    std::fs::remove_file(&path).unwrap();
-    assert!(
-        incomplete.is_empty(),
-        "the first program table must list H.264 and AAC: {incomplete:?}"
-    );
 }
 
 #[test]
@@ -171,7 +176,6 @@ fn position_tracks_playback() {
 /// kept its own clock would stamp the sound seconds ahead.
 #[test]
 fn seek_moves_sound_with_picture() {
-    use nd_core::media::{FilePlaybackControl, MediaCommand, MediaKind, MediaSource};
     pipeline::init().unwrap();
     let path = std::env::temp_dir().join(format!("nd-seek-{}.webm", std::process::id()));
     write_fixture(&format!(
@@ -188,82 +192,80 @@ fn seek_moves_sound_with_picture() {
         silent.display()
     ));
     for (film, track) in [(&path, Some(0)), (&path, None), (&silent, Some(0))] {
-        let video = VideoSource::Media {
-            source: MediaSource::File(film.clone()),
-            kind: MediaKind::Video,
-            title: "seek".into(),
-            subtitle: None,
-        };
-        let description = format!(
-            "{} ! appsink name=picture sync=false max-buffers=0 {} \
-             ! appsink name=sound sync=false max-buffers=0",
-            video.description(),
-            AudioSource::MediaFile { track }.description()
-        );
-        let (built, _events) = pipeline::build_pipeline(&description, 0).unwrap();
-        let guard = PipelineGuard::new(built);
-        let control = FilePlaybackControl::default();
-        control.attach(guard.pipeline());
-        guard.pipeline().set_state(gst::State::Playing).unwrap();
-        let running = |name: &str| {
-            let sample = guard
-                .pipeline()
-                .by_name(name)
-                .unwrap()
-                .emit_by_name::<Option<gst::Sample>>(
-                    "try-pull-sample",
-                    &[&gst::ClockTime::from_seconds(30)],
-                )
-                .unwrap_or_else(|| panic!("{name} must flow ({film:?}, {track:?})"));
-            let segment = sample
-                .segment()
-                .unwrap()
-                .downcast_ref::<gst::ClockTime>()
-                .unwrap()
-                .clone();
-            segment.to_running_time(sample.buffer().unwrap().pts().unwrap())
-        };
-        // Two seconds in, so a sound that keeps its clock is two ahead.
-        while running("picture").is_none_or(|time| time < gst::ClockTime::from_seconds(2)) {}
-        // The sinks queue every buffer, so the first after the seek is still
-        // there however late it is read. Emptied here, they hold nothing from
-        // before the seek that the check below could take for it: the sound
-        // sink would otherwise still hold its buffers from 0 s.
-        for name in ["picture", "sound"] {
-            let sink = guard.pipeline().by_name(name).unwrap();
-            while sink
-                .emit_by_name::<Option<gst::Sample>>("try-pull-sample", &[&gst::ClockTime::ZERO])
-                .is_some()
-            {}
-        }
-        control
-            .command(&MediaCommand::SeekTo(10.0))
-            .unwrap_or_else(|err| panic!("the seek must be taken ({film:?}, {track:?}): {err}"));
-        // Buffers queued between the emptying and the seek go first. A sound
-        // that kept its clock never comes back near zero, and the live
-        // silence keeps it flowing, so the wait is bounded.
-        let after = |name: &str| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            loop {
-                let time = running(name).unwrap();
-                if time <= gst::ClockTime::from_mseconds(500) {
-                    break time;
-                }
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "{name} never started again after the seek: at {time} ({film:?}, {track:?})"
-                );
-            }
-        };
-        let (picture, sound) = (after("picture"), after("sound"));
-        drop(guard);
+        let case = format!("{film:?}, {track:?}");
+        let (picture, sound) = started_again_at(film, track, &case);
         assert!(
             picture.absdiff(sound) < gst::ClockTime::from_mseconds(300),
-            "after the seek the picture is at {picture} and the sound at {sound} ({film:?}, {track:?})"
+            "after the seek the picture is at {picture} and the sound at {sound} ({case})"
         );
     }
     std::fs::remove_file(&path).unwrap();
     std::fs::remove_file(&silent).unwrap();
+}
+
+/// The running times the picture and the sound of `film` start again at after
+/// a seek two seconds in.
+fn started_again_at(
+    film: &std::path::Path,
+    track: Option<u32>,
+    case: &str,
+) -> (gst::ClockTime, gst::ClockTime) {
+    use nd_core::media::{FilePlaybackControl, MediaCommand, MediaKind, MediaSource};
+    let video = VideoSource::Media {
+        source: MediaSource::File(film.to_path_buf()),
+        kind: MediaKind::Video,
+        title: "seek".into(),
+        subtitle: None,
+    };
+    let description = format!(
+        "{} ! appsink name=picture sync=false max-buffers=0 {} \
+         ! appsink name=sound sync=false max-buffers=0",
+        video.description(),
+        AudioSource::MediaFile { track }.description()
+    );
+    let (built, _events) =
+        pipeline::build_pipeline(&description, 0).expect("the pipeline must build");
+    let guard = PipelineGuard::new(built);
+    let control = FilePlaybackControl::default();
+    control.attach(guard.pipeline());
+    play(&guard);
+    let running = |name: &str| {
+        let sample = pull(&guard, name, 30).unwrap_or_else(|| panic!("{name} must flow ({case})"));
+        let segment = sample.segment().expect("a sample has a segment");
+        segment
+            .downcast_ref::<gst::ClockTime>()
+            .expect("a segment of time")
+            .to_running_time(sample.buffer().and_then(|buffer| buffer.pts()))
+    };
+    // Two seconds in, so a sound that keeps its clock is two ahead.
+    while running("picture").is_none_or(|time| time < gst::ClockTime::from_seconds(2)) {}
+    // The sinks queue every buffer, so the first after the seek is still
+    // there however late it is read. Emptied here, they hold nothing from
+    // before the seek that the check below could take for it: the sound
+    // sink would otherwise still hold its buffers from 0 s.
+    for name in ["picture", "sound"] {
+        while pull(&guard, name, 0).is_some() {}
+    }
+    control
+        .command(&MediaCommand::SeekTo(10.0))
+        .unwrap_or_else(|err| panic!("the seek must be taken ({case}): {err}"));
+    // Buffers queued between the emptying and the seek go first. A sound
+    // that kept its clock never comes back near zero, and the live
+    // silence keeps it flowing, so the wait is bounded.
+    let after = |name: &str| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let time = running(name).expect("the buffer lies in the segment");
+            if time <= gst::ClockTime::from_mseconds(500) {
+                break time;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{name} never started again after the seek: at {time} ({case})"
+            );
+        }
+    };
+    (after("picture"), after("sound"))
 }
 
 /// Subtitle text is drawn in the player's style: here large and red, without
@@ -272,8 +274,6 @@ fn seek_moves_sound_with_picture() {
 /// blur: only large letters keep a solid red inside.
 #[test]
 fn subtitle_text_takes_the_style() {
-    use nd_core::media::{FilePlaybackControl, MediaKind, MediaSource, Subtitle};
-    use nd_core::subtitles::{Argb, SubtitleStyle};
     pipeline::init().unwrap();
     let dir = std::env::temp_dir();
     let film = dir.join(format!("nd-styled-{}.webm", std::process::id()));
@@ -284,474 +284,54 @@ fn subtitle_text_takes_the_style() {
         film.display()
     ));
     std::fs::write(&lines, "1\n00:00:00,000 --> 00:00:10,000\nHHHH\n").unwrap();
-    let red_pixels = |style: SubtitleStyle| {
-        let video = VideoSource::Media {
-            source: MediaSource::File(film.clone()),
-            kind: MediaKind::Video,
-            title: "styled".into(),
-            subtitle: Some(Subtitle::File(lines.clone())),
-        };
-        let description = format!(
-            "{} ! videoconvert ! video/x-raw,format=RGB ! appsink name=picture sync=false {} ! fakesink sync=false",
-            video.description(),
-            AudioSource::MediaFile { track: None }.description()
-        );
-        let (built, _events) = pipeline::build_pipeline(&description, 0).unwrap();
-        let guard = PipelineGuard::new(built);
-        FilePlaybackControl::with_subtitle_style(style).attach(guard.pipeline());
-        guard.pipeline().set_state(gst::State::Playing).unwrap();
-        let sink = guard.pipeline().by_name("picture").unwrap();
-        let mut most = 0;
-        for _ in 0..30 {
-            let Some(sample) = sink.emit_by_name::<Option<gst::Sample>>(
-                "try-pull-sample",
-                &[&gst::ClockTime::from_seconds(5)],
-            ) else {
-                break;
-            };
-            let map = sample.buffer().unwrap().map_readable().unwrap();
-            let red = map
-                .as_slice()
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .filter(|[r, g, b]| *r > 200 && *g < 80 && *b < 80)
-                .count();
-            most = most.max(red);
-        }
-        most
-    };
-    let red = red_pixels(SubtitleStyle {
+    let red_style = SubtitleStyle {
         size: 240,
         color: Argb(0xFFFF_0000),
         outline_size: 0.0,
         ..SubtitleStyle::default()
-    });
-    let white = red_pixels(SubtitleStyle::default());
+    };
+    let red = red_pixels(&film, &lines, red_style);
+    let white = red_pixels(&film, &lines, SubtitleStyle::default());
     std::fs::remove_file(&film).unwrap();
     std::fs::remove_file(&lines).unwrap();
     assert!(red > 100, "the red style drew {red} red pixels");
     assert_eq!(white, 0, "the default style is white");
 }
 
-/// A Matroska film with H.264 is sent as segments of MPEG-TS: the picture
-/// copied, AAC sound copied and Vorbis sound encoded, each segment starting at a
-/// key frame on the film's own timeline.
-#[test]
-fn matroska_film_is_cut_into_segments() {
-    use nd_core::remux::{RemuxPlan, RemuxSound, SoundFormat};
-    pipeline::init().unwrap();
-    let film = std::env::temp_dir().join(format!("nd-remux-{}.mkv", std::process::id()));
-    write_fixture(&format!(
-        "matroskamux name=mux ! filesink location=\"{}\" \
-         videotestsrc num-buffers=300 ! video/x-raw,width=320,height=180,framerate=30/1,format=I420 \
-         ! x264enc key-int-max=60 bframes=2 ! h264parse ! mux. \
-         audiotestsrc num-buffers=469 ! audio/x-raw,rate=48000,channels=2 ! vorbisenc ! mux. \
-         audiotestsrc num-buffers=469 ! audio/x-raw,rate=48000,channels=2 ! avenc_aac ! aacparse ! mux.",
-        film.display()
-    ));
-    let encoded = RemuxPlan::new(&film, Some(0)).expect("an H.264 film has a plan");
-    let copied = RemuxPlan::new(&film, Some(1)).expect("an H.264 film has a plan");
-    let playlist = encoded.playlist();
-    let first = encoded.segment(&film, 0, &AtomicBool::new(false));
-    let second = copied.segment(&film, 1, &AtomicBool::new(false));
-    let beyond = copied.segment(&film, 9, &AtomicBool::new(false));
-    std::fs::remove_file(&film).unwrap();
-    // Key frames every two seconds, segments of at least four.
-    assert!(
-        playlist.contains("#EXTINF:4.000,\n0.ts\n#EXTINF:4.000,\n1.ts\n"),
-        "{playlist}"
-    );
-    assert!(playlist.ends_with("2.ts\n#EXT-X-ENDLIST\n"), "{playlist}");
-    assert_eq!(encoded.sound(), Some(&RemuxSound::Encoded { place: 0 }));
-    assert_eq!(
-        copied.sound(),
-        Some(&RemuxSound::Copied {
-            place: 1,
-            parser: "aacparse",
-            format: SoundFormat {
-                rate: 48_000,
-                channels: 2
-            }
-        })
-    );
-    assert_eq!(
-        RemuxPlan::new(std::path::Path::new("/nonexistent.mkv"), None),
-        None
-    );
-    for segment in [first.unwrap(), second.unwrap()] {
-        assert!(segment.len() > 188 * 10, "{} bytes", segment.len());
-        assert_eq!(segment.len() % 188, 0, "whole MPEG-TS packets");
-        assert!(segment.chunks(188).all(|packet| packet[0] == 0x47));
-        assert!(
-            first_picture_has_decode_time(&segment),
-            "pictures shown out of order need their decode time"
-        );
-    }
-    assert!(beyond.is_err());
-}
-
-/// The oracle is the film's own sound, heard through the same decoder. The
-/// segments start between two AC-3 frames, 24 and 16 ms before the next one.
-#[test]
-fn encoded_sound_keeps_picture_time() {
-    use nd_core::remux::RemuxPlan;
-    pipeline::init().unwrap();
-    let film = std::env::temp_dir().join(format!("nd-remux-sync-{}.mkv", std::process::id()));
-    write_fixture(&format!(
-        "matroskamux name=mux ! filesink location=\"{}\" \
-         videotestsrc num-buffers=450 ! video/x-raw,width=320,height=180,framerate=30/1,format=I420 \
-         ! x264enc key-int-max=50 bframes=2 ! h264parse ! mux. \
-         audiotestsrc wave=ticks num-buffers=704 ! audio/x-raw,rate=48000,channels=2 \
-         ! avenc_ac3 ! ac3parse ! mux.",
-        film.display()
-    ));
-    let plan = RemuxPlan::new(&film, Some(0)).expect("an H.264 film has a plan");
-    let segments = [1, 2].map(|index| plan.segment(&film, index, &AtomicBool::new(false)));
-    let source = ticks_after_first_picture(&film, "matroskademux", "decodebin !");
-    std::fs::remove_file(&film).unwrap();
-    let cut = std::env::temp_dir().join(format!("nd-remux-sync-{}.ts", std::process::id()));
-    for (segment, start) in segments.into_iter().zip([5.0, 10.0]) {
-        std::fs::write(&cut, segment.expect("the segment is cut")).unwrap();
-        let heard = ticks_after_first_picture(&cut, "tsdemux", "aacparse ! avdec_aac !");
-        std::fs::remove_file(&cut).unwrap();
-        // The tick at the segment's start may be cut.
-        let expected: Vec<f64> = source
-            .iter()
-            .map(|tick| tick - start)
-            .filter(|tick| (0.5..4.5).contains(tick))
-            .collect();
-        assert_eq!(expected.len(), 4, "the film's ticks: {source:?}");
-        assert!(
-            expected
-                .iter()
-                .all(|tick| heard.iter().any(|at| (at - tick).abs() < 0.004)),
-            "ticks heard at {heard:?} after the picture at {start} s, expected {expected:?}"
-        );
-    }
-}
-
-/// When each tick of `file` starts, in seconds after its first picture.
-fn ticks_after_first_picture(file: &std::path::Path, demuxer: &str, decoder: &str) -> Vec<f64> {
+/// The most red pixels in a picture of `film` with `lines` drawn in `style`.
+fn red_pixels(film: &std::path::Path, lines: &std::path::Path, style: SubtitleStyle) -> usize {
+    use nd_core::media::{FilePlaybackControl, MediaKind, MediaSource, Subtitle};
+    let video = VideoSource::Media {
+        source: MediaSource::File(film.to_path_buf()),
+        kind: MediaKind::Video,
+        title: "styled".into(),
+        subtitle: Some(Subtitle::File(lines.to_path_buf())),
+    };
     let description = format!(
-        "filesrc location=\"{}\" ! {demuxer} name=demux \
-         demux. ! queue ! h264parse ! appsink name=picture sync=false \
-         demux. ! queue ! {decoder} audioconvert ! audioresample \
-         ! audio/x-raw,format=F32LE,channels=1,rate=48000 ! appsink name=sound sync=false",
-        file.display()
+        "{} ! videoconvert ! video/x-raw,format=RGB ! appsink name=picture sync=false {} ! fakesink sync=false",
+        video.description(),
+        AudioSource::MediaFile { track: None }.description()
     );
-    let guard = PipelineGuard::new(
-        gst::parse::launch(&description)
-            .expect("the listening description must parse")
-            .downcast::<gst::Pipeline>()
-            .expect("a launch line with several elements is a pipeline"),
-    );
-    guard
-        .pipeline()
-        .set_state(gst::State::Playing)
-        .expect("the listening pipeline must start");
-    let pull = |name: &str| {
-        guard
-            .pipeline()
-            .by_name(name)
-            .expect("the description names its sinks")
-            .emit_by_name::<Option<gst::Sample>>(
-                "try-pull-sample",
-                &[&gst::ClockTime::from_seconds(10)],
-            )
-    };
-    let first_picture = pull("picture")
-        .and_then(|sample| sample.buffer().and_then(|buffer| buffer.pts()))
-        .expect("the file has a picture");
-    let mut ticks = Vec::new();
-    let mut last_loud: Option<f64> = None;
-    while let Some(sample) = pull("sound") {
-        let Some((buffer, pts)) = sample
+    let (built, _events) =
+        pipeline::build_pipeline(&description, 0).expect("the pipeline must build");
+    let guard = PipelineGuard::new(built);
+    FilePlaybackControl::with_subtitle_style(style).attach(guard.pipeline());
+    play(&guard);
+    let red = |sample: gst::Sample| {
+        let map = sample
             .buffer()
-            .and_then(|buffer| Some((buffer, buffer.pts()?)))
-        else {
-            continue;
-        };
-        let map = buffer.map_readable().expect("decoded sound is readable");
-        for (index, value) in map.as_chunks::<4>().0.iter().enumerate() {
-            if f32::from_le_bytes(*value).abs() < 0.1 {
-                continue;
-            }
-            let at = (pts.nseconds() as f64 - first_picture.nseconds() as f64) / 1e9
-                + index as f64 / 48_000.0;
-            if last_loud.is_none_or(|last| at - last > 0.5) {
-                ticks.push(at);
-            }
-            last_loud = Some(at);
-        }
-    }
-    ticks
-}
-
-/// Consecutive segments tile: every picture of an open-GOP film shows in
-/// exactly one of them, those decoded after a key frame but shown before it
-/// included, and each segment's sound ends where the next one's starts.
-#[test]
-fn segments_join_without_gaps() {
-    use nd_core::remux::RemuxPlan;
-    pipeline::init().unwrap();
-    let film = std::env::temp_dir().join(format!("nd-remux-join-{}.mkv", std::process::id()));
-    write_fixture(&format!(
-        "matroskamux name=mux ! filesink location=\"{}\" \
-         videotestsrc num-buffers=300 ! video/x-raw,width=320,height=180,framerate=30/1,format=I420 \
-         ! x264enc key-int-max=60 bframes=2 option-string=open-gop=1 ! h264parse ! mux. \
-         audiotestsrc num-buffers=469 ! audio/x-raw,rate=48000,channels=2 ! avenc_ac3 ! ac3parse ! mux.",
-        film.display()
-    ));
-    let plan = RemuxPlan::new(&film, Some(0)).expect("an H.264 film has a plan");
-    let cuts: Vec<Vec<u8>> = (0..3)
-        .map(|index| {
-            plan.segment(&film, index, &AtomicBool::new(false))
-                .expect("the segment is cut")
-        })
-        .collect();
-    std::fs::remove_file(&film).unwrap();
-    // 90 kHz ticks: a picture at 30 fps, held to Matroska's millisecond, and
-    // an AAC frame of 1024 samples at 48 kHz.
-    const PICTURE: u64 = 3000;
-    const MATROSKA_ROUNDING: u64 = 90;
-    const SOUND_FRAME: u64 = 1920;
-    let mut pictures: Vec<u64> = cuts.iter().flat_map(|cut| pes_times(cut, 0xE0)).collect();
-    pictures.sort_unstable();
-    assert!(
-        pictures
-            .windows(2)
-            .all(|pair| (pair[1] - pair[0]).abs_diff(PICTURE) <= MATROSKA_ROUNDING),
-        "pictures missing or repeated: {pictures:?}"
-    );
-    for pair in cuts.windows(2) {
-        let ends = pes_times(&pair[0], 0xC0).last().copied().unwrap() + SOUND_FRAME;
-        let starts = pes_times(&pair[1], 0xC0)[0];
-        assert!(
-            ends.abs_diff(starts) <= 1,
-            "sound ends at {ends}, next starts at {starts}"
-        );
-    }
-}
-
-/// FFmpeg sizes each cluster's header to its content, so a quiet opening gives
-/// a first cluster with a shorter header than the rest.
-#[test]
-fn clusters_of_any_size_are_cut() {
-    use nd_core::remux::RemuxPlan;
-    pipeline::init().unwrap();
-    let film = std::path::Path::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/uneven-clusters.mkv"
-    ));
-    let plan = RemuxPlan::new(film, None).expect("an H.264 film has a plan");
-    let pictures = [0, 1, 2].map(|index| {
-        let cut = plan.segment(film, index, &AtomicBool::new(false)).unwrap();
-        pes_times(&cut, 0xE0).len()
-    });
-    assert_eq!(pictures, [25, 25, 25]);
-}
-
-#[test]
-fn abandoned_or_swapped_cut_is_refused() {
-    use nd_core::remux::RemuxPlan;
-    pipeline::init().unwrap();
-    let fixture = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/uneven-clusters.mkv"
-    );
-    let film = std::env::temp_dir().join(format!("nd-remux-swapped-{}", std::process::id()));
-    std::fs::copy(fixture, &film).unwrap();
-    let plan = RemuxPlan::new(&film, None).expect("an H.264 film has a plan");
-    assert!(plan.segment(&film, 0, &AtomicBool::new(true)).is_err());
-    // Opening a FIFO would wait for a writer that never comes.
-    std::fs::remove_file(&film).unwrap();
-    let made = std::process::Command::new("mkfifo")
-        .arg(&film)
-        .status()
-        .unwrap();
-    assert!(made.success());
-    let swapped = plan.segment(&film, 0, &AtomicBool::new(false));
-    let planned = RemuxPlan::new(&film, None);
-    std::fs::remove_file(&film).unwrap();
-    assert!(swapped.is_err());
-    assert_eq!(planned, None);
-}
-
-/// A dubbed track, copied or encoded, may start late and end early: the
-/// picture goes on, and every segment lists the same two tracks. The muxer
-/// writes the film's length without the time its picture starts at.
-#[test]
-fn sound_shorter_than_film_is_cut() {
-    use nd_core::remux::RemuxPlan;
-    pipeline::init().unwrap();
-    let film = std::env::temp_dir().join(format!("nd-remux-short-{}.mkv", std::process::id()));
-    let write = |film_start: u64, sound: &str| {
-        write_fixture(&format!(
-            "matroskamux name=mux ! filesink location=\"{}\" \
-             videotestsrc num-buffers=250 timestamp-offset={film_start} \
-             ! video/x-raw,width=64,height=64,framerate=10/1,format=I420 \
-             ! x264enc key-int-max=50 bframes=2 ! h264parse ! mux. \
-             audiotestsrc num-buffers=300 timestamp-offset={} \
-             ! audio/x-raw,rate=48000,channels=2 ! {sound} ! mux.",
-            film.display(),
-            film_start + 11_000_000_000,
-        ));
+            .expect("a sample has a buffer")
+            .map_readable()
+            .expect("a buffer is readable");
+        let pixels = map.as_slice().as_chunks::<3>().0.iter();
+        pixels
+            .filter(|[r, g, b]| *r > 200 && *g < 80 && *b < 80)
+            .count()
     };
-    let (encoded, aac) = ("avenc_ac3 ! ac3parse", "avenc_aac ! aacparse");
-    for (film_start, sound) in [(0, encoded), (500_000_000, encoded), (0, aac)] {
-        write(film_start, sound);
-        let copied = sound == aac;
-        let plan = RemuxPlan::new(&film, Some(0)).expect("an H.264 film has a plan");
-        let segments = plan.playlist().matches(".ts\n").count();
-        let cuts: Vec<Vec<u8>> = (0..segments)
-            .map(|index| {
-                plan.segment(&film, index, &AtomicBool::new(false))
-                    .unwrap_or_else(|err| panic!("start {film_start}, segment {index}: {err}"))
-            })
-            .collect();
-        std::fs::remove_file(&film).unwrap();
-        let pictures: Vec<usize> = cuts.iter().map(|cut| pes_times(cut, 0xE0).len()).collect();
-        assert_eq!(
-            pictures.iter().sum::<usize>(),
-            250,
-            "start {film_start}: {pictures:?}"
-        );
-        let heard: Vec<Vec<u64>> = cuts.iter().map(|cut| pes_times(cut, 0xC0)).collect();
-        assert!(
-            heard.iter().all(|frames| !frames.is_empty()),
-            "a segment of {sound} without sound"
-        );
-        if !copied {
-            let heard = heard.concat();
-            assert!(
-                heard.windows(2).all(|pair| pair[1] - pair[0] <= 1921),
-                "start {film_start}: a gap over one AAC frame of sound"
-            );
-            // As long as the picture, from zero to where its last one ends.
-            let seconds = 25.0 + film_start as f64 / 1e9;
-            assert!(
-                heard.len() as f64 >= seconds * 48_000.0 / 1024.0 - 2.0,
-                "{} frames",
-                heard.len()
-            );
-        }
-        let tracks = first_pmt_stream_types(&cuts[0]).expect("a segment has a program table");
-        assert_eq!(tracks.len(), 2);
-        for (index, cut) in cuts.iter().enumerate() {
-            assert_eq!(
-                first_pmt_stream_types(cut).as_ref(),
-                Some(&tracks),
-                "start {film_start}, segment {index}"
-            );
-        }
-    }
-    // Too late for the first segment, of four seconds, to hold a picture.
-    let planned = [3_000_000_000, 4_000_000_000].map(|film_start| {
-        write(film_start, encoded);
-        let plan = RemuxPlan::new(&film, Some(0));
-        std::fs::remove_file(&film).unwrap();
-        plan.is_some()
-    });
-    assert_eq!(planned, [true, false]);
-}
-
-/// Every segment a late track sounds in has its sound, not the silence of
-/// the others, and that silence is of the track's own format.
-#[test]
-fn late_sound_is_heard() {
-    use nd_core::remux::RemuxPlan;
-    pipeline::init().unwrap();
-    let film = std::env::temp_dir().join(format!("nd-remux-late-{}.mkv", std::process::id()));
-    let cut = std::env::temp_dir().join(format!("nd-remux-late-{}.ts", std::process::id()));
-    for (sound, header) in [
-        ("rate=48000,channels=2 ! vorbisenc", None),
-        ("rate=48000,channels=2 ! avenc_ac3 ! ac3parse", None),
-        // ISO/IEC 14496-3: AAC-LC, frequency index 4 (44100 Hz), one channel.
-        (
-            "rate=44100,channels=1 ! avenc_aac ! aacparse",
-            Some([0x50, 0x40]),
-        ),
-    ] {
-        write_fixture(&format!(
-            "matroskamux name=mux ! filesink location=\"{}\" \
-             videotestsrc num-buffers=250 ! video/x-raw,width=64,height=64,framerate=10/1,format=I420 \
-             ! x264enc key-int-max=50 bframes=2 ! h264parse ! mux. \
-             audiotestsrc num-buffers=300 timestamp-offset=11000000000 \
-             ! audio/x-raw,{sound} ! mux.",
-            film.display(),
-        ));
-        let plan = RemuxPlan::new(&film, Some(0)).expect("an H.264 film has a plan");
-        // Five seconds each; the sound goes from 11 s to over 17 s.
-        for (index, sounds) in [(0, false), (2, true), (3, true), (2, true), (3, true)] {
-            let segment = plan
-                .segment(&film, index, &AtomicBool::new(false))
-                .unwrap_or_else(|err| panic!("{sound}, segment {index}: {err}"));
-            std::fs::write(&cut, &segment).unwrap();
-            let heard = ticks_after_first_picture(&cut, "tsdemux", "aacparse ! avdec_aac !");
-            std::fs::remove_file(&cut).unwrap();
-            assert_eq!(!heard.is_empty(), sounds, "{sound}, segment {index}");
-            if let Some([profile_and_rate, channels]) = header {
-                let packet = segment
-                    .windows(4)
-                    .position(|bytes| bytes == [0, 0, 1, 0xC0])
-                    .expect("the segment has sound");
-                // The PES header ends as many bytes past its ninth as that says.
-                let adts = &segment[packet + 9 + usize::from(segment[packet + 8])..];
-                assert_eq!((adts[0], adts[1] & 0xF6), (0xFF, 0xF0), "an ADTS header");
-                assert_eq!(
-                    [adts[2] & 0xFD, adts[3] & 0xC0],
-                    [profile_and_rate, channels],
-                    "segment {index}"
-                );
-            }
-        }
-        std::fs::remove_file(&film).unwrap();
-    }
-}
-
-/// The presentation times of the PES packets of `stream_id` in an MPEG-TS
-/// segment, in 90 kHz ticks (ISO/IEC 13818-1, 2.4.3.7).
-fn pes_times(segment: &[u8], stream_id: u8) -> Vec<u64> {
-    let mut times = Vec::new();
-    for packet in segment.as_chunks::<188>().0 {
-        let unit_start = packet[1] & 0x40 != 0;
-        let payload = match (packet[3] >> 4) & 0x3 {
-            0b01 => &packet[4..],
-            0b11 => &packet[5 + usize::from(packet[4])..],
-            _ => continue,
-        };
-        if unit_start && payload.starts_with(&[0, 0, 1, stream_id]) && payload[7] & 0x80 != 0 {
-            let pts = &payload[9..14];
-            times.push(
-                (u64::from(pts[0] >> 1) & 0x7) << 30
-                    | u64::from(pts[1]) << 22
-                    | u64::from(pts[2] >> 1) << 15
-                    | u64::from(pts[3]) << 7
-                    | u64::from(pts[4] >> 1),
-            );
-        }
-    }
-    times
-}
-
-/// Whether the first H.264 picture of an MPEG-TS segment carries a decode
-/// time, ahead of its showing time when B-frames follow: without one a
-/// receiver freezes the picture. Read from the first video PES header's
-/// `PTS_DTS_flags` (ISO/IEC 13818-1, 2.4.3.7).
-fn first_picture_has_decode_time(segment: &[u8]) -> bool {
-    for packet in segment.as_chunks::<188>().0 {
-        let unit_start = packet[1] & 0x40 != 0;
-        let payload = match (packet[3] >> 4) & 0x3 {
-            0b01 => &packet[4..],
-            0b11 => &packet[5 + usize::from(packet[4])..],
-            _ => continue,
-        };
-        if unit_start && payload.starts_with(&[0, 0, 1, 0xE0]) {
-            return payload[7] >> 6 == 0b11;
-        }
-    }
-    false
+    (0..30)
+        .map_while(|_| pull(&guard, "picture", 5).map(red))
+        .max()
+        .unwrap_or(0)
 }
 
 #[test]
@@ -807,34 +387,64 @@ fn chosen_tracks_are_sent() {
         second.display()
     ));
 
-    let first_track = TrackChoice {
-        audio: Some(0),
+    for (audio, subtitle, seconds, pitch, line) in [
+        (Some(0), Subtitle::Track(1), 0.0, Some(440), "SECOND"),
+        (Some(1), Subtitle::Track(0), 0.0, Some(880), "FIRST"),
+        (None, Subtitle::File(beside.clone()), 6.0, None, "LATE"),
+    ] {
+        let tracks = TrackChoice {
+            audio,
+            subtitle: Some(subtitle),
+            ..TrackChoice::default()
+        };
+        assert_eq!(play_tracks(&film, tracks, seconds), (pitch, line.into()));
+    }
+    for path in [first, second, beside, film] {
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+/// Closed captions are a track too, though none is drawn.
+#[test]
+fn captions_keep_their_place() {
+    use nd_core::media::{Subtitle, TrackChoice};
+    pipeline::init().unwrap();
+    let temp = |name: &str| {
+        std::env::temp_dir().join(format!("nd-captions-{}-{name}", std::process::id()))
+    };
+    let (lines, film) = (temp("line.srt"), temp("film.mp4"));
+    std::fs::write(&lines, "1\n00:00:00,000 --> 00:00:05,000\nTEXT\n").unwrap();
+    let description = format!(
+        "qtmux name=mux ! filesink location=\"{}\" \
+         videotestsrc num-buffers=150 ! video/x-raw,width=160,height=90,framerate=30/1 \
+         ! x264enc speed-preset=ultrafast ! mux. \
+         appsrc name=captions format=time \
+         caps=closedcaption/x-cea-608,format=s334-1a,framerate=30/1 ! mux.caption_0 \
+         filesrc location=\"{}\" ! subparse ! mux.",
+        film.display(),
+        lines.display()
+    );
+    write_fixture_with(&description, |writer| {
+        let captions = writer.by_name("captions").unwrap();
+        for frame in 0..150 {
+            // CTA-608's "resume caption loading", in its first field.
+            let mut caption = gst::Buffer::from_slice([0x80, 0x94, 0x20]);
+            let buffer = caption.get_mut().unwrap();
+            buffer.set_pts(gst::ClockTime::from_mseconds(frame * 1000 / 30));
+            buffer.set_duration(gst::ClockTime::from_mseconds(1000 / 30));
+            let pushed: gst::FlowReturn = captions.emit_by_name("push-buffer", &[&caption]);
+            assert_eq!(pushed, gst::FlowReturn::Ok);
+        }
+        let ended: gst::FlowReturn = captions.emit_by_name("end-of-stream", &[]);
+        assert_eq!(ended, gst::FlowReturn::Ok);
+    });
+    let tracks = TrackChoice {
+        audio: None,
         subtitle: Some(Subtitle::Track(1)),
         ..TrackChoice::default()
     };
-    assert_eq!(
-        play_tracks(&film, first_track, 0.0),
-        (Some(440), "SECOND".into())
-    );
-    let second_track = TrackChoice {
-        audio: Some(1),
-        subtitle: Some(Subtitle::Track(0)),
-        ..TrackChoice::default()
-    };
-    assert_eq!(
-        play_tracks(&film, second_track, 0.0),
-        (Some(880), "FIRST".into())
-    );
-    let silent_with_file = TrackChoice {
-        audio: None,
-        subtitle: Some(Subtitle::File(beside.clone())),
-        ..TrackChoice::default()
-    };
-    assert_eq!(
-        play_tracks(&film, silent_with_file, 6.0),
-        (None, "LATE".into())
-    );
-    for path in [first, second, beside, film] {
+    assert_eq!(play_tracks(&film, tracks, 0.0), (None, "TEXT".into()));
+    for path in [lines, film] {
         std::fs::remove_file(path).unwrap();
     }
 }
@@ -866,6 +476,37 @@ fn play_tracks(
     let (built, _events) =
         pipeline::build_pipeline(&description, 0).expect("the track pipeline must build");
     let guard = PipelineGuard::new(built);
+    let drawn = drawn_lines(&guard);
+    let control = FilePlaybackControl::default();
+    control.attach(guard.pipeline());
+    control
+        .prepare(PlaybackStart {
+            seconds,
+            paused: false,
+            volume: 1.0,
+            muted: false,
+            height: 0,
+        })
+        .expect("the start must be accepted");
+    play(&guard);
+    let samples = tone(&guard, if tracks.audio.is_some() { 30 } else { 3 });
+    let start = gst::ClockTime::try_from_seconds_f64(seconds).expect("the start is a time");
+    let text = line_shown(&drawn, start).expect("a subtitle must be on the picture");
+    drop(guard);
+    (samples.map(|samples| pitch(&samples)), text)
+}
+
+/// A line drawn on the picture: its text, when it shows and stops showing on
+/// the picture's clock, and the start of the segment it came under.
+type DrawnLine = (
+    String,
+    Option<gst::ClockTime>,
+    Option<gst::ClockTime>,
+    Option<gst::ClockTime>,
+);
+
+/// The lines that reach the subtitle overlay.
+fn drawn_lines(guard: &PipelineGuard) -> std::sync::mpsc::Receiver<DrawnLine> {
     let (texts, drawn) = std::sync::mpsc::channel();
     let segment = std::sync::Mutex::new(gst::FormattedSegment::<gst::ClockTime>::new());
     guard
@@ -899,61 +540,17 @@ fn play_tracks(
                 gst::PadProbeReturn::Ok
             },
         );
-    let control = FilePlaybackControl::default();
-    control.attach(guard.pipeline());
-    control
-        .prepare(PlaybackStart {
-            seconds,
-            paused: false,
-            volume: 1.0,
-            muted: false,
-            height: 0,
-        })
-        .expect("the start must be accepted");
-    guard
-        .pipeline()
-        .set_state(gst::State::Playing)
-        .expect("the track pipeline must play");
-    let sound = guard
-        .pipeline()
-        .by_name("sound")
-        .expect("the description names its sink");
-    // The mixer sends silence until the file's sound arrives, later on a
-    // loaded machine: the tone is measured from its first loud sample.
-    let loud = |sample: &i16| sample.unsigned_abs() >= 1000;
-    let silent_seconds = if tracks.audio.is_some() { 30 } else { 3 };
-    let mut samples = Vec::new();
-    while samples.len() < 48_000 * silent_seconds
-        && samples
-            .iter()
-            .position(loud)
-            .is_none_or(|first| samples.len() < first + 48_000 / 2)
-    {
-        // The film may end first.
-        let Some(sample) = sound.emit_by_name::<Option<gst::Sample>>(
-            "try-pull-sample",
-            &[&gst::ClockTime::from_seconds(5)],
-        ) else {
-            break;
-        };
-        let map = sample
-            .buffer()
-            .and_then(|buffer| buffer.map_readable().ok())
-            .expect("a sound sample is readable");
-        samples.extend(
-            map.as_slice()
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|bytes| i16::from_le_bytes(*bytes)),
-        );
-    }
-    // The line on the picture a quarter second in, under the segment the start
-    // set: the preroll sends lines under the file's first segment, and the
-    // seek flushes them.
+    drawn
+}
+
+/// The line on the picture a quarter second in, under the segment `start`
+/// set: the preroll sends lines under the file's first segment, and the seek
+/// flushes them.
+fn line_shown(
+    drawn: &std::sync::mpsc::Receiver<DrawnLine>,
+    start: gst::ClockTime,
+) -> Option<String> {
     let moment = gst::ClockTime::from_mseconds(250);
-    let start = gst::ClockTime::try_from_seconds_f64(seconds).expect("the start is a time");
-    let mut text = None;
     while let Ok((line, from, until, segment_start)) =
         drawn.recv_timeout(std::time::Duration::from_secs(5))
     {
@@ -961,26 +558,50 @@ fn play_tracks(
             && from.is_some_and(|from| from <= moment)
             && until.is_some_and(|until| moment < until)
         {
-            text = Some(line);
-            break;
+            return Some(line);
         }
     }
-    let text = text.expect("a subtitle must be on the picture");
-    drop(guard);
-    let Some(first) = samples.iter().position(loud) else {
-        return (None, text);
-    };
-    let samples = &samples[first..];
-    // The tone is told by its strength at each pitch rather than by counting.
+    None
+}
+
+/// Half a second of sound from its first loud sample, or `None` when
+/// `seconds` hold none. The mixer sends silence until the file's sound
+/// arrives, later on a loaded machine.
+fn tone(guard: &PipelineGuard, seconds: usize) -> Option<Vec<i16>> {
+    let loud = |sample: &i16| sample.unsigned_abs() >= 1000;
+    let mut samples = Vec::new();
+    while samples.len() < 48_000 * seconds
+        && samples
+            .iter()
+            .position(loud)
+            .is_none_or(|first| samples.len() < first + 48_000 / 2)
+    {
+        // The film may end first.
+        let Some(sample) = pull(guard, "sound", 5) else {
+            break;
+        };
+        let map = sample
+            .buffer()
+            .and_then(|buffer| buffer.map_readable().ok())
+            .expect("a sound sample is readable");
+        let values = map.as_slice().as_chunks::<2>().0.iter();
+        samples.extend(values.map(|bytes| i16::from_le_bytes(*bytes)));
+    }
+    let first = samples.iter().position(loud)?;
+    Some(samples.split_off(first))
+}
+
+/// Which of the film's tones `samples` hold, told by its strength at each
+/// pitch rather than by counting.
+fn pitch(samples: &[i16]) -> u32 {
     let (low, high) = (strength(samples, 440.0), strength(samples, 880.0));
-    let pitch = if low > 10.0 * high {
-        Some(440)
+    if low > 10.0 * high {
+        440
     } else if high > 10.0 * low {
-        Some(880)
+        880
     } else {
         panic!("neither tone stands out: 440 Hz at {low}, 880 Hz at {high}");
-    };
-    (pitch, text)
+    }
 }
 
 /// The strength of `hertz` in 48 kHz `samples` (the Goertzel algorithm).
@@ -992,46 +613,4 @@ fn strength(samples: &[i16], hertz: f64) -> f64 {
         (before, previous) = (previous, current);
     }
     previous * previous + before * before - coefficient * previous * before
-}
-
-/// Writes a test media file with a `gst-launch` description, until it ends.
-fn write_fixture(description: &str) {
-    let fixture = gst::parse::launch(description)
-        .expect("the fixture description must parse")
-        .downcast::<gst::Pipeline>()
-        .expect("a launch line with several elements is a pipeline");
-    let guard = PipelineGuard::new(fixture);
-    guard
-        .pipeline()
-        .set_state(gst::State::Playing)
-        .expect("the fixture pipeline must start");
-    let message = guard
-        .pipeline()
-        .bus()
-        .expect("a pipeline has a bus")
-        .timed_pop_filtered(
-            gst::ClockTime::from_seconds(20),
-            &[gst::MessageType::Eos, gst::MessageType::Error],
-        )
-        .expect("the fixture pipeline must finish");
-    assert_eq!(message.type_(), gst::MessageType::Eos, "{message:?}");
-}
-
-/// The stream types listed by the first PMT section (PID 0x20, payload unit
-/// start) in a run of 188-byte transport packets.
-fn first_pmt_stream_types(ts: &[u8]) -> Option<Vec<u8>> {
-    let packet = ts.as_chunks::<188>().0.iter().find(|p| {
-        p[0] == 0x47 && (u16::from(p[1] & 0x1f) << 8 | u16::from(p[2])) == 0x20 && p[1] & 0x40 != 0
-    })?;
-    let payload = nd_core::stream_server::ts_payload(packet)?;
-    let table = &payload[1 + usize::from(payload[0])..];
-    let section_length = usize::from(table[1] & 0x0f) << 8 | usize::from(table[2]);
-    let mut i = 12 + (usize::from(table[10] & 0x0f) << 8 | usize::from(table[11]));
-    let mut types = Vec::new();
-    // Elementary stream entries end four bytes (the CRC) before the section.
-    while i < 3 + section_length - 4 {
-        types.push(table[i]);
-        i += 5 + (usize::from(table[i + 3] & 0x0f) << 8 | usize::from(table[i + 4]));
-    }
-    Some(types)
 }

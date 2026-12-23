@@ -46,8 +46,8 @@ impl SourceType {
 
 /// A PipeWire stream ready to feed the encoding pipeline.
 ///
-/// Prefer `pipewire_serial` when provided by the portal. The legacy node ID
-/// is retained for older portals and the direct Mutter API.
+/// Prefer `pipewire_serial` when there is one: the node ID alone serves older
+/// portals and older PipeWire daemons.
 /// `pipewire_fd` is the remote descriptor handed over by the portal; under
 /// Flatpak there is no other way. Mutter directly hands over no descriptor: the
 /// node lives in the session's own PipeWire daemon, and the field is `None`.
@@ -60,7 +60,8 @@ pub struct CaptureSource {
     pub pipewire_fd: Option<OwnedFd>,
     /// The PipeWire node to consume.
     pub node_id: u32,
-    /// Stable PipeWire object.serial returned by ScreenCast portal v6+.
+    /// The node's `object.serial`, from the ScreenCast portal (version 6 and
+    /// later) or read from PipeWire for Mutter.
     pub pipewire_serial: Option<u64>,
     /// The effective source type.
     pub source_type: SourceType,

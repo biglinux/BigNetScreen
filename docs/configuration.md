@@ -15,9 +15,13 @@ each sharing session, so a hand edit applies to the next one.
 Each line is `key = value`. A line starting with `#` is a comment; a `#` after a
 value belongs to the value. A number outside the range of `fps`, `mic_volume`,
 `custom_width` or `custom_height` becomes the nearest one allowed. An unknown key or a value that does
-not parse keeps the default, so a typo never stops the application. A file that
-exists but cannot be read is left untouched: the session runs on defaults, and the
-window saves nothing until it comes to the front with the file readable again.
+not parse keeps the default, so a typo never stops the application; `system_audio`
+becomes `false` and `virtual_audio` `true` instead, which send less sound. The window
+keeps such a line, and your comments, until you change that setting. A file that
+exists but cannot be read is left untouched: the settings read before stay in force,
+or the defaults when there were none, and the window saves nothing until it comes to
+the front with the file readable again. With no settings read before, sharing is
+refused until the file can be read: the defaults may send sound you turned off.
 
 | Key | Values | Default | Meaning |
 | --- | --- | --- | --- |
@@ -58,7 +62,7 @@ values and names can change between versions.
 | `BIGNETSCREEN_PIPELINE_LATENCY_MS` | The pipeline latency in milliseconds, replacing the profile's. |
 | `BIGNETSCREEN_GOP` | Frames between key frames, at least 1. Without it: one second of frames, ten for Miracast, and no fixed distance in Cast mirroring. |
 | `BIGNETSCREEN_RTP_SYNC=1` | Miracast: pace RTP output to the clock, as the film profile does. |
-| `BIGNETSCREEN_CAST_BITRATE_KBPS` | Cast mirroring: the video bitrate, still bounded by the pacer. |
+| `BIGNETSCREEN_CAST_BITRATE_KBPS` | Cast mirroring: the video bitrate in kbit/s, from 500 to what the pacer sends (22015). |
 | `BIGNETSCREEN_CAST_TARGET_DELAY_MS` | Cast mirroring: the receiver's playout delay (0 to 1000), fixed for the whole session, which stops the low-latency profile from moving it. Current receivers end a session offered 0. |
 | `BIGNETSCREEN_CAST_RTCP=0` | Cast mirroring: stop sending RTCP sender reports. |
 | `BIGNETSCREEN_CC_SYNC_METHOD` | Cast HTTP: the stream's sync method (default `next-keyframe`). |

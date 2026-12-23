@@ -7,10 +7,13 @@
 //! - The receiver round trip shown while streaming ([`probe`]).
 //! - NetworkManager's D-Bus interfaces and LAN addresses, shared by the
 //!   above (`networkmanager`).
+//! - The LAN behind the default route, where NetworkManager does not manage
+//!   it ([`default_route`]).
 //!
 //! The system bus is unavailable under Flatpak, so the D-Bus parts degrade to
 //! errors or no-ops there.
 
+pub mod default_route;
 pub mod firewall;
 mod networkmanager;
 pub mod p2p;

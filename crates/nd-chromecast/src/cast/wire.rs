@@ -139,8 +139,8 @@ pub(super) async fn read_raw_message<R: AsyncRead + Unpin>(reader: &mut R) -> Re
         .map_err(NdError::network)?;
 
     let msg = CastMessage::decode(&buf[..]).map_err(NdError::protocol)?;
-    // The raw dialogue is what interoperability with a real receiver is
-    // debugged from: `RUST_LOG=nd_chromecast=trace`.
+    // Which namespaces a receiver speaks, and how much: a payload can hold
+    // the address of the person's media (`RUST_LOG=nd_chromecast=trace`).
     tracing::trace!(
         namespace = %msg.namespace,
         bytes = msg.payload_utf8.as_ref().map_or(0, String::len),
@@ -176,6 +176,29 @@ mod tests {
                 .to_frame()
                 .unwrap();
             assert!(read_message(&mut frame.as_slice()).await.is_err());
+        }
+        let good = CastMessage::text(PLATFORM_DEST, SOURCE_ID, NS_RECEIVER, "{}");
+        let unnamed = CastMessage {
+            source_id: String::new(),
+            ..good.clone()
+        };
+        let newer = CastMessage {
+            protocol_version: 1,
+            ..good.clone()
+        };
+        let unknown_payload = CastMessage {
+            payload_type: 7,
+            ..good.clone()
+        };
+        for (message, accepted) in [
+            (good, true),
+            (unnamed, false),
+            (newer, false),
+            (unknown_payload, false),
+        ] {
+            let frame = message.to_frame().unwrap();
+            let read = read_message(&mut frame.as_slice()).await;
+            assert_eq!(read.is_ok(), accepted, "{message:?}");
         }
     }
 

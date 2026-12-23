@@ -31,6 +31,7 @@ wayland-scanner = "0.31"
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 gstreamer.workspace = true
+zbus = { version = "6", default-features = false, features = ["p2p", "service"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 gstreamer-app = "0.25"
 

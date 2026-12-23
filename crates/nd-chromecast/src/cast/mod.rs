@@ -22,7 +22,7 @@ mod writer;
 pub use media_receiver::TextTrack;
 
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -31,13 +31,14 @@ use rustls::pki_types::ServerName;
 use serde_json::{Value, json};
 use tokio::io::ReadHalf;
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
 use nd_core::{NdError, Result};
 
-use device_auth::{CastCertVerifier, authenticate_device};
+use crate::identity;
+use device_auth::{CastCertVerifier, Proof, authenticate_device};
 use wire::read_message;
 use writer::ControlWriter;
 
@@ -182,14 +183,16 @@ impl CastChannel {
     ///
     /// [`NdError::Network`] when the receiver is not reached in time, and
     /// [`NdError::Protocol`] when it does not prove the key remembered for
-    /// `receiver`.
+    /// `receiver`, or does not answer the question in time.
     pub async fn connect_to(ip: IpAddr, port: u16, receiver: &str) -> Result<Self> {
         let mut stream = open_tls(ip, port).await?;
-        let device_key = authenticate_device(&mut stream).await?;
+        let proof = authenticate_device(&mut stream).await?;
         // Remembering a key writes the store: blocking file I/O.
         let receiver = receiver.to_owned();
-        tokio::task::spawn_blocking(move || {
-            crate::identity::check_and_remember(&receiver, device_key.as_deref())
+        tokio::task::spawn_blocking(move || match proof {
+            Proof::Key(key) => identity::check_and_remember(&receiver, Some(&key)),
+            Proof::Declined => identity::check_and_remember(&receiver, None),
+            Proof::Silent => identity::check_silent(&receiver),
         })
         .await
         .map_err(|err| NdError::Protocol(format!("receiver identity check failed: {err}")))??;
@@ -222,6 +225,35 @@ impl CastChannel {
             .await?;
         tracing::debug!(%ip, "Cast channel established");
         Ok(channel)
+    }
+
+    /// Connects as [`Self::connect_to`] does and starts `app_id`. `None` when
+    /// `cancel` changes before the app is asked for; the launch itself is not
+    /// cut short, since ending the app takes the session id it answers.
+    pub(crate) async fn open_app(
+        address: SocketAddr,
+        receiver: &str,
+        app_id: &str,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> Result<Option<(Self, LaunchedApp)>> {
+        if *cancel.borrow() {
+            return Ok(None);
+        }
+        let channel = tokio::select! {
+            channel = Self::connect_to(address.ip(), address.port(), receiver) => channel?,
+            _ = cancel.changed() => return Ok(None),
+        };
+        if *cancel.borrow() {
+            channel.close().await;
+            return Ok(None);
+        }
+        match channel.launch(app_id).await {
+            Ok(app) => Ok(Some((channel, app))),
+            Err(err) => {
+                channel.close().await;
+                Err(err)
+            }
+        }
     }
 
     async fn send(&self, namespace: &str, destination: &str, payload: &str) -> Result<()> {
@@ -427,7 +459,8 @@ impl CastChannel {
     }
 
     /// Tears the app down in order (STOP of our session, its confirmation,
-    /// app CLOSE, platform CLOSE) and returns the session's outcome. The
+    /// app CLOSE, platform CLOSE) and returns the session's outcome. An app
+    /// that plays another sender's item is left running. The
     /// original failure wins and an unconfirmed STOP is not a success; the
     /// channel must stay alive until this returns.
     ///
@@ -435,14 +468,19 @@ impl CastChannel {
     ///
     /// The session's own failure, or the unconfirmed STOP when the session had
     /// none or failed only as [`NdError::Unsupported`].
-    pub async fn finish_app(&self, app: &LaunchedApp, result: Result<()>) -> Result<()> {
+    pub async fn finish_app(&self, app: &LaunchedApp, result: Result<Held>) -> Result<()> {
+        if matches!(result, Ok(Held::Another)) {
+            self.close_to(&app.transport_id).await;
+            self.close().await;
+            return Ok(());
+        }
         let stopped = self.stop_app(app).await;
         self.close().await;
         if let Err(err) = &stopped {
             tracing::warn!(%err, "Cast teardown was not confirmed");
         }
         match (result, stopped) {
-            (Ok(()), stopped) => stopped,
+            (Ok(_), stopped) => stopped,
             // HTTP fallback must not replace an app whose STOP failed.
             (Err(NdError::Unsupported(_)), Err(stop_error)) => Err(stop_error),
             (Err(original), _) => Err(original),
@@ -456,6 +494,13 @@ impl CastChannel {
     pub async fn next_event(&self) -> Option<CastEvent> {
         self.events.lock().await.recv().await
     }
+}
+
+/// Whose item the receiver holds once a session is over: ours is stopped.
+#[derive(Debug)]
+pub enum Held {
+    Ours,
+    Another,
 }
 
 impl LaunchedApp {
@@ -524,7 +569,7 @@ async fn open_tls(ip: IpAddr, port: u16) -> Result<TlsStream<TcpStream>> {
     // up directly in the time until the picture appears.
     let _ = tcp.set_nodelay(true);
 
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = tls_provider();
     let config = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(NdError::protocol)?
@@ -538,6 +583,15 @@ async fn open_tls(ip: IpAddr, port: u16) -> Result<TlsStream<TcpStream>> {
         .await
         .map_err(|_| NdError::Network("the TLS handshake timed out".into()))?
         .map_err(NdError::network)
+}
+
+/// The cryptography of every Cast TLS connection.
+#[expect(
+    deprecated,
+    reason = "kept: receivers offer no post-quantum key exchange, which is all aws-lc would add"
+)]
+fn tls_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
 }
 
 /// Our side of the heartbeat; the receiver's PINGs are answered by
@@ -691,6 +745,69 @@ mod tests {
     }
 
     #[test]
+    fn only_our_peers_close_the_session() {
+        let app = LaunchedApp {
+            transport_id: "ours".into(),
+            session_id: "session".into(),
+        };
+        for (source, namespace, kind, closes) in [
+            ("ours", NS_CONNECTION, "CLOSE", true),
+            (PLATFORM_DEST, NS_CONNECTION, "CLOSE", true),
+            ("another-app", NS_CONNECTION, "CLOSE", false),
+            ("ours", NS_MEDIA, "CLOSE", false),
+            ("ours", NS_CONNECTION, "CONNECT", false),
+        ] {
+            let event = CastEvent {
+                source_id: source.into(),
+                namespace: namespace.into(),
+                payload: json!({"type": kind}),
+            };
+            assert_eq!(event.closes(&app), closes, "{event:?}");
+        }
+    }
+
+    #[test]
+    fn reply_must_come_from_the_asked() {
+        let pending = Pending::default();
+        let (sender, mut answered) = oneshot::channel();
+        pending.lock().unwrap().insert(
+            7,
+            PendingReply {
+                namespace: NS_RECEIVER.into(),
+                source_id: PLATFORM_DEST.into(),
+                sender,
+            },
+        );
+        let reply = |source: &str, namespace: &str, id: i32| CastEvent {
+            source_id: source.into(),
+            namespace: namespace.into(),
+            payload: json!({"requestId": id}),
+        };
+        for stranger in [
+            reply("another-app", NS_RECEIVER, 7),
+            reply(PLATFORM_DEST, NS_MEDIA, 7),
+            reply(PLATFORM_DEST, NS_RECEIVER, 8),
+        ] {
+            assert!(deliver_reply(&pending, stranger).is_some());
+            assert!(answered.try_recv().is_err());
+        }
+        assert!(deliver_reply(&pending, reply(PLATFORM_DEST, NS_RECEIVER, 7)).is_none());
+        assert!(answered.try_recv().is_ok());
+    }
+
+    #[test]
+    fn launched_app_needs_both_ids() {
+        for (transport, session, accepted) in [("t", "s", true), ("", "s", false), ("t", "", false)]
+        {
+            let reply = json!({"status": {"applications": [
+                {"appId": "app", "transportId": transport, "sessionId": session},
+            ]}});
+            let app = LaunchedApp::from_launch_reply(&reply, "app");
+            assert_eq!(app.is_ok(), accepted, "{transport:?} {session:?}");
+        }
+    }
+
+    #[test]
     fn stop_confirmation_is_scoped() {
         let stopped = json!({"type":"RECEIVER_STATUS", "status":{"applications":[]}});
         assert!(session_absent(&stopped, "ours"));
@@ -709,3 +826,5 @@ mod tests {
 
 #[cfg(test)]
 mod lifecycle_tests;
+#[cfg(test)]
+pub(crate) mod test_receiver;

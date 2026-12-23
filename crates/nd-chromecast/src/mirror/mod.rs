@@ -23,6 +23,8 @@
 //! Google's own open source, which is the reference used here.
 
 use std::net::IpAddr;
+#[cfg(test)]
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -76,11 +78,8 @@ const TARGET_DELAY_VARIABLE: &str = "BIGNETSCREEN_CAST_TARGET_DELAY_MS";
 /// holds frames for this long before showing them, which is what smooths out
 /// uneven arrival and delays the pointer by the same amount.
 pub fn target_delay_ms() -> u32 {
-    let default = nd_core::latency::cast_playout_delay_ms(DEFAULT_TARGET_DELAY_MS);
-    resolve_target_delay_ms(
-        default,
-        std::env::var(TARGET_DELAY_VARIABLE).ok().as_deref(),
-    )
+    pinned_delay_ms(std::env::var(TARGET_DELAY_VARIABLE).ok().as_deref())
+        .unwrap_or_else(|| nd_core::latency::cast_playout_delay_ms(DEFAULT_TARGET_DELAY_MS))
 }
 
 /// Whether the session moves its playout delay with the link: in the
@@ -88,25 +87,25 @@ pub fn target_delay_ms() -> u32 {
 /// for a measurement.
 pub(crate) fn adapts_playout_delay() -> bool {
     nd_core::latency::current() == nd_core::latency::Profile::Low
-        && std::env::var_os(TARGET_DELAY_VARIABLE).is_none()
+        && pinned_delay_ms(std::env::var(TARGET_DELAY_VARIABLE).ok().as_deref()).is_none()
 }
 
-fn resolve_target_delay_ms(default: u32, override_value: Option<&str>) -> u32 {
-    match override_value {
-        Some(value) => match value.parse::<u32>() {
-            // No floor: a knob that exists to measure what the receiver will
-            // take cannot refuse the values worth measuring, zero included.
-            Ok(delay) => delay.min(1_000),
-            Err(_) => {
-                tracing::warn!(
-                    value,
-                    "invalid BIGNETSCREEN_CAST_TARGET_DELAY_MS; using profile default"
-                );
-                default
-            }
-        },
-        None => default,
+/// The delay the variable pins. No floor: a knob that exists to measure what
+/// the receiver will take cannot refuse the values worth measuring, zero
+/// included.
+fn pinned_delay_ms(value: Option<&str>) -> Option<u32> {
+    number_from(TARGET_DELAY_VARIABLE, value).map(|delay| delay.min(1_000))
+}
+
+/// The number in a diagnostic variable; one that is not a number is said and
+/// left out.
+fn number_from(variable: &str, value: Option<&str>) -> Option<u32> {
+    let value = value?;
+    let number = value.parse().ok();
+    if number.is_none() {
+        tracing::warn!(variable, value, "not a number; ignored");
     }
+    number
 }
 
 /// A stream's keys (the receiver decrypts with what we sent in the OFFER).
@@ -212,10 +211,8 @@ pub(crate) fn cast_bitrate_kbps(cfg: &nd_core::pipeline::StreamConfig) -> u32 {
     // whether a receiver that struggles with a mode is struggling with its
     // bitrate or with its pixel rate. Send the same mode with fewer bits and
     // see. Still held to the pacer, which is a physical limit and not a guess.
-    if let Some(kbps) = std::env::var("BIGNETSCREEN_CAST_BITRATE_KBPS")
-        .ok()
-        .and_then(|value| value.parse::<u32>().ok())
-    {
+    const VARIABLE: &str = "BIGNETSCREEN_CAST_BITRATE_KBPS";
+    if let Some(kbps) = number_from(VARIABLE, std::env::var(VARIABLE).ok().as_deref()) {
         return kbps.clamp(500, ceiling);
     }
     cfg.scaled_bitrate_kbps().min(ceiling)
@@ -252,6 +249,16 @@ impl Negotiated {
         (self.receiver_ip, self.answer.udp_port)
     }
 
+    /// Whether the receiver's limits leave room for the sound it accepted.
+    pub(crate) fn takes_audio(&self) -> bool {
+        self.audio().is_none()
+            || self
+                .answer
+                .audio_limits
+                .as_ref()
+                .is_none_or(|limits| limits.accept(self.offer.target_delay_ms))
+    }
+
     /// The most playout delay the receiver declared it would hold, in ms.
     pub(crate) fn max_delay_ms(&self) -> Option<u32> {
         let audio_accepted = self.audio().is_some();
@@ -272,70 +279,42 @@ impl Negotiated {
     }
 }
 
+#[cfg(test)]
+impl Negotiated {
+    /// A session with the receiver at `target`, which accepted the first
+    /// tracks of the offer, one for each of its own `ssrcs`.
+    pub(crate) fn accepting(cfg: &MirrorConfig, target: SocketAddr, ssrcs: &[u32]) -> Self {
+        let (_, offer) = build_offer(cfg, 1).unwrap();
+        Self {
+            receiver_ip: target.ip(),
+            answer: Answer {
+                udp_port: target.port(),
+                send_indexes: (0..).take(ssrcs.len()).collect(),
+                ssrcs: ssrcs.to_vec(),
+                video_limits: None,
+                audio_limits: None,
+            },
+            offer,
+        }
+    }
+}
+
 /// Builds the offer's JSON.
 ///
 /// The field names follow what Open Screen serialises; the receiver is picky
 /// and silently ignores a malformed offer.
 pub(crate) fn build_offer(cfg: &MirrorConfig, seq_num: i64) -> Result<(Value, Offer)> {
-    let mut streams = Vec::new();
-    let mut json_streams = Vec::new();
-
-    let video_keys = StreamKeys::random()?;
     // Match Open Screen's priority ranges without reusing constants between
     // sessions. SSRCs identify streams; unlike AES keys they need no secrecy.
     let [v0, v1, v2, v3, a0, a1, a2, a3, ..] = random_bytes()?;
     let video_ssrc = 50_001 + u32::from_be_bytes([v0, v1, v2, v3]) % 50_000;
-    json_streams.push(json!({
-        "index": 0,
-        "type": "video_source",
-        "codecName": "h264",
-        "rtpProfile": "cast",
-        "rtpPayloadType": RTP_PAYLOAD_H264,
-        "ssrc": video_ssrc,
-        "targetDelay": cfg.target_delay_ms,
-        "aesKey": video_keys.key_hex(),
-        "aesIvMask": video_keys.iv_hex(),
-        "timeBase": format!("1/{VIDEO_TIME_BASE}"),
-        "maxFrameRate": format!("{}/1", cfg.fps),
-        "maxBitRate": cfg.max_bitrate,
-        "receiverRtcpEventLog": true,
-        "resolutions": [{ "width": cfg.width, "height": cfg.height }],
-    }));
-    streams.push(OfferedStream {
-        index: 0,
-        ssrc: video_ssrc,
-        payload_type: RTP_PAYLOAD_H264,
-        keys: video_keys,
-        is_video: true,
-    });
+    let audio_ssrc = 1 + u32::from_be_bytes([a0, a1, a2, a3]) % 50_000;
 
+    let mut offered = vec![offer_video(cfg, video_ssrc)?];
     if cfg.with_audio {
-        let audio_keys = StreamKeys::random()?;
-        let audio_ssrc = 1 + u32::from_be_bytes([a0, a1, a2, a3]) % 50_000;
-        json_streams.push(json!({
-            "index": 1,
-            "type": "audio_source",
-            "codecName": "opus",
-            "rtpProfile": "cast",
-            "rtpPayloadType": RTP_PAYLOAD_OPUS,
-            "ssrc": audio_ssrc,
-            "targetDelay": cfg.target_delay_ms,
-            "aesKey": audio_keys.key_hex(),
-            "aesIvMask": audio_keys.iv_hex(),
-            "timeBase": format!("1/{AUDIO_TIME_BASE}"),
-            "receiverRtcpEventLog": true,
-            "bitRate": OPUS_BITRATE,
-            "channels": OPUS_CHANNELS,
-            "sampleRate": AUDIO_TIME_BASE,
-        }));
-        streams.push(OfferedStream {
-            index: 1,
-            ssrc: audio_ssrc,
-            payload_type: RTP_PAYLOAD_OPUS,
-            keys: audio_keys,
-            is_video: false,
-        });
+        offered.push(offer_audio(cfg, audio_ssrc)?);
     }
+    let (json_streams, streams): (Vec<Value>, Vec<OfferedStream>) = offered.into_iter().unzip();
 
     let payload = json!({
         "type": "OFFER",
@@ -357,7 +336,66 @@ pub(crate) fn build_offer(cfg: &MirrorConfig, seq_num: i64) -> Result<(Value, Of
     ))
 }
 
-/// Runs the full negotiation against an already connected receiver.
+/// The video stream as the offer lists it, and as it is kept.
+fn offer_video(cfg: &MirrorConfig, ssrc: u32) -> Result<(Value, OfferedStream)> {
+    let keys = StreamKeys::random()?;
+    let listed = json!({
+        "index": 0,
+        "type": "video_source",
+        "codecName": "h264",
+        "rtpProfile": "cast",
+        "rtpPayloadType": RTP_PAYLOAD_H264,
+        "ssrc": ssrc,
+        "targetDelay": cfg.target_delay_ms,
+        "aesKey": keys.key_hex(),
+        "aesIvMask": keys.iv_hex(),
+        "timeBase": format!("1/{VIDEO_TIME_BASE}"),
+        "maxFrameRate": format!("{}/1", cfg.fps),
+        "maxBitRate": cfg.max_bitrate,
+        "receiverRtcpEventLog": true,
+        "resolutions": [{ "width": cfg.width, "height": cfg.height }],
+    });
+    let kept = OfferedStream {
+        index: 0,
+        ssrc,
+        payload_type: RTP_PAYLOAD_H264,
+        keys,
+        is_video: true,
+    };
+    Ok((listed, kept))
+}
+
+/// The audio stream, as [`offer_video`].
+fn offer_audio(cfg: &MirrorConfig, ssrc: u32) -> Result<(Value, OfferedStream)> {
+    let keys = StreamKeys::random()?;
+    let listed = json!({
+        "index": 1,
+        "type": "audio_source",
+        "codecName": "opus",
+        "rtpProfile": "cast",
+        "rtpPayloadType": RTP_PAYLOAD_OPUS,
+        "ssrc": ssrc,
+        "targetDelay": cfg.target_delay_ms,
+        "aesKey": keys.key_hex(),
+        "aesIvMask": keys.iv_hex(),
+        "timeBase": format!("1/{AUDIO_TIME_BASE}"),
+        "receiverRtcpEventLog": true,
+        "bitRate": OPUS_BITRATE,
+        "channels": OPUS_CHANNELS,
+        "sampleRate": AUDIO_TIME_BASE,
+    });
+    let kept = OfferedStream {
+        index: 1,
+        ssrc,
+        payload_type: RTP_PAYLOAD_OPUS,
+        keys,
+        is_video: false,
+    };
+    Ok((listed, kept))
+}
+
+/// Runs the full negotiation against an already connected receiver. Each one
+/// with the same `app` takes a `seq_num` of its own.
 ///
 /// # Errors
 ///
@@ -369,8 +407,8 @@ pub async fn negotiate(
     app: &LaunchedApp,
     receiver_ip: IpAddr,
     cfg: &MirrorConfig,
+    seq_num: i64,
 ) -> Result<Negotiated> {
-    let seq_num = 1;
     let (payload, offer) = build_offer(cfg, seq_num)?;
     tracing::debug!("sending the mirroring OFFER");
 
@@ -378,8 +416,33 @@ pub async fn negotiate(
         .send_json(NS_WEBRTC, &app.transport_id, &payload)
         .await?;
 
-    // The ANSWER carries no `requestId`, so it arrives as a spontaneous event
-    // rather than through the normal request correlation.
+    let payload = wait_for_answer(channel, app).await?;
+    let answer = parse_answer(&payload, seq_num)?;
+    answer.check_against(&offer)?;
+    tracing::info!(
+        port = answer.udp_port,
+        accepted = ?answer.send_indexes,
+        // What was asked of the receiver and what it declared it can decode:
+        // without both, a mode it imposed cannot be told from our own ceiling.
+        // `None` limits mean the receiver claimed none.
+        target_delay_ms = cfg.target_delay_ms,
+        profile = ?nd_core::latency::current(),
+        max_bitrate = cfg.max_bitrate,
+        offered = format_args!("{}x{}@{}", cfg.width, cfg.height, cfg.fps),
+        video_limits = ?answer.video_limits,
+        audio_limits = ?answer.audio_limits,
+        "mirroring negotiated"
+    );
+    Ok(Negotiated {
+        receiver_ip,
+        answer,
+        offer,
+    })
+}
+
+/// The ANSWER of the mirroring app. It carries no `requestId`, so it arrives
+/// as a spontaneous event rather than through the normal request correlation.
+async fn wait_for_answer(channel: &CastChannel, app: &LaunchedApp) -> Result<Value> {
     let deadline = tokio::time::Instant::now() + ANSWER_TIMEOUT;
     loop {
         let event = tokio::time::timeout_at(deadline, channel.next_event())
@@ -400,34 +463,10 @@ pub async fn negotiate(
         if event.namespace != NS_WEBRTC || event.source_id != app.transport_id {
             continue;
         }
-        let kind = event.payload.get("type").and_then(Value::as_str);
-        match kind {
-            Some("ANSWER") => {
-                let answer = parse_answer(&event.payload, seq_num)?;
-                answer.check_against(&offer)?;
-                tracing::info!(
-                    port = answer.udp_port,
-                    accepted = ?answer.send_indexes,
-                    // What was asked of the receiver and what it declared it
-                    // can decode: without both, a mode it imposed cannot be
-                    // told from our own ceiling. `None` limits mean the
-                    // receiver claimed none.
-                    target_delay_ms = cfg.target_delay_ms,
-                    profile = ?nd_core::latency::current(),
-                    max_bitrate = cfg.max_bitrate,
-                    offered = format_args!("{}x{}@{}", cfg.width, cfg.height, cfg.fps),
-                    video_limits = ?answer.video_limits,
-                    audio_limits = ?answer.audio_limits,
-                    "mirroring negotiated"
-                );
-                return Ok(Negotiated {
-                    receiver_ip,
-                    answer,
-                    offer,
-                });
-            }
+        match event.payload.get("type").and_then(Value::as_str) {
+            Some("ANSWER") => return Ok(event.payload),
             // The receiver reports problems here instead of closing the connection.
-            Some("ANSWER_ERROR") | Some("ERROR") | Some("INVALID") => {
+            Some("ANSWER_ERROR" | "ERROR" | "INVALID") => {
                 return Err(NdError::Unsupported(format!(
                     "the receiver refused the mirroring offer: {}",
                     event.payload
@@ -457,48 +496,37 @@ mod tests {
     }
 
     #[test]
-    fn invalid_delay_override_keeps_default() {
-        for default in [
-            DEFAULT_TARGET_DELAY_MS,
-            nd_core::latency::FILM_PLAYOUT_DELAY_MS,
+    fn unreadable_delay_pins_nothing() {
+        for value in [
+            None,
+            Some(""),
+            Some("invalid"),
+            Some("-1"),
+            Some("4294967296"),
         ] {
-            for value in [
-                None,
-                Some(""),
-                Some("invalid"),
-                Some("-1"),
-                Some("4294967296"),
-            ] {
-                assert_eq!(resolve_target_delay_ms(default, value), default);
-            }
+            assert_eq!(pinned_delay_ms(value), None);
         }
     }
 
     #[test]
-    fn delay_override_is_bounded() {
-        for default in [
-            DEFAULT_TARGET_DELAY_MS,
-            nd_core::latency::FILM_PLAYOUT_DELAY_MS,
+    fn pinned_delay_is_bounded() {
+        for (value, expected) in [
+            // Zero reaches the receiver: a floor would make a test of a
+            // shorter buffer report success without testing it.
+            ("0", 0),
+            ("50", 50),
+            ("1000", 1000),
+            ("4294967295", 1000),
         ] {
-            for (value, expected) in [
-                // Zero reaches the receiver: a floor would make a test of a
-                // shorter buffer report success without testing it.
-                ("0", 0),
-                ("50", 50),
-                ("100", 100),
-                ("1000", 1000),
-                ("4294967295", 1000),
-            ] {
-                assert_eq!(resolve_target_delay_ms(default, Some(value)), expected);
-            }
+            assert_eq!(pinned_delay_ms(Some(value)), Some(expected));
         }
     }
 
     #[test]
     fn offer_shares_audio_video_delay() {
-        for value in [None, Some("75"), Some("0"), Some("2000"), Some("invalid")] {
+        for target_delay_ms in [DEFAULT_TARGET_DELAY_MS, 0, 1_000] {
             let cfg = MirrorConfig {
-                target_delay_ms: resolve_target_delay_ms(DEFAULT_TARGET_DELAY_MS, value),
+                target_delay_ms,
                 ..Default::default()
             };
             let (payload, _) = build_offer(&cfg, 1).unwrap();
@@ -580,20 +608,36 @@ mod tests {
     }
 
     #[test]
-    fn negotiated_exposes_only_accepted_streams() {
-        let (_, offer) = build_offer(&MirrorConfig::default(), 1).unwrap();
-        let negotiated = Negotiated {
-            receiver_ip: "192.168.0.2".parse().unwrap(),
-            // The receiver accepted video only.
-            answer: Answer {
-                udp_port: 51810,
-                send_indexes: vec![0],
-                ssrcs: vec![100_002],
-                video_limits: None,
-                audio_limits: None,
+    fn refused_sound_sets_no_delay_limit() {
+        let limits = json!({
+            "video": {
+                "maxDimensions": {"width": 1920, "height": 1080, "frameRate": 60},
+                "maxBitRate": 5_000_000, "maxDelay": 400,
             },
-            offer,
-        };
+            "audio": {
+                "maxSampleRate": 48_000, "maxChannels": 2, "maxBitRate": 320_000, "maxDelay": 100,
+            },
+        });
+        for (accepted, ssrcs, limit) in [
+            (json!([0]), json!([100_002]), 400),
+            (json!([0, 1]), json!([100_002, 100_004]), 100),
+        ] {
+            let answer = json!({"type": "ANSWER", "seqNum": 1, "result": "ok", "answer": {
+                "udpPort": 51_810, "sendIndexes": accepted, "ssrcs": ssrcs, "constraints": limits,
+            }});
+            let negotiated = Negotiated {
+                receiver_ip: "192.0.2.2".parse().unwrap(),
+                answer: parse_answer(&answer, 1).unwrap(),
+                offer: build_offer(&MirrorConfig::default(), 1).unwrap().1,
+            };
+            assert_eq!(negotiated.max_delay_ms(), Some(limit), "{accepted}");
+        }
+    }
+
+    #[test]
+    fn negotiated_exposes_only_accepted_streams() {
+        let target = "192.0.2.2:51810".parse().unwrap();
+        let negotiated = Negotiated::accepting(&MirrorConfig::default(), target, &[100_002]);
         assert!(negotiated.video().is_some());
         assert!(negotiated.audio().is_none(), "audio was not accepted");
         assert_eq!(negotiated.target().1, 51810);

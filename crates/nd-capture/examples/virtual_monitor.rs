@@ -17,8 +17,76 @@ use std::time::Duration;
 
 use gstreamer::prelude::*;
 
-use nd_core::capture::SourceType;
-use nd_core::pipeline::{self, PipelineEvent};
+use nd_core::capture::{CaptureSource, SourceType};
+use nd_core::pipeline::{self, PipelineEvent, PipelineEvents};
+
+/// `VM_MODE=1280x720` asks for a monitor of a different size than the one
+/// the pipeline requests. That is what tells "the compositor honoured the
+/// size we asked for" apart from "PipeWire negotiated the pipeline's size
+/// and the two happened to match".
+fn monitor_mode() -> Option<(u32, u32)> {
+    let spec = std::env::var("VM_MODE").ok()?;
+    let (width, height) = spec.split_once('x')?;
+    Some((width.parse().ok()?, height.parse().ok()?))
+}
+
+/// Plays `source` through the encoder production would pick. Counting frames
+/// through x264 says nothing about a machine that casts with NVENC.
+fn play_as_production(
+    source: &CaptureSource,
+    (width, height): (u32, u32),
+    fps: u32,
+) -> nd_core::Result<(gstreamer::Pipeline, PipelineEvents)> {
+    let driver = pipeline::GpuDriver::detect();
+    let encoder = pipeline::best_encoder(driver, pipeline::Acceleration::preferred())?;
+    eprintln!("encoder: {encoder:?} (driver {driver:?})");
+    let cfg = pipeline::StreamConfig {
+        width,
+        height,
+        fps,
+        encoder,
+        ..Default::default()
+    };
+    let desc = pipeline::mirror_pipeline_description(
+        &cfg,
+        &source.video_source(),
+        pipeline::CHROMECAST_MAX_RESOLUTION,
+        false,
+    );
+    let (gst_pipeline, events) = pipeline::build_pipeline(&desc, cfg.latency_ms())?;
+    gst_pipeline
+        .set_state(gstreamer::State::Playing)
+        .map_err(|e| nd_core::NdError::Gst(e.to_string()))?;
+    Ok((gst_pipeline, events))
+}
+
+/// How many frames come out in `period`, or until the pipeline fails.
+fn count_frames(
+    gst_pipeline: &gstreamer::Pipeline,
+    mut events: PipelineEvents,
+    period: Duration,
+) -> nd_core::Result<u64> {
+    let sink = gst_pipeline
+        .by_name(pipeline::MIRROR_VIDEO_SINK)
+        .and_then(|e| e.downcast::<gstreamer_app::AppSink>().ok())
+        .ok_or_else(|| nd_core::NdError::Gst("video appsink not found".into()))?;
+
+    let deadline = std::time::Instant::now() + period;
+    let mut frames = 0;
+    while std::time::Instant::now() < deadline {
+        if let Ok(PipelineEvent::Error { message, debug }) = events.try_recv() {
+            eprintln!("pipeline failed: {message}\n{debug}");
+            break;
+        }
+        if sink
+            .try_pull_sample(gstreamer::ClockTime::from_mseconds(200))
+            .is_some()
+        {
+            frames += 1;
+        }
+    }
+    Ok(frames)
+}
 
 #[tokio::main]
 async fn main() -> nd_core::Result<()> {
@@ -38,17 +106,7 @@ async fn main() -> nd_core::Result<()> {
     // both produce 30.
     let fps: u32 = args.next().and_then(|a| a.parse().ok()).unwrap_or(30);
 
-    // `VM_MODE=1280x720` asks for a monitor of a different size than the one
-    // the pipeline requests. That is what tells "the compositor honoured the
-    // size we asked for" apart from "PipeWire negotiated the pipeline's size
-    // and the two happened to match".
-    let (mode_w, mode_h) = std::env::var("VM_MODE")
-        .ok()
-        .and_then(|spec| {
-            let (w, h) = spec.split_once('x')?;
-            Some((w.parse().ok()?, h.parse().ok()?))
-        })
-        .unwrap_or((width, height));
+    let (mode_w, mode_h) = monitor_mode().unwrap_or((width, height));
 
     // The backends read the size from the preferences, same as the app does.
     let mut chosen = nd_core::settings::current();
@@ -79,48 +137,8 @@ async fn main() -> nd_core::Result<()> {
 
     // A node with no frames is the failure mode worth catching: D-Bus says yes
     // and nothing is ever rendered.
-    // The encoder production would pick. Counting frames through x264 says
-    // nothing about a machine that casts with NVENC.
-    let driver = nd_core::pipeline::GpuDriver::detect();
-    let encoder = pipeline::best_encoder(driver, pipeline::Acceleration::preferred())?;
-    eprintln!("encoder: {encoder:?} (driver {driver:?})");
-    let cfg = pipeline::StreamConfig {
-        width,
-        height,
-        fps,
-        encoder,
-        ..Default::default()
-    };
-    let desc = pipeline::mirror_pipeline_description(
-        &cfg,
-        &source.video_source(),
-        pipeline::CHROMECAST_MAX_RESOLUTION,
-        false,
-    );
-    let (gst_pipeline, mut events) = pipeline::build_pipeline(&desc, cfg.latency_ms())?;
-    gst_pipeline
-        .set_state(gstreamer::State::Playing)
-        .map_err(|e| nd_core::NdError::Gst(e.to_string()))?;
-
-    let sink = gst_pipeline
-        .by_name(pipeline::MIRROR_VIDEO_SINK)
-        .and_then(|e| e.downcast::<gstreamer_app::AppSink>().ok())
-        .ok_or_else(|| nd_core::NdError::Gst("video appsink not found".into()))?;
-
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
-    let mut frames = 0u64;
-    while tokio::time::Instant::now() < deadline {
-        if let Ok(PipelineEvent::Error { message, debug }) = events.try_recv() {
-            eprintln!("pipeline failed: {message}\n{debug}");
-            break;
-        }
-        if sink
-            .try_pull_sample(gstreamer::ClockTime::from_mseconds(200))
-            .is_some()
-        {
-            frames += 1;
-        }
-    }
+    let (gst_pipeline, events) = play_as_production(&source, (width, height), fps)?;
+    let frames = count_frames(&gst_pipeline, events, Duration::from_secs(secs))?;
 
     let _ = gst_pipeline.set_state(gstreamer::State::Null);
     drop(source);

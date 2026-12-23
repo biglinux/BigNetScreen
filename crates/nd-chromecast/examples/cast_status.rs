@@ -6,6 +6,9 @@
 //! With `launch`: also starts the Default Media Receiver; the "ready to cast"
 //! screen appears on the projector. A refusal from the receiver is an error.
 
+#[path = "terminal/logging.rs"]
+mod logging;
+
 use std::net::IpAddr;
 use std::time::Duration;
 
@@ -13,12 +16,7 @@ use nd_chromecast::cast::{CastChannel, DEFAULT_MEDIA_RECEIVER};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .init();
+    logging::start("info");
 
     let mut args = std::env::args().skip(1);
     let ip: IpAddr = match args.next() {
@@ -63,6 +61,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    print_events(&channel).await;
+    Ok(())
+}
+
+/// What the receiver says unasked in ten seconds.
+async fn print_events(channel: &CastChannel) {
     println!("waiting for spontaneous events (10s)…");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while tokio::time::Instant::now() < deadline {
@@ -79,9 +83,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("(channel closed by the receiver)");
                 break;
             }
-            Err(_) => {} // sem eventos nesta janela; o heartbeat segue sozinho
+            Err(_) => {} // The heartbeat goes on by itself.
         }
     }
-
-    Ok(())
 }

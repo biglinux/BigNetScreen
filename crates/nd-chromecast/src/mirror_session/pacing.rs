@@ -1,6 +1,6 @@
 //! The ceiling the Cast pacer puts on video. The pacer itself is shared with
 //! Miracast: [`nd_core::pacing`]. Video and its repairs share one, audio has
-//! its own (see [`super::track_senders`]).
+//! its own (see [`super::streaming`]).
 
 use nd_core::pacing::MAX_BURST_BITRATE;
 
@@ -92,7 +92,7 @@ mod tests {
             "a video frame no longer fills a burst window: \
              {average_video_frame} against {window_bytes}"
         );
-        // An Opus packet is three orders of magnitude smaller and arrives once
+        // An Opus packet is two orders of magnitude smaller and arrives once
         // per window. It cannot congest a 24 Mbit/s ceiling.
         let opus_packet = 128_000 / 8 / 100;
         assert!(opus_packet * 50 < window_bytes, "{opus_packet}");

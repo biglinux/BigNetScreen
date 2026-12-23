@@ -140,12 +140,13 @@ fn child<'a>(data: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
 }
 
 /// Whether a track's handler is one of subtitles: `sbtl` (3GPP timed text),
-/// `text` (QuickTime) or `subt` (MPEG-4 Part 30).
+/// `text` (QuickTime), `subt` (MPEG-4 Part 30), `subp` (DVD pictures) or
+/// `clcp` (closed captions), all of which the demuxer counts.
 fn is_subtitle(trak: &[u8]) -> bool {
     child(trak, b"mdia")
         .and_then(|media| child(media, b"hdlr"))
         .and_then(|handler| handler.get(8..12))
-        .is_some_and(|kind| matches!(kind, b"sbtl" | b"text" | b"subt"))
+        .is_some_and(|kind| matches!(kind, b"sbtl" | b"text" | b"subt" | b"subp" | b"clcp"))
 }
 
 /// The ids of the tracks that others name as their chapter list
@@ -346,7 +347,7 @@ mod tests {
 
     /// ISO/IEC 14496-12, 8.6.6: a media time of -1 delays the track.
     #[test]
-    fn edited_track_is_left_to_the_demuxer() {
+    fn demuxer_reads_edited_track() {
         let plays =
             |entries: &[&[u32]]| plays_from_its_start(&a_box(b"edts", &full_box(b"elst", entries)));
         assert!(plays_from_its_start(&[]));
@@ -373,5 +374,158 @@ mod tests {
         ] {
             assert_eq!(sample_offsets(&table(refused), &sizes), None, "{refused:?}");
         }
+    }
+    fn words(words: &[u32]) -> Vec<u8> {
+        words.iter().flat_map(|word| word.to_be_bytes()).collect()
+    }
+
+    /// An MP4 of one text track with one line, "line", from 0 to 1 s.
+    struct Film {
+        brand: &'static [u8; 4],
+        after_tracks: &'static [u8; 4],
+        text: &'static [u8; 4],
+        /// Entries of `stts`, `stsz` and `stco`.
+        durations: Vec<[u32; 2]>,
+        sizes: Vec<u32>,
+        chunks: usize,
+        /// Where an edit list starts the track, in its own ticks.
+        media_time: Option<u32>,
+        /// Another track names it as its chapter list.
+        chapters: bool,
+    }
+
+    impl Default for Film {
+        fn default() -> Self {
+            Self {
+                brand: b"ftyp",
+                after_tracks: b"free",
+                text: b"tx3g",
+                durations: vec![[1, 1000]],
+                sizes: vec![6],
+                chunks: 1,
+                media_time: None,
+                chapters: false,
+            }
+        }
+    }
+
+    impl Film {
+        fn moov(&self, sample_at: u32) -> Vec<u8> {
+            let durations: Vec<&[u32]> = self.durations.iter().map(|run| &run[..]).collect();
+            let stsz = [
+                words(&[0, 0, u32::try_from(self.sizes.len()).expect("few samples")]),
+                words(&self.sizes),
+            ];
+            let mut stsd = words(&[0, 1, 16]);
+            stsd.extend(self.text);
+            let table = [
+                a_box(b"stsd", &stsd),
+                full_box(b"stts", &durations),
+                a_box(b"stsz", &stsz.concat()),
+                full_box(b"stco", &vec![&[sample_at][..]; self.chunks]),
+                full_box(b"stsc", &[&[1, 1, 1]]),
+            ];
+            let media = [
+                a_box(b"mdhd", &words(&[0, 0, 0, 1000, 1000, 0])),
+                a_box(b"hdlr", &[&words(&[0, 0])[..], b"sbtl"].concat()),
+                a_box(b"minf", &a_box(b"stbl", &table.concat())),
+            ];
+            let edits = self.media_time.map(|media_time| {
+                a_box(
+                    b"edts",
+                    &full_box(b"elst", &[&[1000, media_time, 0x1_0000]]),
+                )
+            });
+            let text = [edits.unwrap_or_default(), a_box(b"mdia", &media.concat())];
+            let film = a_box(b"tref", &a_box(b"chap", &words(&[1])));
+            let body = [
+                track(1, &text.concat()),
+                track(2, if self.chapters { &film } else { &[] }),
+                a_box(self.after_tracks, &[]),
+            ];
+            a_box(b"moov", &body.concat())
+        }
+
+        fn lines(&self) -> Option<Vec<Cue>> {
+            let head = a_box(self.brand, b"isom");
+            // Past the header of `mdat`, eight bytes.
+            let sample_at: usize = [head.len(), self.moov(0).len(), 8].iter().sum();
+            let sample_at = u32::try_from(sample_at).expect("a small film");
+            let sample = a_box(b"mdat", b"\0\x04line");
+            let film = [head, self.moov(sample_at), sample].concat();
+            let path = std::env::temp_dir().join(format!("nd-mp4-{}", std::process::id()));
+            std::fs::write(&path, film).expect("the film is written");
+            let file = File::options().read(true).write(true).open(&path);
+            let file = file.expect("it opens");
+            file.set_len(MAX_SAMPLE_BYTES.checked_mul(2).expect("a size").into())
+                .expect("it grows");
+            let lines = mp4_cues(&file, 0);
+            std::fs::remove_file(&path).expect("it goes");
+            lines
+        }
+    }
+
+    #[test]
+    fn unreadable_text_track_refused() {
+        let expected = Cue {
+            start: 0,
+            end: Some(1_000_000_000),
+            text: "line".into(),
+        };
+        let whole = Film {
+            media_time: Some(0),
+            ..Film::default()
+        };
+        assert_eq!(whole.lines(), Some(vec![expected]));
+        assert_eq!(Film::default().lines(), whole.lines());
+        type Change = (&'static str, fn(&mut Film));
+        let refused: [Change; 8] = [
+            ("not an MP4", |film| film.brand = b"free"),
+            ("fragmented", |film| film.after_tracks = b"mvex"),
+            ("WebVTT", |film| film.text = b"wvtt"),
+            ("cut by an edit list", |film| film.media_time = Some(500)),
+            ("chapter titles", |film| film.chapters = true),
+            ("a line without a time", |film| film.durations = vec![]),
+            ("a line without a place", |film| film.chunks = 0),
+            ("a line too long", |film| {
+                film.sizes = vec![MAX_SAMPLE_BYTES + 1]
+            }),
+        ];
+        for (why, change) in refused {
+            let mut film = Film::default();
+            change(&mut film);
+            assert_eq!(film.lines(), None, "{why}");
+        }
+    }
+
+    /// Read whole, it would fill the memory.
+    #[test]
+    fn oversized_header_is_refused() {
+        let path = std::env::temp_dir().join(format!("nd-moov-{}", std::process::id()));
+        for (length, taken) in [(MAX_MOOV_BYTES, true), (MAX_MOOV_BYTES + 1, false)] {
+            let size = u32::try_from(length + 8).unwrap().to_be_bytes();
+            let ftyp = a_box(b"ftyp", b"isom");
+            std::fs::write(&path, [&ftyp[..], &size, b"moov"].concat()).unwrap();
+            let file = File::options().read(true).write(true).open(&path).unwrap();
+            let start = u64::try_from(ftyp.len()).unwrap();
+            file.set_len(start + 8 + length).unwrap();
+            assert_eq!(moov(&file).is_some(), taken, "{length}");
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn oversized_tables_refused() {
+        let most = u32::try_from(MAX_CUES).unwrap();
+        assert!(sample_sizes(&words(&[0, 1, most])).is_some());
+        assert_eq!(sample_sizes(&words(&[0, 1, most + 1])), None);
+        assert!(time_to_sample(&words(&[0, 1, most, 1])).is_some());
+        assert_eq!(time_to_sample(&words(&[0, 1, most + 1, 1])), None);
+        assert_eq!(box_header(&words(&[7, 0]), 100), None, "under its header");
+        assert_eq!(
+            box_header(&words(&[101, 0]), 100),
+            None,
+            "past its container"
+        );
     }
 }

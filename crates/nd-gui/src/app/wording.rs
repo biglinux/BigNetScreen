@@ -31,16 +31,26 @@ pub(super) fn describe_status(
         Some(StatusKind::NdiRuntimeMissing) => tr!("NDI runtime required"),
         Some(StatusKind::Error) => tr!("Sharing failed"),
         Some(StatusKind::Streaming) => {
-            if session.width > 0 {
+            let line = if session.width > 0 {
                 format!(
                     "{} · {} × {} · {} Hz",
                     status.display_name, session.width, session.height, session.fps
                 )
             } else {
                 format!("{} · {}", status.display_name, tr!("Connected"))
-            }
+            };
+            with_shortfall(line, status)
         }
         Some(StatusKind::Idle) | None => status.kind.clone(),
+    }
+}
+
+/// `line` about the running session, with what the receiver leaves out of it.
+pub(super) fn with_shortfall(line: String, status: &wire::Status) -> String {
+    if status.is(StatusKind::Streaming) && status.detail == wire::WITHOUT_SOUND {
+        format!("{line} · {}", tr!("No sound"))
+    } else {
+        line
     }
 }
 
@@ -65,6 +75,11 @@ pub(super) fn describe_refusal(reason: &str) -> String {
 pub(super) fn banner_refusal(reason: &str) -> String {
     if nd_chromecast::identity::refused_for_identity(reason) {
         return tr!("This receiver may not be the device used before. Open Details.");
+    }
+    if reason.ends_with(refusal::SETTINGS_UNREADABLE) {
+        return tr!(
+            "The settings file could not be read, so nothing was shared. Open Details to see why."
+        );
     }
     describe_refusal(reason)
 }
@@ -101,8 +116,12 @@ pub(super) fn known_refusal(reason: &str) -> Option<String> {
         nd_chromecast::identity::IDENTITY_CHANGED => tr!(
             "This receiver did not prove it is the same device used before, so the screen was \
              not sent. Someone on the network may be impersonating it. If you replaced or reset \
-             the device, choose Trust again on its row."
+             the device, choose Trust again on its row. A speaker group can also cause this, when \
+             another of its speakers answers."
         ),
+        nd_chromecast::identity::IDENTITY_UNANSWERED => {
+            tr!("The receiver did not answer in time, so the screen was not sent. Try again.")
+        }
         _ => return None,
     };
     Some(sentence)
@@ -248,6 +267,10 @@ mod tests {
         session.fps = 60;
         let described = describe_status(&streaming, &session, 1);
         assert!(described.contains("1280 × 720"), "{described}");
+
+        streaming.detail = wire::WITHOUT_SOUND.into();
+        let silent = describe_status(&streaming, &session, 1);
+        assert_eq!(silent, format!("{described} · {}", tr!("No sound")));
     }
 
     #[test]

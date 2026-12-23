@@ -22,25 +22,32 @@
 
 mod drain;
 
-use std::net::IpAddr;
-use std::time::Duration;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use gst::prelude::*;
 use gstreamer as gst;
 
 use serde_json::Value;
 
-use nd_core::capture::CaptureSource;
+use nd_core::capture::{CaptureSource, MediaPlayback};
+use nd_core::media::FilePlaybackControl;
 use nd_core::pipeline::{self, PipelineGuard, StreamConfig, TS_HTTP_SINK_NAME};
 use nd_core::sink::{SinkState, SinkStatus};
 use nd_core::stream_server::{CAST_MEDIA, StreamServer};
 use nd_core::{NdError, Result};
 
-use crate::cast::{CastChannel, CastEvent, DEFAULT_MEDIA_RECEIVER, LaunchedApp, NS_MEDIA};
+use crate::cast::{CastChannel, CastEvent, DEFAULT_MEDIA_RECEIVER, Held, LaunchedApp, NS_MEDIA};
+use crate::media::{active_status, idle_reason};
 use drain::{BufferDrain, LAG_PROBE_INTERVAL};
 
 /// How long to wait for the receiver to open the `GET` after the `LOAD`.
 const FIRST_CLIENT_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// How long the receiver may take to play what it still holds of a file that
+/// ended.
+const PLAY_OUT_LIMIT: Duration = Duration::from_secs(15);
 
 /// A handle for ending a running session.
 #[derive(Clone, Debug)]
@@ -55,7 +62,7 @@ impl SessionHandle {
     }
 }
 
-/// Runs a cast session from a screen capture.
+/// Runs a cast session from a screen capture or a file played in its place.
 ///
 /// `status` receives the transitions for the UI to follow. The `CaptureSource`
 /// is kept alive to the end: the PipeWire descriptor is used by the pipeline
@@ -81,6 +88,7 @@ pub async fn run(
         receiver_port,
         receiver,
         video,
+        source.media.as_ref(),
         size,
         status,
         cancel,
@@ -93,21 +101,27 @@ pub async fn run(
 /// Runs a session from an arbitrary video source.
 ///
 /// Kept apart from [`run`] so a test pattern can be streamed during field
-/// testing without opening the screen capture dialog.
+/// testing without opening the screen capture dialog. `media` is the file
+/// `video` plays: its sound goes out, and its control takes the pipeline.
 ///
 /// # Errors
 ///
 /// The stream server cannot be bound, no encoder works, the receiver cannot be
 /// reached or refuses the stream, or the pipeline fails. Ending through
 /// `cancel` is not an error.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the session's own inputs, passed through once"
+)]
 pub async fn run_with_video(
     receiver_ip: IpAddr,
     receiver_port: u16,
     receiver: &str,
     video: pipeline::VideoSource,
+    media: Option<&MediaPlayback>,
     size: (u32, u32),
     status: &SinkStatus,
-    cancel: tokio::sync::watch::Receiver<bool>,
+    mut cancel: tokio::sync::watch::Receiver<bool>,
 ) -> Result<()> {
     status.set(SinkState::Connecting);
 
@@ -115,38 +129,42 @@ pub async fn run_with_video(
     let _radio = nd_core::radio::quiet();
 
     let server = StreamServer::bind(receiver_ip, CAST_MEDIA).await?;
-    let cfg = stream_config(size).await?;
-    // The receiver's control port is the one it is reached on, so it doubles
-    // as the address the interface measures the link against.
-    status.set_link(nd_core::sink::StreamLink {
-        width: cfg.width,
-        height: cfg.height,
-        fps: cfg.fps,
-        endpoint: Some(std::net::SocketAddr::new(receiver_ip, receiver_port)),
-        receivers: None,
-    });
+    let audio = media.map_or_else(pipeline::AudioSource::detect, MediaPlayback::audio_source);
+    let cfg = stream_config(size, audio).await?;
+    let control = SocketAddr::new(receiver_ip, receiver_port);
+    show_link(status, &cfg, control, false);
     let mut stream = TsPipeline::build(&cfg, &video)?;
+    if !prepare_file(media, stream.guard.pipeline(), &mut cancel).await? {
+        return Ok(());
+    }
+    stream.control = media.and_then(|media| media.control.clone());
 
     status.set(SinkState::WaitSocket);
-    if *cancel.borrow() {
+    let Some((channel, app)) =
+        CastChannel::open_app(control, receiver, DEFAULT_MEDIA_RECEIVER, &mut cancel).await?
+    else {
         return Ok(());
-    }
-    let channel = CastChannel::connect_to(receiver_ip, receiver_port, receiver).await?;
-    if *cancel.borrow() {
-        channel.close().await;
-        return Ok(());
-    }
-    let app = match channel.launch(DEFAULT_MEDIA_RECEIVER).await {
-        Ok(app) => app,
-        Err(err) => {
-            channel.close().await;
-            return Err(err);
-        }
     };
     let result = if *cancel.borrow() {
-        Ok(())
+        Ok(Held::Ours)
     } else {
-        serve_receiver(&channel, &app, &server, &mut stream, status, cancel).await
+        // A file has no real time to be brought back to, and its pause would
+        // read as a delay.
+        let mut drain = media.is_none().then(BufferDrain::new);
+        let outcome = serve_receiver(
+            &channel,
+            &app,
+            &server,
+            &mut stream,
+            drain.as_mut(),
+            status,
+            cancel,
+        )
+        .await;
+        if let Some(drain) = drain {
+            drain.log_summary();
+        }
+        outcome
     };
     // The app on the TV is stopped before the pipeline goes down, so the
     // receiver is not left showing a media error.
@@ -155,9 +173,44 @@ pub async fn run_with_video(
     result
 }
 
+/// Tells the interface what is sent, and where: the control address, which it
+/// measures the link against.
+pub(crate) fn show_link(
+    status: &SinkStatus,
+    cfg: &StreamConfig,
+    control: SocketAddr,
+    without_sound: bool,
+) {
+    status.set_link(nd_core::sink::StreamLink {
+        width: cfg.width,
+        height: cfg.height,
+        fps: cfg.fps,
+        endpoint: Some(control),
+        receivers: None,
+        without_sound,
+    });
+}
+
+/// Hands the pipeline of a played file to its control, through which it
+/// answers position, pause and seek, and starts it where the player left it.
+/// False when cancelled.
+pub(crate) async fn prepare_file(
+    media: Option<&MediaPlayback>,
+    gst_pipeline: &gst::Pipeline,
+    cancel: &mut tokio::sync::watch::Receiver<bool>,
+) -> Result<bool> {
+    let Some(media) = media else { return Ok(true) };
+    let Some(control) = &media.control else {
+        return Ok(true);
+    };
+    control
+        .attach_and_prepare(gst_pipeline, media.start, cancel)
+        .await
+}
+
 /// The mode to encode: the capture shrunk to fit the preferred ceiling with
 /// its aspect ratio kept, and an encoder proven to start at that mode.
-async fn stream_config(size: (u32, u32)) -> Result<StreamConfig> {
+async fn stream_config(size: (u32, u32), audio: pipeline::AudioSource) -> Result<StreamConfig> {
     // Fitting avoids sending 1920x1200 to a 1080p panel, which would rescale
     // it, and avoids stretching the picture.
     let (width, height) = StreamConfig::fit_within(
@@ -177,7 +230,7 @@ async fn stream_config(size: (u32, u32)) -> Result<StreamConfig> {
         // The Default Media Receiver has no OFFER/ANSWER to negotiate a rate
         // against, so this path stays at a compatibility ceiling.
         fps: StreamConfig::capped_fps(30),
-        audio: pipeline::AudioSource::detect(),
+        audio,
         ..Default::default()
     };
     cfg.encoder = pipeline::working_encoder(
@@ -195,6 +248,8 @@ struct TsPipeline {
     guard: PipelineGuard,
     sink: gst::Element,
     events: pipeline::PipelineEvents,
+    /// The player's hold on the file it plays, if one.
+    control: Option<FilePlaybackControl>,
 }
 
 impl TsPipeline {
@@ -219,6 +274,7 @@ impl TsPipeline {
             guard,
             sink,
             events,
+            control: None,
         })
     }
 }
@@ -233,23 +289,24 @@ async fn serve_receiver(
     app: &LaunchedApp,
     server: &StreamServer,
     stream: &mut TsPipeline,
+    drain: Option<&mut BufferDrain>,
     status: &SinkStatus,
     mut cancel: tokio::sync::watch::Receiver<bool>,
-) -> Result<()> {
-    channel
-        .load_media(app, &server.url(), CAST_MEDIA.content_type)
-        .await?;
+) -> Result<Held> {
+    let Some(mut media) = LoadedStream::load(channel, app, server.url()).await? else {
+        return Ok(Held::Another);
+    };
     tracing::info!("LOAD sent; waiting for the receiver to fetch the stream");
     status.set(SinkState::WaitStreaming);
 
     // When the receiver opened the connection: the stream's zero from its
     // point of view, and what its delay is measured from.
-    let started_at = std::sync::OnceLock::new();
+    let started_at = OnceLock::new();
     let playing = stream.guard.pipeline().clone();
     let serve = server.serve(
         stream.sink.clone(),
         || {
-            let _ = started_at.set(std::time::Instant::now());
+            let _ = started_at.set(Instant::now());
             status.set(SinkState::Streaming);
             playing
                 .set_state(gst::State::Playing)
@@ -258,70 +315,201 @@ async fn serve_receiver(
         },
         cancel.clone(),
     );
-    tokio::pin!(serve);
 
-    // A deadline for the first client only: without it, a receiver that
-    // ignores the LOAD leaves the session hanging.
-    let first_client = tokio::time::sleep(FIRST_CLIENT_TIMEOUT);
-    tokio::pin!(first_client);
+    let followed = tokio::select! {
+        result = serve => result.map(|()| Some(Held::Ours)),
+        followed = follow_stream(channel, app, &mut stream.events, stream.control.as_ref(), &mut media, drain, &started_at) => {
+            followed
+        }
+        () = first_client_missing(&started_at) => Err(NdError::Protocol(format!(
+            "the receiver did not fetch the stream within {}s: the receiver app may have been \
+             closed on the TV",
+            FIRST_CLIENT_TIMEOUT.as_secs()
+        ))),
+        _ = cancel.changed() => Ok(Some(Held::Ours)),
+    }?;
+    if let Some(held) = followed {
+        return Ok(held);
+    }
+    let let_go = tokio::select! {
+        let_go = play_out(channel, app, server, &stream.sink, &mut media) => let_go,
+        _ = cancel.changed() => return Ok(Held::Ours),
+    };
+    if let_go.is_some()
+        && let Some(control) = &stream.control
+    {
+        control.cut_short();
+    }
+    Ok(let_go.unwrap_or(Held::Ours))
+}
 
+/// Ends once [`FIRST_CLIENT_TIMEOUT`] passes with the stream not `started`: a
+/// receiver that ignores the LOAD would leave the session hanging.
+async fn first_client_missing(started: &OnceLock<Instant>) {
+    tokio::time::sleep(FIRST_CLIENT_TIMEOUT).await;
+    if started.get().is_some() {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// Follows the receiver and the pipeline until one of them ends the session.
+/// `None` when a file was sent to its end, which the receiver still plays out.
+async fn follow_stream(
+    channel: &CastChannel,
+    app: &LaunchedApp,
+    events: &mut pipeline::PipelineEvents,
+    mut control: Option<&FilePlaybackControl>,
+    media: &mut LoadedStream,
+    mut drain: Option<&mut BufferDrain>,
+    started: &OnceLock<Instant>,
+) -> Result<Option<Held>> {
     // The receiver only sends `MEDIA_STATUS` on a state change; following the
     // delay continuously means asking.
     let mut probe = tokio::time::interval(LAG_PROBE_INTERVAL);
     probe.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     probe.tick().await;
-    let mut drain = BufferDrain::new();
 
-    let outcome = loop {
+    loop {
         tokio::select! {
-            result = &mut serve => break result,
-
-            // Checked inside the branch, not as a `select!` guard: a guard is
-            // only re-evaluated when `select!` is re-entered, and `serve` stays
-            // pending for the whole session.
-            _ = &mut first_client => {
-                if started_at.get().is_none() {
-                    break Err(NdError::Protocol(format!(
-                        "the receiver did not fetch the stream within {}s — the receiver app \
-                         may have been closed on the TV",
-                        FIRST_CLIENT_TIMEOUT.as_secs()
-                    )));
-                }
-                first_client
-                    .as_mut()
-                    .reset(tokio::time::Instant::now() + Duration::from_secs(86_400));
+            ended = pipeline_end(events) => {
+                return ended.map(|()| drain.is_some().then_some(Held::Ours));
             }
-
-            event = futures::StreamExt::next(&mut stream.events) => match event {
-                Some(pipeline::PipelineEvent::Error { message, debug: details }) => {
-                    tracing::error!(error = %message, %details, "the Chromecast pipeline failed");
-                    break Err(NdError::Gst(message));
-                }
-                Some(pipeline::PipelineEvent::Eos) => break Ok(()),
-                None => {
-                    break Err(NdError::Gst("the Chromecast pipeline event stream closed".into()));
-                }
-            },
-
-            // A receiver that refuses the media says so here and keeps the
-            // connection open, parked on its home screen.
             event = channel.next_event() => {
-                if let Some(outcome) = receiver_event(event, app, &mut drain) {
-                    break outcome;
+                let plays = started.get().is_some()
+                    && event.as_ref().and_then(player_state) == Some("PLAYING");
+                if let Some(outcome) = receiver_event(event, app, media, drain.as_deref_mut()) {
+                    return outcome.map(Some);
+                }
+                if plays && let Some(control) = control.take() {
+                    control.release_hold().await?;
                 }
             }
-
-            _ = probe.tick(), if started_at.get().is_some() => {
-                if let Some(started) = started_at.get() {
+            _ = probe.tick(), if drain.is_some() => {
+                if let (Some(drain), Some(started)) = (drain.as_deref_mut(), started.get()) {
                     drain.probe(channel, app, *started).await;
                 }
             }
-
-            _ = cancel.changed() => break Ok(()),
         }
+    }
+}
+
+/// Waits for the pipeline to fail or reach its end.
+pub(crate) async fn pipeline_end(events: &mut pipeline::PipelineEvents) -> Result<()> {
+    match futures::StreamExt::next(events).await {
+        Some(pipeline::PipelineEvent::Error {
+            message,
+            debug: details,
+        }) => {
+            tracing::error!(error = %message, %details, "the Chromecast pipeline failed");
+            Err(NdError::Gst(message))
+        }
+        Some(pipeline::PipelineEvent::Eos) => Ok(()),
+        None => Err(NdError::Gst(
+            "the Chromecast pipeline event stream closed".into(),
+        )),
+    }
+}
+
+/// Our stream as the receiver loaded it.
+struct LoadedStream {
+    url: String,
+    /// Not every receiver names it in its answer to a live LOAD: it is then
+    /// taken from the first status that names the URL.
+    session_id: Option<i64>,
+}
+
+impl LoadedStream {
+    /// LOADs `url`. `None` when another sender took the receiver meanwhile.
+    async fn load(channel: &CastChannel, app: &LaunchedApp, url: String) -> Result<Option<Self>> {
+        let loaded = channel
+            .load_media(app, &url, CAST_MEDIA.content_type)
+            .await?;
+        Ok(loaded.map(|loaded| Self {
+            url,
+            session_id: loaded
+                .pointer("/status/0/mediaSessionId")
+                .and_then(Value::as_i64),
+        }))
+    }
+
+    /// How the session ends once `payload` says the receiver dropped our
+    /// stream: stopped there, replaced by another sender's, or failed.
+    fn dropped(&mut self, payload: &Value) -> Option<Result<Held>> {
+        let named = || {
+            let entries = payload.get("status")?.as_array()?;
+            let ours = |entry: &&Value| {
+                entry.pointer("/media/contentId").and_then(Value::as_str) == Some(&self.url)
+            };
+            entries.iter().find(ours)?.get("mediaSessionId")?.as_i64()
+        };
+        self.session_id = self.session_id.or_else(named);
+        let ours = self
+            .session_id
+            .and_then(|id| active_status(payload, id, &self.url));
+        match ours.and_then(idle_reason) {
+            Some("INTERRUPTED") => return Some(Ok(Held::Another)),
+            Some("CANCELLED") => return Some(Ok(Held::Ours)),
+            _ => {}
+        }
+        // A receiver need not say whose failure it reports.
+        let unnamed = || {
+            let entry = payload.pointer("/status/0")?;
+            let another = entry
+                .pointer("/media/contentId")
+                .and_then(Value::as_str)
+                .is_some_and(|id| id != self.url);
+            let named = self.session_id.is_some() && entry.get("mediaSessionId").is_some();
+            (!named && !another).then_some(entry)
+        };
+        if ours.or_else(unnamed).and_then(idle_reason) == Some("ERROR") {
+            tracing::error!("the receiver stopped with a media error");
+            return Some(Err(NdError::Protocol(
+                "the receiver stopped playback with a media error".into(),
+            )));
+        }
+        None
+    }
+}
+
+/// Waits until the receiver has played what it still held when the file ended:
+/// a STOP sent at once would cut it. `Some` when it let go of the file first,
+/// with whose item it holds.
+async fn play_out(
+    channel: &CastChannel,
+    app: &LaunchedApp,
+    server: &StreamServer,
+    sink: &gst::Element,
+    media: &mut LoadedStream,
+) -> Option<Held> {
+    let played = async {
+        server.finish(sink).await;
+        while let Some(event) = channel.next_event().await {
+            if event.namespace == NS_MEDIA
+                && let Some(Ok(held)) = media.dropped(&event.payload)
+            {
+                return Some(held);
+            }
+            if event.closes(app) {
+                return Some(Held::Ours);
+            }
+            if player_state(&event) == Some("IDLE") {
+                break;
+            }
+        }
+        None
     };
-    drain.log_summary();
-    outcome
+    tokio::time::timeout(PLAY_OUT_LIMIT, played)
+        .await
+        .unwrap_or_else(|_| {
+            tracing::debug!("the receiver did not say it had finished the file");
+            None
+        })
+}
+
+/// What the receiver says its player is doing.
+fn player_state(event: &CastEvent) -> Option<&str> {
+    let state = event.payload.pointer("/status/0/playerState")?;
+    (event.namespace == NS_MEDIA).then(|| state.as_str())?
 }
 
 /// What a message from the receiver means for the session: `Some` ends it.
@@ -331,20 +519,26 @@ async fn serve_receiver(
 fn receiver_event(
     event: Option<CastEvent>,
     app: &LaunchedApp,
-    drain: &mut BufferDrain,
-) -> Option<Result<()>> {
+    media: &mut LoadedStream,
+    drain: Option<&mut BufferDrain>,
+) -> Option<Result<Held>> {
     let Some(event) = event else {
         return Some(Err(NdError::Protocol(
             "the receiver closed the control channel".into(),
         )));
     };
     if event.closes(app) {
-        return Some(Ok(()));
+        return Some(Ok(Held::Ours));
     }
     if event.source_id != app.transport_id || event.namespace != NS_MEDIA {
         return None;
     }
-    drain.observe(&event.payload);
+    if let Some(drain) = drain {
+        drain.observe(&event.payload);
+    }
+    if let Some(outcome) = media.dropped(&event.payload) {
+        return Some(outcome);
+    }
     media_error(&event).map(|err| Err(NdError::Protocol(err)))
 }
 
@@ -352,13 +546,14 @@ fn receiver_event(
 /// refused.
 ///
 /// The Default Media Receiver does not close the connection when it cannot
-/// play something: it answers `LOAD_FAILED`, or an idle `MEDIA_STATUS` with
-/// `idleReason` `ERROR`. Without interpreting that, the app would say
+/// play something: it answers `LOAD_FAILED`, or reports the stream it dropped
+/// ([`LoadedStream::dropped`]). An `INVALID_REQUEST` here is a late answer to
+/// another command: the LOAD waits for its own. Without interpreting that, the app would say
 /// "streaming" to a TV sitting on its home screen.
 fn media_error(event: &CastEvent) -> Option<String> {
     let kind = event.payload.get("type").and_then(Value::as_str)?;
     match kind {
-        "LOAD_FAILED" | "LOAD_CANCELLED" | "INVALID_REQUEST" | "ERROR" => {
+        "LOAD_FAILED" | "LOAD_CANCELLED" | "ERROR" => {
             let detail = event
                 .payload
                 .get("reason")
@@ -370,23 +565,6 @@ fn media_error(event: &CastEvent) -> Option<String> {
                 "the receiver refused the media ({kind}: {detail}) — the container or \
                  the codec is not accepted by this device"
             ))
-        }
-        "MEDIA_STATUS" => {
-            let idle_error = event
-                .payload
-                .get("status")
-                .and_then(Value::as_array)
-                .and_then(|list| list.first())
-                .and_then(|st| st.get("idleReason"))
-                .and_then(Value::as_str)
-                == Some("ERROR");
-            if idle_error {
-                tracing::error!("the receiver stopped with a media error");
-                Some("the receiver stopped playback with a media error".into())
-            } else {
-                tracing::debug!("media status");
-                None
-            }
         }
         other => {
             tracing::debug!(kind = %other, "receiver event");
@@ -402,51 +580,4 @@ pub fn cancellation() -> (SessionHandle, tokio::sync::watch::Receiver<bool>) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn load_failure_is_an_error() {
-        let event = CastEvent {
-            source_id: "transport-test".into(),
-            namespace: NS_MEDIA.to_string(),
-            payload: json!({"type": "LOAD_FAILED", "reason": "MEDIA_UNSUPPORTED"}),
-        };
-        let err = media_error(&event).expect("it should become an error");
-        assert!(err.contains("MEDIA_UNSUPPORTED"), "{err}");
-    }
-
-    #[test]
-    fn ordinary_media_status_passes() {
-        let event = CastEvent {
-            source_id: "transport-test".into(),
-            namespace: NS_MEDIA.to_string(),
-            payload: json!({"type": "MEDIA_STATUS", "status": [{"playerState": "PLAYING"}]}),
-        };
-        assert!(media_error(&event).is_none());
-    }
-
-    #[test]
-    fn cancellation_signals_the_session() {
-        let (handle, mut rx) = cancellation();
-        assert!(!*rx.borrow());
-        handle.stop();
-        assert!(*rx.borrow_and_update());
-    }
-
-    #[test]
-    fn content_type_matches_the_muxer() {
-        // The pipeline uses mpegtsmux; LOAD must announce the same container,
-        // or the Default Media Receiver refuses the media.
-        let cfg = StreamConfig::default();
-        let desc = pipeline::ts_http_pipeline_description(
-            &cfg,
-            &pipeline::VideoSource::Test,
-            nd_core::pipeline::VideoTarget::Exact((cfg.width, cfg.height)),
-            None,
-        );
-        assert!(desc.contains("mpegtsmux"), "{desc}");
-        assert_eq!(CAST_MEDIA.content_type, "video/mp2t");
-    }
-}
+pub(crate) mod tests;

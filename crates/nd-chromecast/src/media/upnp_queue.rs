@@ -15,12 +15,16 @@ use nd_dlna::avtransport::{self, TransportState};
 use nd_dlna::renderer::Renderer;
 
 use super::{MediaItem, Queue, Shared, next_command};
+use crate::cast::Held;
 use crate::file_server::{FileServer, MediaFile, MediaKind};
 
 /// How long a television gets to start playing an item it was handed.
 const UPNP_START_TIMEOUT: Duration = Duration::from_secs(30);
 /// Polls between reads of the television's own volume.
 const VOLUME_POLLS: u32 = 3;
+/// How long a television that was playing may leave its state unanswered: a
+/// drop in the network lasts seconds, and its own buffer plays on.
+const UNANSWERED_LIMIT: Duration = Duration::from_secs(60);
 /// Idle polls after playing that end the item.
 const IDLE_POLLS: u32 = 2;
 /// How close to the end an idle renderer counts as finished rather than
@@ -30,7 +34,11 @@ const END_SLACK_SECONDS: f64 = 5.0;
 /// How an item handed to the renderer stopped.
 enum ItemEnd {
     Next,
+    /// It cannot be played, for this reason.
+    Failed(String),
     Stop,
+    /// The television plays another control point's item.
+    Replaced,
 }
 
 pub(super) async fn play_upnp_queue(
@@ -40,54 +48,47 @@ pub(super) async fn play_upnp_queue(
     files: Vec<MediaItem>,
     mut commands: mpsc::Receiver<MediaCommand>,
     mut start: Option<PlaybackStart>,
-) -> Result<()> {
+) -> Result<Held> {
     let mut queue = Queue::new(files);
     while let Some((index, item)) = queue.pending.front().cloned() {
         if shared.stopping.load(Ordering::SeqCst) {
-            break;
+            return Ok(Held::Ours);
         }
         queue.publish(shared, true);
         let MediaItem::File(file) = &item else {
             queue.advance();
             continue;
         };
-        let mut item = hand_over(tv, server, index, file, start).await?;
-        let mut poll = tokio::time::interval(Duration::from_secs(1));
-        poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let end = loop {
-            tokio::select! {
-                command = next_command(&mut commands, shared) => {
-                    let Some(command) = command else { break ItemEnd::Stop };
-                    if queue.edit(&command, shared) {
-                        break ItemEnd::Next;
-                    }
-                    if matches!(command, MediaCommand::Remove(_)) {
-                        continue;
-                    }
-                    let result = upnp_command(tv, &command, &mut item.playback).await;
-                    // A pause or a seek moves the point the clock counts from.
-                    if !matches!(command, MediaCommand::SetVolume(_) | MediaCommand::SetMute(_)) {
-                        item.clock = None;
-                    }
-                    shared.update(|status| {
-                        status.control_error = result.err().map(|err| err.to_string());
-                        status.playback = item.playback.clone();
-                    });
-                }
-                _ = poll.tick() => {
-                    if let Some(end) = item.poll(tv, &file.title(), &mut queue).await? {
-                        break end;
-                    }
-                    shared.update(|status| status.playback = item.playback.clone());
-                }
+        let mut handed = hand_over(tv, server, index, file, start).await;
+        // One answer lost to the network is no reason to end the queue.
+        if matches!(handed, Err(NdError::Network(_))) {
+            handed = hand_over(tv, server, index, file, start).await;
+        }
+        let mut item = match handed {
+            Ok(item) => item,
+            // Its answer is about this item; silence is about the television.
+            Err(NdError::Protocol(reason)) => {
+                queue.fail(reason);
+                shared.start_after_failure(&mut start);
+                continue;
             }
+            Err(err) => return Err(err),
         };
-        match end {
+        let title = file.title();
+        match item
+            .play(tv, &title, &mut queue, &mut commands, shared)
+            .await?
+        {
             ItemEnd::Next => shared.next_start(&mut start),
-            ItemEnd::Stop => return Ok(()),
+            ItemEnd::Failed(reason) => {
+                queue.fail(reason);
+                shared.start_after_failure(&mut start);
+            }
+            ItemEnd::Stop => return Ok(Held::Ours),
+            ItemEnd::Replaced => return Ok(Held::Another),
         }
     }
-    Ok(())
+    queue.outcome().map(|()| Held::Ours)
 }
 
 /// Hands one file to the renderer and starts it.
@@ -106,11 +107,12 @@ async fn hand_over(
             .ok()
             .flatten()
     };
+    let url = server.url(index);
     // A renderer holding something else may refuse a new URI.
     let _ = avtransport::stop(control).await;
     avtransport::set_file(
         control,
-        &server.url(index),
+        &url,
         &file.title(),
         upnp_class(file.kind),
         file.content_type,
@@ -118,8 +120,10 @@ async fn hand_over(
         duration,
     )
     .await
-    .map_err(|e| NdError::Protocol(format!("the TV refused {}: {e}", file.title())))?;
-    avtransport::play(control).await?;
+    .map_err(|err| refused(err, file))?;
+    avtransport::play(control)
+        .await
+        .map_err(|err| refused(err, file))?;
 
     let mut playback = PlaybackState {
         can_pause: true,
@@ -134,16 +138,18 @@ async fn hand_over(
         playback.volume = Some(volume);
         playback.muted = Some(muted);
     }
-    Ok(UpnpItem {
-        playback,
-        clock: None,
-        polls: 0,
-        pending_seek: start.map(|s| s.seconds).filter(|s| *s > 0.0),
-        pending_pause: start.is_some_and(|s| s.paused),
-        handed_over: Instant::now(),
-        ever_played: false,
-        idle_polls: 0,
-    })
+    Ok(UpnpItem::new(url, playback, start))
+}
+
+/// Names the file in the television's refusal; an unreachable television has
+/// refused nothing.
+fn refused(err: NdError, file: &MediaFile) -> NdError {
+    match err {
+        NdError::Protocol(reason) => {
+            NdError::Protocol(format!("the TV refused {}: {reason}", file.title()))
+        }
+        other => other,
+    }
 }
 
 /// The UPnP class a renderer is told the item is.
@@ -157,6 +163,10 @@ fn upnp_class(kind: MediaKind) -> &'static str {
 
 /// What is known about the item the renderer is playing.
 struct UpnpItem {
+    url: String,
+    /// The renderer has named `url` as its item, so another address from it
+    /// is another item, not its own spelling of ours.
+    url_reported: bool,
     playback: PlaybackState,
     /// Since when, and from where, playback has been running unreported.
     clock: Option<(Instant, f64)>,
@@ -168,9 +178,68 @@ struct UpnpItem {
     handed_over: Instant,
     ever_played: bool,
     idle_polls: u32,
+    /// Since when the state reads fail.
+    unanswered: Option<Instant>,
 }
 
 impl UpnpItem {
+    fn new(url: String, playback: PlaybackState, start: Option<PlaybackStart>) -> Self {
+        Self {
+            url,
+            url_reported: false,
+            playback,
+            clock: None,
+            polls: 0,
+            pending_seek: start.map(|s| s.seconds).filter(|s| *s > 0.0),
+            pending_pause: start.is_some_and(|s| s.paused),
+            handed_over: Instant::now(),
+            ever_played: false,
+            idle_polls: 0,
+            unanswered: None,
+        }
+    }
+
+    /// Follows the renderer and carries out commands until the item is over.
+    async fn play(
+        &mut self,
+        tv: &Renderer,
+        title: &str,
+        queue: &mut Queue,
+        commands: &mut mpsc::Receiver<MediaCommand>,
+        shared: &Shared,
+    ) -> Result<ItemEnd> {
+        let mut poll = tokio::time::interval(Duration::from_secs(1));
+        poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                command = next_command(commands, shared) => {
+                    let Some(command) = command else { return Ok(ItemEnd::Stop) };
+                    if queue.edit(&command, shared) {
+                        return Ok(ItemEnd::Next);
+                    }
+                    if matches!(command, MediaCommand::Remove(_)) {
+                        continue;
+                    }
+                    let result = upnp_command(tv, &command, &mut self.playback).await;
+                    // A pause or a seek moves the point the clock counts from.
+                    if !matches!(command, MediaCommand::SetVolume(_) | MediaCommand::SetMute(_)) {
+                        self.clock = None;
+                    }
+                    shared.update(|status| {
+                        status.control_error = result.err().map(|err| err.to_string());
+                        status.playback = self.playback.clone();
+                    });
+                }
+                _ = poll.tick() => {
+                    if let Some(end) = self.poll(tv, title, queue).await? {
+                        return Ok(end);
+                    }
+                    shared.update(|status| status.playback = self.playback.clone());
+                }
+            }
+        }
+    }
+
     /// Reads the renderer's state. `Some` when the item is over: played to
     /// the end, or stopped on the TV, which ends the session.
     async fn poll(
@@ -187,37 +256,59 @@ impl UpnpItem {
             self.playback.volume = Some(volume);
             self.playback.muted = Some(muted);
         }
-        let state = avtransport::transport_state(control).await;
+        let state = match avtransport::transport_state(control).await {
+            Ok(state) => state,
+            Err(err) => {
+                tracing::debug!(%err, "the TV did not say what it is doing");
+                let since = *self.unanswered.get_or_insert_with(Instant::now);
+                if since.elapsed() >= UNANSWERED_LIMIT {
+                    return Err(NdError::Network("the TV stopped answering".into()));
+                }
+                if self.ever_played {
+                    self.count_position();
+                }
+                return Ok(None);
+            }
+        };
+        self.unanswered = None;
         match state {
-            Ok(TransportState::Playing | TransportState::Paused) => {
+            TransportState::Playing | TransportState::Paused => {
                 self.ever_played = true;
                 self.idle_polls = 0;
-                self.playback.paused = matches!(state, Ok(TransportState::Paused));
+                self.playback.paused = state == TransportState::Paused;
                 self.apply_pending_start(tv).await;
-                self.read_position(tv).await;
-            }
-            Ok(TransportState::Transitioning) => self.idle_polls = 0,
-            Ok(TransportState::Idle) | Err(_) if self.ever_played => {
-                self.idle_polls += 1;
-                if self.idle_polls >= IDLE_POLLS {
-                    let at_end = self.playback.duration.is_some_and(|duration| {
-                        self.playback.seconds >= duration - END_SLACK_SECONDS
-                    });
-                    if !at_end {
-                        return Ok(Some(ItemEnd::Stop));
-                    }
-                    queue.advance();
-                    return Ok(Some(ItemEnd::Next));
+                if self.read_position(tv).await {
+                    return Ok(Some(ItemEnd::Replaced));
                 }
             }
-            _ if self.handed_over.elapsed() > UPNP_START_TIMEOUT => {
-                return Err(NdError::Protocol(format!(
+            _ if !self.ever_played && self.handed_over.elapsed() > UPNP_START_TIMEOUT => {
+                return Ok(Some(ItemEnd::Failed(format!(
                     "the TV did not start playing {title}"
-                )));
+                ))));
             }
-            _ => {}
+            TransportState::Transitioning => self.idle_polls = 0,
+            TransportState::Idle if self.ever_played => return Ok(self.idle_end(queue)),
+            TransportState::Idle => {}
         }
         Ok(None)
+    }
+
+    /// The end of an item that played, once the renderer stays idle: played
+    /// out, or stopped on the TV short of its end.
+    fn idle_end(&mut self, queue: &mut Queue) -> Option<ItemEnd> {
+        self.idle_polls += 1;
+        if self.idle_polls < IDLE_POLLS {
+            return None;
+        }
+        let at_end = self
+            .playback
+            .duration
+            .is_some_and(|duration| self.playback.seconds >= duration - END_SLACK_SECONDS);
+        if !at_end {
+            return Some(ItemEnd::Stop);
+        }
+        queue.advance();
+        Some(ItemEnd::Next)
     }
 
     async fn apply_pending_start(&mut self, tv: &Renderer) {
@@ -233,30 +324,46 @@ impl UpnpItem {
         }
     }
 
-    async fn read_position(&mut self, tv: &Renderer) {
+    /// Publishes where the renderer is. True when it says it plays another
+    /// item than the one it was handed.
+    async fn read_position(&mut self, tv: &Renderer) -> bool {
         let reported = avtransport::position(&tv.av_transport).await.ok();
-        if let Some((_, Some(duration))) = reported {
+        if let Some(uri) = reported.as_ref().and_then(|reported| reported.uri.as_ref()) {
+            if *uri == self.url {
+                self.url_reported = true;
+            } else if self.url_reported {
+                return true;
+            }
+        }
+        if let Some(duration) = reported.as_ref().and_then(|reported| reported.duration) {
             self.playback.duration = Some(duration);
         }
-        match reported.map(|(seconds, _)| seconds).filter(|s| *s > 0.0) {
-            Some(seconds) => {
+        match reported.map(|reported| reported.seconds) {
+            Some(seconds) if seconds > 0.0 => {
                 self.playback.seconds = seconds;
                 self.clock = None;
             }
-            None if self.playback.paused => self.clock = None,
             // Some renderers play without ever saying where (a Panasonic
-            // answers 0:00:00 throughout): count.
-            None => {
-                let (since, from) = *self
-                    .clock
-                    .get_or_insert((Instant::now(), self.playback.seconds));
-                let seconds = from + since.elapsed().as_secs_f64();
-                self.playback.seconds = self
-                    .playback
-                    .duration
-                    .map_or(seconds, |duration| seconds.min(duration));
-            }
+            // answers 0:00:00 throughout).
+            _ => self.count_position(),
         }
+        false
+    }
+
+    /// Counts the position on while the renderer does not report it.
+    fn count_position(&mut self) {
+        if self.playback.paused {
+            self.clock = None;
+            return;
+        }
+        let (since, from) = *self
+            .clock
+            .get_or_insert((Instant::now(), self.playback.seconds));
+        let seconds = from + since.elapsed().as_secs_f64();
+        self.playback.seconds = self
+            .playback
+            .duration
+            .map_or(seconds, |duration| seconds.min(duration));
     }
 }
 
@@ -313,6 +420,8 @@ async fn upnp_command(
 mod tests {
     use super::super::MediaSession;
     use super::super::recording_sink::{RecordingSink, read_request};
+    use super::super::television::{Answer, Television};
+    use super::super::tests::{finished, published};
     use super::*;
     use nd_core::sink::{UpnpRenderer, UpnpService};
 
@@ -321,39 +430,239 @@ mod tests {
         UpnpService {
             control_url: format!("{base}/{path}"),
             service_type: format!("urn:schemas-upnp-org:service:{name}:{version}"),
+            description_url: None,
         }
+    }
+
+    /// Songs a television that lists `audio/wav` fetches itself, in a folder
+    /// of the test's own.
+    fn songs(test: &str, names: &[&str]) -> (std::path::PathBuf, Vec<MediaItem>) {
+        let folder = crate::identity::test_store(test);
+        std::fs::create_dir_all(&folder).unwrap();
+        let items = names
+            .iter()
+            .map(|name| {
+                let song = folder.join(name).with_extension("wav");
+                std::fs::write(&song, vec![0u8; 4096]).unwrap();
+                MediaItem::File(MediaFile::inspect(&song).unwrap())
+            })
+            .collect();
+        (folder, items)
+    }
+
+    fn started(tv: &Television, items: Vec<MediaItem>) -> MediaSession {
+        MediaSession::start_upnp(RecordingSink::new(), tv.renderer.clone(), items, 0, None).unwrap()
+    }
+
+    /// What a television playing three minutes of `uri` answers.
+    fn playing(action: &str, uri: &str, at: &str) -> Answer {
+        Answer::Of(match action {
+            "GetProtocolInfo" => "<Sink>http-get:*:audio/wav:*</Sink>".into(),
+            "GetTransportInfo" => "<CurrentTransportState>PLAYING</CurrentTransportState>".into(),
+            "GetPositionInfo" => format!(
+                "<TrackDuration>0:03:00</TrackDuration><TrackURI>{uri}</TrackURI><RelTime>{at}</RelTime>"
+            ),
+            _ => String::new(),
+        })
+    }
+
+    #[tokio::test]
+    async fn lost_state_answers_keep_the_film() {
+        let (folder, items) = songs("tv-lost-answers", &["song"]);
+        let mut states = 0;
+        let tv = Television::start(move |action, _| {
+            states += i32::from(action == "GetTransportInfo");
+            if action == "GetTransportInfo" && (2..=3).contains(&states) {
+                return Answer::Silence;
+            }
+            playing(action, "", "0:00:09")
+        })
+        .await;
+        let session = started(&tv, items);
+        tokio::time::timeout(Duration::from_secs(15), async {
+            while tv.asked("GetTransportInfo").len() < 5 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the television is asked again");
+        assert!(!session.is_finished());
+        // The one before the hand-over.
+        assert_eq!(tv.asked("Stop").len(), 1);
+        session.stop();
+        finished(&session).await;
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[tokio::test]
+    async fn long_silence_is_an_error() {
+        let tv = Television::start(|_, _| Answer::Silence).await;
+        let renderer = Renderer::new(&tv.renderer).unwrap();
+        let mut item = UpnpItem::new(String::new(), PlaybackState::default(), None);
+        item.ever_played = true;
+        let mut queue = Queue::new(Vec::new());
+        assert!(
+            item.poll(&renderer, "song", &mut queue)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        item.unanswered = Instant::now().checked_sub(UNANSWERED_LIMIT);
+        let Err(error) = item.poll(&renderer, "song", &mut queue).await else {
+            panic!("a television gone for a minute must end the session");
+        };
+        assert!(error.to_string().contains("stopped answering"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn endless_loading_fails_the_item() {
+        let tv = Television::start(|_, _| {
+            Answer::Of("<CurrentTransportState>TRANSITIONING</CurrentTransportState>".into())
+        })
+        .await;
+        let renderer = Renderer::new(&tv.renderer).unwrap();
+        let mut item = UpnpItem::new(String::new(), PlaybackState::default(), None);
+        let mut queue = Queue::new(Vec::new());
+        let end = item.poll(&renderer, "song", &mut queue).await.unwrap();
+        assert!(end.is_none(), "it may still be loading");
+        item.handed_over = Instant::now()
+            .checked_sub(UPNP_START_TIMEOUT + Duration::from_secs(1))
+            .unwrap();
+        let end = item.poll(&renderer, "song", &mut queue).await.unwrap();
+        assert!(matches!(end, Some(ItemEnd::Failed(_))));
+        // A slow stretch later in the film is no failure.
+        item.ever_played = true;
+        let end = item.poll(&renderer, "song", &mut queue).await.unwrap();
+        assert!(end.is_none());
+    }
+
+    #[tokio::test]
+    async fn refused_file_is_skipped() {
+        let (folder, items) = songs("tv-refused-file", &["torn", "good"]);
+        let mut offered = 0;
+        let mut states = 0;
+        let tv = Television::start(move |action, _| match action {
+            "SetAVTransportURI" => {
+                offered += 1;
+                if offered == 1 {
+                    Answer::Refusal
+                } else {
+                    Answer::Of(String::new())
+                }
+            }
+            "GetTransportInfo" => {
+                states += 1;
+                if states == 1 {
+                    playing(action, "", "")
+                } else {
+                    Answer::Of("<CurrentTransportState>STOPPED</CurrentTransportState>".into())
+                }
+            }
+            _ => playing(action, "", "0:02:58"),
+        })
+        .await;
+        let session = started(&tv, items);
+        let status = finished(&session).await;
+        assert_eq!(status.error, None);
+        assert_eq!(status.title, "good");
+        assert!(status.control_error.unwrap().contains("torn"));
+
+        let tv = Television::start(|action, _| match action {
+            "SetAVTransportURI" => Answer::Refusal,
+            _ => playing(action, "", ""),
+        })
+        .await;
+        let (_, items) = songs("tv-refused-file", &["torn", "good"]);
+        let error = finished(&started(&tv, items)).await.error.unwrap();
+        assert!(error.contains("good"), "the last one's reason: {error}");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[tokio::test]
+    async fn lost_hand_over_answer_is_repeated() {
+        for lost in ["SetAVTransportURI", "Play"] {
+            let (folder, items) = songs("tv-lost-hand-over", &["song"]);
+            let mut asked = 0;
+            let tv = Television::start(move |action, _| {
+                asked += i32::from(action == lost);
+                if action == lost && asked == 1 {
+                    return Answer::Silence;
+                }
+                playing(action, "", "0:00:09")
+            })
+            .await;
+            let session = started(&tv, items);
+            published(&session, |status| status.playback.seconds > 0.0).await;
+            assert_eq!(tv.asked("SetAVTransportURI").len(), 2, "{lost}");
+            session.stop();
+            assert_eq!(finished(&session).await.error, None);
+            std::fs::remove_dir_all(folder).unwrap();
+        }
+
+        let (folder, items) = songs("tv-gone", &["song", "next"]);
+        let tv = Television::start(|action, _| match action {
+            "SetAVTransportURI" => Answer::Silence,
+            _ => playing(action, "", ""),
+        })
+        .await;
+        let ended = finished(&started(&tv, items)).await;
+        assert!(ended.error.is_some());
+        assert_eq!(ended.title, "song", "the television is what fails");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[tokio::test]
+    async fn anothers_item_is_left_playing() {
+        let (folder, items) = songs("tv-another", &["song", "next"]);
+        let mut ours = String::new();
+        let mut positions = 0;
+        let tv = Television::start(move |action, body| {
+            if action == "SetAVTransportURI" {
+                ours = nd_dlna::upnp::tag_text(body, "CurrentURI")
+                    .unwrap()
+                    .into_owned();
+            }
+            positions += i32::from(action == "GetPositionInfo");
+            // The address of what it held before, then ours, then another's.
+            let uri = if positions == 2 {
+                &ours
+            } else {
+                "http://192.0.2.1/film"
+            };
+            playing(action, uri, "0:00:09")
+        })
+        .await;
+        let session = started(&tv, items);
+        assert_eq!(finished(&session).await.error, None);
+        assert_eq!(tv.asked("GetPositionInfo").len(), 3);
+        assert_eq!(tv.asked("SetAVTransportURI").len(), 1);
+        assert_eq!(tv.asked("Stop").len(), 1, "only before the hand-over");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Fetches the item it was handed in `request`, as a television would.
+    async fn fetched(request: &str) -> String {
+        use tokio::io::AsyncWriteExt;
+        let url = nd_dlna::upnp::tag_text(request, "CurrentURI").unwrap();
+        let endpoint = nd_dlna::upnp::Endpoint::parse(&url).unwrap();
+        let mut client = tokio::net::TcpStream::connect(endpoint.addr).await.unwrap();
+        let request = format!(
+            "GET {} HTTP/1.1\r\nHost: {}\r\ngetcontentFeatures.dlna.org: 1\r\n\r\n",
+            endpoint.path, endpoint.authority
+        );
+        client.write_all(request.as_bytes()).await.unwrap();
+        read_request(&mut client).await.0
     }
 
     #[tokio::test]
     async fn dlna_tv_gets_music_as_audio() {
-        use tokio::io::AsyncWriteExt;
-        let dir = std::env::temp_dir().join(format!("nd-upnp-music-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let song = dir.join("song.wav");
-        std::fs::write(&song, vec![0u8; 4096]).unwrap();
-        let file = MediaFile::inspect(&song).unwrap();
-
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        // A different version for each service: every action must go out under
-        // the one its own service announced, in the header and the namespace.
-        let renderer = UpnpRenderer {
-            address: "127.0.0.1".parse().unwrap(),
-            av_transport: service(&base, "avt", "AVTransport", 3),
-            rendering_control: Some(service(&base, "rc", "RenderingControl", 2)),
-            connection_manager: Some(service(&base, "cm", "ConnectionManager", 1)),
-        };
-        let announced: Vec<(String, String)> = [
-            &renderer.av_transport,
-            renderer.rendering_control.as_ref().unwrap(),
-            renderer.connection_manager.as_ref().unwrap(),
-        ]
-        .into_iter()
-        .map(|s| {
-            let path = s.control_url.strip_prefix(&base).unwrap().to_string();
-            (path, s.service_type.clone())
+        let (folder, items) = songs("tv-music", &["song"]);
+        let tv = Television::start(|action, _| match action {
+            "GetVolume" => Answer::Of("<CurrentVolume>40</CurrentVolume>".into()),
+            "GetMute" => Answer::Of("<CurrentMute>0</CurrentMute>".into()),
+            _ => playing(action, "", "0:00:01"),
         })
-        .collect();
+        .await;
         // Would be used by the decoding fallback, which must not happen here.
         let sink = RecordingSink::new();
         // What a player sends: its own level, full. The TV must not follow it.
@@ -364,128 +673,44 @@ mod tests {
             muted: false,
             height: 0,
         };
-        let session = MediaSession::start_upnp(
-            sink.clone(),
-            renderer,
-            vec![MediaItem::File(file)],
-            0,
-            Some(start),
-        )
-        .unwrap();
+        let renderer = tv.renderer.clone();
+        let session = MediaSession::start_upnp(sink.clone(), renderer, items, 0, Some(start));
+        let session = session.unwrap();
+        let status = published(&session, |status| status.playback.seconds > 0.0).await;
+        assert_eq!(status.playback.seconds, 1.0);
+        assert_eq!(status.playback.duration, Some(180.0));
+        assert_eq!(status.playback.volume, Some(0.4));
+        assert!(session.receiver_fetches(), "no stream of ours to wait for");
 
-        let tv = async {
-            let mut state = "NO_MEDIA_PRESENT";
-            let mut metadata = String::new();
-            let mut served = String::new();
-            let mut polls = 0;
-            let mut actions = Vec::new();
-            loop {
-                let (mut socket, _) = listener.accept().await.unwrap();
-                let (head, body) = read_request(&mut socket).await;
-                let action = head
-                    .lines()
-                    .find_map(|line| {
-                        line.split_once('#')
-                            .map(|(_, action)| action.trim_end_matches('"').to_string())
-                    })
-                    .unwrap_or_default();
-                actions.push(action.clone());
-                let path = head.split_whitespace().nth(1).unwrap_or_default();
-                let service_type = &announced
-                    .iter()
-                    .find(|(p, _)| p == path)
-                    .unwrap_or_else(|| panic!("no service at {path}"))
-                    .1;
-                assert!(
-                    head.contains(&format!("SOAPAction: \"{service_type}#{action}\"")),
-                    "{head}"
-                );
-                assert!(
-                    body.contains(&format!("<u:{action} xmlns:u=\"{service_type}\">")),
-                    "{body}"
-                );
-                let reply = match action.as_str() {
-                    "GetProtocolInfo" => {
-                        "<Sink>http-get:*:audio/wav:*,http-get:*:video/mpeg:*</Sink>".to_string()
-                    }
-                    "SetAVTransportURI" => {
-                        metadata = nd_dlna::upnp::tag_text(&body, "CurrentURIMetaData")
-                            .unwrap()
-                            .into_owned();
-                        // Fetch the item as a television would.
-                        let url = nd_dlna::upnp::tag_text(&body, "CurrentURI")
-                            .unwrap()
-                            .to_string();
-                        let endpoint = nd_dlna::upnp::Endpoint::parse(&url).unwrap();
-                        let mut client =
-                            tokio::net::TcpStream::connect(endpoint.addr).await.unwrap();
-                        client
-                            .write_all(format!("GET {} HTTP/1.1\r\nHost: {}\r\ngetcontentFeatures.dlna.org: 1\r\n\r\n", endpoint.path, endpoint.authority).as_bytes())
-                            .await
-                            .unwrap();
-                        served = read_request(&mut client).await.0;
-                        String::new()
-                    }
-                    "Play" => {
-                        state = "PLAYING";
-                        String::new()
-                    }
-                    "GetTransportInfo" => {
-                        polls += 1;
-                        format!("<CurrentTransportState>{state}</CurrentTransportState>")
-                    }
-                    "GetPositionInfo" => {
-                        "<RelTime>0:00:01</RelTime><TrackDuration>0:03:00</TrackDuration>"
-                            .to_string()
-                    }
-                    "GetVolume" => "<CurrentVolume>40</CurrentVolume>".to_string(),
-                    "GetMute" => "<CurrentMute>0</CurrentMute>".to_string(),
-                    "Stop" if !metadata.is_empty() => break,
-                    _ => String::new(),
-                };
-                let body = format!("<s:Envelope><s:Body>{reply}</s:Body></s:Envelope>");
-                socket
-                    .write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes())
-                    .await
-                    .unwrap();
-                if polls == 2 {
-                    let status = session.status();
-                    assert_eq!(status.playback.seconds, 1.0);
-                    assert_eq!(status.playback.duration, Some(180.0));
-                    assert_eq!(status.playback.volume, Some(0.4));
-                    assert!(session.receiver_fetches(), "no stream of ours to wait for");
-                    session.stop();
-                }
-            }
-            (metadata, served, actions)
-        };
-        let (metadata, served, actions) = tokio::time::timeout(Duration::from_secs(15), tv)
-            .await
-            .expect("the session must drive the TV and stop it");
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert!(
-            metadata.contains("object.item.audioItem.musicTrack"),
-            "{metadata}"
-        );
-        assert!(
-            metadata.contains("http-get:*:audio/wav:DLNA.ORG_OP=01"),
-            "{metadata}"
-        );
+        let handed = tv.asked("SetAVTransportURI").remove(0);
+        let metadata = nd_dlna::upnp::tag_text(&handed, "CurrentURIMetaData").unwrap();
+        for described in [
+            "object.item.audioItem.musicTrack",
+            "http-get:*:audio/wav:DLNA.ORG_OP=01",
+        ] {
+            assert!(metadata.contains(described), "{metadata}");
+        }
+        let served = fetched(&handed).await;
         assert!(served.starts_with("HTTP/1.1 200"), "{served}");
-        assert!(served.contains("Content-Type: audio/wav"), "{served}");
-        assert!(
-            served.contains("contentFeatures.dlna.org: DLNA.ORG_OP=01"),
-            "{served}"
-        );
+        for header in [
+            "Content-Type: audio/wav",
+            "contentFeatures.dlna.org: DLNA.ORG_OP=01",
+        ] {
+            assert!(served.contains(header), "{served}");
+        }
+
+        session.stop();
+        assert_eq!(finished(&session).await.error, None);
+        assert_eq!(tv.asked("Stop").len(), 2, "before the hand-over and after");
         assert!(
             sink.started.lock().unwrap().is_empty(),
             "no decoding for a format the TV plays"
         );
         // The TV's volume is its own: starting never sets it.
-        assert!(
-            !actions.iter().any(|a| a == "SetVolume" || a == "SetMute"),
-            "{actions:?}"
-        );
+        for action in ["SetVolume", "SetMute"] {
+            assert!(tv.asked(action).is_empty(), "{action}");
+        }
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[tokio::test]

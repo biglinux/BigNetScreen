@@ -290,34 +290,38 @@ async fn open(
 
     for (port, proto) in wfd_ports() {
         // Already open by the user's configuration? Then it is not ours to close.
-        let opened = match zone_proxy.query_port(&zone, &port, &proto).await {
+        match zone_proxy.query_port(&zone, &port, &proto).await {
             Ok(true) => {
                 tracing::debug!(%zone, %port, %proto, "port was already open");
                 continue;
             }
-            Ok(false) => zone_proxy
-                .add_port(&zone, &port, &proto, 0)
-                .await
-                .map_err(|err| format!("firewalld could not open {port}/{proto}: {err}")),
-            Err(err) => Err(format!("firewalld queryPort failed: {err}")),
-        };
-        if let Err(message) = opened {
-            close(conn, lease).await;
-            return Err(NdError::Network(message));
+            Ok(false) => {}
+            Err(err) => {
+                close(conn, lease).await;
+                return Err(NdError::Network(format!(
+                    "firewalld queryPort failed: {err}"
+                )));
+            }
         }
-        tracing::info!(%zone, %port, %proto, "port opened in firewalld");
         let rule = Rule {
             zone: zone.clone(),
-            port,
-            proto,
+            port: port.clone(),
+            proto: proto.clone(),
         };
         if !lease.rules.contains(&rule) {
             lease.rules.push(rule);
         }
-        // Recorded after each rule, so a crash between the two leaves the
-        // first one on record.
+        // Recorded before it is open: a run that dies in between, while
+        // firewalld asks for a password, leaves no port open unrecorded.
         let record = lease.clone();
         on_record(move || remember(&record)).await;
+        if let Err(err) = zone_proxy.add_port(&zone, &port, &proto, 0).await {
+            close(conn, lease).await;
+            return Err(NdError::Network(format!(
+                "firewalld could not open {port}/{proto}: {err}"
+            )));
+        }
+        tracing::info!(%zone, %port, %proto, "port opened in firewalld");
     }
     Ok(lease)
 }
@@ -475,8 +479,10 @@ mod tests {
         }
     }
 
-    /// Two zones; `gone` was deleted, and closing a `stuck` port is refused.
+    /// `gone` was deleted, `locked` refuses to open a port, and closing a
+    /// `stuck` port is refused; while `sealed`, so is every query.
     struct Zones {
+        sealed: bool,
         open: Vec<(String, String)>,
         interface_zone: &'static str,
         stuck: Vec<String>,
@@ -503,15 +509,28 @@ mod tests {
             port: String,
             _protocol: &str,
         ) -> std::result::Result<bool, Refusal> {
+            if self.sealed {
+                return Err(Refusal::Exception("NOT_AUTHORIZED: refused".into()));
+            }
             if zone == "gone" {
                 return Err(Refusal::Exception("INVALID_ZONE: gone".into()));
             }
             Ok(self.open.contains(&(zone, port)))
         }
         #[zbus(name = "addPort")]
-        fn add(&mut self, zone: String, port: String, _protocol: &str, _timeout: i32) -> String {
+        fn add(
+            &mut self,
+            zone: String,
+            port: String,
+            _protocol: &str,
+            _timeout: i32,
+        ) -> std::result::Result<String, Refusal> {
+            let known = |rule: &Rule| (&rule.zone, &rule.port) == (&zone, &port);
+            if zone == "locked" || !recorded().is_some_and(|lease| lease.rules.iter().any(known)) {
+                return Err(Refusal::Exception("NOT_AUTHORIZED: refused".into()));
+            }
             self.open.push((zone.clone(), port));
-            zone
+            Ok(zone)
         }
         #[zbus(name = "removePort")]
         fn remove(
@@ -536,6 +555,7 @@ mod tests {
         let own = ("trusted".to_string(), rtsp.clone());
         let (client, service) = crate::tests::stand_in_bus(|bus| {
             let zones = Zones {
+                sealed: false,
                 open: vec![own.clone()],
                 interface_zone: "trusted",
                 stuck: vec![rtp.clone()],
@@ -567,10 +587,30 @@ mod tests {
         assert!(left.rules.iter().all(|rule| rule.port == rtp));
         assert_eq!(recorded(), Some(left.clone()));
 
+        // A dismissed password dialog says nothing about the port.
+        zones.get_mut().await.sealed = true;
+        assert_eq!(close(&client, left.clone()).await, left);
+        assert_eq!(recorded(), Some(left.clone()));
+        zones.get_mut().await.sealed = false;
+
+        // A reload of firewalld closed it: opened again, it is listed once.
+        zones.get_mut().await.open = vec![own.clone()];
+        let again = cast(left.clone()).await.unwrap();
+        assert_eq!(again.rules.len(), 3);
+        assert_eq!(recorded(), Some(again.clone()));
+
         zones.get_mut().await.stuck.clear();
+        // The record of another cast is not this one's to change.
+        assert!(close(&client, left).await.is_noop());
+        assert_eq!(recorded(), Some(again.clone()));
+        let left = again;
         assert!(close(&client, left).await.is_noop());
         assert_eq!(zones.get().await.open, [own], "the person's own rule");
         assert_eq!(recorded(), None);
+
+        zones.get_mut().await.interface_zone = "locked";
+        assert!(cast(FirewallLease::noop()).await.is_err());
+        assert_eq!(recorded(), None, "nothing was opened");
 
         // The rules of a deleted zone went with it.
         let gone = FirewallLease {

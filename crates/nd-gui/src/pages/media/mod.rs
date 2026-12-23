@@ -63,6 +63,8 @@ pub enum MediaMsg {
     /// Choose these files again, to send once the playback that emptied the
     /// queue has stopped.
     Requeue(Vec<MediaFile>),
+    /// Sending failed: what is left of the queue stays, to be sent again.
+    Interrupted,
     Clear,
     Control(MediaCommand),
 }
@@ -126,6 +128,93 @@ impl Component for MediaPage {
                 },
             },
 
+            // Above the grid, which may be ten screens long.
+            gtk::Box {
+                set_spacing: 12,
+                set_margin_top: 12,
+                add_css_class: "info-card",
+                #[watch]
+                set_visible: model.status.is_some(),
+
+                gtk::Box {
+                    set_orientation: gtk::Orientation::Vertical,
+                    set_hexpand: true,
+
+                    gtk::Label {
+                        set_label: &tr!("Now playing"),
+                        set_xalign: 0.0,
+                        add_css_class: "heading",
+                    },
+                    gtk::Label {
+                        #[watch]
+                        set_label: &model.queue_line(),
+                        set_xalign: 0.0,
+                        set_wrap: true,
+                        add_css_class: "dim-label",
+                    },
+                },
+                gtk::Button {
+                    set_icon_name: "media-seek-backward-symbolic",
+                    set_valign: gtk::Align::Center,
+                    set_tooltip_text: Some(&tr!("Back 10 seconds")),
+                    #[watch]
+                    set_sensitive: model.status.as_ref().is_some_and(|s| !s.finished && s.playback.can_seek),
+                    connect_clicked => MediaMsg::Control(MediaCommand::SeekRelative(-10.0)),
+                },
+                gtk::Button {
+                    set_valign: gtk::Align::Center,
+                    #[watch]
+                    set_icon_name: if model.status.as_ref().is_some_and(|s| s.playback.paused) { "media-playback-start-symbolic" } else { "media-playback-pause-symbolic" },
+                    #[watch]
+                    set_tooltip_text: Some(&if model.status.as_ref().is_some_and(|s| s.playback.paused) { tr!("Resume") } else { tr!("Pause") }),
+                    #[watch]
+                    set_sensitive: model.status.as_ref().is_some_and(|s| !s.finished && s.playback.can_pause),
+                    connect_clicked => MediaMsg::Control(MediaCommand::TogglePause),
+                },
+                gtk::Button {
+                    set_icon_name: "media-seek-forward-symbolic",
+                    set_valign: gtk::Align::Center,
+                    set_tooltip_text: Some(&tr!("Forward 10 seconds")),
+                    #[watch]
+                    set_sensitive: model.status.as_ref().is_some_and(|s| !s.finished && s.playback.can_seek),
+                    connect_clicked => MediaMsg::Control(MediaCommand::SeekRelative(10.0)),
+                },
+                gtk::Button {
+                    set_icon_name: "media-skip-forward-symbolic",
+                    set_valign: gtk::Align::Center,
+                    set_tooltip_text: Some(&tr!("Next file")),
+                    #[watch]
+                    set_sensitive: model.playing(),
+                    connect_clicked => MediaMsg::Control(MediaCommand::Next),
+                },
+                gtk::Button {
+                    set_icon_name: "window-close-symbolic",
+                    set_valign: gtk::Align::Center,
+                    set_tooltip_text: Some(&tr!("Stop sending")),
+                    connect_clicked => MediaMsg::Cancel,
+                },
+            },
+
+            // What was refused and why. Silence here would leave a person
+            // wondering why the file they picked never appeared.
+            gtk::Label {
+                #[watch]
+                set_label: &model.refused.join("\n"),
+                #[watch]
+                set_visible: !model.refused.is_empty(),
+                set_xalign: 0.0,
+                set_wrap: true,
+                set_margin_top: 8,
+                add_css_class: "warning",
+            },
+
+            gtk::Label {
+                #[watch]
+                set_label: &model.selection_line(),
+                set_xalign: 0.0,
+                add_css_class: "dim-label",
+            },
+
             gtk::Label {
                 #[watch]
                 set_label: &model.empty_message(),
@@ -178,89 +267,6 @@ impl Component for MediaPage {
                 set_visible: !model.chosen.is_empty(),
                 set_selection_mode: gtk::SelectionMode::None,
                 add_css_class: "boxed-list",
-            },
-
-            // What was refused and why. Silence here would leave a person
-            // wondering why the file they picked never appeared.
-            gtk::Label {
-                #[watch]
-                set_label: &model.refused.join("\n"),
-                #[watch]
-                set_visible: !model.refused.is_empty(),
-                set_xalign: 0.0,
-                set_wrap: true,
-                set_margin_top: 8,
-                add_css_class: "warning",
-            },
-
-            gtk::Label {
-                #[watch]
-                set_label: &model.selection_line(),
-                set_xalign: 0.0,
-                add_css_class: "dim-label",
-            },
-
-            // The queue, while something is playing.
-            gtk::Box {
-                set_spacing: 12,
-                set_margin_top: 12,
-                add_css_class: "info-card",
-                #[watch]
-                set_visible: model.status.is_some(),
-
-                gtk::Box {
-                    set_orientation: gtk::Orientation::Vertical,
-                    set_hexpand: true,
-
-                    gtk::Label {
-                        set_label: &tr!("Now playing"),
-                        set_xalign: 0.0,
-                        add_css_class: "heading",
-                    },
-                    gtk::Label {
-                        #[watch]
-                        set_label: &model.queue_line(),
-                        set_xalign: 0.0,
-                        set_wrap: true,
-                        add_css_class: "dim-label",
-                    },
-                },
-                gtk::Button {
-                    set_icon_name: "media-seek-backward-symbolic",
-                    set_tooltip_text: Some(&tr!("Back 10 seconds")),
-                    #[watch]
-                    set_sensitive: model.status.as_ref().is_some_and(|s| !s.finished && s.playback.can_seek),
-                    connect_clicked => MediaMsg::Control(MediaCommand::SeekRelative(-10.0)),
-                },
-                gtk::Button {
-                    #[watch]
-                    set_icon_name: if model.status.as_ref().is_some_and(|s| s.playback.paused) { "media-playback-start-symbolic" } else { "media-playback-pause-symbolic" },
-                    #[watch]
-                    set_tooltip_text: Some(&if model.status.as_ref().is_some_and(|s| s.playback.paused) { tr!("Resume") } else { tr!("Pause") }),
-                    #[watch]
-                    set_sensitive: model.status.as_ref().is_some_and(|s| !s.finished && s.playback.can_pause),
-                    connect_clicked => MediaMsg::Control(MediaCommand::TogglePause),
-                },
-                gtk::Button {
-                    set_icon_name: "media-seek-forward-symbolic",
-                    set_tooltip_text: Some(&tr!("Forward 10 seconds")),
-                    #[watch]
-                    set_sensitive: model.status.as_ref().is_some_and(|s| !s.finished && s.playback.can_seek),
-                    connect_clicked => MediaMsg::Control(MediaCommand::SeekRelative(10.0)),
-                },
-                gtk::Button {
-                    set_icon_name: "media-skip-forward-symbolic",
-                    set_tooltip_text: Some(&tr!("Next file")),
-                    #[watch]
-                    set_sensitive: model.playing(),
-                    connect_clicked => MediaMsg::Control(MediaCommand::Next),
-                },
-                gtk::Button {
-                    set_icon_name: "window-close-symbolic",
-                    set_valign: gtk::Align::Center,
-                    set_tooltip_text: Some(&tr!("Stop sending")),
-                    connect_clicked => MediaMsg::Cancel,
-                },
             },
         }
     }
@@ -335,66 +341,12 @@ impl Component for MediaPage {
                     self.reload(&sender);
                 }
             }
-            MediaMsg::Selected(path, selected) => {
-                if self.playing() {
-                    return;
-                }
-                if selected {
-                    if let Some(file) = self.listed.iter().find(|f| f.path == path)
-                        && !self.chosen.iter().any(|f| f.path == path)
-                    {
-                        self.chosen.push(file.clone());
-                    }
-                } else {
-                    self.chosen.retain(|f| f.path != path);
-                }
-            }
-            MediaMsg::Picked(paths) => {
-                if self.playing() {
-                    return;
-                }
-                let generation = self.inspection_generation;
-                let out = sender.input_sender().clone();
-                relm4::spawn(async move {
-                    if let Ok((files, refused)) =
-                        tokio::task::spawn_blocking(move || inspect_paths(paths)).await
-                    {
-                        let _ = out.send(MediaMsg::Inspected(generation, files, refused));
-                    }
-                });
-            }
+            MediaMsg::Selected(path, selected) => self.select(path, selected),
+            MediaMsg::Picked(paths) => self.inspect(paths, &sender),
             MediaMsg::Inspected(generation, files, refused) => {
-                if generation != self.inspection_generation || self.playing() {
-                    return;
-                }
-                self.refused = refused;
-                for file in files {
-                    if !self.chosen.iter().any(|f| f.path == file.path) {
-                        if self.chosen.len() >= nd_core::media::MAX_FILES {
-                            self.refused.push(library::too_many_files());
-                            break;
-                        }
-                        self.chosen.push(file.clone());
-                    }
-                    if self.listed.len() < GRID_LIMIT
-                        && !self.listed.iter().any(|f| f.path == file.path)
-                    {
-                        self.listed.push(file.clone());
-                        self.tiles.guard().push_back(file);
-                    }
-                }
+                self.add_inspected(generation, files, refused)
             }
-            MediaMsg::Scanned(generation, files) => {
-                if generation == self.scan_generation {
-                    self.scanning = false;
-                    self.listed = files;
-                    let mut guard = self.tiles.guard();
-                    guard.clear();
-                    for file in &self.listed {
-                        guard.push_back(file.clone());
-                    }
-                }
-            }
+            MediaMsg::Scanned(generation, files) => self.show_scanned(generation, files),
             MediaMsg::PickFiles => open_file_dialog(root, sender.input_sender().clone(), false),
             MediaMsg::PickFolder => open_file_dialog(root, sender.input_sender().clone(), true),
             MediaMsg::SendTo(target) => {
@@ -414,6 +366,7 @@ impl Component for MediaPage {
                 }
             }
             MediaMsg::Requeue(files) => self.chosen = files,
+            MediaMsg::Interrupted => self.status = None,
             MediaMsg::Clear => {
                 self.inspection_generation += 1;
                 self.chosen.clear();
@@ -427,16 +380,7 @@ impl Component for MediaPage {
                     let _ = sender.output(MediaOutput::Control(command));
                 }
             }
-            MediaMsg::Status(status) => {
-                if let Some(status) = &status {
-                    if !status.finished {
-                        self.chosen.retain(|file| status.queue.contains(&file.path));
-                    }
-                } else if self.playing() {
-                    self.chosen.clear();
-                }
-                self.status = status;
-            }
+            MediaMsg::Status(status) => self.follow_playback(status),
         }
         self.sync_selection(widgets, &sender);
         self.update_view(widgets, sender);
@@ -446,6 +390,82 @@ impl Component for MediaPage {
 impl MediaPage {
     fn playing(&self) -> bool {
         self.status.as_ref().is_some_and(|status| !status.finished)
+    }
+
+    /// Adds or takes out a file ticked in the grid.
+    fn select(&mut self, path: PathBuf, selected: bool) {
+        if self.playing() {
+            return;
+        }
+        if selected {
+            if let Some(file) = self.listed.iter().find(|f| f.path == path)
+                && !self.chosen.iter().any(|f| f.path == path)
+            {
+                self.chosen.push(file.clone());
+            }
+        } else {
+            self.chosen.retain(|f| f.path != path);
+        }
+    }
+
+    /// Looks at files picked elsewhere, for [`MediaMsg::Inspected`].
+    fn inspect(&self, paths: Vec<PathBuf>, sender: &ComponentSender<Self>) {
+        if self.playing() {
+            return;
+        }
+        let generation = self.inspection_generation;
+        let out = sender.input_sender().clone();
+        relm4::spawn(async move {
+            if let Ok((files, refused)) =
+                tokio::task::spawn_blocking(move || inspect_paths(paths)).await
+            {
+                let _ = out.send(MediaMsg::Inspected(generation, files, refused));
+            }
+        });
+    }
+
+    fn add_inspected(&mut self, generation: u64, files: Vec<MediaFile>, refused: Vec<String>) {
+        if generation != self.inspection_generation || self.playing() {
+            return;
+        }
+        self.refused = refused;
+        for file in files {
+            if !self.chosen.iter().any(|f| f.path == file.path) {
+                if self.chosen.len() >= nd_core::media::MAX_FILES {
+                    self.refused.push(library::too_many_files());
+                    break;
+                }
+                self.chosen.push(file.clone());
+            }
+            if self.listed.len() < GRID_LIMIT && !self.listed.iter().any(|f| f.path == file.path) {
+                self.listed.push(file.clone());
+                self.tiles.guard().push_back(file);
+            }
+        }
+    }
+
+    fn show_scanned(&mut self, generation: u64, files: Vec<MediaFile>) {
+        if generation == self.scan_generation {
+            self.scanning = false;
+            self.listed = files;
+            let mut guard = self.tiles.guard();
+            guard.clear();
+            for file in &self.listed {
+                guard.push_back(file.clone());
+            }
+        }
+    }
+
+    /// Drops from the queue what the receiver is done with.
+    fn follow_playback(&mut self, status: Option<MediaStatus>) {
+        if let Some(status) = &status {
+            if !status.finished {
+                self.chosen.retain(|file| status.queue.contains(&file.path));
+            }
+        } else if self.playing() {
+            self.chosen.clear();
+        }
+        self.status = status;
     }
 
     fn sync_selection(&mut self, widgets: &MediaPageWidgets, sender: &ComponentSender<Self>) {
@@ -560,227 +580,4 @@ impl Drop for MediaPage {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::pages::preview;
-    use gtk::{gdk, gdk_pixbuf::Pixbuf, glib};
-
-    #[test]
-    #[ignore = "requires a graphical GTK session and image loader"]
-    fn lazy_library_thumbnails_keep_pixels() {
-        adw::init().expect("GTK session");
-        big_gtk_kit::css::install(
-            include_str!("../../style.css"),
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
-        let context = glib::MainContext::default();
-        let page = MediaPage::builder().launch(()).detach();
-        context.block_on(glib::timeout_future(std::time::Duration::from_millis(50)));
-        assert_eq!(page.model().scan_generation, 0);
-        assert!(page.model().listed.is_empty());
-
-        let path =
-            std::env::temp_dir().join(format!("bignetscreen-thumbnail-{}.png", std::process::id()));
-        let pixbuf = Pixbuf::new(gtk::gdk_pixbuf::Colorspace::Rgb, true, 8, 800, 400)
-            .expect("fixture pixels");
-        pixbuf.fill(0x12345680);
-        pixbuf.savev(&path, "png", &[]).expect("fixture PNG");
-        context.block_on(async {
-            let permits = preview::SLOTS
-                .acquire_many(2)
-                .await
-                .expect("thumbnail slots");
-            let job = relm4::spawn(preview::load(path.clone(), MediaKind::Photo));
-            glib::timeout_future(std::time::Duration::from_millis(50)).await;
-            assert!(!job.is_finished(), "decoder concurrency must be bounded");
-            drop(permits);
-            let thumbnail = job
-                .await
-                .expect("worker completed")
-                .expect("thumbnail decoded")
-                .image
-                .expect("photo preview");
-            assert_eq!((thumbnail.width, thumbnail.height), (360, 180));
-            assert!(thumbnail.alpha);
-            assert_eq!(&thumbnail.pixels.as_ref()[..4], &[0x12, 0x34, 0x56, 0x80]);
-            let texture = thumbnail.texture(360);
-            let queue_texture = thumbnail.texture(48);
-            assert!(queue_texture.width() <= 48 && queue_texture.height() <= 48);
-            assert_eq!((texture.width(), texture.height()), (360, 180));
-
-            std::fs::write(&path, b"invalid image").expect("invalid fixture");
-            assert!(
-                relm4::spawn(preview::load(path.clone(), MediaKind::Photo))
-                    .await
-                    .expect("worker completed")
-                    .is_err()
-            );
-        });
-        std::fs::remove_file(path).expect("remove fixture");
-
-        let window = gtk::Window::new();
-        window.set_child(Some(page.widget()));
-        window.present();
-        context.block_on(glib::timeout_future(std::time::Duration::from_millis(50)));
-        assert_eq!(page.model().scan_generation, 1);
-        window.set_visible(false);
-        window.present();
-        context.block_on(glib::timeout_future(std::time::Duration::from_millis(50)));
-        assert_eq!(
-            page.model().scan_generation,
-            1,
-            "showing the page again must not reload it"
-        );
-        window.close();
-    }
-
-    #[test]
-    #[ignore = "requires a graphical GTK session"]
-    fn queue_edits_sync_tiles() {
-        adw::init().expect("GTK session");
-        big_gtk_kit::css::install(
-            include_str!("../../style.css"),
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
-        let context = glib::MainContext::default();
-        let page = MediaPage::builder().launch(()).detach();
-        let flush = || context.block_on(glib::timeout_future(std::time::Duration::from_millis(60)));
-        let file = |name: &str| MediaFile {
-            path: PathBuf::from(name),
-            kind: MediaKind::Video,
-            content_type: "video/mp4",
-            native: true,
-            size: 1024,
-            tracks: nd_core::media::TrackChoice::default(),
-            text_subtitle: false,
-            remux: None,
-        };
-        let first = file("/tmp/Video & friends.mp4");
-        let second = file("/tmp/Another video.mp4");
-        let files = vec![first.clone(), second.clone()];
-        page.emit(MediaMsg::Inspected(0, files.clone(), vec![]));
-        flush();
-        assert_eq!(page.model().chosen.len(), 2);
-        assert!(
-            page.model().tiles.get(0).unwrap().selected,
-            "picked files must appear selected"
-        );
-        let row = page
-            .widgets()
-            .queue_list
-            .row_at_index(0)
-            .and_downcast::<adw::ActionRow>()
-            .expect("queue row");
-        assert_eq!(
-            row.subtitle().as_deref(),
-            Some("/tmp/Video & friends.mp4"),
-            "a plain-text row shows the path as written"
-        );
-        page.emit(MediaMsg::Scanned(0, vec![second]));
-        flush();
-        assert_eq!(
-            page.model().chosen.len(),
-            2,
-            "changing the library must retain the queue"
-        );
-        assert!(page.model().tiles.get(0).unwrap().selected);
-        page.emit(MediaMsg::Remove(first.path.clone()));
-        flush();
-        assert_eq!(
-            page.model().chosen.len(),
-            1,
-            "off-grid files must be removable"
-        );
-        page.emit(MediaMsg::Clear);
-        flush();
-        assert!(page.model().chosen.is_empty());
-        assert!(!page.model().tiles.get(0).unwrap().selected);
-        page.emit(MediaMsg::Inspected(0, files.clone(), vec![]));
-        flush();
-        assert!(
-            page.model().chosen.is_empty(),
-            "late inspection cannot undo clear"
-        );
-        page.emit(MediaMsg::Inspected(1, files.clone(), vec![]));
-        page.emit(MediaMsg::Status(Some(MediaStatus {
-            position: 1,
-            total: 2,
-            title: first.title(),
-            queue: files.iter().map(|file| file.path.clone()).collect(),
-            playback: nd_core::media::PlaybackState {
-                paused: true,
-                seconds: 42.0,
-                duration: Some(180.0),
-                can_pause: true,
-                can_seek: true,
-                ..Default::default()
-            },
-            ..Default::default()
-        })));
-        flush();
-        assert!(page.model().playing());
-        assert!(page.model().queue_line().contains("0:42 / 3:00"));
-        fn button(widget: &gtk::Widget, tooltip: &str) -> Option<gtk::Button> {
-            if let Ok(button) = widget.clone().downcast::<gtk::Button>()
-                && button.tooltip_text().as_deref() == Some(tooltip)
-            {
-                return Some(button);
-            }
-            let mut child = widget.first_child();
-            while let Some(widget) = child {
-                if let Some(found) = button(&widget, tooltip) {
-                    return Some(found);
-                }
-                child = widget.next_sibling();
-            }
-            None
-        }
-        for tooltip in [
-            tr!("Resume"),
-            tr!("Back 10 seconds"),
-            tr!("Forward 10 seconds"),
-            tr!("Next file"),
-        ] {
-            assert!(
-                button(page.widget().upcast_ref(), &tooltip)
-                    .expect("playback control")
-                    .is_sensitive()
-            );
-        }
-
-        let window = gtk::Window::builder()
-            .default_width(900)
-            .default_height(750)
-            .child(page.widget())
-            .build();
-        window.present();
-        flush();
-        if let Ok(path) = std::env::var("BIGNETSCREEN_MEDIA_TEST_SNAPSHOT") {
-            page.widget().allocate(900, 750, -1, None);
-            let snapshot = gtk::Snapshot::new();
-            window.snapshot_child(page.widget(), &snapshot);
-            let node = snapshot.to_node().expect("rendered media page");
-            let renderer = gtk::gsk::CairoRenderer::new();
-            renderer.realize(None::<&gdk::Surface>).unwrap();
-            renderer
-                .render_texture(&node, None)
-                .save_to_png(path)
-                .unwrap();
-            renderer.unrealize();
-        }
-        page.emit(MediaMsg::Status(None));
-        flush();
-        assert!(
-            page.model().chosen.is_empty(),
-            "finished playback clears selection"
-        );
-        page.emit(MediaMsg::Requeue(files));
-        flush();
-        assert_eq!(
-            page.model().chosen.len(),
-            2,
-            "a switched queue stays listed"
-        );
-        window.close();
-    }
-}
+mod tests;

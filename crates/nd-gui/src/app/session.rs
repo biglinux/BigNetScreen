@@ -194,16 +194,8 @@ impl AppModel {
         if streaming != was_streaming {
             self.options.emit(OptionsMsg::Sharing(streaming));
         }
-        // The status line changes without focus moving, so a screen reader
-        // is told about the moments that matter.
-        if searching_changed
-            && matches!(
-                self.state.status.kind(),
-                Some(StatusKind::Connecting | StatusKind::Streaming | StatusKind::Error)
-            )
-            && let Some(window) = self.share_page.widget().root()
-        {
-            window.announce(&self.status, gtk::AccessibleAnnouncementPriority::Medium);
+        if searching_changed {
+            self.announce_status();
         }
         if let Some(discovery) = discovery_after(self.discovery, self.state.status.kind()) {
             self.push_discovery(discovery);
@@ -230,6 +222,68 @@ impl AppModel {
         }
     }
 
+    /// The status line changes without focus moving, so a screen reader is
+    /// told about the moments that matter.
+    fn announce_status(&self) {
+        let matters = matches!(
+            self.state.status.kind(),
+            Some(StatusKind::Connecting | StatusKind::Streaming | StatusKind::Error)
+        );
+        if matters && let Some(window) = self.share_page.widget().root() {
+            window.announce(&self.status, gtk::AccessibleAnnouncementPriority::Medium);
+        }
+    }
+
+    /// The service is gone: every page shows nothing of it.
+    pub(super) fn service_lost(&mut self, failure: &LinkFailure) {
+        tracing::error!(?failure, "the session service could not be reached");
+        self.service = None;
+        self.pending = None;
+        self.starting = false;
+        self.state = ServiceState::default();
+        self.options.emit(OptionsMsg::VirtualAvailable(false));
+        self.options.emit(OptionsMsg::Sharing(false));
+        self.push_devices();
+        self.push_session();
+        self.media.emit(MediaMsg::Interrupted);
+        if *failure == LinkFailure::NotInstalled {
+            self.push_discovery(Discovery::NotInstalled);
+            self.status = tr!("Sharing service not installed");
+        } else {
+            self.push_discovery(Discovery::Unreachable);
+            self.status = tr!("Reconnecting to the sharing service…");
+        }
+    }
+
+    pub(super) fn share_refused(&mut self, reason: String, root: &adw::ApplicationWindow) {
+        self.starting = false;
+        // A Stop from any client is what somebody asked for.
+        if reason.ends_with(wire::refusal::STOPPED_READING) {
+            self.status = self.state.describe();
+        } else {
+            self.refused(reason, root);
+        }
+    }
+
+    /// Casts the only screen, or asks which of several.
+    pub(super) fn screens_found(
+        &mut self,
+        id: String,
+        screens: &[(String, String)],
+        root: &adw::ApplicationWindow,
+        sender: &ComponentSender<Self>,
+    ) {
+        let monitor = SourceType::Monitor.as_str();
+        match screens {
+            [] => self.cast(id, monitor.to_string(), sender),
+            [(name, _)] => self.cast(id, format!("{monitor}:{name}"), sender),
+            _ => {
+                self.starting = false;
+                dialogs::choose_screen(root, id, screens, sender.input_sender().clone());
+            }
+        }
+    }
+
     /// Pushes the receivers to the part that shows them.
     pub(super) fn push_devices(&mut self) {
         self.share_page
@@ -252,7 +306,12 @@ impl AppModel {
 
     pub(super) fn push_media_status(&mut self) {
         if !self.state.media.active {
-            self.media.emit(MediaMsg::Status(None));
+            // The service gives the reason before it clears the playback.
+            self.media.emit(if self.state.status.is(StatusKind::Error) {
+                MediaMsg::Interrupted
+            } else {
+                MediaMsg::Status(None)
+            });
             return;
         }
         self.media
@@ -260,7 +319,7 @@ impl AppModel {
     }
 
     /// The failure to save the preferences is what the banner says.
-    fn settings_unsaved(&self) -> bool {
+    pub(super) fn settings_unsaved(&self) -> bool {
         self.failure
             .as_deref()
             .is_some_and(|failure| failure.starts_with(SAVE_FAILED))

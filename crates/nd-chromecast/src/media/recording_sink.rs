@@ -1,5 +1,6 @@
 //! A sink standing in for a receiver in the queue tests: it records what it
-//! was asked to play and plays until told to stop.
+//! was asked to play and plays until told to stop, by the queue or by the
+//! test.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -7,16 +8,22 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 
-use nd_core::Result;
 use nd_core::capture::CaptureSource;
 use nd_core::media::{MediaSource, PlaybackStart};
 use nd_core::sink::Sink;
+use nd_core::{NdError, Result};
 
 pub(super) struct RecordingSink {
     pub(super) started: Mutex<Vec<PathBuf>>,
     pub(super) initial: Mutex<Vec<Option<PlaybackStart>>>,
     cancel: watch::Sender<bool>,
     pub(super) ready: tokio::sync::Notify,
+    /// The viewer stops the item on the receiver.
+    pub(super) stop_on_receiver: tokio::sync::Notify,
+    /// The item reaches its end.
+    pub(super) play_out: tokio::sync::Notify,
+    /// How the next item fails, and how long it plays before that.
+    pub(super) failure: Mutex<Option<(NdError, Duration)>>,
 }
 
 #[async_trait::async_trait]
@@ -42,8 +49,25 @@ impl Sink for RecordingSink {
         };
         self.started.lock().unwrap().push(path);
         self.ready.notify_one();
-        cancelled.changed().await.unwrap();
-        tokio::time::sleep(Duration::from_millis(10)).await;
+        let failure = self.failure.lock().unwrap().take();
+        if let Some((error, played_for)) = failure {
+            if !played_for.is_zero() {
+                let _playing = playing_film(&media.control.unwrap());
+                tokio::time::sleep(played_for).await;
+            }
+            return Err(error);
+        }
+        tokio::select! {
+            changed = cancelled.changed() => {
+                changed.unwrap();
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            () = self.stop_on_receiver.notified() => {}
+            () = self.play_out.notified() => {
+                let control = media.control.unwrap();
+                tokio::task::spawn_blocking(move || run_to_end(&control)).await.unwrap();
+            }
+        }
         Ok(())
     }
     async fn stop_stream(&self) -> Result<()> {
@@ -59,8 +83,49 @@ impl RecordingSink {
             initial: Mutex::new(Vec::new()),
             cancel: watch::channel(false).0,
             ready: tokio::sync::Notify::new(),
+            stop_on_receiver: tokio::sync::Notify::new(),
+            play_out: tokio::sync::Notify::new(),
+            failure: Mutex::new(None),
         })
     }
+}
+
+/// A film playing under `control` until the guard is dropped.
+pub(super) fn playing_film(
+    control: &nd_core::media::FilePlaybackControl,
+) -> nd_core::pipeline::PipelineGuard {
+    use gstreamer::{self as gst, prelude::*};
+    let film = gst::parse::launch(&format!(
+        "videotestsrc name={} num-buffers=600 ! fakesink sync=true",
+        nd_core::pipeline::FILE_DECODER_NAME
+    ))
+    .unwrap()
+    .downcast::<gst::Pipeline>()
+    .unwrap();
+    let guard = nd_core::pipeline::PipelineGuard::new(film.clone());
+    control.attach(&film);
+    film.set_state(gst::State::Playing).unwrap();
+    film.state(gst::ClockTime::from_seconds(5)).0.unwrap();
+    guard
+}
+
+/// Runs a pipeline under `control` until its end of stream, as a protocol
+/// does with a file.
+fn run_to_end(control: &nd_core::media::FilePlaybackControl) {
+    use gstreamer::{self as gst, prelude::*};
+    let pipeline = gst::parse::launch("fakesrc num-buffers=1 ! fakesink")
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+    let guard = nd_core::pipeline::PipelineGuard::new(pipeline.clone());
+    control.attach(&pipeline);
+    pipeline.set_state(gst::State::Playing).unwrap();
+    pipeline
+        .bus()
+        .unwrap()
+        .timed_pop_filtered(gst::ClockTime::from_seconds(5), &[gst::MessageType::Eos])
+        .unwrap();
+    drop(guard);
 }
 
 /// Reads one HTTP request: its head and its body.

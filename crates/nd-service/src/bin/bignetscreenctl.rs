@@ -14,7 +14,7 @@ use futures::StreamExt;
 
 use nd_core::capture::SourceType;
 use nd_service::dbus::ServiceProxy;
-use nd_service::wire::{Session, Status, StatusKind, refusal, source_from_name};
+use nd_service::wire::{Session, Status, StatusKind, WITHOUT_SOUND, refusal, source_from_name};
 
 const USAGE: &str = "\
 bignetscreenctl: share a screen from the command line
@@ -193,20 +193,21 @@ async fn run(args: &[String]) -> Result<(), Failure> {
         }
         "media" => {
             let (what, value, path) = media_arguments(&args[1..])?;
-            let service = connect().await?;
-            // The service only queues a control: with nothing playing, nobody
-            // would say that it did nothing.
-            if !service.media().await.map_err(bus)?.active {
-                return Err(Failure::Service("nothing is playing".into()));
-            }
-            service
-                .control_media(what, value, &path)
-                .await
-                .map_err(bus)?;
+            control_media(what, value, &path).await?;
         }
         other => return Err(format!("unknown command `{other}`\n\n{USAGE}").into()),
     }
     Ok(())
+}
+
+/// The service only queues a control: with nothing playing, nobody would say
+/// that it did nothing.
+async fn control_media(what: &str, value: f64, path: &str) -> Result<(), Failure> {
+    let service = connect().await?;
+    if !service.media().await.map_err(bus)?.active {
+        return Err(Failure::Service("nothing is playing".into()));
+    }
+    service.control_media(what, value, path).await.map_err(bus)
 }
 
 /// The receiver and the source `Cast` takes, from the words after `cast`.
@@ -222,20 +223,24 @@ fn cast_arguments(args: &[String]) -> Result<(&str, &str), String> {
     Ok((id, source))
 }
 
+/// `path` as the service, which has a working directory of its own, finds it.
+/// A link to a file whose name D-Bus cannot carry is not followed.
+fn absolute(path: &str) -> String {
+    std::fs::canonicalize(path)
+        .and_then(|target| match target.to_str() {
+            Some(_) => Ok(target),
+            None => std::path::absolute(path),
+        })
+        .ok()
+        .and_then(|path| path.into_os_string().into_string().ok())
+        .unwrap_or_else(|| path.to_owned())
+}
+
 /// The receiver and the absolute paths `SendMedia` takes, from the words
 /// after `send`.
 fn send_arguments(args: &[String]) -> Result<(&str, Vec<String>), String> {
     let id = args.first().ok_or("send needs the id of a receiver")?;
-    let paths: Vec<String> = args[1..]
-        .iter()
-        // Absolute, because the service has its own working directory and a
-        // relative path would resolve somewhere else entirely.
-        .map(|path| {
-            std::fs::canonicalize(path)
-                .map(|path| path.display().to_string())
-                .unwrap_or_else(|_| path.clone())
-        })
-        .collect();
+    let paths: Vec<String> = args[1..].iter().map(|path| absolute(path)).collect();
     if paths.is_empty() {
         return Err("send needs at least one file".into());
     }
@@ -264,18 +269,29 @@ async fn watch(service: &ServiceProxy<'_>) -> Result<(), Failure> {
     let mut statuses = service.receive_status_changed().await;
     let mut sessions = service.receive_session_changed().await;
     let mut owners = service.inner().receive_owner_changed().await.map_err(bus)?;
+    // A service just started is asked itself: the other proxy may still hold
+    // what the one before it said.
+    let uncached = ServiceProxy::builder(service.inner().connection())
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await
+        .map_err(bus)?;
     let mut shown = read_status(service).await?;
     say(&shown)?;
     let mut running = true;
     loop {
+        let mut started = false;
         tokio::select! {
             Some(_) = statuses.next() => {}
             Some(_) = sessions.next() => {}
-            Some(owner) = owners.next() => running = owner.is_some(),
+            Some(owner) = owners.next() => {
+                running = owner.is_some();
+                started = running;
+            }
             else => return Ok(()),
         }
         let line = if running {
-            read_status(service).await?
+            read_status(if started { &uncached } else { service }).await?
         } else {
             "the session service is not running".to_owned()
         };
@@ -310,10 +326,7 @@ fn media_arguments(args: &[String]) -> Result<(&str, f64, String), String> {
         "remove" => {
             let file = value.ok_or("media remove needs the file to take off the queue")?;
             // The queue holds absolute paths, as `send` gave them.
-            let path = std::fs::canonicalize(file)
-                .map(|path| path.display().to_string())
-                .unwrap_or_else(|_| file.clone());
-            Ok((command, 0.0, path))
+            Ok((command, 0.0, absolute(file)))
         }
         _ if value.is_some() => Err(format!("media {command} takes no value")),
         _ => Ok((command, 0.0, String::new())),
@@ -361,6 +374,9 @@ fn describe(status: &Status, session: &Session) -> String {
                     session.width, session.height, session.fps
                 ));
             }
+            if status.detail == WITHOUT_SOUND {
+                line.push_str(", without sound");
+            }
             if session.round_trip_ms > 0 {
                 line.push_str(&format!(" ({} ms away)", session.round_trip_ms));
             }
@@ -400,6 +416,10 @@ fn explain(reason: &str) -> &str {
         refusal::NDI_UNAVAILABLE => "NDI support could not be loaded",
         refusal::NDI_CPU_UNSUPPORTED => "the NDI runtime does not support this processor",
         refusal::WEBRTC_UNAVAILABLE => "GStreamer's WebRTC plugins are not installed",
+        // The reason names the file and why.
+        refusal::SETTINGS_UNREADABLE => reason
+            .trim_suffix(refusal::SETTINGS_UNREADABLE)
+            .trim_suffix(": "),
         _ => reason,
     }
 }

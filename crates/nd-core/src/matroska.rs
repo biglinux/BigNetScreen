@@ -56,6 +56,8 @@ const BLOCK_DURATION: u32 = 0x9B;
 const SUBTITLE_TRACK: u64 = 0x11;
 const VIDEO_TRACK: u64 = 0x01;
 const CUE_TIME: u32 = 0xB3;
+
+const DEFAULT_TIMESTAMP_SCALE: u64 = 1_000_000;
 /// The largest Tracks, SeekHead or Info element read whole.
 const MAX_HEADER_BYTES: u64 = 1 << 20;
 /// The largest Cues element read whole: a few hundred kilobytes for a film
@@ -81,13 +83,8 @@ pub(crate) fn subtitle_cues(file: &File, place: u32) -> Found<Vec<Cue>> {
     let tracks = reader.whole(leading.get(&TRACKS)?, MAX_HEADER_BYTES)?;
     let track = subtitle_track(&tracks, place)?;
     let scale = match leading.get(&INFO) {
-        Some(info) => {
-            let info = reader.whole(info, MAX_HEADER_BYTES)?;
-            children(&info)
-                .find(|(id, _)| *id == TIMESTAMP_SCALE)
-                .map_or(Some(1_000_000), |(_, value)| uint(value))?
-        }
-        None => 1_000_000,
+        Some(span) => timestamp_scale(&reader.whole(span, MAX_HEADER_BYTES)?)?,
+        None => DEFAULT_TIMESTAMP_SCALE,
     };
     let cues = reader.whole(leading.get(&CUES)?, MAX_CUES_BYTES)?;
     let positions = block_positions(&cues, track.number)?;
@@ -131,50 +128,21 @@ pub(crate) fn video_keyframes(file: &File, min_gap: u64) -> Found<(Vec<u64>, u64
     let reader = Reader { file };
     let (_, leading) = reader.segment()?;
     let tracks = reader.whole(leading.get(&TRACKS)?, MAX_HEADER_BYTES)?;
-    let video = children(&tracks)
-        .filter(|(id, _)| *id == TRACK_ENTRY)
-        .find(|(_, entry)| {
-            children(entry)
-                .find(|(id, _)| *id == TRACK_TYPE)
-                .and_then(|(_, value)| uint(value))
-                == Some(VIDEO_TRACK)
-        })?
-        .1;
-    let number = children(video)
-        .find(|(id, _)| *id == TRACK_NUMBER)
-        .and_then(|(_, value)| uint(value))?;
-    let info = reader.whole(leading.get(&INFO)?, MAX_HEADER_BYTES)?;
-    let scale = children(&info)
-        .find(|(id, _)| *id == TIMESTAMP_SCALE)
-        .map_or(Some(1_000_000), |(_, value)| uint(value))?;
-    let ticks = children(&info)
-        .find(|(id, _)| *id == DURATION)
-        .and_then(|(_, value)| float(value))?;
-    let duration = ticks * scale as f64;
+    let video = tracks_of_type(&tracks, VIDEO_TRACK).next()?;
+    let number = child_uint(video, TRACK_NUMBER)?;
+    let segment_info = reader.whole(leading.get(&INFO)?, MAX_HEADER_BYTES)?;
+    let scale = timestamp_scale(&segment_info)?;
+    let duration = float(child(&segment_info, DURATION)?)? * scale as f64;
     if !(duration.is_finite() && duration > 0.0 && duration < 1e18) {
         return None;
     }
     let cues = reader.whole(leading.get(&CUES)?, MAX_CUES_BYTES)?;
     let mut times: Vec<u64> = Vec::new();
     for (id, point) in children(&cues) {
-        if id != CUE_POINT {
+        if id != CUE_POINT || !lists_track(point, number) {
             continue;
         }
-        let listed = children(point)
-            .filter(|(id, _)| *id == CUE_TRACK_POSITIONS)
-            .any(|(_, position)| {
-                children(position)
-                    .find(|(id, _)| *id == CUE_TRACK)
-                    .and_then(|(_, value)| uint(value))
-                    == Some(number)
-            });
-        if !listed {
-            continue;
-        }
-        let time = children(point)
-            .find(|(id, _)| *id == CUE_TIME)
-            .and_then(|(_, value)| uint(value))?;
-        let time = time.checked_mul(scale)?;
+        let time = child_uint(point, CUE_TIME)?.checked_mul(scale)?;
         match times.last() {
             // Cues out of order are not ones to cut a film by.
             Some(&last) if time < last => return None,
@@ -246,8 +214,8 @@ impl Reader<'_> {
         if length > limit {
             return None;
         }
-        let data = self.bytes(span.start, length)?;
-        (data.len() as u64 == length).then_some(data)
+        let contents = self.bytes(span.start, length)?;
+        (contents.len() as u64 == length).then_some(contents)
     }
 
     /// Where the data of the file's segment lies, and its leading elements.
@@ -281,12 +249,8 @@ impl Reader<'_> {
                     if seek_id != SEEK {
                         continue;
                     }
-                    let target = children(seek)
-                        .find(|(id, _)| *id == SEEK_ID)
-                        .and_then(|(_, value)| element_id(value).map(|(id, _)| id));
-                    let position = children(seek)
-                        .find(|(id, _)| *id == SEEK_POSITION)
-                        .and_then(|(_, value)| uint(value));
+                    let target = child(seek, SEEK_ID).and_then(element_id).map(|(id, _)| id);
+                    let position = child_uint(seek, SEEK_POSITION);
                     if let (Some(target), Some(position)) = (target, position)
                         && let Some((id, span)) = segment
                             .checked_add(position)
@@ -326,15 +290,12 @@ impl Reader<'_> {
     /// The SimpleBlock or BlockGroup at `at`.
     fn block(&self, at: u64) -> Found<Block> {
         let (id, span) = self.element(at)?;
-        let data = self.whole(&span, MAX_BLOCK_BYTES)?;
+        let element = self.whole(&span, MAX_BLOCK_BYTES)?;
         match id {
-            SIMPLE_BLOCK => Block::parse(&data, None),
+            SIMPLE_BLOCK => Block::parse(&element, None),
             BLOCK_GROUP => {
-                let duration = children(&data)
-                    .find(|(id, _)| *id == BLOCK_DURATION)
-                    .and_then(|(_, value)| uint(value));
-                let (_, block) = children(&data).find(|(id, _)| *id == BLOCK)?;
-                Block::parse(block, duration)
+                let duration = child_uint(&element, BLOCK_DURATION);
+                Block::parse(child(&element, BLOCK)?, duration)
             }
             _ => None,
         }
@@ -403,62 +364,42 @@ impl Track {
 
 /// The `place`-th subtitle track, when it is text this reader decodes.
 fn subtitle_track(tracks: &[u8], place: u32) -> Found<Track> {
-    let entry = children(tracks)
-        .filter(|(id, _)| *id == TRACK_ENTRY)
-        .filter(|(_, entry)| {
-            children(entry)
-                .find(|(id, _)| *id == TRACK_TYPE)
-                .and_then(|(_, value)| uint(value))
-                == Some(SUBTITLE_TRACK)
-        })
-        .nth(usize::try_from(place).ok()?)?
-        .1;
-    let field = |wanted| {
-        children(entry)
-            .find(|(id, _)| *id == wanted)
-            .map(|(_, value)| value)
-    };
-    let number = uint(field(TRACK_NUMBER)?)?;
-    let codec = match std::str::from_utf8(field(CODEC_ID)?).ok()? {
+    let entry = tracks_of_type(tracks, SUBTITLE_TRACK).nth(usize::try_from(place).ok()?)?;
+    let codec = match std::str::from_utf8(child(entry, CODEC_ID)?).ok()? {
         "S_TEXT/UTF8" => Codec::Utf8,
         "S_TEXT/ASS" | "S_TEXT/SSA" | "S_ASS" | "S_SSA" => Codec::Ass,
         _ => return None,
     };
-    let compression = match field(CONTENT_ENCODINGS) {
-        None => Compression::None,
-        Some(encodings) => {
-            let mut encodings = children(encodings).filter(|(id, _)| *id == CONTENT_ENCODING);
-            let (_, encoding) = encodings.next()?;
-            if encodings.next().is_some() {
-                return None;
-            }
-            let kind = children(encoding)
-                .find(|(id, _)| *id == CONTENT_ENCODING_TYPE)
-                .map_or(Some(0), |(_, value)| uint(value))?;
-            let (_, compression) = children(encoding).find(|(id, _)| *id == CONTENT_COMPRESSION)?;
-            if kind != 0 {
-                return None;
-            }
-            let algorithm = children(compression)
-                .find(|(id, _)| *id == CONTENT_COMP_ALGO)
-                .map_or(Some(0), |(_, value)| uint(value))?;
-            match algorithm {
-                0 => Compression::Zlib,
-                3 => Compression::HeaderStripping(
-                    children(compression)
-                        .find(|(id, _)| *id == CONTENT_COMP_SETTINGS)
-                        .map(|(_, value)| value.to_vec())
-                        .unwrap_or_default(),
-                ),
-                _ => return None,
-            }
-        }
-    };
     Some(Track {
-        number,
+        number: child_uint(entry, TRACK_NUMBER)?,
         codec,
-        compression,
+        compression: child(entry, CONTENT_ENCODINGS)
+            .map_or(Some(Compression::None), compression)?,
     })
+}
+
+/// How a track's ContentEncodings pack its blocks, when it is the one way
+/// this reader undoes.
+fn compression(encodings: &[u8]) -> Found<Compression> {
+    let mut encodings = children(encodings).filter(|(id, _)| *id == CONTENT_ENCODING);
+    let (_, encoding) = encodings.next()?;
+    if encodings.next().is_some() {
+        return None;
+    }
+    let kind = child(encoding, CONTENT_ENCODING_TYPE).map_or(Some(0), uint)?;
+    if kind != 0 {
+        return None;
+    }
+    let compression = child(encoding, CONTENT_COMPRESSION)?;
+    match child(compression, CONTENT_COMP_ALGO).map_or(Some(0), uint)? {
+        0 => Some(Compression::Zlib),
+        3 => Some(Compression::HeaderStripping(
+            child(compression, CONTENT_COMP_SETTINGS)
+                .unwrap_or_default()
+                .to_vec(),
+        )),
+        _ => None,
+    }
 }
 
 /// Each indexed block of `track`: its cluster's place in the segment, its
@@ -474,18 +415,13 @@ fn block_positions(cues: &[u8], track: u64) -> Found<Vec<(u64, u64, Option<u64>)
             if id != CUE_TRACK_POSITIONS {
                 continue;
             }
-            let field = |wanted| {
-                children(position)
-                    .find(|(id, _)| *id == wanted)
-                    .and_then(|(_, value)| uint(value))
-            };
-            if field(CUE_TRACK) != Some(track) {
+            if child_uint(position, CUE_TRACK) != Some(track) {
                 continue;
             }
             positions.push((
-                field(CUE_CLUSTER_POSITION)?,
-                field(CUE_RELATIVE_POSITION)?,
-                field(CUE_DURATION),
+                child_uint(position, CUE_CLUSTER_POSITION)?,
+                child_uint(position, CUE_RELATIVE_POSITION)?,
+                child_uint(position, CUE_DURATION),
             ));
             if positions.len() > MAX_CUES {
                 return None;
@@ -495,6 +431,38 @@ fn block_positions(cues: &[u8], track: u64) -> Found<Vec<(u64, u64, Option<u64>)
     positions.sort_unstable();
     positions.dedup_by_key(|(cluster, relative, _)| (*cluster, *relative));
     (!positions.is_empty()).then_some(positions)
+}
+
+/// The entries of a Tracks element for tracks of this type, in file order.
+fn tracks_of_type(tracks: &[u8], track_type: u64) -> impl Iterator<Item = &[u8]> {
+    children(tracks)
+        .filter(move |(id, entry)| {
+            *id == TRACK_ENTRY && child_uint(entry, TRACK_TYPE) == Some(track_type)
+        })
+        .map(|(_, entry)| entry)
+}
+
+/// Whether a CuePoint names a place of this track.
+fn lists_track(point: &[u8], number: u64) -> bool {
+    children(point).any(|(id, position)| {
+        id == CUE_TRACK_POSITIONS && child_uint(position, CUE_TRACK) == Some(number)
+    })
+}
+
+/// The nanoseconds of one tick, from the segment's Info element.
+fn timestamp_scale(segment_info: &[u8]) -> Found<u64> {
+    child(segment_info, TIMESTAMP_SCALE).map_or(Some(DEFAULT_TIMESTAMP_SCALE), uint)
+}
+
+/// The data of the first child element with this id.
+fn child(parent: &[u8], wanted: u32) -> Option<&[u8]> {
+    children(parent)
+        .find(|(id, _)| *id == wanted)
+        .map(|(_, value)| value)
+}
+
+fn child_uint(parent: &[u8], wanted: u32) -> Option<u64> {
+    child(parent, wanted).and_then(uint)
 }
 
 /// The child elements of an element's data, stopping at the first that does
@@ -580,4 +548,260 @@ fn inflate(data: &[u8]) -> Found<Vec<u8>> {
     }
     out.truncate(written);
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::subtitles::cues::Cue;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const SECOND: u64 = 1_000_000_000;
+
+    /// An element (RFC 8794): its id, a four-byte size and its contents.
+    fn element(id: u32, body: &[u8]) -> Vec<u8> {
+        let mut id = &id.to_be_bytes()[..];
+        while let [0, rest @ ..] = id {
+            id = rest;
+        }
+        let size = 0x1000_0000 | u32::try_from(body.len()).expect("a small element");
+        [id, &size.to_be_bytes(), body].concat()
+    }
+
+    fn uint_element(id: u32, value: u64) -> Vec<u8> {
+        element(id, &value.to_be_bytes())
+    }
+
+    fn cue_point(time: u64, track: u64, cluster: u64) -> Vec<u8> {
+        let place = [
+            uint_element(CUE_TRACK, track),
+            uint_element(CUE_CLUSTER_POSITION, cluster),
+            // Past the cluster's timestamp.
+            uint_element(CUE_RELATIVE_POSITION, 13),
+        ];
+        let place = element(CUE_TRACK_POSITIONS, &place.concat());
+        element(CUE_POINT, &[uint_element(CUE_TIME, time), place].concat())
+    }
+
+    /// One way of packing a track's blocks.
+    fn encoding(kind: u64, algorithm: u64) -> Vec<u8> {
+        let algorithm = uint_element(CONTENT_COMP_ALGO, algorithm);
+        let packing = [
+            uint_element(CONTENT_ENCODING_TYPE, kind),
+            element(CONTENT_COMPRESSION, &algorithm),
+        ];
+        element(CONTENT_ENCODING, &packing.concat())
+    }
+
+    /// A film of milliseconds with its picture in track 1 and one line of
+    /// text in track 2, at one second.
+    struct Film {
+        ebml: u32,
+        segment: u32,
+        padding: usize,
+        duration: f64,
+        key_frames: Vec<u64>,
+        codec: &'static str,
+        encodings: Vec<u8>,
+        points: usize,
+        block_track: u8,
+        block_flags: u8,
+        line: Vec<u8>,
+    }
+
+    /// What is wrong with a film, and how to make it so.
+    type Change = (&'static str, fn(&mut Film));
+
+    impl Default for Film {
+        fn default() -> Self {
+            Self {
+                ebml: EBML,
+                segment: SEGMENT,
+                padding: 0,
+                duration: 3000.0,
+                key_frames: vec![0, 1000, 2000],
+                codec: "S_TEXT/UTF8",
+                encodings: Vec::new(),
+                points: 1,
+                block_track: 2,
+                block_flags: 0,
+                line: b"line".to_vec(),
+            }
+        }
+    }
+
+    impl Film {
+        fn cues(&self, cluster: u64) -> Vec<u8> {
+            let pictures = self.key_frames.iter().map(|time| cue_point(*time, 1, 0));
+            let lines = std::iter::repeat_n(cue_point(1000, 2, cluster), self.points);
+            element(CUES, &pictures.chain(lines).collect::<Vec<_>>().concat())
+        }
+
+        fn bytes(&self) -> Vec<u8> {
+            let picture = [
+                uint_element(TRACK_NUMBER, 1),
+                uint_element(TRACK_TYPE, VIDEO_TRACK),
+            ];
+            let mut text = vec![
+                uint_element(TRACK_NUMBER, 2),
+                uint_element(TRACK_TYPE, SUBTITLE_TRACK),
+                element(CODEC_ID, self.codec.as_bytes()),
+            ];
+            if !self.encodings.is_empty() {
+                text.push(element(CONTENT_ENCODINGS, &self.encodings));
+            }
+            let tracks = [
+                element(TRACK_ENTRY, &picture.concat()),
+                element(TRACK_ENTRY, &text.concat()),
+            ];
+            let head = [
+                element(VOID, &[]).repeat(self.padding),
+                element(INFO, &element(DURATION, &self.duration.to_be_bytes())),
+                element(TRACKS, &tracks.concat()),
+            ]
+            .concat();
+            // The Cues are as long wherever they point.
+            let cluster_at: usize = [&head, &self.cues(0)].iter().map(|part| part.len()).sum();
+            let header = [0x80 | self.block_track, 0, 0, self.block_flags];
+            let block = element(SIMPLE_BLOCK, &[&header[..], &self.line].concat());
+            let cluster = [uint_element(CLUSTER_TIMESTAMP, 1000), block].concat();
+            let segment = [
+                head,
+                self.cues(cluster_at as u64),
+                element(0x1F43_B675, &cluster),
+            ];
+            [
+                element(self.ebml, &[]),
+                element(self.segment, &segment.concat()),
+            ]
+            .concat()
+        }
+
+        fn read<T>(&self, reader: impl Fn(&File) -> T) -> T {
+            read_bytes(&self.bytes(), reader)
+        }
+    }
+
+    fn read_bytes<T>(film: &[u8], reader: impl Fn(&File) -> T) -> T {
+        static FILMS: AtomicUsize = AtomicUsize::new(0);
+        let film_number = FILMS.fetch_add(1, Ordering::Relaxed);
+        let name = format!("nd-matroska-{}-{film_number}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        std::fs::write(&path, film).expect("the film is written");
+        let read = reader(&File::open(&path).expect("it opens"));
+        std::fs::remove_file(&path).expect("it goes");
+        read
+    }
+
+    fn zlib(text: &[u8]) -> Vec<u8> {
+        use gio::prelude::*;
+        let mut packed = vec![0; 256];
+        let (_, _, written) = gio::ZlibCompressor::new(gio::ZlibCompressorFormat::Zlib, -1)
+            .convert(text, &mut packed, gio::ConverterFlags::INPUT_AT_END)
+            .expect("it packs");
+        packed.truncate(written);
+        packed
+    }
+
+    /// A film whose lines are packed with zlib.
+    fn packed() -> Film {
+        Film {
+            encodings: encoding(0, 0),
+            line: zlib(b"line"),
+            ..Film::default()
+        }
+    }
+
+    fn lines(film: &Film) -> Option<Vec<Cue>> {
+        film.read(|file| subtitle_cues(file, 0))
+    }
+
+    #[test]
+    fn unreadable_subtitle_track_refused() {
+        let expected = Cue {
+            start: SECOND,
+            end: None,
+            text: "line".into(),
+        };
+        assert_eq!(lines(&Film::default()), Some(vec![expected]));
+        let refused: [Change; 7] = [
+            ("not EBML", |film| film.ebml = VOID),
+            ("no segment", |film| film.segment = VOID),
+            ("too much before", |film| {
+                film.padding = MAX_LEADING_ELEMENTS
+            }),
+            ("pictures", |film| film.codec = "S_VOBSUB"),
+            ("other track", |film| film.block_track = 1),
+            ("laced", |film| film.block_flags = 0x02),
+            ("too many lines", |film| film.points = MAX_CUES + 1),
+        ];
+        for (why, change) in refused {
+            let mut film = Film::default();
+            change(&mut film);
+            assert_eq!(lines(&film), None, "{why}");
+        }
+        let mut truncated = Film::default().bytes();
+        truncated.pop();
+        let read = read_bytes(&truncated, |file| subtitle_cues(file, 0));
+        assert_eq!(read, None);
+    }
+
+    #[test]
+    fn unreadable_packing_refused() {
+        assert_eq!(lines(&packed()), lines(&Film::default()));
+        let refused: [Change; 4] = [
+            ("encrypted", |film| film.encodings = encoding(1, 0)),
+            ("bzip2", |film| film.encodings = encoding(0, 1)),
+            ("packed twice", |film| {
+                film.encodings = encoding(0, 0).repeat(2)
+            }),
+            ("half a frame", |film| film.line.truncate(4)),
+        ];
+        for (why, change) in refused {
+            let mut film = packed();
+            change(&mut film);
+            assert_eq!(lines(&film), None, "{why}");
+        }
+    }
+
+    #[test]
+    fn unusable_key_frames_refused() {
+        let key_frames =
+            |film: &Film, gap: u64| film.read(|file| video_keyframes(file, gap * SECOND));
+        let film = Film::default();
+        assert_eq!(
+            key_frames(&film, 0),
+            Some((vec![0, SECOND, 2 * SECOND], 3 * SECOND))
+        );
+        assert_eq!(
+            key_frames(&film, 2),
+            Some((vec![0, 2 * SECOND], 3 * SECOND))
+        );
+        let refused: [Change; 7] = [
+            ("none", |film| film.key_frames = vec![]),
+            ("out of order", |film| film.key_frames = vec![0, 2000, 1000]),
+            ("too many", |film| {
+                film.key_frames = (0..=MAX_KEYFRAMES as u64).collect()
+            }),
+            ("no duration", |film| film.duration = 0.0),
+            ("negative", |film| film.duration = -1.0),
+            ("unknown", |film| film.duration = f64::NAN),
+            ("past counting", |film| film.duration = 1e12),
+        ];
+        for (why, change) in refused {
+            let mut film = Film::default();
+            change(&mut film);
+            assert_eq!(key_frames(&film, 0), None, "{why}");
+        }
+    }
+
+    /// RFC 8794: an id of a Matroska file takes at most four bytes, a size at
+    /// most eight.
+    #[test]
+    fn overlong_lengths_refused() {
+        assert_eq!(element_id(&[0x10, 0, 0, 1]), Some((0x1000_0001, 4)));
+        assert_eq!(element_id(&[0x08, 0, 0, 0, 1]), None);
+        assert_eq!(vint(&[0x01, 0, 0, 0, 0, 0, 0, 5]), Some((Some(5), 8)));
+        assert_eq!(vint(&[0x00, 0, 0, 0, 0, 0, 0, 0, 5]), None);
+    }
 }
