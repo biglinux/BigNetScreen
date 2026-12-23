@@ -574,6 +574,7 @@ mod tests {
         assert!(caps.best_mode().is_none(), "there is no progressive mode");
         let limit = (1920, 1080);
         assert_eq!(caps.preferred_mode(limit, limit, 60), None);
+        assert_eq!(caps.best_mode_for(limit, limit), None);
     }
 
     #[test]

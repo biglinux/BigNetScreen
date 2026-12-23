@@ -14,7 +14,7 @@ A portal can announce compositor coordinates instead of physical pixels. A 2560�
 
 The DLNA path negotiates `VideoTarget::UpTo` against the actual video caps. The preference is a ceiling: a smaller source stays smaller, and a larger one is scaled within that ceiling. The conservative default is 1080p; an explicit higher preference is allowed. This is sender policy, not a mode negotiated with the television. The frame-rate setting is likewise an encoding target, not confirmation of the TV's displayed frame rate.
 
-Capture starts on the receiver's first valid GET so its first keyframe is retained. Before then, the actual resolution is unknown. The optional DIDL-Lite `res@resolution` attribute is omitted rather than populated with logical coordinates or a guessed ceiling. The bitstream carries the encoded dimensions. Once caps arrive, the session publishes them and updates the encoder/multiplex rate where the encoder supports live changes. A slow handshake must not miss this update or put a streaming session back into “preparing”.
+Capture runs before the renderer is handed the URL, and the renderer starts at the latest key frame. The size it settles on follows the source's actual caps, which a portal can still change. The optional DIDL-Lite `res@resolution` attribute is omitted rather than populated with logical coordinates or a guessed ceiling. The bitstream carries the encoded dimensions. Once caps arrive, the session publishes them and updates the encoder/multiplex rate where the encoder supports live changes. A slow handshake must not miss this update or put a streaming session back into “preparing”.
 
 ## What determines delay
 

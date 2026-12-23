@@ -39,8 +39,8 @@ pub use neighbours::peers_on_link;
 /// source with its RTSP server on port 7236.
 ///
 /// Subelement 0 (Device Information), length 6:
-/// `0x0090` = source, session available, preferring Wi-Fi Direct over a
-/// tunnelled link; `0x1c44` = 7236 (the RTSP port);
+/// `0x0090` = source, session available (`0x0010`), with
+/// the preferred connectivity bit (`0x0080`); `0x1c44` = 7236 (the RTSP port);
 /// `0x00c8` = 200 (the declared maximum throughput, in Mbps).
 const WFD_SOURCE_IES: &[u8] = &[0x00, 0x00, 0x06, 0x00, 0x90, 0x1c, 0x44, 0x00, 0xc8];
 
