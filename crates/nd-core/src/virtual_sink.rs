@@ -130,7 +130,7 @@ pub async fn exists() -> Result<bool> {
     Ok(module_index().await?.is_some())
 }
 
-/// Makes sure the card exists. Doing it twice is not an error.
+/// Makes sure the card exists, waiting for another service to let go of it.
 ///
 /// # Errors
 ///
@@ -138,19 +138,30 @@ pub async fn exists() -> Result<bool> {
 /// card, or another service keeps it.
 pub async fn ensure() -> Result<()> {
     let deadline = tokio::time::Instant::now() + HANDOVER_TIMEOUT;
-    let _card = loop {
-        if let Some(card) = own_card().await? {
-            break card;
-        }
+    while !ensure_if_free().await? {
         if tokio::time::Instant::now() >= deadline {
             return Err(NdError::Audio(
                 "another BigNetScreen service has the sound card".into(),
             ));
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Ok(())
+}
+
+/// Makes sure the card exists, or answers `false` at once while another service
+/// has it. Doing it twice is not an error.
+///
+/// # Errors
+///
+/// [`NdError::Audio`] when the sound server does not answer or refuses the
+/// card.
+pub async fn ensure_if_free() -> Result<bool> {
+    let Some(_card) = own_card().await? else {
+        return Ok(false);
     };
     if exists().await? {
-        return Ok(());
+        return Ok(true);
     }
     // The quotes are part of the value `pactl` parses, not shell syntax: it
     // joins its arguments with spaces, so the property list needs its own.
@@ -167,7 +178,7 @@ pub async fn ensure() -> Result<()> {
     ])
     .await?;
     tracing::info!(sink = SINK_NAME, "virtual sound card created");
-    Ok(())
+    Ok(true)
 }
 
 /// Removes the card. Removing one that is not there, or that another service
