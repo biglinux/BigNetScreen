@@ -303,11 +303,15 @@ async fn serve_receiver(
     // point of view, and what its delay is measured from.
     let started_at = OnceLock::new();
     let playing = stream.guard.pipeline().clone();
+    let control = stream.control.clone();
     let serve = server.serve(
         stream.sink.clone(),
         || {
             let _ = started_at.set(Instant::now());
             status.set(SinkState::Streaming);
+            if let Some(control) = &control {
+                control.receiver_reads();
+            }
             playing
                 .set_state(gst::State::Playing)
                 .map(|_| ())

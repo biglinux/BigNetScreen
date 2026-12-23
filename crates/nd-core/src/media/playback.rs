@@ -62,6 +62,9 @@ pub struct FilePlaybackControl {
     keeps_timeline: Arc<AtomicBool>,
     /// The pause or resume last asked for since [`Self::attach`].
     pause_asked: Arc<AtomicBool>,
+    /// The session holds the pipeline until a receiver reads the stream, so a
+    /// pause or resume is only noted.
+    awaits_receiver: Arc<AtomicBool>,
     subtitle_style: Arc<crate::subtitles::SubtitleStyle>,
 }
 
@@ -79,6 +82,7 @@ impl FilePlaybackControl {
         self.watch_end(pipeline);
         self.keeps_timeline.store(false, Ordering::Relaxed);
         self.pause_asked.store(false, Ordering::Relaxed);
+        self.awaits_receiver.store(false, Ordering::Relaxed);
         self.pipeline
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -155,9 +159,10 @@ impl FilePlaybackControl {
         }
     }
 
-    /// Attaches to `pipeline` and, given a start, applies it on a worker
-    /// before a receiver can consume any buffers. `Ok(false)` when `cancel`
-    /// fired first; the pipeline is then stopped.
+    /// Attaches to `pipeline`, held until [`Self::receiver_reads`], and, given
+    /// a start, applies it on a worker before a receiver can consume any
+    /// buffers. `Ok(false)` when `cancel` fired first; the pipeline is then
+    /// stopped.
     ///
     /// # Errors
     ///
@@ -169,6 +174,7 @@ impl FilePlaybackControl {
         cancel: &mut tokio::sync::watch::Receiver<bool>,
     ) -> crate::Result<bool> {
         self.attach(pipeline);
+        self.awaits_receiver.store(true, Ordering::Relaxed);
         let Some(start) = start else {
             return Ok(true);
         };
@@ -185,6 +191,11 @@ impl FilePlaybackControl {
                 Ok(false)
             }
         }
+    }
+
+    /// Says that the session is about to start the pipeline for its receiver.
+    pub fn receiver_reads(&self) {
+        self.awaits_receiver.store(false, Ordering::Relaxed);
     }
 
     /// Prepare on a worker before a receiver can consume any buffers. A stream
@@ -248,7 +259,11 @@ impl FilePlaybackControl {
             return PlaybackState::default();
         }
         PlaybackState {
-            paused: pipeline.current_state() == gst::State::Paused,
+            paused: if self.awaits_receiver.load(Ordering::Relaxed) {
+                self.pause_asked.load(Ordering::Relaxed)
+            } else {
+                pipeline.current_state() == gst::State::Paused
+            },
             seconds: played_position(&pipeline)
                 .or_else(|| decoder.query_position::<gst::ClockTime>())
                 .map(|v| v.seconds_f64())
@@ -324,6 +339,9 @@ impl FilePlaybackControl {
 
     fn ask_paused(&self, pipeline: &gst::Pipeline, paused: bool) -> crate::Result<()> {
         self.pause_asked.store(paused, Ordering::Relaxed);
+        if self.awaits_receiver.load(Ordering::Relaxed) {
+            return Ok(());
+        }
         set_paused(pipeline, paused)
     }
 

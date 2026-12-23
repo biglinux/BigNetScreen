@@ -593,10 +593,10 @@ fn frame_on_a_bound_plays_once() {
         film.display(),
     ));
     let plan = RemuxPlan::new(&film, Some(0)).expect("an H.264 film has a plan");
-    let sound_pass = SoundPass::default();
+    // Each from a run of its own, as after a seek.
     let [before, after] = [2, 3].map(|index| {
         let cut = plan
-            .segment(&film, index, &sound_pass, &AtomicBool::new(false))
+            .segment(&film, index, &SoundPass::default(), &AtomicBool::new(false))
             .unwrap();
         pes_times(&cut, 0xC0)
     });
