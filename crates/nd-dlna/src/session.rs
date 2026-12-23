@@ -24,6 +24,7 @@ use gst::prelude::*;
 use gstreamer as gst;
 
 use nd_core::capture::CaptureSource;
+use nd_core::media::FilePlaybackControl;
 use nd_core::pipeline::{self, PipelineGuard, StreamConfig, TS_HTTP_SINK_NAME};
 use nd_core::sink::{SinkState, SinkStatus, StreamLink};
 use nd_core::stream_server::{DLNA_FILE_MEDIA, DLNA_MEDIA, MediaType, StreamServer};
@@ -144,6 +145,10 @@ async fn stream(
         &mut events,
         &mut cancel,
         control,
+        source
+            .media
+            .as_ref()
+            .and_then(|media| media.control.as_ref()),
         status,
         cfg,
     ))
@@ -205,12 +210,17 @@ fn stream_description(source: &CaptureSource, cfg: &StreamConfig) -> String {
 /// `errorCode 716, Resource not found`). Handshaking first and serving
 /// afterwards leaves that connection unaccepted: the SOAP call times out and
 /// the session fails with a network error.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the session's own inputs, passed through once"
+)]
 async fn serve_until_over(
     server: &StreamServer,
     gst_pipeline: &gst::Pipeline,
     events: &mut pipeline::PipelineEvents,
     cancel: &mut tokio::sync::watch::Receiver<bool>,
     control: &Service,
+    mut playback: Option<&FilePlaybackControl>,
     status: &SinkStatus,
     mut cfg: StreamConfig,
 ) -> Result<()> {
@@ -326,6 +336,9 @@ async fn serve_until_over(
                     || !futures::future::FusedFuture::is_terminated(&*telling)
                 {
                     continue;
+                }
+                if let Some(playback) = playback.take() {
+                    playback.restore_pause().await?;
                 }
                 let paused = heading_for_pause(gst_pipeline);
                 if paused == paused_here.load(Ordering::SeqCst) {

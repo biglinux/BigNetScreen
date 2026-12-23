@@ -2,7 +2,7 @@ use std::sync::{Arc, OnceLock};
 
 use super::*;
 use nd_core::capture::MediaPlayback;
-use nd_core::media::{FilePlaybackControl, MediaCommand, PlaybackStart};
+use nd_core::media::{MediaCommand, PlaybackStart};
 use nd_core::settings::Settings;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -337,6 +337,48 @@ async fn delayed_get_reports_actual_pixels() {
         &["Stop"],
     ];
     assert_eq!(asked, expected.concat());
+}
+
+/// The person may pause a resumed film before the renderer fetches it.
+#[tokio::test]
+async fn early_pause_reaches_the_renderer() {
+    let screening = Screening::of("early", 8).await;
+    let playback = FilePlaybackControl::default();
+    let start = PlaybackStart {
+        seconds: 1.0,
+        paused: false,
+        volume: 1.0,
+        muted: false,
+        height: 0,
+    };
+    let (cancel, cancelled) = tokio::sync::watch::channel(false);
+    let renderer = async {
+        let mut asked = Vec::new();
+        while asked.len() < 2 || asked.last().is_some_and(|last| last != "Stop") {
+            let (mut socket, headers, body) = next_request(&screening.listener).await;
+            let action = action(&headers);
+            match action {
+                "SetAVTransportURI" => {
+                    playback.command(&MediaCommand::SetPaused(true)).unwrap();
+                    watch(fetch(&body).await);
+                }
+                "Pause" => cancel.send(true).unwrap(),
+                _ => {}
+            }
+            answer(&mut socket, "200 OK", "").await;
+            if action != "GetTransportInfo" {
+                asked.push(action.to_string());
+            }
+        }
+        asked
+    };
+    let watched = Some((playback.clone(), start));
+    let status = SinkStatus::new();
+    let asked = screening.show(watched, &status, cancelled, renderer).await;
+    assert_eq!(
+        asked,
+        ["Stop", "SetAVTransportURI", "Play", "Pause", "Stop"]
+    );
 }
 
 /// Fetches inside `SetAVTransportURI`, more than two seconds in: the caps must

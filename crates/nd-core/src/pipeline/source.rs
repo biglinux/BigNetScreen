@@ -47,10 +47,11 @@ pub const FILE_SUBTITLES_NAME: &str = "file-subtitles";
 /// The parser of a subtitle file read beside the video, which a seek moves
 /// with the decoder.
 pub const FILE_SUBTITLE_PARSER_NAME: &str = "file-subtitle-parser";
-/// The subtitle formats the file decoder hands out: text, and the pictures
-/// of DVD, DVB and Blu-ray subtitles.
-const SUBTITLE_CAPS: &str =
-    "capsfilter caps=\"text/x-raw; subpicture/x-dvd; subpicture/x-dvb; subpicture/x-pgs\"";
+/// The subtitle formats the file decoder hands out: text, the pictures of DVD,
+/// DVB and Blu-ray subtitles, and closed captions, which are not drawn but have
+/// a place among the tracks.
+const SUBTITLE_CAPS: &str = "capsfilter caps=\"text/x-raw; subpicture/x-dvd; \
+     subpicture/x-dvb; subpicture/x-pgs; closedcaption/x-cea-608; closedcaption/x-cea-708\"";
 
 /// Pins the captured frames to square pixels.
 ///

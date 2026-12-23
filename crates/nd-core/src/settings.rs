@@ -285,8 +285,8 @@ impl Settings {
     }
 
     /// Takes the setting `key` from `value`, a number brought within its bounds.
-    /// `None`, with nothing changed, when there is no such setting or it takes
-    /// no such value.
+    /// `None` when there is no such setting or it takes no such value, which
+    /// changes nothing but the sound: that is then the least it can be.
     fn read_key(&mut self, key: &str, value: &str) -> Option<()> {
         match key {
             "protocol" => self.protocol = Protocol::parse(value)?,
@@ -295,9 +295,16 @@ impl Settings {
             "custom_height" => self.custom_height = valid_dimension(value.parse().ok()?),
             "fps" => self.fps = value.parse::<u32>().ok()?.clamp(1, 60),
             "hardware_encoding" => self.hardware_encoding = value.parse().ok()?,
-            // What is not understood sends less sound, never more.
-            "system_audio" => self.system_audio = value.parse().unwrap_or(false),
-            "virtual_audio" => self.virtual_audio = value.parse().unwrap_or(true),
+            "system_audio" => {
+                let sent = value.parse().ok();
+                self.system_audio = sent.unwrap_or(false);
+                sent?;
+            }
+            "virtual_audio" => {
+                let apart = value.parse().ok();
+                self.virtual_audio = apart.unwrap_or(true);
+                apart?;
+            }
             "microphone" => self.microphone = value.parse().ok()?,
             "mic_volume" => self.mic_volume = value.parse::<u32>().ok()?.min(100) as u8,
             "auto_discovery" => self.auto_discovery = value.parse().ok()?,

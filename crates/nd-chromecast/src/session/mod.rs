@@ -318,7 +318,7 @@ async fn serve_receiver(
 
     let followed = tokio::select! {
         result = serve => result.map(|()| Some(Held::Ours)),
-        followed = follow_stream(channel, app, &mut stream.events, &mut media, drain, &started_at) => {
+        followed = follow_stream(channel, app, &mut stream.events, stream.control.as_ref(), &mut media, drain, &started_at) => {
             followed
         }
         () = first_client_missing(&started_at) => Err(NdError::Protocol(format!(
@@ -358,6 +358,7 @@ async fn follow_stream(
     channel: &CastChannel,
     app: &LaunchedApp,
     events: &mut pipeline::PipelineEvents,
+    mut control: Option<&FilePlaybackControl>,
     media: &mut LoadedStream,
     mut drain: Option<&mut BufferDrain>,
     started: &OnceLock<Instant>,
@@ -374,8 +375,13 @@ async fn follow_stream(
                 return ended.map(|()| drain.is_some().then_some(Held::Ours));
             }
             event = channel.next_event() => {
+                let plays = started.get().is_some()
+                    && event.as_ref().and_then(player_state) == Some("PLAYING");
                 if let Some(outcome) = receiver_event(event, app, media, drain.as_deref_mut()) {
                     return outcome.map(Some);
+                }
+                if plays && let Some(control) = control.take() {
+                    control.restore_pause().await?;
                 }
             }
             _ = probe.tick(), if drain.is_some() => {
@@ -486,13 +492,7 @@ async fn play_out(
             if event.closes(app) {
                 return Some(Held::Ours);
             }
-            let idle = event.namespace == NS_MEDIA
-                && event
-                    .payload
-                    .pointer("/status/0/playerState")
-                    .and_then(Value::as_str)
-                    == Some("IDLE");
-            if idle {
+            if player_state(&event) == Some("IDLE") {
                 break;
             }
         }
@@ -504,6 +504,12 @@ async fn play_out(
             tracing::debug!("the receiver did not say it had finished the file");
             None
         })
+}
+
+/// What the receiver says its player is doing.
+fn player_state(event: &CastEvent) -> Option<&str> {
+    let state = event.payload.pointer("/status/0/playerState")?;
+    (event.namespace == NS_MEDIA).then(|| state.as_str())?
 }
 
 /// What a message from the receiver means for the session: `Some` ends it.

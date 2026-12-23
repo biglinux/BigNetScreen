@@ -402,6 +402,23 @@ mod tests {
         }
     }
 
+    /// The place of a track is the demuxer's, which counts DVD pictures and
+    /// closed captions among the subtitles.
+    #[test]
+    fn picture_track_keeps_its_place() {
+        let whole = std::fs::read(fixture("subtitles.mp4")).unwrap();
+        let handler = whole.windows(4).position(|kind| kind == b"sbtl").unwrap();
+        let path = std::env::temp_dir().join(format!("nd-pictures-{}", std::process::id()));
+        for kind in [b"subp", b"clcp"] {
+            let mut film = whole.clone();
+            film[handler..handler + 4].copy_from_slice(kind);
+            std::fs::write(&path, film).unwrap();
+            let read = embedded_webvtt(&path, 0, &AtomicBool::new(false));
+            assert_eq!(read.unwrap(), OTHER_TRACK);
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
+
     /// GStreamer's Matroska muxer indexes no subtitle blocks: the whole file
     /// is read, with the same lines.
     #[test]
@@ -483,6 +500,11 @@ mod tests {
             assert!(matches!(read(&prose), Err(NdError::Gst(_))));
         }
         assert!(webvtt(&prose).is_err());
+        let long = scratch.join("long.srt");
+        std::fs::write(&long, "1\n00:00:00,000 --> 00:00:01,000\nline\n\n").unwrap();
+        let file = std::fs::File::options().write(true).open(&long).unwrap();
+        file.set_len(MAX_SUBTITLE_BYTES + 1).unwrap();
+        assert!(matches!(webvtt(&long), Err(NdError::Unsupported(_))));
         let fifo = scratch.join("film.mkv");
         let made = std::process::Command::new("mkfifo").arg(&fifo).status();
         assert!(made.unwrap().success());

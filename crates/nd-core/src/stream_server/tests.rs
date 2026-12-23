@@ -245,7 +245,8 @@ async fn stalled_reader_hits_queue_bound() {
 /// `multisocketsink` leaves a removed client's socket open.
 #[tokio::test]
 async fn removed_receiver_socket_is_closed() {
-    let (guard, sink) = ready("fakesrc is-live=true ! multisocketsink name=out sync=false");
+    let (guard, sink) =
+        ready("fakesrc is-live=true sizetype=fixed ! multisocketsink name=out sync=false");
     let _slow = watch_clients(&sink, Arc::default());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut client = TcpStream::connect(listener.local_addr().unwrap())
