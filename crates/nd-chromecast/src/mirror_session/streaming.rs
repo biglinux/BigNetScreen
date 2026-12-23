@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 use gst::prelude::*;
 use gstreamer as gst;
 
+use nd_core::media::FilePlaybackControl;
 use nd_core::pacing::BurstPacer;
 use nd_core::pipeline::{self, MIRROR_AUDIO_SINK, MIRROR_VIDEO_SINK, StreamConfig};
 use nd_core::sink::{SinkState, SinkStatus};
@@ -254,13 +255,19 @@ fn start_workers(
 /// or a failure in any thread. The threads stay in `workers`.
 ///
 /// The pipeline arrives built and running: its negotiated size is what the
-/// OFFER was written from.
+/// OFFER was written from. A file paused meanwhile, through `controls`, shows
+/// its first picture and stays there.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the session's own inputs, passed through once"
+)]
 pub(super) async fn stream(
     cfg: &StreamConfig,
     workers: &mut StreamWorkers,
     events: pipeline::PipelineEvents,
     session: &Negotiated,
     playback: mirror::Playback,
+    controls: Option<&FilePlaybackControl>,
     status: &SinkStatus,
     cancel: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<()> {
@@ -310,22 +317,28 @@ pub(super) async fn stream(
         ended = &mut outcome => return ended,
         _ = picture_shown.wait_for(|shown| *shown) => status.set(SinkState::Streaming),
     }
+    if let Some(controls) = controls {
+        controls.restore_pause().await?;
+    }
     outcome.await
 }
 
-/// Waits for the first of: a thread's outcome, a pipeline error or end of
-/// stream, or cancellation.
+/// Waits for the first of: a thread's outcome, a pipeline error, or
+/// cancellation. At the end of the stream the threads still have the receiver
+/// to wait for.
 async fn outcome(
-    finished: tokio::sync::oneshot::Receiver<Result<()>>,
+    mut finished: tokio::sync::oneshot::Receiver<Result<()>>,
     mut events: pipeline::PipelineEvents,
     cancel: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<()> {
-    tokio::select! {
-        result = finished => result.unwrap_or_else(|_| {
-            Err(NdError::Gst("Cast workers exited without a completion status".into()))
-        }),
-        ended = pipeline_end(&mut events) => ended,
-        _ = cancel.changed() => Ok(()),
+    loop {
+        tokio::select! {
+            result = &mut finished => return result.unwrap_or_else(|_| {
+                Err(NdError::Gst("Cast workers exited without a completion status".into()))
+            }),
+            ended = pipeline_end(&mut events) => ended?,
+            _ = cancel.changed() => return Ok(()),
+        }
     }
 }
 
@@ -367,6 +380,21 @@ mod tests {
             .unwrap()
             .timed_pop_filtered(gst::ClockTime::from_seconds(5), &[gst::MessageType::Eos]);
         assert!(ended.is_some(), "the sound stalled the pipeline");
+    }
+
+    /// The pipeline ends before the receiver has shown all of it.
+    #[tokio::test]
+    async fn end_of_stream_waits_for_the_tracks() {
+        let (signals, finished) = tokio::sync::oneshot::channel();
+        let (mut bus, events) = futures::channel::mpsc::channel(1);
+        let (_stop, mut cancel) = tokio::sync::watch::channel(false);
+        bus.try_send(pipeline::PipelineEvent::Eos).unwrap();
+        let ended = outcome(finished, events, &mut cancel);
+        tokio::pin!(ended);
+        let early = tokio::time::timeout(Duration::from_millis(50), &mut ended).await;
+        assert!(early.is_err(), "{early:?}");
+        signals.send(Ok(())).unwrap();
+        ended.await.unwrap();
     }
 
     fn rx_threads() -> usize {
@@ -426,6 +454,7 @@ mod tests {
             events,
             &negotiated,
             mirror::Playback::Chromium,
+            None,
             &SinkStatus::new(),
             &mut rx,
         )

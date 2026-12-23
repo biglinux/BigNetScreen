@@ -384,7 +384,10 @@ mod tests {
     #[test]
     fn rejects_a_refused_offer() {
         let payload = json!({"type": "ANSWER", "seqNum": 1, "result": "error"});
-        assert!(parse_answer(&payload, 1).is_err());
+        assert!(matches!(
+            parse_answer(&payload, 1),
+            Err(NdError::Unsupported(_))
+        ));
     }
 
     #[test]
