@@ -55,3 +55,13 @@ ffmpeg -f lavfi -i color=black:s=64x64:r=5:d=5,noise=alls=20:allf=t \
   -g 25 -keyint_min 25 -sc_threshold 0 -bf 2 -bitexact -fflags +bitexact \
   uneven-clusters.mkv
 ```
+
+`ticks-44100.dts` is a second and a half of DTS at 44.1 kHz with a tick at its
+start and one second later, in packets of 512 samples. Regenerate it with:
+
+```sh
+gst-launch-1.0 audiotestsrc wave=ticks num-buffers=130 samplesperbuffer=512 \
+  ! audio/x-raw,format=S16LE,rate=44100,channels=1 ! wavenc \
+  ! filesink location=ticks.wav
+ffmpeg -i ticks.wav -strict -2 -c:a dca -b:a 192k -bitexact ticks-44100.dts
+```
