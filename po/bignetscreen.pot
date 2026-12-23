@@ -32,7 +32,7 @@ msgstr ""
 msgid "A window"
 msgstr ""
 
-#: crates/nd-gui/src/app/mod.rs:744
+#: crates/nd-gui/src/app/mod.rs:777
 msgid "About BigNetScreen"
 msgstr ""
 
@@ -168,7 +168,7 @@ msgstr ""
 msgid "Connecting to the sharing service…"
 msgstr ""
 
-#: crates/nd-gui/src/app/mod.rs:338 crates/nd-gui/src/app/session.rs:125 crates/nd-gui/src/app/wording.rs:28 crates/nd-gui/src/app/wording.rs:156 crates/nd-gui/src/pages/mod.rs:169
+#: crates/nd-gui/src/app/mod.rs:367 crates/nd-gui/src/app/session.rs:163 crates/nd-gui/src/app/wording.rs:28 crates/nd-gui/src/app/wording.rs:167 crates/nd-gui/src/pages/mod.rs:169
 msgid "Connecting…"
 msgstr ""
 
@@ -180,7 +180,7 @@ msgstr ""
 msgid "Copy the address"
 msgstr ""
 
-#: crates/nd-gui/src/app/wording.rs:159
+#: crates/nd-gui/src/app/wording.rs:170
 msgid "Could not connect. Make sure both devices are on the same network."
 msgstr ""
 
@@ -204,7 +204,7 @@ msgstr ""
 msgid "Delay"
 msgstr ""
 
-#: crates/nd-gui/src/app/mod.rs:260
+#: crates/nd-gui/src/app/mod.rs:287
 msgid "Details"
 msgstr ""
 
@@ -228,7 +228,7 @@ msgstr ""
 msgid "Discovery and devices"
 msgstr ""
 
-#: crates/nd-gui/src/app/mod.rs:250
+#: crates/nd-gui/src/app/mod.rs:277
 msgid "Discovery details"
 msgstr ""
 
@@ -240,7 +240,7 @@ msgstr ""
 msgid "Encode on the graphics card, which is faster and uses far less processor. Turn it off if the picture arrives wrong, broken or not at all."
 msgstr ""
 
-#: crates/nd-gui/src/app/wording.rs:145
+#: crates/nd-gui/src/app/wording.rs:156
 msgid "Enter the PIN shown on the computer that is sharing."
 msgstr ""
 
@@ -372,7 +372,7 @@ msgstr ""
 msgid "Low (480p)"
 msgstr ""
 
-#: crates/nd-gui/src/app/mod.rs:221
+#: crates/nd-gui/src/app/mod.rs:248
 msgid "Main menu"
 msgstr ""
 
@@ -480,7 +480,7 @@ msgstr ""
 msgid "No photos in {}. Use “Select files” to pick them elsewhere."
 msgstr ""
 
-#: crates/nd-gui/src/app/wording.rs:26 crates/nd-gui/src/app/wording.rs:222 crates/nd-gui/src/pages/mod.rs:331
+#: crates/nd-gui/src/app/wording.rs:26 crates/nd-gui/src/app/wording.rs:233 crates/nd-gui/src/pages/mod.rs:331
 msgid "No receivers found"
 msgstr ""
 
@@ -580,7 +580,7 @@ msgstr ""
 msgid "Receivers to look for"
 msgstr ""
 
-#: crates/nd-gui/src/app/mod.rs:708 crates/nd-gui/src/pages/mod.rs:340
+#: crates/nd-gui/src/app/mod.rs:744 crates/nd-gui/src/pages/mod.rs:340
 msgid "Reconnecting to the sharing service…"
 msgstr ""
 
@@ -604,15 +604,15 @@ msgstr ""
 msgid "Resume"
 msgstr ""
 
-#: crates/nd-gui/src/app/mod.rs:233
+#: crates/nd-gui/src/app/mod.rs:260
 msgid "Search"
 msgstr ""
 
-#: crates/nd-gui/src/app/mod.rs:229
+#: crates/nd-gui/src/app/mod.rs:256
 msgid "Search for devices again (F5)"
 msgstr ""
 
-#: crates/nd-gui/src/app/mod.rs:589 crates/nd-gui/src/app/wording.rs:21
+#: crates/nd-gui/src/app/mod.rs:622 crates/nd-gui/src/app/wording.rs:21
 msgid "Searching…"
 msgstr ""
 
@@ -634,11 +634,15 @@ msgid_plural "Select up to {} files at a time."
 msgstr[0] ""
 msgstr[1] ""
 
+#: crates/nd-gui/src/app/mod.rs:183
+msgid "Send the picture over Wi-Fi"
+msgstr ""
+
 #: crates/nd-gui/src/app/wording.rs:30 crates/nd-gui/src/pages/mod.rs:234
 msgid "Sending files…"
 msgstr ""
 
-#: crates/nd-gui/src/app/dialogs.rs:164 crates/nd-gui/src/app/mod.rs:517 crates/nd-gui/src/app/mod.rs:743
+#: crates/nd-gui/src/app/dialogs.rs:164 crates/nd-gui/src/app/mod.rs:550 crates/nd-gui/src/app/mod.rs:776
 msgid "Settings"
 msgstr ""
 
@@ -662,15 +666,15 @@ msgstr ""
 msgid "Sharing could not be completed"
 msgstr ""
 
-#: crates/nd-gui/src/app/wording.rs:60 crates/nd-gui/src/app/wording.rs:253
+#: crates/nd-gui/src/app/wording.rs:60 crates/nd-gui/src/app/wording.rs:264
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr ""
 
-#: crates/nd-gui/src/app/session.rs:244 crates/nd-gui/src/app/wording.rs:32
+#: crates/nd-gui/src/app/session.rs:282 crates/nd-gui/src/app/wording.rs:32
 msgid "Sharing failed"
 msgstr ""
 
-#: crates/nd-gui/src/app/mod.rs:705
+#: crates/nd-gui/src/app/mod.rs:741
 msgid "Sharing service not installed"
 msgstr ""
 
@@ -678,7 +682,7 @@ msgstr ""
 msgid "Sharing with a web browser needs GStreamer's WebRTC plugins, which this system does not have."
 msgstr ""
 
-#: crates/nd-gui/src/app/mod.rs:209
+#: crates/nd-gui/src/app/mod.rs:236
 msgid "Show the options"
 msgstr ""
 
@@ -718,15 +722,15 @@ msgstr ""
 msgid "Stop the current sharing?"
 msgstr ""
 
-#: crates/nd-gui/src/app/mod.rs:581 crates/nd-gui/src/app/service_link.rs:210 crates/nd-gui/src/app/service_link.rs:333 crates/nd-gui/src/app/wording.rs:29 crates/nd-gui/src/pages/mod.rs:232
+#: crates/nd-gui/src/app/mod.rs:614 crates/nd-gui/src/app/service_link.rs:222 crates/nd-gui/src/app/service_link.rs:373 crates/nd-gui/src/app/wording.rs:29 crates/nd-gui/src/pages/mod.rs:232
 msgid "Stopping…"
 msgstr ""
 
-#: crates/nd-gui/src/app/service_link.rs:330 crates/nd-gui/src/pages/mod.rs:173
+#: crates/nd-gui/src/app/service_link.rs:370 crates/nd-gui/src/pages/mod.rs:173
 msgid "Streaming"
 msgstr ""
 
-#: crates/nd-gui/src/app/wording.rs:164
+#: crates/nd-gui/src/app/wording.rs:175
 msgid "Tap or click the picture for full screen."
 msgstr ""
 
@@ -734,7 +738,7 @@ msgstr ""
 msgid "Test"
 msgstr ""
 
-#: crates/nd-gui/src/app/wording.rs:150
+#: crates/nd-gui/src/app/wording.rs:161
 msgid "That PIN is not right. Check the computer's screen."
 msgstr ""
 
@@ -758,7 +762,7 @@ msgstr ""
 msgid "The default"
 msgstr ""
 
-#: crates/nd-gui/src/app/mod.rs:604
+#: crates/nd-gui/src/app/mod.rs:637
 msgid "The details below say what went wrong."
 msgstr ""
 
@@ -786,7 +790,7 @@ msgstr ""
 msgid "The receiver did not answer the connection check"
 msgstr ""
 
-#: crates/nd-gui/src/app/wording.rs:161
+#: crates/nd-gui/src/app/wording.rs:172
 msgid "The sharing has ended."
 msgstr ""
 
@@ -818,7 +822,7 @@ msgstr ""
 msgid "This receiver may not be the device used before. Open Details."
 msgstr ""
 
-#: crates/nd-gui/src/app/wording.rs:154
+#: crates/nd-gui/src/app/wording.rs:165
 msgid "Too many attempts. Wait a while and try again."
 msgstr ""
 
@@ -854,7 +858,7 @@ msgstr ""
 msgid "Waiting for the receiver…"
 msgstr ""
 
-#: crates/nd-gui/src/app/wording.rs:147
+#: crates/nd-gui/src/app/wording.rs:158
 msgid "Watch"
 msgstr ""
 

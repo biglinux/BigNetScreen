@@ -100,3 +100,7 @@ overlay:not(.cards-open) .options-list > row.option-row:hover:not(:disabled),
 .option-row.applied .option-value { color: @accent_color; font-weight: bold; opacity: 1; }
 /* The open card shows the value; the row's keeps its place. */
 .option-row.card-open .option-value { opacity: 0; }
+/* On the painted side the rows carry its text color: the card a row opens and
+   the value in use take theirs from the popover and from the text. */
+.big-side .options-list > row.option-row.card-open { color: @popover_fg_color; }
+.big-side .option-row.applied .option-value { color: inherit; }

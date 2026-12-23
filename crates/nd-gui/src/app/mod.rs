@@ -169,6 +169,23 @@ pub enum AppCmd {
     PreferencesFlushed(Result<(), String>),
 }
 
+/// `sidebar` as the BigLinux desktop's settings draw theirs: the picture, the name
+/// and the color of the card "Screen, TV and projector" over `options`.
+fn paint_sidebar(sidebar: &adw::ToolbarView, options: &gtk::ScrolledWindow) {
+    const HUE: u16 = 262;
+    const PICTURE: &str = "aparencia";
+    big_gtk_kit::painted_side::paint(sidebar, HUE);
+    sidebar.set_content(gtk::Widget::NONE);
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    column.append(&big_gtk_kit::painted_side::head(
+        &big_gtk_kit::painted_side::picture(PICTURE),
+        "BigNetScreen",
+        &tr!("Send the picture over Wi-Fi"),
+    ));
+    column.append(options);
+    sidebar.set_content(Some(&column));
+}
+
 #[relm4::component(pub)]
 impl Component for AppModel {
     type Init = ();
@@ -196,8 +213,10 @@ impl Component for AppModel {
                 set_sidebar_width_fraction: 0.32,
 
                 #[wrap(Some)]
+                #[name = "sidebar"]
                 set_sidebar = &adw::ToolbarView {
                     add_css_class: "bns-sidebar",
+                    #[name = "sidebar_header"]
                     add_top_bar = &adw::HeaderBar {
                         #[wrap(Some)]
                         set_title_widget = &adw::WindowTitle {
@@ -362,6 +381,10 @@ impl Component for AppModel {
             .widgets()
             .files_slot
             .append(model.media.widget());
+        if big_os_kit::compositor_session::painted_side() {
+            widgets.sidebar_header.set_show_title(false);
+            paint_sidebar(&widgets.sidebar, model.options.widget());
+        }
         let compact = adw::Breakpoint::new(
             adw::BreakpointCondition::parse("max-width: 860px").expect("valid breakpoint"),
         );

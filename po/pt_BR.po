@@ -1109,6 +1109,10 @@ msgstr ""
 msgid "{}: this is not a photo, video or music file that can be sent."
 msgstr "{}: não é uma foto, um vídeo ou uma música que possa ser enviada."
 
+#: crates/nd-gui/src/app/mod.rs
+msgid "Send the picture over Wi-Fi"
+msgstr "Envie a imagem pelo Wi-Fi"
+
 #~ msgid "Local network only (Chromecast, DLNA, AirPlay)"
 #~ msgstr "Somente rede local (Chromecast, DLNA, AirPlay)"
 
