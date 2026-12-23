@@ -199,20 +199,10 @@ async fn mirror_capture(
     cancel: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<()> {
     let gst_pipeline = workers.pipeline.clone();
-    if !prepare_file(media, &gst_pipeline, cancel).await? {
+    if !open_capture(media, cfg, &gst_pipeline, &mut events, cancel).await? {
         return Ok(());
     }
     let controls = media.and_then(|media| media.control.as_ref());
-    if let Some(controls) = controls {
-        controls.keep_timeline();
-    }
-    // A capture that fails here has no size, and must not reach the OFFER.
-    tokio::select! {
-        () = adopt_capture_size(cfg, &gst_pipeline) => {}
-        ended = pipeline_end(&mut events) => return ended,
-        _ = cancel.changed() => return Ok(()),
-    }
-
     let has_sound = has_sound(cfg.audio, &gst_pipeline);
     let Some(session) = negotiate_mode(
         channel,
@@ -246,6 +236,29 @@ async fn mirror_capture(
         &mut stopped,
     );
     while_app_runs(channel, app, streaming, stop, cancel).await
+}
+
+/// Starts a file where the player left it and waits for the size of the
+/// picture. False when cancelled or over before that.
+async fn open_capture(
+    media: Option<&nd_core::capture::MediaPlayback>,
+    cfg: &mut StreamConfig,
+    gst_pipeline: &gst::Pipeline,
+    events: &mut pipeline::PipelineEvents,
+    cancel: &mut tokio::sync::watch::Receiver<bool>,
+) -> Result<bool> {
+    if !prepare_file(media, gst_pipeline, cancel).await? {
+        return Ok(false);
+    }
+    if let Some(controls) = media.and_then(|media| media.control.as_ref()) {
+        controls.keep_timeline();
+    }
+    // A capture that fails here has no size, and must not reach the OFFER.
+    tokio::select! {
+        () = adopt_capture_size(cfg, gst_pipeline) => Ok(true),
+        ended = pipeline_end(events) => ended.map(|()| false),
+        _ = cancel.changed() => Ok(false),
+    }
 }
 
 /// Whether `audio` is more than silence. A file's is linked once its picture
