@@ -135,13 +135,19 @@ pub struct StreamServer {
     attendance: Arc<Mutex<Attendance>>,
 }
 
-/// How long receivers stayed: the longest finished connection, when each
-/// open one began, by socket descriptor, and when the last one left.
+/// How long receivers stayed: the longest finished connection, each open one
+/// by socket descriptor, and when the last one left.
 #[derive(Default)]
 struct Attendance {
     longest: Duration,
-    open: HashMap<RawFd, Instant>,
+    open: HashMap<RawFd, Connection>,
     last_left: Option<Instant>,
+}
+
+struct Connection {
+    since: Instant,
+    /// The socket the sink writes to, by a descriptor of its own.
+    stream: std::net::TcpStream,
 }
 
 /// The attendance, whatever a panicking holder left behind: it is only
@@ -191,7 +197,7 @@ impl StreamServer {
         attendance
             .open
             .values()
-            .map(|since| now - *since)
+            .map(|connection| now - connection.since)
             .fold(attendance.longest, Duration::max)
     }
 
@@ -203,6 +209,26 @@ impl StreamServer {
             attendance.last_left.map(|left| left.elapsed())
         } else {
             None
+        }
+    }
+
+    /// Ends each receiver's connection once `sink` has written what it still
+    /// queues: the end of a file, which the stream itself does not mark.
+    pub async fn finish(&self, sink: &gst::Element) {
+        // A healthy reader queues nothing, so the count soon stands still; one
+        // that stopped reading loses what it did not take.
+        let written = || sink.property::<u64>("bytes-served");
+        loop {
+            let before = written();
+            tokio::time::sleep(FLUSH_PAUSE).await;
+            if written() == before {
+                break;
+            }
+        }
+        for connection in lock(&self.attendance).open.values() {
+            if let Err(err) = connection.stream.shutdown(std::net::Shutdown::Write) {
+                tracing::debug!(%err, "the receiver had already left");
+            }
         }
     }
 
@@ -295,14 +321,9 @@ impl StreamServer {
                 return Ok(());
             }
 
-            let fd = stream.as_raw_fd();
-            // Before the sink has the socket: it may remove the client at once,
-            // which must find the entry it ends.
-            lock(&self.attendance).open.insert(fd, Instant::now());
-            match hand_socket_to_sink(stream, &sink) {
+            match self.hand_socket_to_sink(stream, &sink) {
                 Ok(()) => tracing::info!(%peer, "receiver connected to the stream"),
                 Err(err) => {
-                    lock(&self.attendance).open.remove(&fd);
                     tracing::error!(%peer, %err, "could not hand the socket to the pipeline");
                     continue;
                 }
@@ -570,8 +591,8 @@ fn watch_clients(
             values.get(1).map(|value| value.get::<gio::Socket>()),
         ) {
             let mut attendance = lock(&attendance);
-            if let Some(since) = attendance.open.remove(&socket.as_raw_fd()) {
-                attendance.longest = attendance.longest.max(since.elapsed());
+            if let Some(connection) = attendance.open.remove(&socket.as_raw_fd()) {
+                attendance.longest = attendance.longest.max(connection.since.elapsed());
             }
             attendance.last_left = Some(Instant::now());
             drop(attendance);
@@ -610,29 +631,43 @@ fn watch_clients(
 /// doubles, covers a 21 Mbit/s stream over a 150 ms round trip.
 const SEND_BUFFER_BYTES: i32 = 256 * 1024;
 
-/// Transfers ownership of the TCP socket to `multisocketsink`.
-///
-/// tokio's descriptor is non-blocking, but `multisocketsink` writes from its
-/// own streaming thread and treats `EAGAIN` as a client error, so the socket
-/// is made blocking first. The `gio::Socket` takes ownership of the
-/// descriptor; if building it fails, the descriptor is closed there.
-fn hand_socket_to_sink(stream: TcpStream, sink: &gst::Element) -> Result<()> {
-    let std_stream = stream.into_std().map_err(NdError::network)?;
-    std_stream
-        .set_nonblocking(false)
-        .map_err(NdError::network)?;
+/// How long the sink writes nothing before its queues count as empty.
+const FLUSH_PAUSE: Duration = Duration::from_millis(500);
 
-    let socket = gio::Socket::from_fd(std::os::fd::OwnedFd::from(std_stream))
-        .map_err(|e| NdError::Network(format!("gio::Socket: {e}")))?;
-    // Linux's SOL_SOCKET and SO_SNDBUF. Without it the queue limit is not ours.
-    const SOL_SOCKET: i32 = 1;
-    const SO_SNDBUF: i32 = 7;
-    if let Err(err) = socket.set_option(SOL_SOCKET, SO_SNDBUF, SEND_BUFFER_BYTES) {
-        tracing::warn!(%err, "the stream socket keeps the kernel's send buffer");
+impl StreamServer {
+    /// Transfers ownership of the TCP socket to `multisocketsink`.
+    ///
+    /// tokio's descriptor is non-blocking, but `multisocketsink` writes from its
+    /// own streaming thread and treats `EAGAIN` as a client error, so the socket
+    /// is made blocking first. The `gio::Socket` takes ownership of the
+    /// descriptor; if building it fails, the descriptor is closed there.
+    fn hand_socket_to_sink(&self, stream: TcpStream, sink: &gst::Element) -> Result<()> {
+        let std_stream = stream.into_std().map_err(NdError::network)?;
+        let connection = Connection {
+            since: Instant::now(),
+            stream: std_stream.try_clone().map_err(NdError::network)?,
+        };
+        std_stream
+            .set_nonblocking(false)
+            .map_err(NdError::network)?;
+
+        let socket = gio::Socket::from_fd(std::os::fd::OwnedFd::from(std_stream))
+            .map_err(|e| NdError::Network(format!("gio::Socket: {e}")))?;
+        // Linux's SOL_SOCKET and SO_SNDBUF. Without it the queue limit is not ours.
+        const SOL_SOCKET: i32 = 1;
+        const SO_SNDBUF: i32 = 7;
+        if let Err(err) = socket.set_option(SOL_SOCKET, SO_SNDBUF, SEND_BUFFER_BYTES) {
+            tracing::warn!(%err, "the stream socket keeps the kernel's send buffer");
+        }
+
+        // Before the sink has the socket: it may remove the client at once, which
+        // must find the entry it ends.
+        lock(&self.attendance)
+            .open
+            .insert(socket.as_raw_fd(), connection);
+        sink.emit_by_name::<()>("add", &[&socket]);
+        Ok(())
     }
-
-    sink.emit_by_name::<()>("add", &[&socket]);
-    Ok(())
 }
 
 #[cfg(test)]
