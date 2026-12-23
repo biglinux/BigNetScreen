@@ -22,7 +22,7 @@
 
 mod drain;
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use gst::prelude::*;
@@ -130,13 +130,14 @@ pub async fn run_with_video(
     let server = StreamServer::bind(receiver_ip, CAST_MEDIA).await?;
     let audio = media.map_or_else(pipeline::AudioSource::detect, MediaPlayback::audio_source);
     let cfg = stream_config(size, audio).await?;
-    // The receiver's control port is the one it is reached on, so it doubles
-    // as the address the interface measures the link against.
+    // Where the receiver is reached, and so what the interface measures the
+    // link against.
+    let control = SocketAddr::new(receiver_ip, receiver_port);
     status.set_link(nd_core::sink::StreamLink {
         width: cfg.width,
         height: cfg.height,
         fps: cfg.fps,
-        endpoint: Some(std::net::SocketAddr::new(receiver_ip, receiver_port)),
+        endpoint: Some(control),
         receivers: None,
     });
     let mut stream = TsPipeline::build(&cfg, &video)?;
@@ -154,20 +155,10 @@ pub async fn run_with_video(
     if *cancel.borrow() {
         return Ok(());
     }
-    let channel = tokio::select! {
-        channel = CastChannel::connect_to(receiver_ip, receiver_port, receiver) => channel?,
-        _ = cancel.changed() => return Ok(()),
-    };
-    if *cancel.borrow() {
-        channel.close().await;
+    let Some((channel, app)) =
+        CastChannel::open_app(control, receiver, DEFAULT_MEDIA_RECEIVER, &mut cancel).await?
+    else {
         return Ok(());
-    }
-    let app = match channel.launch(DEFAULT_MEDIA_RECEIVER).await {
-        Ok(app) => app,
-        Err(err) => {
-            channel.close().await;
-            return Err(err);
-        }
     };
     let result = if *cancel.borrow() {
         Ok(Held::Ours)

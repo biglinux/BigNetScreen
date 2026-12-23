@@ -396,50 +396,51 @@ impl MediaSession {
                 // The receiver fetches over the air a Wi-Fi Direct scan leaves.
                 let _radio = nd_core::radio::quiet();
                 let outcome = async {
-                let local_files: Vec<_> =
-                    files.iter().filter_map(|item| item.file().cloned()).collect();
-                let subtitles = files.first().and_then(MediaItem::file).and_then(read_subtitles);
-                let server = if local_files.is_empty() {
-                    None
-                } else {
-                    Some(FileServer::start(receiver.ip(), port, local_files).await?)
-                };
-                let channel = tokio::select! {
-                    result = CastChannel::connect_to(receiver.ip(), receiver.port(), &identity) => result?,
-                    _ = cancelled.changed() => return Ok(()),
-                };
-                // LAUNCH is not raced with cancellation, so a cancelled launch
-                // still gets its explicit STOP.
-                let app = match channel.launch(DEFAULT_MEDIA_RECEIVER).await {
-                    Ok(app) => app,
-                    Err(err) => {
-                        channel.close().await;
-                        return Err(err);
-                    }
-                };
-                let outcome = if shared.stopping.load(Ordering::SeqCst) {
-                    Ok(Held::Ours)
-                } else {
-                    let queue = cast_queue::play_queue(
-                        &channel,
-                        &app,
-                        server.as_ref(),
-                        &shared,
-                        &sender_name,
-                        files,
-                        commands,
-                        start,
-                        subtitles,
+                    let local_files: Vec<_> = files
+                        .iter()
+                        .filter_map(|item| item.file().cloned())
+                        .collect();
+                    let subtitles = files
+                        .first()
+                        .and_then(MediaItem::file)
+                        .and_then(read_subtitles);
+                    let server = if local_files.is_empty() {
+                        None
+                    } else {
+                        Some(FileServer::start(receiver.ip(), port, local_files).await?)
+                    };
+                    let opened = CastChannel::open_app(
+                        receiver,
+                        &identity,
+                        DEFAULT_MEDIA_RECEIVER,
+                        &mut cancelled,
                     );
-                    tokio::select! {
-                        result = queue => result,
-                        _ = cancelled.changed() => Ok(Held::Ours),
-                    }
-                };
-                drop(server);
-                channel.finish_app(&app, outcome).await
-            }
-            .await;
+                    let Some((channel, app)) = opened.await? else {
+                        return Ok(());
+                    };
+                    let outcome = if shared.stopping.load(Ordering::SeqCst) {
+                        Ok(Held::Ours)
+                    } else {
+                        let queue = cast_queue::play_queue(
+                            &channel,
+                            &app,
+                            server.as_ref(),
+                            &shared,
+                            &sender_name,
+                            files,
+                            commands,
+                            start,
+                            subtitles,
+                        );
+                        tokio::select! {
+                            result = queue => result,
+                            _ = cancelled.changed() => Ok(Held::Ours),
+                        }
+                    };
+                    drop(server);
+                    channel.finish_app(&app, outcome).await
+                }
+                .await;
                 shared.finish(outcome);
             },
         )

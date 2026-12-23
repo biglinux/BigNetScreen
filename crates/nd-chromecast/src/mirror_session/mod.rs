@@ -91,21 +91,11 @@ pub async fn run(
     }
     // Read while the channel connects and the app launches, which take longer.
     let mut playback = tokio::spawn(mirror::Playback::of_receiver(receiver_ip));
-    let channel = tokio::select! {
-        channel = CastChannel::connect_to(receiver_ip, receiver_port, receiver) => channel?,
-        _ = cancel.changed() => return Ok(()),
-    };
-    if *cancel.borrow() {
-        channel.close().await;
+    let control = SocketAddr::new(receiver_ip, receiver_port);
+    let Some((channel, app)) =
+        CastChannel::open_app(control, receiver, MIRRORING_APP_ID, &mut cancel).await?
+    else {
         return Ok(());
-    }
-    // Not cut short by a stop: ending the app takes the session id it answers.
-    let app = match channel.launch(MIRRORING_APP_ID).await {
-        Ok(app) => app,
-        Err(err) => {
-            channel.close().await;
-            return Err(err);
-        }
     };
     if !*cancel.borrow() {
         status.set(SinkState::WaitSocket);
