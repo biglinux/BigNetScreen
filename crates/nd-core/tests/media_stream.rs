@@ -339,7 +339,7 @@ fn subtitle_text_takes_the_style() {
 /// key frame on the film's own timeline.
 #[test]
 fn matroska_film_is_cut_into_segments() {
-    use nd_core::remux::{RemuxPlan, RemuxSound, SoundFormat};
+    use nd_core::remux::{RemuxPlan, RemuxSound, SoundFormat, SoundPass};
     pipeline::init().unwrap();
     let film = std::env::temp_dir().join(format!("nd-remux-{}.mkv", std::process::id()));
     write_fixture(&format!(
@@ -353,9 +353,9 @@ fn matroska_film_is_cut_into_segments() {
     let encoded = RemuxPlan::new(&film, Some(0)).expect("an H.264 film has a plan");
     let copied = RemuxPlan::new(&film, Some(1)).expect("an H.264 film has a plan");
     let playlist = encoded.playlist();
-    let first = encoded.segment(&film, 0, &AtomicBool::new(false));
-    let second = copied.segment(&film, 1, &AtomicBool::new(false));
-    let beyond = copied.segment(&film, 9, &AtomicBool::new(false));
+    let first = encoded.segment(&film, 0, &SoundPass::default(), &AtomicBool::new(false));
+    let second = copied.segment(&film, 1, &SoundPass::default(), &AtomicBool::new(false));
+    let beyond = copied.segment(&film, 9, &SoundPass::default(), &AtomicBool::new(false));
     std::fs::remove_file(&film).unwrap();
     // Key frames every two seconds, segments of at least four.
     assert!(
@@ -395,7 +395,7 @@ fn matroska_film_is_cut_into_segments() {
 /// segments start between two AC-3 frames, 24 and 16 ms before the next one.
 #[test]
 fn encoded_sound_keeps_picture_time() {
-    use nd_core::remux::RemuxPlan;
+    use nd_core::remux::{RemuxPlan, SoundPass};
     pipeline::init().unwrap();
     let film = std::env::temp_dir().join(format!("nd-remux-sync-{}.mkv", std::process::id()));
     write_fixture(&format!(
@@ -407,7 +407,9 @@ fn encoded_sound_keeps_picture_time() {
         film.display()
     ));
     let plan = RemuxPlan::new(&film, Some(0)).expect("an H.264 film has a plan");
-    let segments = [1, 2].map(|index| plan.segment(&film, index, &AtomicBool::new(false)));
+    let sound_pass = SoundPass::default();
+    let segments =
+        [1, 2].map(|index| plan.segment(&film, index, &sound_pass, &AtomicBool::new(false)));
     let source = ticks_after_first_picture(&film, "matroskademux", "decodebin !");
     std::fs::remove_file(&film).unwrap();
     let cut = std::env::temp_dir().join(format!("nd-remux-sync-{}.ts", std::process::id()));
@@ -493,7 +495,7 @@ fn ticks_after_first_picture(file: &std::path::Path, demuxer: &str, decoder: &st
 /// included, and each segment's sound ends where the next one's starts.
 #[test]
 fn segments_join_without_gaps() {
-    use nd_core::remux::RemuxPlan;
+    use nd_core::remux::{RemuxPlan, SoundPass};
     pipeline::init().unwrap();
     let film = std::env::temp_dir().join(format!("nd-remux-join-{}.mkv", std::process::id()));
     write_fixture(&format!(
@@ -504,13 +506,18 @@ fn segments_join_without_gaps() {
         film.display()
     ));
     let plan = RemuxPlan::new(&film, Some(0)).expect("an H.264 film has a plan");
-    let cuts: Vec<Vec<u8>> = (0..3)
+    let sound_pass = SoundPass::default();
+    // A receiver may ask for a segment again.
+    let mut cuts: Vec<Vec<u8>> = [0, 1, 1, 2]
+        .into_iter()
         .map(|index| {
-            plan.segment(&film, index, &AtomicBool::new(false))
+            plan.segment(&film, index, &sound_pass, &AtomicBool::new(false))
                 .expect("the segment is cut")
         })
         .collect();
     std::fs::remove_file(&film).unwrap();
+    let again = cuts.remove(1);
+    assert_eq!(pes_times(&again, 0xC0), pes_times(&cuts[1], 0xC0));
     // 90 kHz ticks: a picture at 30 fps, held to Matroska's millisecond, and
     // an AAC frame of 1024 samples at 48 kHz.
     const PICTURE: u64 = 3000;
@@ -538,7 +545,7 @@ fn segments_join_without_gaps() {
 /// a first cluster with a shorter header than the rest.
 #[test]
 fn clusters_of_any_size_are_cut() {
-    use nd_core::remux::RemuxPlan;
+    use nd_core::remux::{RemuxPlan, SoundPass};
     pipeline::init().unwrap();
     let film = std::path::Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -546,7 +553,9 @@ fn clusters_of_any_size_are_cut() {
     ));
     let plan = RemuxPlan::new(film, None).expect("an H.264 film has a plan");
     let pictures = [0, 1, 2].map(|index| {
-        let cut = plan.segment(film, index, &AtomicBool::new(false)).unwrap();
+        let cut = plan
+            .segment(film, index, &SoundPass::default(), &AtomicBool::new(false))
+            .unwrap();
         pes_times(&cut, 0xE0).len()
     });
     assert_eq!(pictures, [25, 25, 25]);
@@ -554,7 +563,7 @@ fn clusters_of_any_size_are_cut() {
 
 #[test]
 fn abandoned_or_swapped_cut_is_refused() {
-    use nd_core::remux::RemuxPlan;
+    use nd_core::remux::{RemuxPlan, SoundPass};
     pipeline::init().unwrap();
     let fixture = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -563,7 +572,10 @@ fn abandoned_or_swapped_cut_is_refused() {
     let film = std::env::temp_dir().join(format!("nd-remux-swapped-{}", std::process::id()));
     std::fs::copy(fixture, &film).unwrap();
     let plan = RemuxPlan::new(&film, None).expect("an H.264 film has a plan");
-    assert!(plan.segment(&film, 0, &AtomicBool::new(true)).is_err());
+    assert!(
+        plan.segment(&film, 0, &SoundPass::default(), &AtomicBool::new(true))
+            .is_err()
+    );
     // Opening a FIFO would wait for a writer that never comes.
     std::fs::remove_file(&film).unwrap();
     let made = std::process::Command::new("mkfifo")
@@ -571,7 +583,7 @@ fn abandoned_or_swapped_cut_is_refused() {
         .status()
         .unwrap();
     assert!(made.success());
-    let swapped = plan.segment(&film, 0, &AtomicBool::new(false));
+    let swapped = plan.segment(&film, 0, &SoundPass::default(), &AtomicBool::new(false));
     let planned = RemuxPlan::new(&film, None);
     std::fs::remove_file(&film).unwrap();
     assert!(swapped.is_err());
@@ -583,7 +595,7 @@ fn abandoned_or_swapped_cut_is_refused() {
 /// writes the film's length without the time its picture starts at.
 #[test]
 fn sound_shorter_than_film_is_cut() {
-    use nd_core::remux::RemuxPlan;
+    use nd_core::remux::{RemuxPlan, SoundPass};
     pipeline::init().unwrap();
     let film = std::env::temp_dir().join(format!("nd-remux-short-{}.mkv", std::process::id()));
     let write = |film_start: u64, sound: &str| {
@@ -603,10 +615,11 @@ fn sound_shorter_than_film_is_cut() {
         write(film_start, sound);
         let copied = sound == aac;
         let plan = RemuxPlan::new(&film, Some(0)).expect("an H.264 film has a plan");
+        let sound_pass = SoundPass::default();
         let segments = plan.playlist().matches(".ts\n").count();
         let cuts: Vec<Vec<u8>> = (0..segments)
             .map(|index| {
-                plan.segment(&film, index, &AtomicBool::new(false))
+                plan.segment(&film, index, &sound_pass, &AtomicBool::new(false))
                     .unwrap_or_else(|err| panic!("start {film_start}, segment {index}: {err}"))
             })
             .collect();
@@ -628,12 +641,13 @@ fn sound_shorter_than_film_is_cut() {
                 heard.windows(2).all(|pair| pair[1] - pair[0] <= 1921),
                 "start {film_start}: a gap over one AAC frame of sound"
             );
-            // As long as the picture, from zero to where its last one ends.
-            let seconds = 25.0 + film_start as f64 / 1e9;
+            let shown = cuts.iter().flat_map(|cut| pes_times(cut, 0xE0));
+            let (first, last) = (shown.clone().min().unwrap(), shown.max().unwrap());
             assert!(
-                heard.len() as f64 >= seconds * 48_000.0 / 1024.0 - 2.0,
-                "{} frames",
-                heard.len()
+                heard[0] <= first && heard[heard.len() - 1] >= last,
+                "start {film_start}: pictures {first} to {last}, sound {} to {}",
+                heard[0],
+                heard[heard.len() - 1]
             );
         }
         let tracks = first_pmt_stream_types(&cuts[0]).expect("a segment has a program table");
@@ -660,7 +674,7 @@ fn sound_shorter_than_film_is_cut() {
 /// the others, and that silence is of the track's own format.
 #[test]
 fn late_sound_is_heard() {
-    use nd_core::remux::RemuxPlan;
+    use nd_core::remux::{RemuxPlan, SoundPass};
     pipeline::init().unwrap();
     let film = std::env::temp_dir().join(format!("nd-remux-late-{}.mkv", std::process::id()));
     let cut = std::env::temp_dir().join(format!("nd-remux-late-{}.ts", std::process::id()));
@@ -682,10 +696,11 @@ fn late_sound_is_heard() {
             film.display(),
         ));
         let plan = RemuxPlan::new(&film, Some(0)).expect("an H.264 film has a plan");
+        let sound_pass = SoundPass::default();
         // Five seconds each; the sound goes from 11 s to over 17 s.
         for (index, sounds) in [(0, false), (2, true), (3, true), (2, true), (3, true)] {
             let segment = plan
-                .segment(&film, index, &AtomicBool::new(false))
+                .segment(&film, index, &sound_pass, &AtomicBool::new(false))
                 .unwrap_or_else(|err| panic!("{sound}, segment {index}: {err}"));
             std::fs::write(&cut, &segment).unwrap();
             let heard = ticks_after_first_picture(&cut, "tsdemux", "aacparse ! avdec_aac !");
@@ -714,16 +729,16 @@ fn late_sound_is_heard() {
 /// a few milliseconds off: the sound itself runs on.
 #[test]
 fn uneven_sound_times_stay_smooth() {
-    use nd_core::remux::RemuxPlan;
+    use nd_core::remux::{RemuxPlan, SoundPass};
     pipeline::init().unwrap();
     let film = std::env::temp_dir().join(format!("nd-remux-uneven-{}.mkv", std::process::id()));
     let cut = film.with_extension("ts");
     write_fixture_with(
         &format!(
             "matroskamux name=mux ! filesink location=\"{}\" \
-             videotestsrc num-buffers=100 ! video/x-raw,width=64,height=64,framerate=10/1,format=I420 \
+             videotestsrc num-buffers=150 ! video/x-raw,width=64,height=64,framerate=10/1,format=I420 \
              ! x264enc key-int-max=50 bframes=2 ! h264parse ! mux. \
-             audiotestsrc num-buffers=469 ! audio/x-raw,rate=48000,channels=2 ! avenc_ac3 \
+             audiotestsrc num-buffers=704 ! audio/x-raw,rate=48000,channels=2 ! avenc_ac3 \
              ! ac3parse name=sound ! mux.",
             film.display()
         ),
@@ -743,28 +758,40 @@ fn uneven_sound_times_stay_smooth() {
         },
     );
     let plan = RemuxPlan::new(&film, Some(0)).expect("an H.264 film has a plan");
-    let segment = plan.segment(&film, 1, &AtomicBool::new(false)).unwrap();
+    let sound_pass = SoundPass::default();
+    let sound = film.with_extension("aac");
+    for index in 0..3 {
+        let segment = plan.segment(&film, index, &sound_pass, &AtomicBool::new(false));
+        std::fs::write(&cut, segment.unwrap()).unwrap();
+        write_fixture(&format!(
+            "filesrc location=\"{}\" ! tsdemux ! audio/mpeg ! filesink append=true location=\"{}\"",
+            cut.display(),
+            sound.display()
+        ));
+    }
     std::fs::remove_file(&film).unwrap();
-    std::fs::write(&cut, segment).unwrap();
-    let samples = decoded_sound(&cut);
     std::fs::remove_file(&cut).unwrap();
-    assert!(samples.len() > 48_000 * 4, "{} samples", samples.len());
-    // A 440 Hz tone bends by at most 0.003 from one sample to the next. The
-    // first frames are the decoder's own start.
-    let clicks = samples[4096..samples.len() - 2048]
-        .windows(3)
-        .filter(|three| (three[0] - 2.0 * three[1] + three[2]).abs() > 0.05)
-        .count();
-    assert_eq!(clicks, 0);
+    let samples = decoded_sound(&sound);
+    std::fs::remove_file(&sound).unwrap();
+    assert!(samples.len() > 48_000 * 14, "{} samples", samples.len());
+    // Eleven periods of the 440 Hz tone are 1200 samples: it repeats unless
+    // samples were added or dropped. The first frames are the decoder's start.
+    const PERIODS: usize = 1200;
+    let steady = &samples[4096..samples.len() - 2048];
+    let jump = steady
+        .iter()
+        .zip(&steady[PERIODS..])
+        .position(|(now, later)| (now - later).abs() > 0.1);
+    assert_eq!(jump, None, "the tone shifts at this sample");
 }
 
-/// The sound of an MPEG-TS segment as a decoder plays it, in one channel.
-fn decoded_sound(cut: &std::path::Path) -> Vec<f32> {
+/// The AAC sound of `file` as a decoder plays it, in one channel.
+fn decoded_sound(file: &std::path::Path) -> Vec<f32> {
     let guard = PipelineGuard::new(
         gst::parse::launch(&format!(
-            "filesrc location=\"{}\" ! tsdemux ! aacparse ! avdec_aac ! audioconvert \
+            "filesrc location=\"{}\" ! aacparse ! avdec_aac ! audioconvert \
              ! audio/x-raw,format=F32LE,channels=1 ! appsink name=sound sync=false",
-            cut.display()
+            file.display()
         ))
         .expect("the listening description must parse")
         .downcast::<gst::Pipeline>()
@@ -801,7 +828,7 @@ fn decoded_sound(cut: &std::path::Path) -> Vec<f32> {
 /// reads no other carries silence.
 #[test]
 fn lone_sound_packet_leaves_the_segment() {
-    use nd_core::remux::RemuxPlan;
+    use nd_core::remux::{RemuxPlan, SoundPass};
     pipeline::init().unwrap();
     let film = std::env::temp_dir().join(format!("nd-remux-lone-{}.mkv", std::process::id()));
     write_fixture(&format!(
@@ -814,7 +841,7 @@ fn lone_sound_packet_leaves_the_segment() {
     ));
     let plan = RemuxPlan::new(&film, Some(0)).expect("an H.264 film has a plan");
     // Five seconds each, read from the one before: the sound ends at 15.01 s.
-    let cut = plan.segment(&film, 4, &AtomicBool::new(false));
+    let cut = plan.segment(&film, 4, &SoundPass::default(), &AtomicBool::new(false));
     std::fs::remove_file(&film).unwrap();
     let cut = cut.expect("the segment is cut");
     assert_eq!(pes_times(&cut, 0xE0).len(), 50);
@@ -825,7 +852,7 @@ fn lone_sound_packet_leaves_the_segment() {
 /// of the two segments.
 #[test]
 fn frame_on_a_bound_plays_once() {
-    use nd_core::remux::RemuxPlan;
+    use nd_core::remux::{RemuxPlan, SoundPass};
     pipeline::init().unwrap();
     let film = std::env::temp_dir().join(format!("nd-remux-bound-{}.mkv", std::process::id()));
     write_fixture(&format!(
@@ -836,8 +863,11 @@ fn frame_on_a_bound_plays_once() {
         film.display(),
     ));
     let plan = RemuxPlan::new(&film, Some(0)).expect("an H.264 film has a plan");
+    let sound_pass = SoundPass::default();
     let [before, after] = [2, 3].map(|index| {
-        let cut = plan.segment(&film, index, &AtomicBool::new(false)).unwrap();
+        let cut = plan
+            .segment(&film, index, &sound_pass, &AtomicBool::new(false))
+            .unwrap();
         pes_times(&cut, 0xC0)
     });
     std::fs::remove_file(&film).unwrap();
