@@ -809,9 +809,11 @@ fn row(icon: &str, title: &str, description: &str, choices: &impl IsA<gtk::Widge
         .visible(false)
         .accessible_role(gtk::AccessibleRole::Group)
         .build();
-    notice_focus.update_relation(&[gtk::accessible::Relation::LabelledBy(
+    big_gtk_kit::accessible::relate(
+        &notice_focus,
+        gtk::AccessibleRelation::LabelledBy,
         &[notice.upcast_ref()],
-    )]);
+    );
     notice_focus.append(&notice);
     content.append(&about);
     content.append(&notice_focus);

@@ -40,6 +40,20 @@ pub(super) fn inspect_paths(paths: Vec<PathBuf>) -> (Vec<MediaFile>, Vec<String>
                 .collect();
             // Sorted before the queue limit applies, so a large folder
             // contributes its first files by name rather than arbitrary ones.
+            let listed = paths.len();
+            paths.retain(|path| MediaFile::names_media(path));
+            let skipped = listed - paths.len();
+            if skipped > 0 {
+                refused.push(
+                    tr_n!(
+                        "{folder}: {} file that is not a photo, video or music was left out.",
+                        "{folder}: {} files that are not photos, videos or music were left out.",
+                        skipped
+                    )
+                    .replace("{}", &skipped.to_string())
+                    .replace("{folder}", &path.display().to_string()),
+                );
+            }
             paths.sort();
             paths.truncate(nd_core::media::MAX_FILES + 1);
             paths
@@ -61,6 +75,10 @@ pub(super) fn inspect_paths(paths: Vec<PathBuf>) -> (Vec<MediaFile>, Vec<String>
             }
             match MediaFile::inspect(&candidate) {
                 Ok(file) => files.push(file),
+                Err(_) if !MediaFile::names_media(&candidate) => refused.push(
+                    tr!("{}: this is not a photo, video or music file that can be sent.")
+                        .replace("{}", &candidate.display().to_string()),
+                ),
                 Err(reason) => refused.push(format!("{}: {reason}", candidate.display())),
             }
         }
@@ -155,18 +173,22 @@ mod tests {
     use std::os::unix::ffi::OsStrExt;
 
     #[test]
-    fn undecodable_name_is_refused() {
+    fn folder_says_what_it_left_out() {
         let folder =
             std::env::temp_dir().join(format!("bignetscreen-names-{}", std::process::id()));
         std::fs::create_dir_all(&folder).expect("fixture folder");
         let bad = folder.join(std::ffi::OsStr::from_bytes(b"f\xe9rias.jpg"));
         std::fs::write(&bad, b"x").expect("fixture file");
         std::fs::write(folder.join("good.jpg"), b"x").expect("fixture file");
+        for document in ["notes.txt", "list.pdf"] {
+            std::fs::write(folder.join(document), b"x").expect("fixture file");
+        }
 
         let (files, refused) = inspect_paths(vec![folder.clone()]);
         std::fs::remove_dir_all(&folder).expect("remove fixture");
         assert_eq!(files.len(), 1);
-        assert_eq!(refused.len(), 1);
-        assert!(refused[0].contains("rias.jpg"), "{refused:?}");
+        assert_eq!(refused.len(), 2, "one line for both documents: {refused:?}");
+        assert!(refused[0].contains('2'), "{refused:?}");
+        assert!(refused[1].contains("rias.jpg"), "{refused:?}");
     }
 }
