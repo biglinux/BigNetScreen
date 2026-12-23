@@ -10,6 +10,10 @@
 //! segment is cut from the file when the receiver asks for it.
 
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use gst::prelude::*;
 use gstreamer as gst;
@@ -23,36 +27,84 @@ const MAX_SEGMENT_BYTES: usize = 256 << 20;
 /// a file that interleaves its sound seconds away from the picture would
 /// fill a queue bounded in time before the muxer had both.
 const QUEUE: &str = "max-size-buffers=0 max-size-time=0 max-size-bytes=268435456";
-/// The rate sound is encoded at, and the bytes of one sample of its two
-/// `F32LE` channels.
-const SOUND_RATE: u128 = 48_000;
-const SOUND_FRAME_BYTES: u128 = 8;
+/// Silence where a track starts late, pauses or ends early: a receiver waits
+/// for sound it does not get. Past its rounding of times to the millisecond,
+/// Matroska's are kept: the default tolerance would move each segment's sound
+/// by up to 40 ms.
+const FILL_GAPS: &str = "audiorate tolerance=2000000";
 /// The samples of one AAC frame.
 const AAC_FRAME: u128 = 1024;
 /// What every cut runs, sound parsers included: a machine without one keeps
 /// the film on the decoding path.
-const CUT_ELEMENTS: [&str; 6] = [
+const CUT_ELEMENTS: [&str; 7] = [
     "matroskademux",
     "h264parse",
     "h264timestamper",
     "mpegtsmux",
     "aacparse",
     "mpegaudioparse",
+    "audiorate",
 ];
 /// How long a pull waits before the cut checks for errors and cancellation.
-const PULL_SLICE: gst::ClockTime = gst::ClockTime::from_mseconds(200);
-/// 1024 samples at the 48 kHz the sound is encoded at, in nanoseconds.
-const AAC_PRIMING: gst::ClockTime = gst::ClockTime::from_nseconds(1024 * 1_000_000_000 / 48_000);
+const PULL_SLICE: Duration = Duration::from_millis(200);
 /// How long a segment may take to cut.
-const SEGMENT_TIMEOUT: gst::ClockTime = gst::ClockTime::from_seconds(30);
+const SEGMENT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The sound of a film sent as segments.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RemuxSound {
     /// The `place`-th audio track, copied through `parser`.
-    Copied { place: u32, parser: &'static str },
+    Copied {
+        place: u32,
+        parser: &'static str,
+        format: SoundFormat,
+    },
     /// The `place`-th audio track, encoded to AAC.
     Encoded { place: u32 },
+}
+
+/// What AAC sound is encoded from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SoundFormat {
+    pub rate: u32,
+    pub channels: u32,
+}
+
+impl SoundFormat {
+    /// What a track is encoded at.
+    const ENCODED: Self = Self {
+        rate: 48_000,
+        channels: 2,
+    };
+
+    fn of_track(stream: &gst::StructureRef) -> Option<Self> {
+        let positive = |field| u32::try_from(stream.get::<i32>(field).ok()?).ok();
+        Some(Self {
+            rate: positive("rate").filter(|rate| *rate > 0)?,
+            channels: positive("channels").filter(|channels| *channels > 0)?,
+        })
+    }
+
+    /// From raw sound to AAC in the multiplex.
+    fn to_aac(self) -> String {
+        format!(
+            "audio/x-raw,format=F32LE,layout=interleaved,rate={},channels={} \
+             ! audioconvert name=sound-frames ! avenc_aac bitrate=192000 \
+             ! aacparse name=sound-out ! mux. ",
+            self.rate, self.channels
+        )
+    }
+
+    /// The bytes of one `F32LE` sample of every channel.
+    fn sample_bytes(self) -> u128 {
+        u128::from(self.channels) * 4
+    }
+
+    /// The time `samples` last.
+    fn time_of(self, samples: u128) -> gst::ClockTime {
+        let nanoseconds = samples * 1_000_000_000 / u128::from(self.rate);
+        gst::ClockTime::from_nseconds(u64::try_from(nanoseconds).unwrap_or(u64::MAX))
+    }
 }
 
 /// How a film is sent as segments: where each starts and ends, in
@@ -60,15 +112,20 @@ pub enum RemuxSound {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemuxPlan {
     segments: Vec<(u64, u64)>,
+    /// When the film's picture starts.
+    lead: u64,
     sound: Option<RemuxSound>,
 }
 
 impl RemuxPlan {
-    /// The plan for sending `path` with its `audio`-th audio track, or none:
-    /// `None` when the file is not Matroska with Cues for its picture, its
-    /// picture is one not every Chromecast decodes
-    /// (`media::cast_plays_stream`), or its sound needs encoding
-    /// this machine cannot do. A track the file lacks sends no sound. Blocking.
+    /// The plan for sending `path` with its `audio`-th audio track, or none.
+    /// A track the file lacks sends no sound. Blocking.
+    ///
+    /// `None` when the file is not Matroska with Cues for its picture, when
+    /// its picture starts too late for the first segment to hold any, goes on
+    /// past the file's length or is one not every Chromecast decodes
+    /// (`media::cast_plays_stream`), or when its sound needs encoding this
+    /// machine cannot do.
     pub fn new(path: &Path, audio: Option<u32>) -> Option<Self> {
         use gstreamer_pbutils::prelude::DiscovererStreamInfoExt;
         // A file swapped for a FIFO would block the open and every cut.
@@ -77,6 +134,12 @@ impl RemuxPlan {
         }
         let file = std::fs::File::open(path).ok()?;
         let (keyframes, duration) = crate::matroska::video_keyframes(&file, MIN_SEGMENT)?;
+        let lead = *keyframes.first()?;
+        // Some muxers count the length from the first picture, not from zero.
+        let end = duration.saturating_add(lead);
+        if lead >= MIN_SEGMENT || *keyframes.last()? >= end {
+            return None;
+        }
         let discovered =
             crate::media::discover(&crate::media::MediaSource::File(path.to_path_buf()))?;
         let [picture] = discovered.video_streams().try_into().ok()?;
@@ -107,11 +170,13 @@ impl RemuxPlan {
                         ("audio/mpeg", Ok(2 | 4)) => RemuxSound::Copied {
                             place,
                             parser: "aacparse",
+                            format: SoundFormat::of_track(stream)?,
                         },
                         ("audio/mpeg", Ok(1)) if crate::media::mp3_or_aac(stream) => {
                             RemuxSound::Copied {
                                 place,
                                 parser: "mpegaudioparse",
+                                format: SoundFormat::of_track(stream)?,
                             }
                         }
                         _ if can_encode_to_aac(&caps) => RemuxSound::Encoded { place },
@@ -122,6 +187,7 @@ impl RemuxPlan {
         };
         Some(Self {
             segments: segments(&keyframes, duration)?,
+            lead,
             sound,
         })
     }
@@ -169,7 +235,7 @@ impl RemuxPlan {
         &self,
         path: &Path,
         index: usize,
-        cancel: &std::sync::atomic::AtomicBool,
+        cancel: &AtomicBool,
     ) -> crate::Result<Vec<u8>> {
         let &(start, end) = self
             .segments
@@ -182,8 +248,49 @@ impl RemuxPlan {
             .checked_sub(1)
             .and_then(|before| self.segments.get(before))
             .map_or(start, |(before, _)| *before);
-        cut_segment(path, self.sound.as_ref(), warm_up, start, end, cancel)
+        // The film may end that much after its length (see `new`).
+        let last = index + 1 == self.segments.len();
+        let span = Span {
+            warm_up,
+            start,
+            end: if last {
+                end.saturating_add(self.lead)
+            } else {
+                end
+            },
+        };
+        let deadline = Instant::now() + SEGMENT_TIMEOUT;
+        let cut = |sound| cut_segment(path, sound, span, cancel, deadline);
+        if let Some(segment) = cut(self.sound.as_ref().map(CutSound::Track))? {
+            return Ok(segment);
+        }
+        // Part of a film without its sound: the receiver still expects every
+        // segment to have the same tracks.
+        tracing::debug!(index, "no sound in this segment; sending silence");
+        let format = match self.sound {
+            Some(RemuxSound::Copied { format, .. }) => format,
+            _ => SoundFormat::ENCODED,
+        };
+        cut(Some(CutSound::Silence(format)))?
+            .ok_or_else(|| crate::NdError::Gst("silence was not encoded".into()))
     }
+}
+
+/// The times of one cut, in nanoseconds: `[start, end)` is kept, and the film
+/// is read from `warm_up` on.
+#[derive(Clone, Copy)]
+struct Span {
+    warm_up: u64,
+    start: u64,
+    end: u64,
+}
+
+/// The sound of one segment.
+#[derive(Clone, Copy)]
+enum CutSound<'a> {
+    Track(&'a RemuxSound),
+    /// Encoded silence, where the film's track has nothing.
+    Silence(SoundFormat),
 }
 
 /// Whether this machine decodes `caps` and encodes AAC, which encoded sound
@@ -213,16 +320,21 @@ fn segments(keyframes: &[u64], duration: u64) -> Option<Vec<(u64, u64)>> {
     Some(segments)
 }
 
-/// Cuts `[start, end)` of `path` into MPEG-TS, reading from `warm_up` on.
+/// Cuts `span` of `path` into MPEG-TS, before `deadline`. `None` when the
+/// track of `sound` has nothing in the span.
 fn cut_segment(
     path: &Path,
-    sound: Option<&RemuxSound>,
-    warm_up: u64,
-    start: u64,
-    end: u64,
-    cancel: &std::sync::atomic::AtomicBool,
-) -> crate::Result<Vec<u8>> {
+    sound: Option<CutSound>,
+    span: Span,
+    cancel: &AtomicBool,
+    deadline: Instant,
+) -> crate::Result<Option<Vec<u8>>> {
     crate::pipeline::init()?;
+    let Span {
+        warm_up,
+        start,
+        end,
+    } = span;
     let gst_error = |err: &dyn std::fmt::Display| crate::NdError::Gst(err.to_string());
     if !std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
         return Err(crate::NdError::Unsupported(format!(
@@ -232,15 +344,24 @@ fn cut_segment(
     }
     let sound_branch = match sound {
         None => String::new(),
-        Some(RemuxSound::Copied { place, parser }) => {
+        Some(CutSound::Track(RemuxSound::Copied { place, parser, .. })) => {
             format!(
                 "demux.audio_{place} ! queue name=sound {QUEUE} ! {parser} name=sound-out ! mux. "
             )
         }
-        Some(RemuxSound::Encoded { place }) => format!(
-            "demux.audio_{place} ! queue name=sound {QUEUE} ! decodebin ! audioconvert ! audioresample \
-             ! audio/x-raw,format=F32LE,layout=interleaved,rate=48000,channels=2 \
-             ! audioconvert name=sound-frames ! avenc_aac bitrate=192000 ! aacparse name=sound-out ! mux. "
+        Some(CutSound::Track(RemuxSound::Encoded { place })) => format!(
+            "demux.audio_{place} ! queue name=sound {QUEUE} ! decodebin name=decoder ! audioconvert ! audioresample \
+             ! {FILL_GAPS} ! {}",
+            SoundFormat::ENCODED.to_aac()
+        ),
+        Some(CutSound::Silence(format)) => format!(
+            "audiotestsrc wave=silence samplesperbuffer=1024 timestamp-offset={warm_up} \
+             num-buffers={} ! {}",
+            u128::from(end.saturating_sub(warm_up)) * u128::from(format.rate)
+                / 1_000_000_000
+                / AAC_FRAME
+                + 2,
+            format.to_aac()
         ),
     };
     let description = format!(
@@ -263,20 +384,43 @@ fn cut_segment(
     };
     // As a property, so a file name that is not UTF-8 opens as it is.
     element("source")?.set_property("location", path);
+    // Before the other probes, which must count only what follows the seek.
+    let (opening, film_start) = mpsc::sync_channel(1);
+    let mut sound_arrived = None;
+    for name in ["picture", "sound"] {
+        let Some(queue) = pipeline.by_name(name) else {
+            continue;
+        };
+        if let Some(pad) = queue.static_pad("src") {
+            keep_film_time(&pad);
+        }
+        if let Some(pad) = queue.static_pad("sink") {
+            let decoded = matches!(sound, Some(CutSound::Track(RemuxSound::Encoded { .. })));
+            let arrived = drop_until_flushed(&pad, &opening, name == "sound" && decoded);
+            if name == "sound" {
+                sound_arrived = Some(arrived);
+            }
+        }
+    }
     // The tracks left out stay unlinked: the demuxer goes on with the linked
     // ones, where a sink for each would hold it while the pipeline pauses.
     end_at_next_segment(&element("picture")?, start, end);
     // An AAC encoder starts with 1024 samples of its own, which MPEG-TS has no
     // field to tell a player to skip: the encoded sound is stamped that much
     // earlier, or it plays behind the picture.
-    let sound_delay = match sound {
-        Some(RemuxSound::Encoded { .. }) => {
-            align_sound_frames(&element("sound-frames")?);
-            AAC_PRIMING
-        }
-        _ => gst::ClockTime::ZERO,
+    let encoded = match sound {
+        Some(CutSound::Silence(format)) => Some(format),
+        Some(CutSound::Track(RemuxSound::Encoded { .. })) => Some(SoundFormat::ENCODED),
+        _ => None,
     };
-    start_at_segment(
+    let sound_delay = match encoded {
+        Some(format) => {
+            align_sound_frames(&element("sound-frames")?, format);
+            format.time_of(AAC_FRAME)
+        }
+        None => gst::ClockTime::ZERO,
+    };
+    let kept = start_at_segment(
         &element("picture-out")?,
         element("sound-out").ok().as_ref(),
         sound_delay,
@@ -284,26 +428,76 @@ fn cut_segment(
         end,
     );
     pipeline
-        .set_state(gst::State::Ready)
+        .set_state(gst::State::Playing)
         .map_err(|err| gst_error(&err))?;
-    for queue in ["picture", "sound"] {
-        if let Some(pad) = pipeline
-            .by_name(queue)
-            .and_then(|queue| queue.static_pad("src"))
-        {
-            keep_film_time(&pad);
+    let sink = element("segment")?;
+    let bus = pipeline
+        .bus()
+        .ok_or_else(|| crate::NdError::Gst("the pipeline has no bus".into()))?;
+    // MP3 has no silence to put in its place: that track goes on as it is.
+    let silence_fits = matches!(
+        sound,
+        Some(CutSound::Track(
+            RemuxSound::Encoded { .. }
+                | RemuxSound::Copied {
+                    parser: "aacparse",
+                    ..
+                }
+        ))
+    ) && gst::ElementFactory::find("avenc_aac").is_some();
+    // Ends the cut on an error; `false` when what failed is a sound decoder
+    // that was given nothing.
+    let running = || -> crate::Result<bool> {
+        if let Some((error, source)) = crate::pipeline::file_error(&bus, path) {
+            let in_decoder =
+                pipeline
+                    .by_name("decoder")
+                    .zip(source)
+                    .is_some_and(|(decoder, source)| {
+                        source == decoder || source.has_as_ancestor(&decoder)
+                    });
+            let starved = sound_arrived
+                .as_ref()
+                .is_some_and(|arrived| !arrived.load(Ordering::Relaxed));
+            return if in_decoder && starved {
+                Ok(false)
+            } else {
+                Err(error)
+            };
         }
-    }
-    // The demuxer keeps a seek made before it reads the header and starts
-    // there: a flushing seek after a preroll would leave the AAC encoder,
-    // which cannot be flushed, holding sound from the preroll.
+        if cancel.load(Ordering::Relaxed) {
+            return Err(crate::NdError::Unsupported(format!(
+                "{}: the segment is no longer wanted",
+                path.display()
+            )));
+        }
+        if Instant::now() > deadline {
+            return Err(crate::NdError::Gst(format!(
+                "{}: the segment did not end in time",
+                path.display()
+            )));
+        }
+        Ok(true)
+    };
+    let film_start = loop {
+        if !running()? {
+            return Ok(None);
+        }
+        if let Ok(film_start) = film_start.recv_timeout(PULL_SLICE) {
+            break film_start;
+        }
+    };
+    // The demuxer counts a seek from the film's first timestamp, where the
+    // file's index, and so `span`, gives the timestamps themselves.
+    let from_film_start =
+        |time: u64| gst::ClockTime::from_nseconds(time).saturating_sub(film_start);
     let seek = gst::event::Seek::new(
         1.0,
-        gst::SeekFlags::KEY_UNIT,
+        gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
         gst::SeekType::Set,
-        gst::ClockTime::from_nseconds(warm_up),
+        from_film_start(warm_up),
         gst::SeekType::Set,
-        gst::ClockTime::from_nseconds(end.saturating_add(1_000_000_000)),
+        from_film_start(end.saturating_add(1_000_000_000)),
     );
     if !element("demux")?.send_event(seek) {
         return Err(crate::NdError::Gst(format!(
@@ -311,40 +505,15 @@ fn cut_segment(
             path.display()
         )));
     }
-    pipeline
-        .set_state(gst::State::Playing)
-        .map_err(|err| gst_error(&err))?;
-    let sink = element("segment")?;
-    let bus = pipeline
-        .bus()
-        .ok_or_else(|| crate::NdError::Gst("the pipeline has no bus".into()))?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from(SEGMENT_TIMEOUT);
     let mut bytes = Vec::new();
     while !sink.property::<bool>("eos") {
-        if let Some(message) = bus.pop_filtered(&[gst::MessageType::Error])
-            && let gst::MessageView::Error(error) = message.view()
-        {
-            return Err(crate::NdError::Gst(format!(
-                "{}: {}",
-                path.display(),
-                error.error()
-            )));
+        if !running()? {
+            return Ok(None);
         }
-        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-            return Err(crate::NdError::Unsupported(format!(
-                "{}: the segment is no longer wanted",
-                path.display()
-            )));
-        }
-        if std::time::Instant::now() > deadline {
-            return Err(crate::NdError::Gst(format!(
-                "{}: the segment did not end in time",
-                path.display()
-            )));
-        }
-        let Some(sample) =
-            sink.emit_by_name::<Option<gst::Sample>>("try-pull-sample", &[&PULL_SLICE])
-        else {
+        let Some(sample) = sink.emit_by_name::<Option<gst::Sample>>(
+            "try-pull-sample",
+            &[&gst::ClockTime::try_from(PULL_SLICE).unwrap_or_default()],
+        ) else {
             continue;
         };
         let Some(map) = sample
@@ -361,14 +530,79 @@ fn cut_segment(
             )));
         }
     }
-    Ok(bytes)
+    if !running()? || (silence_fits && !kept.sound.load(Ordering::Relaxed)) {
+        return Ok(None);
+    }
+    if !kept.picture.load(Ordering::Relaxed) {
+        return Err(crate::NdError::Gst(format!(
+            "{}: the segment holds no picture",
+            path.display()
+        )));
+    }
+    Ok(Some(bytes))
+}
+
+/// Drops what a track sends before the cut's flushing seek, and tells whether
+/// anything came after it. `opening` gets the film's first timestamp, known
+/// once the demuxer has read the header and sent a track's first buffer.
+///
+/// The demuxer is let read the header first because a seek it gets before
+/// lands wrong in films whose clusters have size fields of different lengths.
+/// What it sends meanwhile must not reach the AAC encoder, which cannot be
+/// flushed.
+///
+/// `drop_gaps` keeps the demuxer's gap events from a decoder: `vorbisdec`
+/// fails on one that comes before its first sound, and [`FILL_GAPS`] puts
+/// silence there anyway.
+fn drop_until_flushed(
+    pad: &gst::Pad,
+    opening: &mpsc::SyncSender<gst::ClockTime>,
+    drop_gaps: bool,
+) -> Arc<AtomicBool> {
+    let opening = opening.clone();
+    let flushed = AtomicBool::new(false);
+    let arrived = Arc::new(AtomicBool::new(false));
+    let seen = arrived.clone();
+    pad.add_probe(
+        gst::PadProbeType::BUFFER
+            | gst::PadProbeType::EVENT_DOWNSTREAM
+            | gst::PadProbeType::EVENT_FLUSH,
+        move |pad, info| {
+            match &info.data {
+                Some(gst::PadProbeData::Event(event)) => match event.type_() {
+                    gst::EventType::FlushStop => flushed.store(true, Ordering::Relaxed),
+                    gst::EventType::Eos if !flushed.load(Ordering::Relaxed) => {
+                        return gst::PadProbeReturn::Drop;
+                    }
+                    gst::EventType::Gap if drop_gaps => return gst::PadProbeReturn::Drop,
+                    _ => {}
+                },
+                Some(gst::PadProbeData::Buffer(_)) if flushed.load(Ordering::Relaxed) => {
+                    seen.store(true, Ordering::Relaxed);
+                }
+                Some(gst::PadProbeData::Buffer(_)) => {
+                    let film_start = pad
+                        .sticky_event::<gst::event::Segment>(0)
+                        .and_then(|event| {
+                            let segment = event.segment().downcast_ref::<gst::ClockTime>()?;
+                            segment.start()?.checked_sub(segment.time()?)
+                        });
+                    // Full: another buffer told it first.
+                    let _ = opening.try_send(film_start.unwrap_or_default());
+                    return gst::PadProbeReturn::Drop;
+                }
+                _ => {}
+            }
+            gst::PadProbeReturn::Ok
+        },
+    );
+    arrived
 }
 
 /// Starts the AAC encoder on a 1024-sample frame boundary of the film, so
 /// every cut frames the sound alike and one segment's sound ends where the
 /// next one's starts, whatever point each cut began decoding at.
-fn align_sound_frames(converter: &gst::Element) {
-    use std::sync::atomic::{AtomicBool, Ordering};
+fn align_sound_frames(converter: &gst::Element, format: SoundFormat) {
     let Some(pad) = converter.static_pad("sink") else {
         return;
     };
@@ -392,9 +626,10 @@ fn align_sound_frames(converter: &gst::Element) {
         else {
             return gst::PadProbeReturn::Ok;
         };
-        let sample = (u128::from(shown.nseconds()) * SOUND_RATE + 500_000_000) / 1_000_000_000;
+        let sample =
+            (u128::from(shown.nseconds()) * u128::from(format.rate) + 500_000_000) / 1_000_000_000;
         let skip = (AAC_FRAME - sample % AAC_FRAME) % AAC_FRAME;
-        let Ok(skip_bytes) = usize::try_from(skip * SOUND_FRAME_BYTES) else {
+        let Ok(skip_bytes) = usize::try_from(skip * format.sample_bytes()) else {
             return gst::PadProbeReturn::Drop;
         };
         if skip_bytes >= buffer.size() {
@@ -407,9 +642,7 @@ fn align_sound_frames(converter: &gst::Element) {
         let Ok(mut rest) = buffer.copy_region(gst::BufferCopyFlags::all(), skip_bytes..) else {
             return gst::PadProbeReturn::Drop;
         };
-        let skipped = gst::ClockTime::from_nseconds(
-            u64::try_from(skip * 1_000_000_000 / SOUND_RATE).unwrap_or(u64::MAX),
-        );
+        let skipped = format.time_of(skip);
         if let Some(rest) = rest.get_mut() {
             rest.set_pts(pts + skipped);
             rest.set_duration(
@@ -424,9 +657,7 @@ fn align_sound_frames(converter: &gst::Element) {
 }
 
 /// Makes the demuxer's segments count from the film's start, so the muxer
-/// stamps the film's timestamps and not ones counted from the seek. A seek
-/// made before the demuxer reads the header comes back with a stream time of
-/// zero at its start, too.
+/// stamps the film's timestamps and not ones counted from the seek.
 fn keep_film_time(pad: &gst::Pad) {
     pad.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, |_, info| {
         let Some(gst::PadProbeData::Event(event)) = &mut info.data else {
@@ -447,6 +678,13 @@ fn keep_film_time(pad: &gst::Pad) {
     });
 }
 
+/// Whether a cut kept anything of each track.
+#[derive(Default)]
+struct Kept {
+    picture: Arc<AtomicBool>,
+    sound: Arc<AtomicBool>,
+}
+
 /// Drops what was read only to warm up: pictures decoded before the key
 /// frame shown at `start`, and sound frames whose middle falls outside
 /// `[start, end)`, so each frame plays in one segment however its start was
@@ -462,16 +700,16 @@ fn start_at_segment(
     sound_delay: gst::ClockTime,
     start: u64,
     end: u64,
-) {
+) -> Kept {
+    let kept = Kept::default();
     let start = gst::ClockTime::from_nseconds(start);
     let end = gst::ClockTime::from_nseconds(end);
-    let drop_early = move |sound: bool| {
-        let delay = if sound {
-            sound_delay
+    let drop_early = |sound: bool| {
+        let (delay, started) = if sound {
+            (sound_delay, kept.sound.clone())
         } else {
-            gst::ClockTime::ZERO
+            (gst::ClockTime::ZERO, kept.picture.clone())
         };
-        let started = std::sync::atomic::AtomicBool::new(false);
         move |pad: &gst::Pad, info: &mut gst::PadProbeInfo| {
             let Some(segment) = pad.sticky_event::<gst::event::Segment>(0) else {
                 return gst::PadProbeReturn::Ok;
@@ -500,14 +738,18 @@ fn start_at_segment(
                 };
                 if sound {
                     let middle = shown + buffer.duration().unwrap_or(gst::ClockTime::ZERO) / 2;
-                    return middle >= start && middle < end;
+                    let plays = middle >= start && middle < end;
+                    if plays {
+                        started.store(true, Ordering::Relaxed);
+                    }
+                    return plays;
                 }
                 let starts = !buffer.flags().contains(gst::BufferFlags::DELTA_UNIT)
                     && shown + gst::ClockTime::from_mseconds(1) >= start;
                 if starts {
-                    started.store(true, std::sync::atomic::Ordering::Relaxed);
+                    started.store(true, Ordering::Relaxed);
                 }
-                started.load(std::sync::atomic::Ordering::Relaxed)
+                started.load(Ordering::Relaxed)
             };
             match &mut info.data {
                 Some(gst::PadProbeData::BufferList(list)) => {
@@ -535,12 +777,12 @@ fn start_at_segment(
     if let Some(pad) = sound.and_then(|sound| sound.static_pad("src")) {
         pad.add_probe(types, drop_early(true));
     }
+    kept
 }
 
 /// Drops the picture that belongs to the next segment: from its key frame on,
 /// in decoding order.
 fn end_at_next_segment(picture: &gst::Element, start: u64, end: u64) {
-    use std::sync::atomic::{AtomicBool, Ordering};
     let end_time = gst::ClockTime::from_nseconds(end);
     let start_time = gst::ClockTime::from_nseconds(start);
     if let Some(pad) = picture.static_pad("sink") {
@@ -584,6 +826,7 @@ mod tests {
     fn playlist_lists_every_segment() {
         let plan = RemuxPlan {
             segments: vec![(0, 5 * SECOND), (5 * SECOND, 9_500_000_000)],
+            lead: 0,
             sound: None,
         };
         assert_eq!(

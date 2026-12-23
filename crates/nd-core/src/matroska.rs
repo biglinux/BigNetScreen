@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 
-use crate::subtitles::cues::{Cue, MAX_CUES, MAX_LINE_BYTES, ass_text, plain_text};
+use crate::subtitles::cues::{Cue, Lines, MAX_CUES, MAX_LINE_BYTES, ass_text, plain_text};
 
 const EBML: u32 = 0x1A45_DFA3;
 const SEGMENT: u32 = 0x1853_8067;
@@ -77,15 +77,7 @@ type Found<T> = Option<T>;
 /// text, or the Cues do not lead to its blocks.
 pub(crate) fn subtitle_cues(file: &File, place: u32) -> Found<Vec<Cue>> {
     let reader = Reader { file };
-    let (first, header) = reader.element(0)?;
-    if first != EBML {
-        return None;
-    }
-    let (id, segment) = reader.element(header.end)?;
-    if id != SEGMENT {
-        return None;
-    }
-    let leading = reader.leading_elements(segment.start)?;
+    let (segment, leading) = reader.segment()?;
     let tracks = reader.whole(leading.get(&TRACKS)?, MAX_HEADER_BYTES)?;
     let track = subtitle_track(&tracks, place)?;
     let scale = match leading.get(&INFO) {
@@ -100,7 +92,7 @@ pub(crate) fn subtitle_cues(file: &File, place: u32) -> Found<Vec<Cue>> {
     let cues = reader.whole(leading.get(&CUES)?, MAX_CUES_BYTES)?;
     let positions = block_positions(&cues, track.number)?;
     let mut clusters = BTreeMap::new();
-    let mut lines = Vec::with_capacity(positions.len());
+    let mut lines = Lines::default();
     for (cluster, relative, cue_duration) in positions {
         let cluster_at = segment.start.checked_add(cluster)?;
         let (data_start, timestamp) = match clusters.get(&cluster_at) {
@@ -123,12 +115,12 @@ pub(crate) fn subtitle_cues(file: &File, place: u32) -> Found<Vec<Cue>> {
         let payload = track.decode(block.payload)?;
         let text = String::from_utf8_lossy(&payload);
         let text = match track.codec {
-            Codec::Utf8 | Codec::WebVtt => plain_text(&text),
+            Codec::Utf8 => plain_text(&text),
             Codec::Ass => plain_text(&ass_text(&text)),
         };
-        lines.push(Cue { start, end, text });
+        lines.push(Cue { start, end, text })?;
     }
-    Some(lines)
+    Some(lines.into_cues())
 }
 
 /// The times, in nanoseconds, of the first video track's key frames the
@@ -137,15 +129,7 @@ pub(crate) fn subtitle_cues(file: &File, place: u32) -> Found<Vec<Cue>> {
 /// list them out of order.
 pub(crate) fn video_keyframes(file: &File, min_gap: u64) -> Found<(Vec<u64>, u64)> {
     let reader = Reader { file };
-    let (first, header) = reader.element(0)?;
-    if first != EBML {
-        return None;
-    }
-    let (id, segment) = reader.element(header.end)?;
-    if id != SEGMENT {
-        return None;
-    }
-    let leading = reader.leading_elements(segment.start)?;
+    let (_, leading) = reader.segment()?;
     let tracks = reader.whole(leading.get(&TRACKS)?, MAX_HEADER_BYTES)?;
     let video = children(&tracks)
         .filter(|(id, _)| *id == TRACK_ENTRY)
@@ -266,6 +250,19 @@ impl Reader<'_> {
         (data.len() as u64 == length).then_some(data)
     }
 
+    /// Where the data of the file's segment lies, and its leading elements.
+    fn segment(&self) -> Found<(Span, BTreeMap<u32, Span>)> {
+        let (id, header) = self.element(0)?;
+        if id != EBML {
+            return None;
+        }
+        let (id, segment) = self.element(header.end)?;
+        if id != SEGMENT {
+            return None;
+        }
+        Some((segment, self.leading_elements(segment.start)?))
+    }
+
     /// The segment's elements that come before its clusters, by id, with the
     /// Cues the SeekHead points to wherever they are.
     fn leading_elements(&self, segment: u64) -> Found<BTreeMap<u32, Span>> {
@@ -375,7 +372,6 @@ impl Block {
 enum Codec {
     Utf8,
     Ass,
-    WebVtt,
 }
 
 enum Compression {
@@ -426,7 +422,6 @@ fn subtitle_track(tracks: &[u8], place: u32) -> Found<Track> {
     let codec = match std::str::from_utf8(field(CODEC_ID)?).ok()? {
         "S_TEXT/UTF8" => Codec::Utf8,
         "S_TEXT/ASS" | "S_TEXT/SSA" | "S_ASS" | "S_SSA" => Codec::Ass,
-        "S_TEXT/WEBVTT" => Codec::WebVtt,
         _ => return None,
     };
     let compression = match field(CONTENT_ENCODINGS) {

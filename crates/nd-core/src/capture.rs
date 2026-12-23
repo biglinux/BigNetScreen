@@ -1,6 +1,6 @@
 //! Screen capture abstraction.
 //!
-//! Two concrete implementations (in the `nd-capture` crate) behind the same
+//! Three concrete implementations (in the `nd-capture` crate) behind the same
 //! trait, picked at runtime according to the environment:
 //!
 //! - Portal (`ashpd` / xdg-desktop-portal `ScreenCast`): mandatory under
@@ -8,6 +8,8 @@
 //! - Mutter directly (`org.gnome.Mutter.ScreenCast` over D-Bus): the
 //!   lowest-latency path on native GNOME, and the one that can capture a
 //!   virtual monitor.
+//! - KWin directly (`zkde_screencast_unstable_v1`): the window's casts on
+//!   Plasma, with extra screens at the chosen size.
 //!
 //! This split is what makes the "native + Flatpak" goal possible without
 //! `#ifdef`s scattered through the code.
@@ -147,12 +149,6 @@ impl CaptureSource {
             fd: self.raw_fd(),
             node_id: self.node_id,
             serial: self.pipewire_serial,
-            // A virtual monitor has no panel of its own: whatever the pipeline
-            // negotiates *is* the screen's resolution, so it has to be asked
-            // for explicitly. A real monitor keeps its own.
-            size: (self.source_type == SourceType::Virtual)
-                .then_some(self.size)
-                .flatten(),
             min_buffers: self.min_buffers,
         }
     }

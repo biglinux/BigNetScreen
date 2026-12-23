@@ -39,9 +39,14 @@ const JOIN_HISTORY_NS: u64 = 1_500_000_000;
 /// eight seconds of a multiplex padded to `mux_bitrate_bps`, within 1-32 MiB.
 pub fn dlna_backlog_bytes(mux_bitrate_bps: u64) -> i64 {
     const FLOOR: i64 = 1_048_576;
-    const CEILING: i64 = 33_554_432;
-    i64::try_from(mux_bitrate_bps).map_or(CEILING, |bytes| bytes.clamp(FLOOR, CEILING))
+    i64::try_from(mux_bitrate_bps).map_or(MAX_BACKLOG_BYTES, |bytes| {
+        bytes.clamp(FLOOR, MAX_BACKLOG_BYTES)
+    })
 }
+
+/// The most a stream queues for a reader that stopped: about 25 seconds of
+/// 1080p.
+const MAX_BACKLOG_BYTES: i64 = 33_554_432;
 
 /// Builds an H.264 + AAC transport stream for a receiver that fetches it over
 /// HTTP: the Cast fallback and every DLNA renderer.
@@ -64,13 +69,14 @@ pub fn ts_http_pipeline_description(
     // A DLNA renderer joins at the last key frame, with its tables in front:
     // the muxer writes each table and frame on its own (`alignment=0`),
     // `crate::stream_server` flags the buffers a receiver may start at, and
-    // the queue keeps a key frame interval (`time-min`) to start from. MPEG-TS buffers carry no other H.264 DELTA_UNIT flags, so
-    // a resync would cut TS packets mid-stream: the DLNA backlog is bounded in
-    // bytes instead (`dlna_backlog_bytes`), enough for a renderer that keeps
-    // reading for seconds after Pause until the session's next poll notices.
-    // A stalled reader is disconnected
-    // (`recover-policy=none` ends it with status "slow") rather than queued
-    // for without bound.
+    // the queue keeps a key frame interval (`time-min`) to start from.
+    // MPEG-TS buffers carry no other H.264 DELTA_UNIT flags, so a resync would
+    // cut TS packets mid-stream: the backlog is bounded in bytes instead. A
+    // DLNA renderer gets what it reads for seconds after Pause, until the
+    // session's next poll notices (`dlna_backlog_bytes`); a Chromecast, whose
+    // bitrate is not known here, the most any stream may queue. A stalled
+    // reader is disconnected (`recover-policy=none` ends it with status
+    // "slow") rather than queued for without bound.
     let (alignment, sink_policy) = match mux_bitrate_bps {
         Some(bps) => (
             0,
@@ -83,7 +89,7 @@ pub fn ts_http_pipeline_description(
         None => (
             7,
             format!(
-                "sync-method={} recover-policy=keyframe",
+                "sync-method={} recover-policy=none unit-format=bytes units-max={MAX_BACKLOG_BYTES}",
                 chromecast_sync_method()
             ),
         ),

@@ -43,3 +43,15 @@ ffmpeg -f lavfi -i color=black:size=16x16:rate=1:duration=6 -i other.srt \
   -i main.srt -map 0 -map 1 -map 2 -c:v libx264 -c:s mov_text -bitexact \
   -fflags +bitexact subtitles.mp4
 ```
+
+`uneven-clusters.mkv` is 15 seconds of H.264 at 5 frames per second in three
+clusters, one a key frame. The first cluster is under 16 KiB and the others over,
+so FFmpeg writes their sizes in fields of two and three bytes. Regenerate it with:
+
+```sh
+ffmpeg -f lavfi -i color=black:s=64x64:r=5:d=5,noise=alls=20:allf=t \
+  -f lavfi -i testsrc2=s=64x64:r=5:d=10,noise=alls=40:allf=t \
+  -filter_complex "[0][1]concat=n=2:v=1,format=yuv420p" -c:v libx264 -crf 33 \
+  -g 25 -keyint_min 25 -sc_threshold 0 -bf 2 -bitexact -fflags +bitexact \
+  uneven-clusters.mkv
+```

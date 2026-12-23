@@ -111,12 +111,6 @@ pub enum VideoSource {
         /// only where the producer's range is known: asking for more than it
         /// offers fails the allocation instead of being clamped.
         min_buffers: Option<u32>,
-        /// The size a virtual monitor was announced at.
-        ///
-        /// Not applied: forcing caps on `pipewiresrc` makes the authorised node
-        /// fail negotiation (see [`Self::description`]), so a virtual monitor
-        /// still takes whatever size PipeWire negotiates.
-        size: Option<(u32, u32)>,
     },
     /// A media file or URL played to the receiver in place of the screen.
     ///
@@ -160,7 +154,6 @@ impl VideoSource {
                 node_id,
                 serial,
                 min_buffers,
-                size: _,
             } => pipewire_description(*fd, *node_id, *serial, *min_buffers),
             VideoSource::Test => "videotestsrc is-live=true".to_string(),
             VideoSource::Diagnostic => "videotestsrc is-live=true pattern=ball ! \
@@ -219,7 +212,7 @@ fn media_description(
     let decoder = match source {
         crate::media::MediaSource::File(path) => format!(
             "filesrc location={} ! decodebin name={FILE_DECODER_NAME}",
-            quoted(&path.to_string_lossy())
+            quoted(path)
         ),
         crate::media::MediaSource::Url(uri) => {
             format!("uridecodebin uri={} name={FILE_DECODER_NAME}", quoted(uri))
@@ -254,7 +247,8 @@ fn media_description(
              videotestsrc name=file-picture is-live=true pattern=black \
              ! textoverlay text={title} halignment=center valignment=center \
                font-desc=\"Sans 32\" ! videoconvert",
-            title = quoted(title),
+            // The element reads its text as Pango markup.
+            title = quoted(crate::xml::escape(title)),
         ),
     }
 }
@@ -269,7 +263,7 @@ fn subtitle_input(subtitle: &crate::media::Subtitle) -> String {
         crate::media::Subtitle::File(path) => format!(
             "filesrc location={} ! subparse name={FILE_SUBTITLE_PARSER_NAME} \
              ! queue ! {FILE_SUBTITLES_NAME}.subtitle_sink",
-            quoted(&path.to_string_lossy())
+            quoted(path)
         ),
     }
 }
@@ -438,15 +432,24 @@ impl AudioSource {
     }
 }
 
-/// Quotes a property value for `gst_parse_launch`.
+/// Quotes a string property's value for `gst_parse_launch`.
 ///
-/// Unquoted, a file called `My Holiday.mp4` ends the property at the space
-/// and the rest is parsed as elements. Backslashes and quotes are escaped
-/// first, so a file name, URL or title cannot close the string and write
-/// pipeline of its own.
-pub(super) fn quoted(text: &str) -> String {
-    let text = text.replace('\\', "\\\\").replace('"', "\\\"");
-    format!("\"{text}\"")
+/// The launch syntax has no escape for a backslash before the closing quote,
+/// so the value is a string GStreamer deserializes, in quotes of its own,
+/// where any byte can be written in octal. One that is not UTF-8 fails to
+/// parse.
+pub(super) fn quoted(value: impl AsRef<std::ffi::OsStr>) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let mut out = String::from(r#""\""#);
+    for &byte in value.as_ref().as_bytes() {
+        if byte.is_ascii_alphanumeric() || b" /._-:".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!(r"\\{byte:03o}"));
+        }
+    }
+    out.push_str(r#"\"""#);
+    out
 }
 
 #[cfg(test)]
@@ -463,7 +466,6 @@ mod tests {
             fd: Some(7),
             node_id: 42,
             serial: None,
-            size: None,
             min_buffers: None,
         }
         .description();
@@ -481,7 +483,6 @@ mod tests {
             fd: None,
             node_id: 42,
             serial: None,
-            size: None,
             min_buffers: None,
         }
         .description();
@@ -544,7 +545,6 @@ mod tests {
                 fd: None,
                 node_id: 7,
                 serial: None,
-                size: None,
                 min_buffers,
             }
             .description()
@@ -567,24 +567,21 @@ mod tests {
         // found another video peer and streamed the webcam. The portal's `fd`
         // holds only the authorised node, but the Mutter path has no `fd` and
         // shares the session daemon with the camera.
-        for size in [None, Some((1920, 1080))] {
-            let desc = VideoSource::PipeWire {
-                fd: None,
-                node_id: 42,
-                serial: None,
-                size,
-                min_buffers: None,
-            }
-            .description();
-            assert!(
-                !desc.contains("video/x-raw,width"),
-                "no caps may be forced on the producer: {desc}"
-            );
-            assert!(
-                desc.contains("path=42"),
-                "and the node must be named: {desc}"
-            );
+        let desc = VideoSource::PipeWire {
+            fd: None,
+            node_id: 42,
+            serial: None,
+            min_buffers: None,
         }
+        .description();
+        assert!(
+            !desc.contains("video/x-raw,width"),
+            "no caps may be forced on the producer: {desc}"
+        );
+        assert!(
+            desc.contains("path=42"),
+            "and the node must be named: {desc}"
+        );
     }
 
     #[test]
@@ -622,15 +619,23 @@ mod tests {
 
     #[test]
     fn hostile_file_name_stays_quoted() {
+        use std::os::unix::ffi::OsStrExt;
         // GStreamer's own parser is the oracle: the value must come back whole,
-        // and no element named in it may be created.
+        // and no element named in it or after it may be created.
         init().unwrap();
         for name in [
-            "My Holiday - Côte d'Azur.mp4",
-            r#"a" ! fakesink name=injected b="c.mp4"#,
-            r"back\slash\.mp4",
+            "My Holiday - Côte d'Azur.mp4".as_bytes(),
+            br#"a" ! fakesink name=injected b="c.mp4"#,
+            br"back\slash\.mp4",
+            br"ends in\",
+            br#""in quotes""#,
         ] {
-            let description = format!("filesrc name=src location={} ! fakesink", quoted(name));
+            let name = std::ffi::OsStr::from_bytes(name);
+            let description = format!(
+                "filesrc name=src location={} ! fakesink name={}",
+                quoted(name),
+                quoted(" ! fakesink name=injected ")
+            );
             let pipeline = gst::parse::launch(&description)
                 .unwrap()
                 .downcast::<gst::Pipeline>()
@@ -638,9 +643,43 @@ mod tests {
             let location = pipeline
                 .by_name("src")
                 .unwrap()
-                .property::<Option<String>>("location");
-            assert_eq!(location.as_deref(), Some(name), "{description}");
+                .property::<Option<std::path::PathBuf>>("location");
+            assert_eq!(
+                location.as_deref(),
+                Some(std::path::Path::new(name)),
+                "{description}"
+            );
             assert!(pipeline.by_name("injected").is_none(), "{description}");
+        }
+    }
+
+    #[test]
+    fn song_title_is_text() {
+        // The element parses its text as Pango markup and draws nothing when
+        // that fails, so the markup must read back as the title.
+        init().unwrap();
+        for title in ["Rock & Roll", "<Intro>", r"AC\DC\"] {
+            let source = VideoSource::Media {
+                source: crate::media::MediaSource::File("song.ogg".into()),
+                kind: crate::media::MediaKind::Music,
+                title: title.into(),
+                subtitle: None,
+            };
+            let description = format!(
+                "{} ! fakesink",
+                source
+                    .description()
+                    .replace("textoverlay ", "textoverlay name=title ")
+            );
+            let pipeline = gst::parse::launch(&description)
+                .unwrap()
+                .downcast::<gst::Pipeline>()
+                .unwrap();
+            let markup = pipeline
+                .by_name("title")
+                .unwrap()
+                .property::<String>("text");
+            assert_eq!(markup, crate::xml::escape(title), "{description}");
         }
     }
 }

@@ -13,10 +13,11 @@
     clippy::indexing_slicing
 )]
 
+use std::collections::HashSet;
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 
-use super::cues::{Cue, MAX_CUES, plain_text};
+use super::cues::{Cue, Lines, MAX_CUES, plain_text};
 
 /// The largest `moov` read whole: its tables run to a few megabytes for a
 /// long film.
@@ -28,17 +29,22 @@ const MAX_TOP_LEVEL_BOXES: usize = 64;
 
 /// The lines of the `place`-th subtitle track, counted in the order the file
 /// lists its tracks. `None` when the file is not an MP4, the track is not
-/// `tx3g` text, or its samples are not in the header's tables.
+/// `tx3g` text, its samples are not in the header's tables, or an edit list
+/// moves them.
 pub(super) fn mp4_cues(file: &File, place: u32) -> Option<Vec<Cue>> {
     let moov = moov(file)?;
     if boxes(&moov).any(|(kind, _)| kind == *b"mvex") {
         return None;
     }
+    let chapters = chapter_tracks(&moov);
     let track = boxes(&moov)
         .filter(|(kind, _)| kind == b"trak")
-        .filter(|(_, trak)| is_subtitle(trak))
+        .filter(|(_, trak)| is_subtitle(trak) && !lists_chapters(trak, &chapters))
         .nth(usize::try_from(place).ok()?)?
         .1;
+    if !plays_from_its_start(track) {
+        return None;
+    }
     let media = child(track, b"mdia")?;
     let timescale = media_timescale(child(media, b"mdhd")?)?;
     let table = child(child(media, b"minf")?, b"stbl")?;
@@ -52,7 +58,7 @@ pub(super) fn mp4_cues(file: &File, place: u32) -> Option<Vec<Cue>> {
     if offsets.len() != sizes.len() || durations.len() < sizes.len() {
         return None;
     }
-    let mut lines = Vec::with_capacity(sizes.len());
+    let mut lines = Lines::default();
     let mut ticks = 0u64;
     for ((offset, size), duration) in offsets.iter().zip(&sizes).zip(&durations) {
         let start = nanoseconds(ticks, timescale)?;
@@ -69,9 +75,9 @@ pub(super) fn mp4_cues(file: &File, place: u32) -> Option<Vec<Cue>> {
             start,
             end: Some(end),
             text: plain_text(&String::from_utf8_lossy(text)),
-        });
+        })?;
     }
-    Some(lines)
+    Some(lines.into_cues())
 }
 
 /// The `moov` box's contents, found among the top-level boxes by their
@@ -140,6 +146,44 @@ fn is_subtitle(trak: &[u8]) -> bool {
         .and_then(|media| child(media, b"hdlr"))
         .and_then(|handler| handler.get(8..12))
         .is_some_and(|kind| matches!(kind, b"sbtl" | b"text" | b"subt"))
+}
+
+/// The ids of the tracks that others name as their chapter list
+/// (`tref`/`chap`): QuickTime text tracks players show as chapters, not as
+/// subtitles.
+fn chapter_tracks(moov: &[u8]) -> HashSet<[u8; 4]> {
+    boxes(moov)
+        .filter(|(kind, _)| kind == b"trak")
+        .filter_map(|(_, trak)| child(child(trak, b"tref")?, b"chap"))
+        .flat_map(|chapters| chapters.as_chunks::<4>().0)
+        .copied()
+        .collect()
+}
+
+fn lists_chapters(trak: &[u8], chapters: &HashSet<[u8; 4]>) -> bool {
+    child(trak, b"tkhd")
+        .and_then(|header| match header.first()? {
+            0 => word(header, 12),
+            1 => word(header, 20),
+            _ => None,
+        })
+        .is_some_and(|id| chapters.contains(&id.to_be_bytes()))
+}
+
+/// Whether a track has no edit list (`edts`/`elst`), or one that plays it whole
+/// from its first sample.
+fn plays_from_its_start(trak: &[u8]) -> bool {
+    let Some(edits) = child(trak, b"edts").and_then(|edits| child(edits, b"elst")) else {
+        return true;
+    };
+    let media_time = match edits.first() {
+        Some(0) => word(edits, 12).map(u64::from),
+        Some(1) => word(edits, 16)
+            .zip(word(edits, 20))
+            .map(|(high, low)| u64::from(high) << 32 | u64::from(low)),
+        _ => None,
+    };
+    word(edits, 4) == Some(1) && media_time == Some(0)
 }
 
 /// Ticks a second, from `mdhd` of version 0 or 1.
@@ -272,6 +316,43 @@ mod tests {
         whole.extend(kind);
         whole.extend(body);
         whole
+    }
+
+    fn a_box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let size = u32::try_from(body.len().checked_add(8).unwrap()).unwrap();
+        [&size.to_be_bytes(), kind.as_slice(), body].concat()
+    }
+
+    /// A track with that id in its `tkhd`, and the boxes after it (ISO/IEC
+    /// 14496-12, 8.3.2).
+    fn track(id: u8, rest: &[u8]) -> Vec<u8> {
+        let mut header = [0; 84];
+        header[15] = id;
+        a_box(b"trak", &[&a_box(b"tkhd", &header), rest].concat())
+    }
+
+    /// QuickTime File Format, "Track reference atoms": `chap` names the track
+    /// with the chapter titles.
+    #[test]
+    fn chapter_track_is_no_subtitle() {
+        let film = a_box(b"tref", &a_box(b"chap", &[0, 0, 0, 2]));
+        let moov = [track(1, &film), track(2, &[]), track(3, &[])].concat();
+        let named = chapter_tracks(&moov);
+        let chapters: Vec<bool> = boxes(&moov)
+            .map(|(_, trak)| lists_chapters(trak, &named))
+            .collect();
+        assert_eq!(chapters, [false, true, false]);
+    }
+
+    /// ISO/IEC 14496-12, 8.6.6: a media time of -1 delays the track.
+    #[test]
+    fn edited_track_is_left_to_the_demuxer() {
+        let plays =
+            |entries: &[&[u32]]| plays_from_its_start(&a_box(b"edts", &full_box(b"elst", entries)));
+        assert!(plays_from_its_start(&[]));
+        assert!(plays(&[&[6000, 0, 0x1_0000]]));
+        assert!(!plays(&[&[6000, 500, 0x1_0000]]));
+        assert!(!plays(&[&[3000, u32::MAX, 0x1_0000], &[6000, 0, 0x1_0000]]));
     }
 
     /// Three chunks at 100, 200 and 300; two samples in the first, one in

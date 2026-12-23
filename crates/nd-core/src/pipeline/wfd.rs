@@ -214,7 +214,6 @@ mod tests {
             fd: Some(7),
             node_id: 42,
             serial: None,
-            size: None,
             min_buffers: None,
         };
         wfd_pipeline_description(cfg, &src, transport)

@@ -21,8 +21,8 @@ pub fn app_dir(base: BaseDir) -> Option<PathBuf> {
     home.map(|dir| dir.join("bignetscreen"))
 }
 
-/// Replaces `path` with `contents`, readable by its owner only, in a
-/// directory only its owner can open.
+/// Replaces `path` with `contents`, readable by its owner only. A directory
+/// this creates is one only its owner can open; an existing one keeps its mode.
 ///
 /// Everything written here is program state (settings, a portal token,
 /// remembered receivers, firewall leases): the rename keeps the file whole,
