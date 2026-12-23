@@ -52,7 +52,7 @@ pub(super) async fn play_upnp_queue(
     let mut queue = Queue::new(files);
     while let Some((index, item)) = queue.pending.front().cloned() {
         if shared.stopping.load(Ordering::SeqCst) {
-            break;
+            return Ok(Held::Ours);
         }
         queue.publish(shared, true);
         let MediaItem::File(file) = &item else {

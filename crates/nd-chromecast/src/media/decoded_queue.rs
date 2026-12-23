@@ -73,7 +73,7 @@ impl<'a> DecodedQueue<'a> {
         let mut queue = Queue::new(files);
         while let Some((_, file)) = queue.pending.front().cloned() {
             if *self.cancelled.borrow() {
-                break;
+                return Ok(());
             }
             queue.publish(self.shared, true);
             let end = match self.hold_while_paused(&mut queue).await {

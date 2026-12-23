@@ -208,10 +208,7 @@ async fn mirror_file(
             source: MediaSource::File(path),
             kind: MediaKind::Video,
             title: "film".into(),
-            tracks: TrackChoice {
-                audio: Some(0),
-                ..Default::default()
-            },
+            tracks: TrackChoice::default(),
         },
         size,
     );
@@ -235,13 +232,12 @@ async fn mirror_file(
     .expect("the file ends the session")
 }
 
-/// The next file follows, though the sound nobody hears has more to play.
-#[tokio::test(flavor = "multi_thread")]
-async fn picture_alone_plays_the_film_out() {
-    let _alone = ONE_SESSION.lock().await;
-    let film = crate::session::tests::test_film("mirror-film", 2, 4);
-    let (receiver, _) = local_receiver("mirror-film-receiver", 0).await;
-    let control = FilePlaybackControl::default();
+/// [`mirror_file`], and the link it announces.
+async fn announced_file(
+    receiver: &TestReceiver,
+    path: std::path::PathBuf,
+    control: &FilePlaybackControl,
+) -> (Result<()>, nd_core::sink::StreamLink) {
     let status = SinkStatus::new();
     let announced = async {
         loop {
@@ -251,8 +247,17 @@ async fn picture_alone_plays_the_film_out() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     };
-    let session = mirror_file(&receiver, film.clone(), &control, &status);
-    let (ended, link) = tokio::join!(session, announced);
+    tokio::join!(mirror_file(receiver, path, control, &status), announced)
+}
+
+/// The next file follows, though the sound nobody hears has more to play.
+#[tokio::test(flavor = "multi_thread")]
+async fn picture_alone_plays_the_film_out() {
+    let _alone = ONE_SESSION.lock().await;
+    let film = crate::session::tests::test_film("mirror-film", 2, 4);
+    let (receiver, _) = local_receiver("mirror-film-receiver", 0).await;
+    let control = FilePlaybackControl::default();
+    let (ended, link) = announced_file(&receiver, film.clone(), &control).await;
     std::fs::remove_dir_all(film.parent().unwrap()).unwrap();
     ended.unwrap();
     assert!(link.without_sound, "the person is told");
@@ -270,6 +275,19 @@ async fn film_keeps_its_sound() {
     let ended = mirror_file(&receiver, film.clone(), &control, &SinkStatus::new()).await;
     std::fs::remove_dir_all(film.parent().unwrap()).unwrap();
     assert!(ended.as_ref().is_err_and(is_unsupported), "{ended:?}");
+}
+
+/// There is nothing to gain from the HTTP path's delay, nor to warn about.
+#[tokio::test(flavor = "multi_thread")]
+async fn silent_film_stays_mirrored() {
+    let _alone = ONE_SESSION.lock().await;
+    let film = crate::session::tests::test_film("mirror-silent", 1, 0);
+    let (receiver, _) = local_receiver("mirror-silent-receiver", 1).await;
+    let control = FilePlaybackControl::default();
+    let (ended, link) = announced_file(&receiver, film.clone(), &control).await;
+    std::fs::remove_dir_all(film.parent().unwrap()).unwrap();
+    ended.unwrap();
+    assert!(!link.without_sound);
 }
 
 /// Some films' sound runs on for a while after their last picture.

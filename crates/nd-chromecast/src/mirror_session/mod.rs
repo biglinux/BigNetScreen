@@ -36,6 +36,7 @@ pub(crate) use pacing::MAX_VIDEO_BITRATE_KBPS;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
+use gst::prelude::*;
 use gstreamer as gst;
 
 use nd_core::media::FilePlaybackControl;
@@ -212,12 +213,13 @@ async fn mirror_capture(
         _ = cancel.changed() => return Ok(()),
     }
 
+    let has_sound = has_sound(cfg.audio, &gst_pipeline);
     let Some(session) = negotiate_mode(
         channel,
         app,
         control.ip(),
         playback,
-        media,
+        media.is_some() && has_sound,
         cfg,
         &gst_pipeline,
         cancel,
@@ -230,7 +232,8 @@ async fn mirror_capture(
         ignore_refused_tracks(controls, &session);
     }
     // What goes on the wall is what the receiver agreed to.
-    show_link(status, cfg, control, loses_sound(cfg.audio, &session));
+    let without_sound = has_sound && session.audio().is_none();
+    show_link(status, cfg, control, without_sound);
 
     let (stop, mut stopped) = tokio::sync::watch::channel(*cancel.borrow());
     let streaming = stream(
@@ -245,10 +248,17 @@ async fn mirror_capture(
     while_app_runs(channel, app, streaming, stop, cancel).await
 }
 
-/// Whether there is sound to send and the receiver takes none.
-fn loses_sound(audio: pipeline::AudioSource, session: &Negotiated) -> bool {
-    use pipeline::AudioSource::{MediaFile, Silence};
-    !matches!(audio, Silence | MediaFile { track: None }) && session.audio().is_none()
+/// Whether `audio` is more than silence. A file's is linked once its picture
+/// has a size, since the decoder shows all its tracks at once.
+fn has_sound(audio: pipeline::AudioSource, gst_pipeline: &gst::Pipeline) -> bool {
+    match audio {
+        pipeline::AudioSource::Silence => false,
+        pipeline::AudioSource::MediaFile { .. } => gst_pipeline
+            .by_name(pipeline::FILE_AUDIO_QUEUE_NAME)
+            .and_then(|queue| queue.static_pad("sink"))
+            .is_some_and(|sink| sink.is_linked()),
+        _ => true,
+    }
 }
 
 /// Counts the file as played once the tracks the receiver takes have.
@@ -337,7 +347,7 @@ async fn negotiate_mode(
     app: &LaunchedApp,
     receiver_ip: IpAddr,
     playback: mirror::Playback,
-    media: Option<&nd_core::capture::MediaPlayback>,
+    film_with_sound: bool,
     cfg: &mut StreamConfig,
     gst_pipeline: &gst::Pipeline,
     cancel: &mut tokio::sync::watch::Receiver<bool>,
@@ -350,7 +360,7 @@ async fn negotiate_mode(
             _ = cancel.changed() => return Ok(None),
         };
         if mirror_cfg.with_audio && !session.takes_audio() {
-            if media.is_some_and(|media| media.kind != nd_core::media::MediaKind::Photo) {
+            if film_with_sound {
                 return Err(NdError::Unsupported(
                     "the receiver cannot take the file's sound while mirroring".into(),
                 ));
@@ -442,7 +452,7 @@ async fn mirror_config(
     .await
     .map_err(|err| match err {
         // `Unsupported` is the receiver's; the HTTP path needs an encoder too.
-        NdError::Unsupported(missing) => NdError::Gst(missing),
+        NdError::Unsupported(missing) => NdError::Encoder(missing),
         other => other,
     })?;
     // The thread count is also the slice count for software encoding.
@@ -523,7 +533,6 @@ fn log_capture(gst_pipeline: &gst::Pipeline, cfg: &StreamConfig, portal: (u32, u
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gst::prelude::*;
 
     /// The encoder runs from before the ANSWER, at the bitrate of a guess.
     #[test]
@@ -563,8 +572,9 @@ mod tests {
         pipeline::init().unwrap();
         let video = pipeline::VideoSource::Test;
         let config = mirror_config(&video, pipeline::AudioSource::Silence, (1920, 1080)).await;
-        // Unlike `Unsupported`, which starts the HTTP path.
-        assert!(matches!(config, Err(NdError::Gst(_))), "{config:?}");
+        // Neither `Unsupported`, which starts the HTTP path, nor `Gst`, which
+        // a queue takes for the file's own fault.
+        assert!(matches!(config, Err(NdError::Encoder(_))), "{config:?}");
     }
 
     #[test]

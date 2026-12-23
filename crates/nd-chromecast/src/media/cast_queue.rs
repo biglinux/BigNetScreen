@@ -57,7 +57,7 @@ impl<'a> CastQueue<'a> {
         let mut queue = Queue::new(files);
         while let Some((index, file)) = queue.pending.front().cloned() {
             if self.shared.stopping.load(Ordering::SeqCst) {
-                break;
+                return Ok(Held::Ours);
             }
             queue.publish(self.shared, true);
             let url = match &file {
