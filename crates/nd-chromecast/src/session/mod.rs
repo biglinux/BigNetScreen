@@ -282,9 +282,12 @@ async fn serve_receiver(
     status: &SinkStatus,
     mut cancel: tokio::sync::watch::Receiver<bool>,
 ) -> Result<Held> {
-    let loaded = channel
+    let Some(loaded) = channel
         .load_media(app, &server.url(), CAST_MEDIA.content_type)
-        .await?;
+        .await?
+    else {
+        return Ok(Held::Another);
+    };
     let mut media = LoadedStream {
         url: server.url(),
         session_id: loaded
