@@ -137,6 +137,16 @@ impl Drop for Screening {
     }
 }
 
+fn playing_from(seconds: f64) -> PlaybackStart {
+    PlaybackStart {
+        seconds,
+        paused: false,
+        volume: 1.0,
+        muted: false,
+        height: 0,
+    }
+}
+
 /// Opens the stream a `SetAVTransportURI` hands over and returns it past the
 /// response headers.
 async fn fetch(set_uri: &str) -> BufReader<TcpStream> {
@@ -344,13 +354,7 @@ async fn delayed_get_reports_actual_pixels() {
 async fn early_pause_reaches_the_renderer() {
     let screening = Screening::of("early", 8).await;
     let playback = FilePlaybackControl::default();
-    let start = PlaybackStart {
-        seconds: 1.0,
-        paused: false,
-        volume: 1.0,
-        muted: false,
-        height: 0,
-    };
+    let start = playing_from(1.0);
     let (cancel, cancelled) = tokio::sync::watch::channel(false);
     let renderer = async {
         let mut asked = Vec::new();
@@ -565,13 +569,7 @@ async fn silent_set_ends_a_paused_film() {
 async fn pause_at_the_end(name: &str, silent: bool) -> Vec<String> {
     let screening = Screening::of(name, 3).await;
     let playback = FilePlaybackControl::default();
-    let start = PlaybackStart {
-        seconds: 0.0,
-        paused: false,
-        volume: 1.0,
-        muted: false,
-        height: 0,
-    };
+    let start = playing_from(0.0);
     let renderer = async {
         let mut last_byte = None;
         let mut asked = Vec::new();

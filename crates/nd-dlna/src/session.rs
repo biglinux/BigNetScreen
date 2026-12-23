@@ -455,7 +455,7 @@ async fn play_out(
         std::future::pending().await
     };
     let held = AtomicBool::new(false);
-    let stopped = async {
+    let shown = async {
         match told_to_play.await {
             Ok(()) => {}
             Err(NdError::Network(err)) => {
@@ -466,51 +466,7 @@ async fn play_out(
                 return;
             }
         }
-        let mut played = false;
-        let mut idle_since = None;
-        loop {
-            tokio::time::sleep(PLAY_OUT_POLL_INTERVAL).await;
-            // Before it plays, or while a connection it never reads is not
-            // flushed, idle has to last longer than it may between loading
-            // and playing.
-            let whole = flushed.load(Ordering::SeqCst);
-            let paused = heading_for_pause(file_pipeline);
-            if paused != paused_here.swap(paused, Ordering::SeqCst) {
-                let told = if paused {
-                    avtransport::pause(control).await
-                } else {
-                    avtransport::play(control).await
-                };
-                if let Err(err) = told {
-                    tracing::warn!(%err, "the renderer did not follow the pause");
-                }
-            }
-            let state = avtransport::transport_state(control).await;
-            // A set that does not answer may have been switched off.
-            held.store(
-                matches!(state, Ok(state) if paused || state == TransportState::Paused),
-                Ordering::SeqCst,
-            );
-            match state {
-                Ok(TransportState::Idle) => {}
-                state => {
-                    played |= matches!(state, Ok(TransportState::Playing));
-                    idle_since = None;
-                    continue;
-                }
-            }
-            let idle = idle_since.get_or_insert_with(tokio::time::Instant::now);
-            if (whole && played) || idle.elapsed() >= STATE_POLL_INTERVAL {
-                return;
-            }
-        }
-    };
-    // Together: a renderer may answer only once it has the whole clip.
-    let ended = async {
-        tokio::select! {
-            () = stopped => {}
-            () = flush => {}
-        }
+        until_shown(control, file_pipeline, paused_here, &flushed, &held).await;
     };
     let limit = async {
         let mut left = PLAY_OUT_LIMIT;
@@ -521,9 +477,60 @@ async fn play_out(
             }
         }
     };
+    // Together: a renderer may answer only once it has the whole clip.
     tokio::select! {
-        () = ended => {}
+        () = shown => {}
+        () = flush => {}
         () = limit => tracing::debug!("the renderer did not say it had finished the file"),
+    }
+}
+
+/// Waits until the renderer says it has nothing left to show, and passes the
+/// app's pauses on meanwhile. `held` says that it holds the picture.
+async fn until_shown(
+    control: &Service,
+    file_pipeline: &gst::Pipeline,
+    paused_here: &AtomicBool,
+    flushed: &AtomicBool,
+    held: &AtomicBool,
+) {
+    let mut played = false;
+    let mut idle_since = None;
+    loop {
+        tokio::time::sleep(PLAY_OUT_POLL_INTERVAL).await;
+        // Before it plays, or while a connection it never reads is not
+        // flushed, idle has to last longer than it may between loading
+        // and playing.
+        let whole = flushed.load(Ordering::SeqCst);
+        let paused = heading_for_pause(file_pipeline);
+        if paused != paused_here.swap(paused, Ordering::SeqCst) {
+            let told = if paused {
+                avtransport::pause(control).await
+            } else {
+                avtransport::play(control).await
+            };
+            if let Err(err) = told {
+                tracing::warn!(%err, "the renderer did not follow the pause");
+            }
+        }
+        let state = avtransport::transport_state(control).await;
+        // A set that does not answer may have been switched off.
+        held.store(
+            matches!(state, Ok(state) if paused || state == TransportState::Paused),
+            Ordering::SeqCst,
+        );
+        match state {
+            Ok(TransportState::Idle) => {}
+            state => {
+                played |= matches!(state, Ok(TransportState::Playing));
+                idle_since = None;
+                continue;
+            }
+        }
+        let idle = idle_since.get_or_insert_with(tokio::time::Instant::now);
+        if (whole && played) || idle.elapsed() >= STATE_POLL_INTERVAL {
+            return;
+        }
     }
 }
 
