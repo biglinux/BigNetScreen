@@ -128,6 +128,7 @@ pub enum AppMsg {
     ShowIssues,
     ShowFailure,
     SettingsChanged(Settings),
+    SettingsRefreshed(Settings),
     SettingsSaved(Result<(), String>),
     /// Send these files to the receiver with this id.
     SendMedia(Vec<MediaFile>, String),
@@ -307,6 +308,7 @@ impl Component for AppModel {
             sender.input_sender(),
             |output| match output {
                 SettingsOutput::Changed(settings) => AppMsg::SettingsChanged(settings),
+                SettingsOutput::Refreshed(settings) => AppMsg::SettingsRefreshed(settings),
                 SettingsOutput::Saved(result) => AppMsg::SettingsSaved(result),
             },
         );
@@ -417,6 +419,14 @@ impl Component for AppModel {
         add("F5", emit(|| AppMsg::Rescan));
         add("<Control>comma", emit(|| AppMsg::ShowSettings));
         root.add_controller(shortcuts);
+
+        // The file may have been edited while another window was in front.
+        let settings_input = model.settings_page.sender().clone();
+        root.connect_is_active_notify(move |window| {
+            if window.is_active() {
+                settings_input.emit(SettingsMsg::Refresh);
+            }
+        });
 
         let mapped = std::cell::Cell::new(false);
         root.connect_map(move |window| {
@@ -600,6 +610,7 @@ impl Component for AppModel {
                 self.failure = None;
                 self.options.emit(OptionsMsg::Settings(new));
             }
+            AppMsg::SettingsRefreshed(new) => self.options.emit(OptionsMsg::Settings(new)),
             AppMsg::SettingsSaved(result) => match result {
                 Ok(()) => self.call(
                     &sender,

@@ -9,15 +9,15 @@ for normal use.
 The file is `$XDG_CONFIG_HOME/bignetscreen/settings.conf`, or
 `~/.config/bignetscreen/settings.conf` when that variable is unset or relative. The
 window writes it whenever a control changes; it can also be edited by hand. The
-window and the service read it when they start, so a hand edit takes effect the next
-time both start.
+window reads it again each time it comes to the front, and the service at the start of
+each sharing session, so a hand edit applies to the next one.
 
 Each line is `key = value`. A line starting with `#` is a comment; a `#` after a
 value belongs to the value. A number outside the range of `fps`, `mic_volume`,
 `custom_width` or `custom_height` becomes the nearest one allowed. An unknown key or a value that does
 not parse keeps the default, so a typo never stops the application. A file that
-exists but cannot be read is left untouched: the session runs on defaults, and saving
-is refused until the file is readable again.
+exists but cannot be read is left untouched: the session runs on defaults, and the
+window saves nothing until it comes to the front with the file readable again.
 
 | Key | Values | Default | Meaning |
 | --- | --- | --- | --- |

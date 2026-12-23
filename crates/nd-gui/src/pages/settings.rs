@@ -39,6 +39,8 @@ pub enum SettingsMsg {
     SetAutoDiscovery(bool),
     SetDeviceName(String),
     SetPort(u16),
+    /// The window is in front again: take up what changed in the file.
+    Refresh,
     Reset,
     ResetConfirmed,
 }
@@ -47,6 +49,8 @@ pub enum SettingsMsg {
 pub enum SettingsOutput {
     /// The settings were changed; the root component may need to act on it.
     Changed(Settings),
+    /// Another program changed the file.
+    Refreshed(Settings),
     Saved(Result<(), String>),
 }
 
@@ -55,10 +59,13 @@ impl Component for SettingsPage {
     type Init = ();
     type Input = SettingsMsg;
     type Output = SettingsOutput;
-    type CommandOutput = ();
+    /// The settings as another program may have left them on disk.
+    type CommandOutput = Settings;
 
     view! {
         gtk::ScrolledWindow {
+            // Not the name field, where a stray key would rename the computer.
+            connect_map[protocol] => move |_| { protocol.grab_focus(); },
             set_hscrollbar_policy: gtk::PolicyType::Never,
             set_propagate_natural_height: true,
 
@@ -76,14 +83,13 @@ impl Component for SettingsPage {
 
                         #[name = "protocol"]
                         adw::ComboRow {
-                            set_title: &tr!("Preferred protocol"),
+                            set_title: &tr!("Receivers to look for"),
+                            set_subtitle: &tr!("Chromecast, DLNA and AirPlay receivers are on the local network"),
                             add_prefix = &gtk::Image { set_icon_name: Some("video-display-symbolic"), set_pixel_size: 22, set_valign: gtk::Align::Center, add_css_class: "settings-icon" },
-                            set_use_subtitle: true,
-                            set_tooltip_text: Some(&tr!("Which kind of receiver to look for")),
                             set_model: Some(&string_list(&[
                                 tr!("Automatic"),
                                 tr!("Miracast only"),
-                                tr!("Local network only (Chromecast, DLNA, AirPlay)"),
+                                tr!("Local network only"),
                             ])),
                             connect_selected_notify[sender] => move |row| {
                                 sender.input(SettingsMsg::SetProtocol(match row.selected() {
@@ -105,7 +111,8 @@ impl Component for SettingsPage {
 
                         #[name = "device_name"]
                         adw::EntryRow {
-                            set_title: &tr!("This computer's name"),
+                            set_title: &tr!("This computer's name ({} when empty)")
+                                .replace("{}", &Settings::default().display_name()),
                             add_prefix = &gtk::Image { set_icon_name: Some("computer-symbolic"), set_pixel_size: 22, set_valign: gtk::Align::Center, add_css_class: "settings-icon" },
                             connect_changed[sender] => move |row| {
                                 sender.input(SettingsMsg::SetDeviceName(row.text().to_string()));
@@ -129,26 +136,21 @@ impl Component for SettingsPage {
                                 sender.input(SettingsMsg::SetHardwareEncoding(row.is_active()));
                             } @hardware_encoding_handler,
                         },
-                        adw::ActionRow {
+                        #[name = "port"]
+                        adw::SpinRow {
                             set_title: &tr!("Fixed port"),
                             add_prefix = &gtk::Image { set_icon_name: Some("network-wired-symbolic"), set_pixel_size: 22, set_valign: gtk::Align::Center, add_css_class: "settings-icon" },
                             set_subtitle: &tr!(
                                 "0 lets the system choose. Set one only if you opened a \
                                  port on your firewall by hand."
                             ),
-
-                            #[name = "port"]
-                            add_suffix = &gtk::SpinButton {
-                                update_property: &[gtk::accessible::Property::Label(&tr!("Fixed port"))],
-                                set_valign: gtk::Align::Center,
-                                set_adjustment: &gtk::Adjustment::new(
-                                    0.0, 0.0, 65535.0, 1.0, 100.0, 0.0,
-                                ),
-                                set_numeric: true,
-                                connect_value_changed[sender] => move |spin| {
-                                    sender.input(SettingsMsg::SetPort(spin.value() as u16));
-                                } @port_handler,
-                            },
+                            set_adjustment: Some(&gtk::Adjustment::new(
+                                0.0, 0.0, 65535.0, 1.0, 100.0, 0.0,
+                            )),
+                            set_numeric: true,
+                            connect_value_notify[sender] => move |row| {
+                                sender.input(SettingsMsg::SetPort(row.value() as u16));
+                            } @port_handler,
                         },
                     },
 
@@ -211,6 +213,10 @@ impl Component for SettingsPage {
             SettingsMsg::SetAutoDiscovery(on) => self.settings.auto_discovery = on,
             SettingsMsg::SetDeviceName(name) => self.settings.device_name = name,
             SettingsMsg::SetPort(port) => self.settings.port = port,
+            SettingsMsg::Refresh => {
+                sender.spawn_oneshot_command(settings::refresh);
+                return;
+            }
             SettingsMsg::Reset => {
                 let dialog = big_gtk_kit::alert::Alert::new(
                     Some(root),
@@ -240,6 +246,21 @@ impl Component for SettingsPage {
         self.schedule_write(sender.output_sender().clone());
         let _ = sender.output(SettingsOutput::Changed(self.settings.clone()));
         self.update_view(widgets, sender);
+    }
+
+    fn update_cmd_with_view(
+        &mut self,
+        widgets: &mut Self::Widgets,
+        settings: Settings,
+        sender: ComponentSender<Self>,
+        _root: &Self::Root,
+    ) {
+        // A change made while the file was being read is newer than it.
+        if settings != self.settings && settings == settings::current() {
+            self.settings = settings.clone();
+            self.show(widgets);
+            let _ = sender.output(SettingsOutput::Refreshed(settings));
+        }
     }
 
     fn shutdown(&mut self, _widgets: &mut Self::Widgets, _output: relm4::Sender<Self::Output>) {
