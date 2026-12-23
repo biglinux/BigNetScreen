@@ -10,17 +10,20 @@ use nd_service::wire::{self, StatusKind, refusal};
 use crate::{tr, tr_n};
 
 /// The status line under the window title. A kind this build has no sentence
-/// for is shown as its tag rather than as an empty line.
-pub(super) fn describe_status(status: &wire::Status, session: &wire::Session) -> String {
+/// for is shown as its tag rather than as an empty line. `castable` counts the
+/// receivers found that can be shared to.
+pub(super) fn describe_status(
+    status: &wire::Status,
+    session: &wire::Session,
+    castable: usize,
+) -> String {
     match status.kind() {
         Some(StatusKind::Searching) => tr!("Searching…"),
-        Some(StatusKind::Found) => tr_n!(
-            "{} receiver found",
-            "{} receivers found",
-            status.count as usize
-        )
-        .replace("{}", &status.count.to_string()),
-        Some(StatusKind::Empty) => tr!("No receivers found"),
+        Some(StatusKind::Found) if castable > 0 => {
+            tr_n!("{} receiver found", "{} receivers found", castable)
+                .replace("{}", &castable.to_string())
+        }
+        Some(StatusKind::Found | StatusKind::Empty) => tr!("No receivers found"),
         Some(StatusKind::DiscoveryOff) => tr!("Automatic discovery is off"),
         Some(StatusKind::Connecting) => format!("{} · {}", status.display_name, tr!("Connecting…")),
         Some(StatusKind::Stopping) => tr!("Stopping…"),
@@ -205,8 +208,20 @@ mod tests {
     fn unknown_shape_is_shown() {
         // A newer service could publish a kind this build has no sentence for.
         // Printing the tag beats an empty subtitle that says nothing is wrong.
-        let unknown = describe_status(&status("something-new"), &wire::Session::idle());
+        let unknown = describe_status(&status("something-new"), &wire::Session::idle(), 0);
         assert_eq!(unknown, "something-new");
+    }
+
+    #[test]
+    fn found_counts_receivers_to_share_to() {
+        let found = wire::Status::found(4);
+        let idle = wire::Session::idle();
+        assert!(describe_status(&found, &idle, 2).contains('2'));
+        assert_eq!(
+            describe_status(&found, &idle, 0),
+            tr!("No receivers found"),
+            "receivers that can only be listed"
+        );
     }
 
     #[test]
@@ -215,12 +230,12 @@ mod tests {
         session.id = "x".into();
         let mut streaming = status("streaming");
         streaming.display_name = "TV".into();
-        assert!(!describe_status(&streaming, &session).contains('×'));
+        assert!(!describe_status(&streaming, &session, 1).contains('×'));
 
         session.width = 1280;
         session.height = 720;
         session.fps = 60;
-        let described = describe_status(&streaming, &session);
+        let described = describe_status(&streaming, &session, 1);
         assert!(described.contains("1280 × 720"), "{described}");
     }
 

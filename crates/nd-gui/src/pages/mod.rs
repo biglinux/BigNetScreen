@@ -193,9 +193,13 @@ pub struct SessionInfo {
     pub kind: Option<SinkKind>,
     pub protocol: String,
     pub address: String,
-    /// "1920 × 1080 · 60 Hz", empty until the session negotiates it.
+    /// "1920 × 1080 · 60 Hz", empty until the session negotiates it, or the
+    /// place in the queue of files.
     pub mode: String,
-    pub state: SinkState,
+    /// What it is doing, above its name.
+    pub activity: String,
+    /// Asked to stop, and not ended yet.
+    pub stopping: bool,
     /// Can this protocol's link be measured at all?
     ///
     /// Cast receivers hold a control connection open on a known port; a
@@ -208,6 +212,33 @@ pub struct SessionInfo {
     pub round_trip_ms: Option<u64>,
     /// How receivers join, when this session is hosted here (web browsers).
     pub access: Option<nd_core::sink::SinkAccess>,
+}
+
+impl SessionInfo {
+    /// Files a receiver fetches and plays by itself, a session that names no
+    /// receiver.
+    pub fn playback(title: &str, position: u32, total: u32, stopping: bool) -> Self {
+        Self {
+            id: String::new(),
+            name: title.into(),
+            kind: None,
+            protocol: String::new(),
+            address: String::new(),
+            mode: tr!("Item {position} of {total}")
+                .replace("{position}", &position.to_string())
+                .replace("{total}", &total.to_string()),
+            activity: if stopping {
+                tr!("Stopping…")
+            } else {
+                tr!("Sending files…")
+            },
+            stopping,
+            measurable: false,
+            probe_failed: false,
+            round_trip_ms: None,
+            access: None,
+        }
+    }
 }
 
 /// A TCP handshake measures network response, not signal or display latency.

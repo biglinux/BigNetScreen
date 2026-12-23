@@ -132,8 +132,7 @@ impl AppModel {
     /// changed for it.
     pub(super) fn apply_state(&mut self, state: ServiceState, sender: &ComponentSender<Self>) {
         let receivers_changed = state.receivers != self.state.receivers;
-        let session_changed =
-            state.session != self.state.session || state.link_probe != self.state.link_probe;
+        let shown_session = self.state.session_info();
         let media_changed = state.media != self.state.media;
         let searching_changed = state.status.kind != self.state.status.kind;
         let virtual_changed = state.virtual_available != self.state.virtual_available;
@@ -148,7 +147,7 @@ impl AppModel {
             self.error_settled = false;
         }
         self.state = state;
-        self.status = describe_status(&self.state.status, &self.state.session);
+        self.status = self.state.describe();
         if virtual_changed {
             self.options
                 .emit(OptionsMsg::VirtualAvailable(self.state.virtual_available));
@@ -171,8 +170,11 @@ impl AppModel {
         if let Some(discovery) = discovery_after(self.discovery, self.state.status.kind()) {
             self.push_discovery(discovery);
         }
-        if receivers_changed || session_changed {
+        if receivers_changed {
             self.push_devices();
+        }
+        if self.state.session_info() != shown_session {
+            self.push_session();
         }
         if media_changed {
             self.push_media_status();
@@ -190,10 +192,13 @@ impl AppModel {
         }
     }
 
-    /// Pushes the receivers and the session to the parts that show them.
+    /// Pushes the receivers to the part that shows them.
     pub(super) fn push_devices(&mut self) {
         self.share_page
             .emit(ShareMsg::Devices(self.state.entries()));
+    }
+
+    pub(super) fn push_session(&mut self) {
         self.share_page
             .emit(ShareMsg::Session(self.state.session_info()));
     }
@@ -243,7 +248,12 @@ impl AppModel {
             && (self.service.is_none()
                 || matches!(
                     self.state.status.kind(),
-                    Some(StatusKind::Searching | StatusKind::Empty | StatusKind::DiscoveryOff)
+                    Some(
+                        StatusKind::Searching
+                            | StatusKind::Found
+                            | StatusKind::Empty
+                            | StatusKind::DiscoveryOff
+                    )
                 ));
         if said_below || (self.error_settled && self.failure.is_none()) {
             "BigNetScreen".into()

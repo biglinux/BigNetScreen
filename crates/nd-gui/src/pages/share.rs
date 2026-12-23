@@ -103,7 +103,7 @@ impl Component for SharePage {
 
                         gtk::Label {
                             #[watch]
-                            set_label: &model.session_field(|s| crate::pages::state_label(s.state)),
+                            set_label: &model.session_field(|s| s.activity.clone()),
                             add_css_class: "hero-detail",
                         },
                         gtk::Label {
@@ -206,6 +206,8 @@ impl Component for SharePage {
                         set_selection_mode: gtk::SelectionMode::None,
                         add_css_class: "boxed-list",
                         add_css_class: "device-list",
+                            #[watch]
+                            set_sensitive: model.session.as_ref().is_some_and(|s| !s.stopping),
                     },
                     gtk::ListBox {
                         #[watch]
@@ -571,7 +573,9 @@ impl SharePage {
         if !session.address.is_empty() {
             parts.push(session.address.clone());
         }
-        parts.push(session.protocol.clone());
+        if !session.protocol.is_empty() {
+            parts.push(session.protocol.clone());
+        }
         if session.measurable {
             parts.push(super::quality_line(session));
         }

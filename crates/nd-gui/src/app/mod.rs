@@ -40,9 +40,7 @@ use crate::pages::settings::{SettingsMsg, SettingsOutput, SettingsPage};
 use crate::pages::share::{ShareMsg, ShareOutput, SharePage};
 use crate::tr;
 use service_link::{Connection, LinkFailure, ServiceState, follow_the_service};
-use wording::{
-    SAVE_FAILED, banner_refusal, describe_status, friendly_reason, known_refusal, web_page_text,
-};
+use wording::{SAVE_FAILED, banner_refusal, friendly_reason, known_refusal, web_page_text};
 
 pub struct AppModel {
     options: Controller<OptionsPanel>,
@@ -675,6 +673,7 @@ impl Component for AppModel {
                 self.state = ServiceState::default();
                 self.options.emit(OptionsMsg::VirtualAvailable(false));
                 self.push_devices();
+                self.push_session();
                 self.push_media_status();
                 if failure == LinkFailure::NotInstalled {
                     self.push_discovery(Discovery::NotInstalled);
@@ -699,7 +698,7 @@ impl Component for AppModel {
                 // After a refused stop the other share goes on, and the one
                 // asked for must not start whenever it ends.
                 self.pending = None;
-                self.status = describe_status(&self.state.status, &self.state.session);
+                self.status = self.state.describe();
                 root.announce(
                     &banner_refusal(&reason),
                     gtk::AccessibleAnnouncementPriority::Medium,
