@@ -597,8 +597,9 @@ mod tests {
         )
         .await
         .expect("the publication starts");
-        let encoders = watch_encoders(&session);
         session.rate_for(measured_picture(&session).await, 30);
+        // After the encoders the element tries out on its own.
+        let encoders = watch_encoders(&session);
 
         let token = token_for_pin(&session.access).await;
         let endpoint = format!("{}/whep?token={token}", session.access.url);
