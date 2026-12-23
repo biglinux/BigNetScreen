@@ -21,9 +21,18 @@ pub(super) fn inspect_paths(paths: Vec<PathBuf>) -> (Vec<MediaFile>, Vec<String>
     let mut refused = Vec::new();
     for path in paths {
         let candidates = if path.is_dir() {
-            let mut paths: Vec<_> = std::fs::read_dir(&path)
-                .into_iter()
-                .flatten()
+            let entries = match std::fs::read_dir(&path) {
+                Ok(entries) => entries,
+                Err(err) => {
+                    tracing::warn!(folder = %path.display(), %err, "could not list a folder");
+                    refused.push(
+                        tr!("{}: this folder could not be opened. Check that you have permission to read it.")
+                            .replace("{}", &path.display().to_string()),
+                    );
+                    continue;
+                }
+            };
+            let mut paths: Vec<_> = entries
                 .flatten()
                 .map(|entry| entry.path())
                 .filter(|path| path.is_file())
@@ -41,6 +50,14 @@ pub(super) fn inspect_paths(paths: Vec<PathBuf>) -> (Vec<MediaFile>, Vec<String>
             if files.len() + refused.len() >= nd_core::media::MAX_FILES {
                 refused.push(too_many_files());
                 return (files, refused);
+            }
+            // The service takes paths as D-Bus strings, which are UTF-8.
+            if candidate.to_str().is_none() {
+                refused.push(
+                    tr!("{}: a file with this name cannot be sent. Rename it and try again.")
+                        .replace("{}", &candidate.display().to_string()),
+                );
+                continue;
             }
             match MediaFile::inspect(&candidate) {
                 Ok(file) => files.push(file),
@@ -77,7 +94,7 @@ pub(super) fn scan_library(
         .take_while(|_| !cancel.load(std::sync::atomic::Ordering::Relaxed))
         .filter_map(|entry| {
             let path = entry.path();
-            if !path.is_file() {
+            if path.to_str().is_none() || !path.is_file() {
                 return None;
             }
             let file = MediaFile::inspect(&path).ok()?;
@@ -130,4 +147,26 @@ pub(super) fn open_file_dialog(
             sender.emit(MediaMsg::Picked(paths));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::ffi::OsStrExt;
+
+    #[test]
+    fn undecodable_name_is_refused() {
+        let folder =
+            std::env::temp_dir().join(format!("bignetscreen-names-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("fixture folder");
+        let bad = folder.join(std::ffi::OsStr::from_bytes(b"f\xe9rias.jpg"));
+        std::fs::write(&bad, b"x").expect("fixture file");
+        std::fs::write(folder.join("good.jpg"), b"x").expect("fixture file");
+
+        let (files, refused) = inspect_paths(vec![folder.clone()]);
+        std::fs::remove_dir_all(&folder).expect("remove fixture");
+        assert_eq!(files.len(), 1);
+        assert_eq!(refused.len(), 1);
+        assert!(refused[0].contains("rias.jpg"), "{refused:?}");
+    }
 }
