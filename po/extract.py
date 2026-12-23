@@ -79,24 +79,24 @@ def listed_sources() -> list[Path] | None:
 
 
 def marked_strings(sources: list[Path]) -> dict[str, tuple[list[str], str | None]]:
-    """Each msgid with its references and its plural, if it has one."""
+    """Each msgid with the files that show it and its plural, if it has one."""
     entries: dict[str, tuple[list[str], str | None]] = {}
     for path in sources:
         text = path.read_text(encoding="utf-8")
-        rel = path.relative_to(ROOT)
+        rel = str(path.relative_to(ROOT))
 
         for match in PLURAL.finditer(text):
-            line = text[: match.start()].count("\n") + 1
             singular, plural = clean(match.group(1)), clean(match.group(2))
             refs, _ = entries.get(singular, ([], None))
-            refs.append(f"{rel}:{line}")
+            if rel not in refs:
+                refs.append(rel)
             entries[singular] = (refs, plural)
 
         for match in SINGULAR.finditer(text):
-            line = text[: match.start()].count("\n") + 1
             msgid = clean(match.group(1))
             refs, plural = entries.get(msgid, ([], None))
-            refs.append(f"{rel}:{line}")
+            if rel not in refs:
+                refs.append(rel)
             entries[msgid] = (refs, plural)
     return entries
 
