@@ -25,12 +25,9 @@ pub(super) struct FlowWatch {
     pts_jumps: u64,
     /// The largest jump observed, in ms.
     worst_pts_jump_ms: u64,
-    /// The largest wall-clock gap between two sends, in ms.
-    ///
-    /// Expect this above the frame interval: [`nd_core::pacing::BurstPacer`]
-    /// spreads a key frame over several windows, holding back the send that
-    /// follows it. A high number with `pts_jumps = 0` is pacing at work, not a
-    /// late thread.
+    /// The largest wall-clock gap between two sends, in ms. Without
+    /// `pts_jumps`, a high one is [`nd_core::pacing::BurstPacer`] spreading a
+    /// key frame, not a late thread.
     worst_send_gap_ms: u64,
 }
 

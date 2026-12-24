@@ -655,6 +655,25 @@ mod tests {
         read_request(&mut client).await.0
     }
 
+    /// The TV was handed a WAV song, and is served one.
+    async fn check_handed_song(handed: &str) {
+        let metadata = nd_dlna::upnp::tag_text(handed, "CurrentURIMetaData").unwrap();
+        for described in [
+            "object.item.audioItem.musicTrack",
+            "http-get:*:audio/wav:DLNA.ORG_OP=01",
+        ] {
+            assert!(metadata.contains(described), "{metadata}");
+        }
+        let served = fetched(handed).await;
+        assert!(served.starts_with("HTTP/1.1 200"), "{served}");
+        for header in [
+            "Content-Type: audio/wav",
+            "contentFeatures.dlna.org: DLNA.ORG_OP=01",
+        ] {
+            assert!(served.contains(header), "{served}");
+        }
+    }
+
     #[tokio::test]
     async fn dlna_tv_gets_music_as_audio() {
         let (folder, items) = songs("tv-music", &["song"]);
@@ -688,22 +707,7 @@ mod tests {
         assert_eq!(status.playback.volume, Some(0.4), "read before Play");
         assert!(session.receiver_fetches(), "no stream of ours to wait for");
 
-        let handed = tv.asked("SetAVTransportURI").remove(0);
-        let metadata = nd_dlna::upnp::tag_text(&handed, "CurrentURIMetaData").unwrap();
-        for described in [
-            "object.item.audioItem.musicTrack",
-            "http-get:*:audio/wav:DLNA.ORG_OP=01",
-        ] {
-            assert!(metadata.contains(described), "{metadata}");
-        }
-        let served = fetched(&handed).await;
-        assert!(served.starts_with("HTTP/1.1 200"), "{served}");
-        for header in [
-            "Content-Type: audio/wav",
-            "contentFeatures.dlna.org: DLNA.ORG_OP=01",
-        ] {
-            assert!(served.contains(header), "{served}");
-        }
+        check_handed_song(&tv.asked("SetAVTransportURI")[0]).await;
 
         session.stop();
         assert_eq!(finished(&session).await.error, None);

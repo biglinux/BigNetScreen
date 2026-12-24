@@ -738,6 +738,20 @@ mod tests {
         heard
     }
 
+    /// Drops the film `later` than its second LOAD, and ends the one played
+    /// after that.
+    async fn drop_then_finish(receiver: &TestReceiver, later: Duration) {
+        receiver.asked("LOAD", 2).await;
+        tokio::time::sleep(later).await;
+        let mut sought = status(1, "PLAYING", None);
+        sought["status"][0]["currentTime"] = 8.0.into();
+        receiver.say(NS_MEDIA, sought);
+        receiver.say(NS_MEDIA, status(1, "IDLE", Some("INTERRUPTED")));
+        receiver.asked("PLAY", 1).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        receiver.say(NS_MEDIA, status(3, "IDLE", Some("FINISHED")));
+    }
+
     /// Plays a film whose subtitles take `reading` and are refused; the
     /// receiver drops the film `later` than that. How the queue ended, the
     /// LOADs asked and the error shown.
@@ -778,17 +792,7 @@ mod tests {
             }),
         }
         .play(vec![MediaItem::File(film)]);
-        let viewer = async {
-            receiver.asked("LOAD", 2).await;
-            tokio::time::sleep(later).await;
-            let mut sought = status(1, "PLAYING", None);
-            sought["status"][0]["currentTime"] = 8.0.into();
-            receiver.say(NS_MEDIA, sought);
-            receiver.say(NS_MEDIA, status(1, "IDLE", Some("INTERRUPTED")));
-            receiver.asked("PLAY", 1).await;
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            receiver.say(NS_MEDIA, status(3, "IDLE", Some("FINISHED")));
-        };
+        let viewer = drop_then_finish(&receiver, later);
         tokio::pin!(queue, viewer);
         let held = tokio::select! {
             held = &mut queue => held,
