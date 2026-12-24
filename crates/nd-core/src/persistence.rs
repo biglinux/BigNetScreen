@@ -37,8 +37,13 @@ pub fn write_private(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     big_os_kit::storage::atomic_write_private(path, contents)
 }
 
-/// Creates `path` and what is missing above it, for its owner only.
-pub(crate) fn create_private_dir(path: &Path) -> std::io::Result<()> {
+/// Creates `path` and what is missing above it, for its owner only; what is
+/// there already keeps its mode.
+///
+/// # Errors
+///
+/// The failure to create a directory.
+pub fn create_private_dir(path: &Path) -> std::io::Result<()> {
     let mut dir = std::fs::DirBuilder::new();
     dir.recursive(true);
     #[cfg(unix)]

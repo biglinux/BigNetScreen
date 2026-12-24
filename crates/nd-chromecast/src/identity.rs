@@ -13,7 +13,7 @@
 //! impostor at the same address may name itself anything.
 
 use std::fs::File;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use nd_core::{NdError, Result};
@@ -40,10 +40,7 @@ const MAX_REMEMBERED: usize = 256;
 fn hold_store(path: &Path) -> Result<File> {
     let hold = || {
         let folder = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(folder)?;
+        nd_core::persistence::create_private_dir(folder)?;
         let beside = File::options()
             .write(true)
             .create(true)
