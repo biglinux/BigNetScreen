@@ -68,6 +68,9 @@ pub struct FilePlaybackControl {
     /// The receiver does not show the file yet, so a pause or resume is only
     /// noted.
     awaits_receiver: Arc<AtomicBool>,
+    /// Held while a pause or resume is noted and applied, so that the last one
+    /// asked for is the one in force.
+    pausing: Arc<Mutex<()>>,
     subtitle_style: Arc<crate::subtitles::SubtitleStyle>,
 }
 
@@ -359,8 +362,7 @@ impl FilePlaybackControl {
     }
 
     fn ask_paused(&self, pipeline: &gst::Pipeline, paused: bool) -> crate::Result<()> {
-        // Asked first, held next, and the other way round in `release_hold`:
-        // one of the two applies it.
+        let _order = self.pausing.lock().unwrap_or_else(PoisonError::into_inner);
         self.pause_asked.store(paused, Ordering::SeqCst);
         if self.awaits_receiver.load(Ordering::SeqCst) {
             return Ok(());
@@ -375,6 +377,14 @@ impl FilePlaybackControl {
     ///
     /// The pipeline is gone or refuses to pause.
     pub async fn release_hold(&self) -> crate::Result<()> {
+        let control = self.clone();
+        tokio::task::spawn_blocking(move || control.apply_held_pause())
+            .await
+            .map_err(|err| crate::NdError::Gst(err.to_string()))?
+    }
+
+    fn apply_held_pause(&self) -> crate::Result<()> {
+        let _order = self.pausing.lock().unwrap_or_else(PoisonError::into_inner);
         self.awaits_receiver.store(false, Ordering::SeqCst);
         if !self.pause_asked.load(Ordering::SeqCst) {
             return Ok(());
@@ -382,9 +392,7 @@ impl FilePlaybackControl {
         let pipeline = self
             .pipeline()
             .ok_or_else(|| crate::NdError::Gst("media pipeline is not ready".into()))?;
-        tokio::task::spawn_blocking(move || set_paused(&pipeline, true))
-            .await
-            .map_err(|err| crate::NdError::Gst(err.to_string()))?
+        set_paused(&pipeline, true)
     }
 }
 
@@ -665,6 +673,40 @@ mod tests {
         control.release_hold().await.unwrap();
         settled(second.pipeline());
         assert_eq!(second.pipeline().current_state(), gst::State::Paused);
+    }
+
+    /// The resume comes before the pause that waited for the receiver is applied.
+    #[test]
+    fn resume_outlasts_the_held_pause() {
+        pipeline::init().unwrap();
+        let film = gst::parse::launch(&format!(
+            "videotestsrc is-live=true name={} ! fakesink",
+            pipeline::FILE_DECODER_NAME
+        ));
+        let guard = PipelineGuard::new(film.unwrap().downcast::<gst::Pipeline>().unwrap());
+        let film = guard.pipeline();
+        film.set_state(gst::State::Playing).unwrap();
+        film.state(gst::ClockTime::from_seconds(5)).0.unwrap();
+        let control = FilePlaybackControl::default();
+        control.attach_held(film);
+        control.command(&MediaCommand::SetPaused(true)).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (free, busy) = std::sync::mpsc::channel::<()>();
+            let worker = tokio::task::spawn_blocking(move || busy.recv());
+            let released = control.release_hold();
+            tokio::pin!(released);
+            assert!(futures::poll!(&mut released).is_pending());
+            control.command(&MediaCommand::SetPaused(false)).unwrap();
+            free.send(()).unwrap();
+            worker.await.unwrap().unwrap();
+            released.await.unwrap();
+        });
+        settled(film);
+        assert_eq!(film.current_state(), gst::State::Playing);
     }
 
     #[test]
