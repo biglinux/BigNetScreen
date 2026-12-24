@@ -43,15 +43,16 @@ fn played_position(pipeline: &gst::Pipeline) -> Option<gst::ClockTime> {
     } else {
         pipeline.start_time()?
     };
-    ["file-video-sync", "file-audio-sync"]
-        .iter()
-        .find_map(|name| {
-            let pad = pipeline.by_name(name)?.static_pad("sink")?;
-            let event = pad.sticky_event::<gst::event::Segment>(0)?;
-            let segment = event.segment().downcast_ref::<gst::ClockTime>()?;
-            segment.to_stream_time(segment.position_from_running_time(running)?)
-        })
+    FILE_SYNCS.iter().find_map(|name| {
+        let pad = pipeline.by_name(name)?.static_pad("sink")?;
+        let event = pad.sticky_event::<gst::event::Segment>(0)?;
+        let segment = event.segment().downcast_ref::<gst::ClockTime>()?;
+        segment.to_stream_time(segment.position_from_running_time(running)?)
+    })
 }
+
+/// The elements that let the file's own picture and sound out on time.
+const FILE_SYNCS: [&str; 2] = ["file-video-sync", "file-audio-sync"];
 
 /// Weak access to a file pipeline; never keeps a stopped session alive.
 #[derive(Clone, Debug, Default)]
@@ -59,6 +60,7 @@ pub struct FilePlaybackControl {
     pipeline: Arc<Mutex<gst::glib::WeakRef<gst::Pipeline>>>,
     /// Whether the end of stream reached each of the pipeline's sinks, by name.
     ended: Arc<Mutex<BTreeMap<String, bool>>>,
+    began: Arc<AtomicBool>,
     keeps_timeline: Arc<AtomicBool>,
     /// The pause or resume last asked for, kept when another pipeline takes
     /// the file over.
@@ -80,6 +82,7 @@ impl FilePlaybackControl {
 
     pub fn attach(&self, pipeline: &gst::Pipeline) {
         style_subtitle_text(pipeline, &self.subtitle_style);
+        self.watch_start(pipeline);
         self.watch_end(pipeline);
         self.keeps_timeline.store(false, Ordering::Relaxed);
         self.pipeline
@@ -93,6 +96,12 @@ impl FilePlaybackControl {
     pub fn attach_held(&self, pipeline: &gst::Pipeline) {
         self.awaits_receiver.store(true, Ordering::SeqCst);
         self.attach(pipeline);
+    }
+
+    /// Whether any picture or sound of the film or song has left its pipeline.
+    /// The answer outlives the pipeline.
+    pub fn began(&self) -> bool {
+        self.began.load(Ordering::Relaxed)
     }
 
     /// Whether the file played out, as opposed to a session ended by its
@@ -129,6 +138,20 @@ impl FilePlaybackControl {
     /// would see the timestamps jump, and the file is started again instead.
     pub fn keeps_timeline(&self) -> bool {
         self.keeps_timeline.load(Ordering::Relaxed)
+    }
+
+    fn watch_start(&self, pipeline: &gst::Pipeline) {
+        self.began.store(false, Ordering::Relaxed);
+        for output in FILE_SYNCS
+            .iter()
+            .filter_map(|name| pipeline.by_name(name)?.static_pad("src"))
+        {
+            let began = self.began.clone();
+            output.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+                began.store(true, Ordering::Relaxed);
+                gst::PadProbeReturn::Remove
+            });
+        }
     }
 
     fn watch_end(&self, pipeline: &gst::Pipeline) {
@@ -921,6 +944,8 @@ mod tests {
         let (guard, control) = play_locally(&source);
         let pipeline = guard.pipeline();
         let counts = count_handoffs(pipeline);
+        wait_for_both_tracks(&counts, 1, &[pipeline], || "at the start".into());
+        assert!(control.began());
         control.command(&MediaCommand::TogglePause).unwrap();
         settled(pipeline);
         assert!(control.state().paused);
