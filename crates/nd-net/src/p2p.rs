@@ -559,7 +559,11 @@ impl P2pDevice {
         let initial = futures::stream::iter(self.peers().await?).map(PeerEvent::Added);
 
         let added = added.filter_map(|signal| async move { Some(signal.args().ok()?.peer) });
-        let offered = offers.filter_map(|signal| async move { offer_changed(&signal.ok()?) });
+        // The rule matches the peers of every Wi-Fi Direct device.
+        let offered = offers.filter_map(move |signal| async move {
+            let peer = offer_changed(&signal.ok()?)?;
+            self.p2p.peers().await.ok()?.contains(&peer).then_some(peer)
+        });
         let added = futures::stream::select(added, offered).filter_map(move |path| async move {
             match self.read_peer(&path).await {
                 Ok(peer) => Some(PeerEvent::Added(peer)),
@@ -658,6 +662,7 @@ mod tests {
     }
 
     const PEER: &str = "/org/freedesktop/NetworkManager/WifiP2PPeer/1";
+    const OTHER_RADIOS_PEER: &str = "/org/freedesktop/NetworkManager/WifiP2PPeer/2";
 
     struct Television {
         offers: bool,
@@ -695,6 +700,7 @@ mod tests {
                 )
                 .serve_at("/d/p2p", Peers)
                 .serve_at(PEER, Television { offers: false })
+                .serve_at(OTHER_RADIOS_PEER, Television { offers: false })
         })
         .await;
         let device = P2pDevice::on(client).await.unwrap();
@@ -714,11 +720,12 @@ mod tests {
         };
         assert!(!next(&mut events).await);
 
-        let peer = service
-            .object_server()
-            .interface::<_, Television>(PEER)
-            .await
-            .unwrap();
+        let objects = service.object_server();
+        let other = objects.interface::<_, Television>(OTHER_RADIOS_PEER);
+        let other = other.await.unwrap();
+        let emitter = other.signal_emitter();
+        other.get().await.wfd_i_es_changed(emitter).await.unwrap();
+        let peer = objects.interface::<_, Television>(PEER).await.unwrap();
         peer.get_mut().await.offers = true;
         let emitter = peer.signal_emitter();
         peer.get().await.wfd_i_es_changed(emitter).await.unwrap();
