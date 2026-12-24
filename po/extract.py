@@ -4,6 +4,7 @@
 This exists because `xgettext` with its C parser reads a Rust lifetime
 (`'static`) as an unterminated character constant and aborts the extraction.
 """
+
 from __future__ import annotations
 
 import os
@@ -19,7 +20,9 @@ OUTPUT = ROOT / "po" / "bignetscreen.pot"
 
 # tr!("text") and tr!("text", args...); the string may span several lines.
 SINGULAR = re.compile(r'\btr!\(\s*"((?:[^"\\]|\\.)*)"', re.DOTALL)
-PLURAL = re.compile(r'\btr_n!\(\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"', re.DOTALL)
+PLURAL = re.compile(
+    r'\btr_n!\(\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"', re.DOTALL
+)
 
 
 def _timestamp() -> str:
@@ -32,9 +35,13 @@ def _timestamp() -> str:
                 raise ValueError("negative epoch")
             return datetime.fromtimestamp(value, UTC).strftime("%Y-%m-%d %H:%M%z")
         except (ValueError, OverflowError, OSError) as error:
-            raise ValueError("SOURCE_DATE_EPOCH must be a non-negative supported Unix timestamp") from error
+            raise ValueError(
+                "SOURCE_DATE_EPOCH must be a non-negative supported Unix timestamp"
+            ) from error
     if OUTPUT.exists():
-        match = re.search(r'POT-Creation-Date: ([^"\\]+)', OUTPUT.read_text(encoding="utf-8"))
+        match = re.search(
+            r'POT-Creation-Date: ([^"\\]+)', OUTPUT.read_text(encoding="utf-8")
+        )
         if match:
             return match.group(1)
     # No clock-dependent output: callers making a new template can set the epoch.
@@ -69,12 +76,20 @@ def listed_sources() -> list[Path] | None:
     # Either mistake drops strings from every catalogue without a sign, so both
     # stop the extraction before the template is rewritten.
     missing = [path for path in sources if not path.is_file()]
-    marked = [path for path in sorted((ROOT / "crates").rglob("*.rs")) if marks_strings(path)]
+    marked = [
+        path for path in sorted((ROOT / "crates").rglob("*.rs")) if marks_strings(path)
+    ]
     unlisted = [path for path in marked if path not in sources]
     for path in missing:
-        print(f"error: {path.relative_to(ROOT)} is listed in po/POTFILES.in but does not exist", file=sys.stderr)
+        print(
+            f"error: {path.relative_to(ROOT)} is listed in po/POTFILES.in but does not exist",
+            file=sys.stderr,
+        )
     for path in unlisted:
-        print(f"error: {path.relative_to(ROOT)} marks strings but is not listed in po/POTFILES.in", file=sys.stderr)
+        print(
+            f"error: {path.relative_to(ROOT)} marks strings but is not listed in po/POTFILES.in",
+            file=sys.stderr,
+        )
     return None if missing or unlisted else sources
 
 
@@ -130,7 +145,9 @@ def header(version: str, stamp: str) -> list[str]:
 
 def main() -> int:
     stamp = _timestamp()
-    version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
+    version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))[
+        "workspace"
+    ]["package"]["version"]
     sources = listed_sources()
     if sources is None:
         return 1
