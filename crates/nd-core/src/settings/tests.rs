@@ -115,7 +115,7 @@ fn restore_replaces_unclear_values() {
 }
 
 #[test]
-fn restore_during_a_save_is_saved_too() {
+fn restore_outlasts_an_older_save() {
     let (settings, not_understood) = Settings::from_file("quality = 8k\n");
     let mut loaded = Loaded {
         settings,
