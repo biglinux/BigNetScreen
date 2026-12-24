@@ -494,6 +494,14 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
     use std::time::{Duration, Instant};
 
+    const LATE_START: PlaybackStart = PlaybackStart {
+        seconds: 7.0,
+        paused: false,
+        volume: 1.0,
+        muted: false,
+        height: 0,
+    };
+
     /// Waits up to four seconds for both counters to advance by `frames`,
     /// failing on a pipeline error or a stall.
     fn wait_for_both_tracks(
@@ -603,17 +611,11 @@ mod tests {
         };
         let description = format!("{} ! fakesink", film.description());
         let guard = PipelineGuard::new(pipeline::build_pipeline(&description, 0).unwrap().0);
-        let start = PlaybackStart {
-            seconds: 7.0,
-            paused: false,
-            volume: 1.0,
-            muted: false,
-            height: 0,
-        };
         let (stop, mut cancelled) = tokio::sync::watch::channel(false);
         stop.send(true).unwrap();
         let control = FilePlaybackControl::default();
-        let preparing = control.attach_and_prepare(guard.pipeline(), Some(start), &mut cancelled);
+        let preparing =
+            control.attach_and_prepare(guard.pipeline(), Some(LATE_START), &mut cancelled);
         let ended = tokio::time::timeout(Duration::from_secs(5), preparing).await;
         assert!(matches!(ended, Ok(Ok(false))), "{ended:?}");
     }
@@ -660,15 +662,7 @@ mod tests {
             control.command(&MediaCommand::TogglePause).is_err(),
             "nothing plays yet"
         );
-        control
-            .prepare(PlaybackStart {
-                seconds: 7.0,
-                paused: false,
-                volume: 1.0,
-                muted: false,
-                height: 0,
-            })
-            .unwrap();
+        control.prepare(LATE_START).unwrap();
         settled(&pipeline);
         assert!(control.state().can_pause);
         assert!(control.command(&MediaCommand::SeekTo(1.0)).is_err());

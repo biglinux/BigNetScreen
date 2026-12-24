@@ -26,7 +26,7 @@ pub async fn play(pipeline: &gst::Pipeline) -> Result<()> {
 pub(crate) fn change_state(pipeline: &gst::Pipeline, state: gst::State) -> Result<()> {
     let changed = pipeline.set_state(state);
     if pipeline.is_locked_state() {
-        let _ = pipeline.set_state(gst::State::Null);
+        release(pipeline);
         return Err(NdError::Gst("the stream was stopped".into()));
     }
     changed
@@ -45,16 +45,27 @@ pub fn stop(pipeline: &gst::Pipeline) {
     let stopping = std::thread::Builder::new()
         .name("pipeline-stop".into())
         .spawn(move || {
-            if let Err(err) = owned.set_state(gst::State::Null) {
-                tracing::debug!(%err, "failed to take the pipeline to NULL");
-            }
+            release(&owned);
             let _ = stopped.send(());
         });
     if stopping.is_err() {
-        let _ = pipeline.set_state(gst::State::Null);
+        release(pipeline);
     } else if done.recv_timeout(STOP_LIMIT).is_err() {
         tracing::info!("the pipeline is still stopping");
     }
+}
+
+/// Takes `pipeline` to `Null`. An element that fails on its own thread
+/// meanwhile, as when a web address answers with an error, aborts the change
+/// halfway: the second request finds that failure over.
+fn release(pipeline: &gst::Pipeline) {
+    for _ in 0..2 {
+        let _ = pipeline.set_state(gst::State::Null);
+        if pipeline.current_state() == gst::State::Null {
+            return;
+        }
+    }
+    tracing::warn!("the pipeline did not reach NULL");
 }
 
 /// Takes the pipeline to `Null` when it goes out of scope.
@@ -113,6 +124,37 @@ mod tests {
         let start = std::time::Instant::now();
         drop(guard);
         assert!(start.elapsed() < STOP_LIMIT * 3 / 2);
+    }
+
+    /// The live source takes the pipeline to `Paused` while the inner bin,
+    /// like a film from the web, waits for data; the bin fails before and
+    /// during the stop.
+    #[test]
+    fn stop_survives_a_failing_element() {
+        init().unwrap();
+        let description = "fakesrc is-live=true ! fakesink bin.( name=waiting fakesink )";
+        let (pipeline, _events) = build_pipeline(description, 0).unwrap();
+        pipeline.set_state(gst::State::Playing).unwrap();
+        assert_eq!(pipeline.current_state(), gst::State::Paused);
+        let bus = pipeline.bus().unwrap();
+        bus.unset_sync_handler();
+        let waiting = pipeline.by_name("waiting").unwrap();
+        waiting.abort_state();
+        pipeline.abort_state();
+        let waiting = waiting.downgrade();
+        let failed = std::sync::Once::new();
+        bus.set_sync_handler(move |_, message| {
+            let waiting = waiting.upgrade().unwrap();
+            if message
+                .src()
+                .is_some_and(|from| from.has_as_parent(&waiting))
+            {
+                failed.call_once(|| waiting.abort_state());
+            }
+            gst::BusSyncReply::Drop
+        });
+        stop(&pipeline);
+        assert_eq!(pipeline.current_state(), gst::State::Null);
     }
 
     /// A cancelled session leaves the thread `play` started behind.
