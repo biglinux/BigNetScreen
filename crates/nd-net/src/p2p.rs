@@ -31,7 +31,7 @@ use zbus::{MessageStream, OwnedObjectPath, Variant};
 use nd_core::{NdError, Result};
 
 use crate::networkmanager::{DeviceProxy, NetworkManagerProxy, WifiP2pPeerProxy, WifiP2pProxy};
-pub use crate::networkmanager::{LanAddress, LanAddresses};
+pub use crate::networkmanager::{LanAddress, LanAddresses, Reach};
 pub use group::{ActiveState, LinkAddress};
 pub use neighbours::peers_on_link;
 

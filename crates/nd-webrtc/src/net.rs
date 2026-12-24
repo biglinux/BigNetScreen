@@ -4,7 +4,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 use nd_core::{NdError, Result};
-use nd_net::p2p::{LanAddress, LanAddresses};
+use nd_net::p2p::{LanAddress, LanAddresses, Reach};
 
 /// How long NetworkManager gets to list this computer's addresses.
 const NETWORK_MANAGER_TIMEOUT: Duration = Duration::from_secs(2);
@@ -19,10 +19,10 @@ pub const PORTS: [u16; 6] = [8080, 8081, 8082, 8083, 8084, 8085];
 ///
 /// NetworkManager's list leaves out VPNs, which carry the default route on
 /// some machines but no television. Where it lists several, the one the
-/// outside world is reached from is the likelier, and then the first with a
-/// gateway. Where none has one, the network in use is one it leaves out or
-/// does not manage, and the list holds the bridges of containers: the kernel's
-/// routes decide, a VPN's last.
+/// outside world is reached from is the likelier, and then the first of the
+/// list. Where that holds only the bridges of containers, the network in use is
+/// one it leaves out or does not manage: the kernel's routes decide, a VPN's
+/// last.
 pub async fn lan_ip() -> Result<IpAddr> {
     let route = route_ip();
     let mut lan = LanAddresses::default();
@@ -49,8 +49,10 @@ fn shareable(
     route
         .filter(|route| listed.iter().any(|address| address.ip == *route))
         .or_else(|| {
-            let routed = listed.iter().find(|address| address.routed)?;
-            Some(routed.ip.into())
+            let first = listed
+                .iter()
+                .find(|address| address.reach != Reach::Bridge)?;
+            Some(first.ip.into())
         })
         .or_else(|| default_route().map(IpAddr::from))
         .or(route)
@@ -126,13 +128,14 @@ mod tests {
 
     #[test]
     fn page_is_on_the_lan_address() {
-        let address = |ip: [u8; 4], routed| LanAddress {
+        let address = |ip: [u8; 4], reach| LanAddress {
             ip: ip.into(),
-            routed,
+            reach,
         };
-        let wired = address([192, 168, 1, 20], true);
-        let wifi = address([192, 168, 1, 30], true);
-        let container = address([172, 17, 0, 1], false);
+        let wired = address([192, 168, 1, 20], Reach::Routed);
+        let wifi = address([192, 168, 1, 30], Reach::Routed);
+        let cable = address([192, 168, 9, 1], Reach::Local);
+        let container = address([172, 17, 0, 1], Reach::Bridge);
         let vpn = Some(IpAddr::from([10, 8, 0, 2]));
         let tether = Some(IpAddr::from([192, 168, 44, 5]));
         let lan = Ipv4Addr::new(192, 168, 7, 3);
@@ -148,6 +151,7 @@ mod tests {
             (vpn, vec![], Some(lan), Some(lan.into())),
             (vpn, vec![container], Some(lan), Some(lan.into())),
             (tether, vec![container], None, tether),
+            (tether, vec![cable, container], None, Some(cable.ip.into())),
             (None, vec![container], None, Some(container.ip.into())),
             (vpn, vec![], None, vpn),
             (None, vec![], None, None),

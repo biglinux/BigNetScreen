@@ -140,16 +140,24 @@ pub struct LanAddresses {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LanAddress {
     pub ip: Ipv4Addr,
-    /// Whether the network leads anywhere: the bridge of a container or a
-    /// virtual machine has no gateway.
-    pub routed: bool,
+    pub reach: Reach,
+}
+
+/// Where a network leads, the likeliest to hold a receiver first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Reach {
+    /// Out through a gateway.
+    Routed,
+    /// Only to what is on it: a cable or a Wi-Fi without a gateway.
+    Local,
+    /// Only to the containers or virtual machines of a bridge.
+    Bridge,
 }
 
 struct Network {
     /// Its IPv4 configuration.
     config: OwnedObjectPath,
-    /// See [`LanAddress::routed`].
-    routed: bool,
+    reach: Reach,
 }
 
 impl LanAddresses {
@@ -189,19 +197,20 @@ impl LanAddresses {
                 continue;
             };
             match lan_address(conn, &network.config).await {
-                Ok(Some(ip)) if addresses.iter().all(|listed| listed.ip != ip) => {
-                    addresses.push(LanAddress {
+                Ok(Some(ip)) => match addresses.iter_mut().find(|listed| listed.ip == ip) {
+                    Some(listed) => listed.reach = listed.reach.min(network.reach),
+                    None => addresses.push(LanAddress {
                         ip,
-                        routed: network.routed,
-                    });
-                }
-                Ok(_) => {}
+                        reach: network.reach,
+                    }),
+                },
+                Ok(None) => {}
                 Err(_) => {
                     self.up.remove(&path);
                 }
             }
         }
-        addresses.sort_by_key(|address| !address.routed);
+        addresses.sort_by_key(|address| address.reach);
         Ok(addresses)
     }
 }
@@ -225,8 +234,9 @@ async fn lan_network(
         .build()
         .await?;
     // Tunnels and loopback must not divert LAN discovery onto a VPN.
+    let kind = active.connection_type().await?;
     if !matches!(
-        active.connection_type().await?.as_str(),
+        kind.as_str(),
         "802-3-ethernet" | "802-11-wireless" | "bridge" | "bond" | "vlan"
     ) {
         return Ok(Some(None));
@@ -235,8 +245,13 @@ async fn lan_network(
         return Ok(None);
     }
     let config = active.ip4_config().await?;
-    let routed = !ip4_config(conn, &config).await?.gateway().await?.is_empty();
-    Ok(Some(Some(Network { config, routed })))
+    let gateway = ip4_config(conn, &config).await?.gateway().await?;
+    let reach = match kind.as_str() {
+        _ if !gateway.is_empty() => Reach::Routed,
+        "bridge" => Reach::Bridge,
+        _ => Reach::Local,
+    };
+    Ok(Some(Some(Network { config, reach })))
 }
 
 async fn ip4_config<'a>(
@@ -348,9 +363,12 @@ mod tests {
         };
         let bridge = LanAddress {
             ip: Ipv4Addr::new(172, 17, 0, 1),
-            routed: false,
+            reach: Reach::Bridge,
         };
-        let routed = |ip| LanAddress { ip, routed: true };
+        let routed = |ip| LanAddress {
+            ip,
+            reach: Reach::Routed,
+        };
         assert_eq!(
             lan.read().await.unwrap(),
             [routed(Ipv4Addr::new(192, 0, 2, 1)), bridge],
@@ -376,13 +394,43 @@ mod tests {
         assert_eq!(lan.read().await.unwrap(), [lan_ip]);
         wifi.get_mut().await.config = "/ip/bridge";
         up.get_mut().await.0 = vec!["/c/lan", "/c/wifi"];
-        assert_eq!(lan.read().await.unwrap(), [lan_ip, bridge]);
+        let local = LanAddress {
+            reach: Reach::Local,
+            ..bridge
+        };
+        assert_eq!(lan.read().await.unwrap(), [lan_ip, local]);
 
         let wired = objects.interface::<_, Active>("/c/lan").await.unwrap();
         wired.get_mut().await.config = "/ip/wifi";
         assert!(objects.remove::<Config, _>("/ip/lan").await.unwrap());
-        assert_eq!(lan.read().await.unwrap(), [bridge]);
-        assert_eq!(lan.read().await.unwrap(), [wifi_ip, bridge]);
+        assert_eq!(lan.read().await.unwrap(), [local]);
+        assert_eq!(lan.read().await.unwrap(), [wifi_ip, local]);
+    }
+
+    #[tokio::test]
+    async fn shared_address_keeps_its_gateway() {
+        let active = |config| Active {
+            kind: "802-3-ethernet",
+            state: CONNECTION_ACTIVATED,
+            config,
+        };
+        let (client, _service) = stand_in_bus(|bus| {
+            bus.serve_at(NETWORK_MANAGER, ActiveConnections(vec!["/c/a", "/c/b"]))
+                .serve_at("/c/a", active("/ip/a"))
+                .serve_at("/c/b", active("/ip/b"))
+                .serve_at("/ip/a", Config("192.0.2.1", ""))
+                .serve_at("/ip/b", Config("192.0.2.1", "192.0.2.254"))
+        })
+        .await;
+        let mut lan = LanAddresses {
+            nm: Some(network_manager(&client).await.unwrap()),
+            ..Default::default()
+        };
+        let shared = LanAddress {
+            ip: Ipv4Addr::new(192, 0, 2, 1),
+            reach: Reach::Routed,
+        };
+        assert_eq!(lan.read().await.unwrap(), [shared]);
     }
 
     const NETWORK_MANAGER: &str = "/org/freedesktop/NetworkManager";
