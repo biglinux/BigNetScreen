@@ -324,6 +324,17 @@ impl StreamServer {
                 return Ok(());
             }
             let admitted = tokio::select! {
+                biased;
+                _ = cancel.changed() => {
+                    tracing::debug!("stream server stopped on request");
+                    return Ok(());
+                }
+                Some(admitted) = admitting.next() => admitted,
+                _ = slow_client.changed() => {
+                    return Err(NdError::Network(
+                        "the receiver stopped reading fast enough; the stream queue limit was reached".into(),
+                    ));
+                }
                 accepted = self.listener.accept(), if admitting.len() < ADMITTED_AT_ONCE => {
                     match accepted {
                         // Another address must not take a place.
@@ -334,16 +345,6 @@ impl StreamServer {
                         Err(err) => http::after_accept_error(&err).await,
                     }
                     continue;
-                }
-                Some(admitted) = admitting.next() => admitted,
-                _ = slow_client.changed() => {
-                    return Err(NdError::Network(
-                        "the receiver stopped reading fast enough; the stream queue limit was reached".into(),
-                    ));
-                }
-                _ = cancel.changed() => {
-                    tracing::debug!("stream server stopped on request");
-                    return Ok(());
                 }
             };
 
