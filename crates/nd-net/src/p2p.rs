@@ -265,8 +265,10 @@ impl P2pDevice {
                 continue;
             }
             if kind == DEVICE_TYPE_WIFI_P2P {
+                // A signal can arrive before the cache follows what it says.
                 let p2p = WifiP2pProxy::builder(&conn)
                     .path(dev.clone())
+                    .cache_properties(CacheProperties::No)
                     .build()
                     .await
                     .map_err(NdError::network)?;
