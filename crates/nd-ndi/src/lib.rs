@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use gstreamer::{self as gst, prelude::*};
 use nd_core::capture::CaptureSource;
-use nd_core::pipeline::{self, PipelineEvent, PipelineGuard, StreamConfig};
+use nd_core::pipeline::{self, PipelineEvent, PipelineGuard, SCALE_CAPS, VideoTarget};
 use nd_core::sink::{Publication, Sink, SinkInfo, SinkKind, SinkState, SinkStatus, StreamLink};
 use nd_core::{NdError, Result};
 
@@ -72,6 +72,8 @@ pub fn runtime_check() -> RuntimeCheck {
 
 /// How often the sink is asked how many receivers are connected.
 const RECEIVERS_POLL: std::time::Duration = std::time::Duration::from_secs(1);
+/// How often the pipeline is asked for its picture size until it has one.
+const SIZE_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 
 pub struct NdiPublisher {
     name: String,
@@ -100,8 +102,7 @@ impl NdiPublisher {
         }
         let _radio = nd_core::radio::quiet();
         let preferences = nd_core::settings::current();
-        let size =
-            StreamConfig::fit_within(source.size_or((1920, 1080)), preferences.resolution_limit());
+        let target = source.target_within(preferences.resolution_limit());
         let fps = preferences.fps;
         let audio = match source.audio_source() {
             // No audio was asked for: the video goes straight to the sink and
@@ -110,7 +111,7 @@ impl NdiPublisher {
             pipeline::AudioSource::Silence => None,
             audio => Some(audio),
         };
-        let description = description(&source.video_source(), audio, size, fps);
+        let description = description(&source.video_source(), audio, target, fps);
         let (pipeline, mut events) =
             pipeline::build_configured_pipeline(&description, 0, |pipeline| {
                 let sink = pipeline
@@ -126,27 +127,35 @@ impl NdiPublisher {
                 ))
             })?;
         let guard = PipelineGuard::new(pipeline.clone());
-        pipeline.set_state(gst::State::Playing).map_err(|e| {
+        pipeline::play(&pipeline).await.map_err(|e| {
             NdError::Gst(format!(
                 "NDI startup failed; check the runtime installation: {e}"
             ))
         })?;
-        self.status.set_link(StreamLink {
-            width: size.0,
-            height: size.1,
-            fps,
-            endpoint: None,
-            receivers: Some(0),
-        });
         self.status.set(SinkState::Streaming);
         // NDI publishes to whoever asks, so "streaming" alone does not mean
         // anyone is watching. The sink counts its receivers; that count is
         // what the interface shows.
         let sink = pipeline.by_name("ndi-output");
         let mut poll = tokio::time::interval(RECEIVERS_POLL);
+        let mut measure = tokio::time::interval(SIZE_POLL_INTERVAL);
+        let mut measured = false;
         let outcome = loop {
             tokio::select! {
                 _ = cancelled.changed() => break Ok(()),
+                _ = measure.tick(), if !measured => {
+                    let Some((width, height)) = pipeline::negotiated_video_size(&pipeline) else {
+                        continue;
+                    };
+                    measured = true;
+                    self.status.set_link(StreamLink {
+                        width,
+                        height,
+                        fps,
+                        endpoint: None,
+                        receivers: Some(0),
+                    });
+                }
                 _ = poll.tick() => {
                     if let Some(count) = sink.as_ref().map(|sink| sink.property::<i32>("connections"))
                         && count >= 0 {
@@ -175,14 +184,14 @@ impl NdiPublisher {
 /// converted to the runtime's native one.
 const NATIVE_FORMATS: &str = "{ UYVY, BGRx, BGRA, RGBx, RGBA, NV12, I420 }";
 
-fn video_branch(video: &pipeline::VideoSource, size: (u32, u32), fps: u32) -> String {
+fn video_branch(video: &pipeline::VideoSource, target: VideoTarget, fps: u32) -> String {
     format!(
         "{} ! videorate ! videoscale add-borders=true ! videoconvert ! \
-         video/x-raw,format={NATIVE_FORMATS},width={},height={},framerate={}/1 ! \
+         capsfilter name={SCALE_CAPS} \
+         caps=\"video/x-raw,format={NATIVE_FORMATS},{},pixel-aspect-ratio=1/1,framerate={}/1\" ! \
          queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream",
         video.description(),
-        size.0,
-        size.1,
+        target.caps_dimensions(),
         fps
     )
 }
@@ -195,10 +204,10 @@ fn video_branch(video: &pipeline::VideoSource, size: (u32, u32), fps: u32) -> St
 fn description(
     video: &pipeline::VideoSource,
     audio: Option<pipeline::AudioSource>,
-    size: (u32, u32),
+    target: VideoTarget,
     fps: u32,
 ) -> String {
-    let video = video_branch(video, size, fps);
+    let video = video_branch(video, target, fps);
     match audio {
         None => format!("{video} ! ndisink name=ndi-output sync=true"),
         Some(audio) => format!(
@@ -287,7 +296,7 @@ mod tests {
         let sender = gst::parse::launch(&description(
             &pipeline::VideoSource::Test,
             Some(pipeline::AudioSource::Silence),
-            (1280, 720),
+            VideoTarget::Exact((1280, 720)),
             30,
         ))
         .unwrap()
@@ -403,14 +412,19 @@ mod tests {
 
     #[test]
     fn video_only_skips_combiner() {
-        let silent = description(&pipeline::VideoSource::Test, None, (1280, 720), 30);
+        let silent = description(
+            &pipeline::VideoSource::Test,
+            None,
+            VideoTarget::UpTo((1280, 720)),
+            30,
+        );
         assert!(!silent.contains("ndisinkcombiner"), "{silent}");
         assert!(silent.contains("! ndisink name=ndi-output"), "{silent}");
 
         let with_audio = description(
             &pipeline::VideoSource::Test,
             Some(pipeline::AudioSource::Silence),
-            (1280, 720),
+            VideoTarget::UpTo((1280, 720)),
             30,
         );
         assert!(with_audio.contains("ndisinkcombiner"), "{with_audio}");
@@ -424,7 +438,12 @@ mod tests {
         // leave a BGRx stream alone and only convert what the sink cannot take.
         pipeline::init().unwrap();
         for (source_format, expected) in [("BGRx", "BGRx"), ("NV12", "NV12"), ("YUY2", "UYVY")] {
-            let description = video_branch(&pipeline::VideoSource::Test, (320, 240), 30).replace(
+            let description = video_branch(
+                &pipeline::VideoSource::Test,
+                VideoTarget::Exact((320, 240)),
+                30,
+            )
+            .replace(
                 "videotestsrc is-live=true",
                 &format!("videotestsrc num-buffers=2 ! video/x-raw,format={source_format}"),
             ) + " ! fakesink name=out sync=false";
@@ -520,7 +539,7 @@ mod tests {
         let description = description(
             &pipeline::VideoSource::Test,
             Some(pipeline::AudioSource::Silence),
-            (1280, 720),
+            VideoTarget::UpTo((1280, 720)),
             30,
         )
         .replace(

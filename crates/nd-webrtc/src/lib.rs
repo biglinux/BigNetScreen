@@ -17,12 +17,15 @@ mod page;
 mod server;
 
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::StreamExt;
 use gstreamer::{self as gst, prelude::*};
 use nd_core::capture::CaptureSource;
-use nd_core::pipeline::{self, GpuDriver, H264Encoder, PipelineEvent, PipelineGuard, StreamConfig};
+use nd_core::pipeline::{
+    self, GpuDriver, H264Encoder, PipelineEvent, PipelineGuard, SCALE_CAPS, VideoTarget,
+};
 use nd_core::sink::{
     Publication, Sink, SinkAccess, SinkInfo, SinkKind, SinkState, SinkStatus, StreamLink,
 };
@@ -33,6 +36,9 @@ pub use page::PageText;
 
 /// The publisher's stable identifier in the receiver list.
 pub const ID: &str = "local:webrtc-publisher";
+
+/// How often the pipeline is asked for its picture size until it has one.
+const SIZE_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// The name the element carries in every description.
 const SINK_NAME: &str = "web-output";
@@ -103,21 +109,22 @@ fn bitrates(size: (u32, u32), fps: u32) -> (u32, u32, u32) {
 
 /// The pipeline: the capture scaled and paced, sound if any, both into the
 /// element. Pixel format is left to the element, which converts to whatever
-/// its encoder needs.
+/// its encoder needs. Square pixels, or a picture of another shape would be
+/// stretched instead of framed.
 fn description(
     video: &pipeline::VideoSource,
     audio: Option<pipeline::AudioSource>,
-    size: (u32, u32),
+    target: VideoTarget,
     fps: u32,
 ) -> String {
     let mut description = format!(
         "whepserversink name={SINK_NAME} \
          {} ! videorate ! videoscale add-borders=true ! \
-         video/x-raw,width={},height={},framerate={}/1 ! \
+         capsfilter name={SCALE_CAPS} \
+         caps=\"video/x-raw,{},pixel-aspect-ratio=1/1,framerate={}/1\" ! \
          queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream ! {SINK_NAME}.",
         video.description(),
-        size.0,
-        size.1,
+        target.caps_dimensions(),
         fps
     );
     if let Some(audio) = audio {
@@ -161,8 +168,6 @@ impl WebRtcPublisher {
     ) -> Result<()> {
         let _radio = nd_core::radio::quiet();
         let preferences = nd_core::settings::current();
-        let size =
-            StreamConfig::fit_within(source.size_or((1920, 1080)), preferences.resolution_limit());
         let audio = match source.audio_source() {
             pipeline::AudioSource::Silence => None,
             audio => Some(audio),
@@ -170,7 +175,7 @@ impl WebRtcPublisher {
         let mut session = Session::start(
             &source.video_source(),
             audio,
-            size,
+            source.target_within(preferences.resolution_limit()),
             preferences.fps,
             self.driver,
             &self.text,
@@ -182,19 +187,28 @@ impl WebRtcPublisher {
             .access
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session.access.clone());
-        self.status.set_link(StreamLink {
-            width: size.0,
-            height: size.1,
-            fps: preferences.fps,
-            endpoint: None,
-            receivers: Some(0),
-        });
         self.status.set(SinkState::Streaming);
 
         let mut receivers = session.receivers_watch();
+        let mut measure = tokio::time::interval(SIZE_POLL_INTERVAL);
+        let mut measured = false;
         let outcome = loop {
             tokio::select! {
                 _ = cancelled.changed() => break Ok(()),
+                _ = measure.tick(), if !measured => {
+                    let Some(size) = session.picture_size() else {
+                        continue;
+                    };
+                    measured = true;
+                    session.rate_for(size, preferences.fps);
+                    self.status.set_link(StreamLink {
+                        width: size.0,
+                        height: size.1,
+                        fps: preferences.fps,
+                        endpoint: None,
+                        receivers: Some(session.receivers()),
+                    });
+                }
                 // The session holds the sender, so the count cannot close first.
                 Ok(()) = receivers.changed() => {
                     self.status.set_receivers(*receivers.borrow_and_update());
@@ -221,8 +235,8 @@ impl WebRtcPublisher {
 /// publish a test pattern for trying the page on real receivers.
 /// Dropping it takes the pipeline to `Null` and closes the door.
 pub struct Session {
-    /// Kept for its `Drop`; the pipeline is reached through `events`.
-    _guard: PipelineGuard,
+    guard: PipelineGuard,
+    sink: gst::Element,
     events: pipeline::PipelineEvents,
     _door: server::FrontDoor,
     access: SinkAccess,
@@ -245,6 +259,16 @@ impl Session {
         &self.access
     }
 
+    /// The size of the picture sent, once the capture has shown its own.
+    fn picture_size(&self) -> Option<(u32, u32)> {
+        pipeline::negotiated_video_size(self.guard.pipeline())
+    }
+
+    /// Rates the encoders of the receivers still to come for `size`.
+    fn rate_for(&self, size: (u32, u32), fps: u32) {
+        set_bitrates(&self.sink, size, fps);
+    }
+
     /// The pipeline's errors and end of stream.
     pub fn events(&mut self) -> &mut pipeline::PipelineEvents {
         &mut self.events
@@ -261,7 +285,7 @@ impl Session {
         }
     }
 
-    /// Starts publishing `video` (and `audio`, if any) at `size` and `fps`.
+    /// Starts publishing `video` (and `audio`, if any) at `target` and `fps`.
     ///
     /// # Errors
     ///
@@ -271,7 +295,7 @@ impl Session {
     pub async fn start(
         video: &pipeline::VideoSource,
         audio: Option<pipeline::AudioSource>,
-        size: (u32, u32),
+        target: VideoTarget,
         fps: u32,
         driver: GpuDriver,
         text: &PageText,
@@ -285,7 +309,7 @@ impl Session {
         apply_encoder_policy(driver);
 
         // Where the receivers come to, and what lets them in.
-        let ip = net::lan_ip()?;
+        let ip = net::lan_ip().await?;
         let whep_port = net::free_loopback_port()?;
         let token = nd_core::secret::random_token()?;
         let pin = net::random_pin()?;
@@ -302,22 +326,23 @@ impl Session {
         let url = format!("http://{}", door.local_addr());
 
         let (pipeline, events) = pipeline::build_configured_pipeline(
-            &description(video, audio, size, fps),
+            &description(video, audio, target, fps),
             0,
-            |pipeline| configure_sink(pipeline, size, fps, whep_port),
+            |pipeline| configure_sink(pipeline, target, fps, whep_port),
         )?;
         let guard = PipelineGuard::new(pipeline.clone());
         let sink = pipeline
             .by_name(SINK_NAME)
             .ok_or_else(|| NdError::Gst("WebRTC sink missing".into()))?;
         let session = Self {
-            _guard: guard,
+            guard,
+            sink: sink.clone(),
             events,
             _door: door,
             access: SinkAccess { url, pin },
             connected: count_consumers(&sink),
         };
-        if let Err(err) = pipeline.set_state(gst::State::Playing) {
+        if let Err(err) = pipeline::play(&pipeline).await {
             session.close().await;
             return Err(NdError::Gst(format!("WebRTC startup failed: {err}")));
         }
@@ -328,20 +353,18 @@ impl Session {
 /// Sets the element up for the local network before it starts.
 fn configure_sink(
     pipeline: &gst::Pipeline,
-    size: (u32, u32),
+    target: VideoTarget,
     fps: u32,
     whep_port: u16,
 ) -> Result<()> {
     let sink = pipeline
         .by_name(SINK_NAME)
         .ok_or_else(|| NdError::Gst("WebRTC sink missing".into()))?;
-    let (min, start, max) = bitrates(size, fps);
+    let (VideoTarget::Exact(size) | VideoTarget::UpTo(size)) = target;
+    set_bitrates(&sink, size, fps);
     // Local network only: no STUN round trip, no outside address.
     sink.set_property("stun-server", None::<String>);
     sink.set_property("do-retransmission", true);
-    sink.set_property("min-bitrate", min);
-    sink.set_property("start-bitrate", start);
-    sink.set_property("max-bitrate", max);
     // H.264 first: hardware encoders and every TV decode it. VP8 stays as the
     // fallback for a browser that offers nothing else.
     sink.set_property(
@@ -354,6 +377,13 @@ fn configure_sink(
     let signaller = sink.property::<gst::glib::Object>("signaller");
     signaller.set_property("host-addr", format!("http://127.0.0.1:{whep_port}"));
     Ok(())
+}
+
+fn set_bitrates(sink: &gst::Element, size: (u32, u32), fps: u32) {
+    let (min, start, max) = bitrates(size, fps);
+    sink.set_property("min-bitrate", min);
+    sink.set_property("start-bitrate", start);
+    sink.set_property("max-bitrate", max);
 }
 
 /// The number of receivers connected to `sink`, kept by its own signals.
@@ -454,6 +484,7 @@ mod tests {
 
     fn text() -> PageText {
         PageText {
+            lang: "en".into(),
             title: "Test".into(),
             prompt: "PIN".into(),
             join: "Join".into(),
@@ -475,14 +506,14 @@ mod tests {
         use std::time::{Duration, Instant};
 
         assert!(available());
-        if net::lan_ip().is_err() {
+        if net::lan_ip().await.is_err() {
             eprintln!("no network; skipping the end-to-end check");
             return;
         }
         let session = Session::start(
             &pipeline::VideoSource::Test,
             None,
-            (640, 360),
+            VideoTarget::Exact((640, 360)),
             30,
             GpuDriver::Unknown,
             &text(),
@@ -567,7 +598,12 @@ mod tests {
     fn description_audio_is_optional() {
         assert!(available());
         for audio in [None, Some(pipeline::AudioSource::Silence)] {
-            let desc = description(&pipeline::VideoSource::Test, audio, (1280, 720), 30);
+            let desc = description(
+                &pipeline::VideoSource::Test,
+                audio,
+                VideoTarget::UpTo((1280, 720)),
+                30,
+            );
             assert_eq!(desc.contains("audioconvert"), audio.is_some(), "{desc}");
             let element = gst::parse::launch(&desc).expect(&desc);
             let _ = element.set_state(gst::State::Null);

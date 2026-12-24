@@ -10,11 +10,11 @@
 //!    `Play`, concurrently with serving, because a Panasonic fetches the URL
 //!    from inside `SetAVTransportURI` rather than after `Play`. Handing it over
 //!    first and serving afterwards deadlocks against our own accept loop;
-//! 4. the renderer opens the `GET`; the socket goes to the sink and only then
-//!    does the pipeline move to `Playing`.
+//! 4. the renderer opens the `GET`; the socket goes to the sink.
 //!
-//! Going to `Playing` before there is a client burns the first keyframe into
-//! nothing and delays the picture by a whole GOP.
+//! A screen's pipeline moves to `Playing` before step 3, so the renderer finds
+//! a key frame at its first connection (`start_picture`); a file's only at
+//! step 4, or its opening would play to nobody.
 
 use std::net::IpAddr;
 use std::time::Duration;
@@ -67,6 +67,11 @@ const SIZE_POLL_INTERVAL: Duration = Duration::from_millis(100);
 /// How long a screen may take to deliver its first frame before the
 /// renderer is handed the stream anyway.
 const PICTURE_START_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long the renderer may take to show what it still holds of a file that
+/// ended, and how often it is asked. The sets measured in docs/dlna.md hold up
+/// to six seconds.
+const PLAY_OUT_LIMIT: Duration = Duration::from_secs(15);
+const PLAY_OUT_POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// How often a file transmission's pause is checked to pass it on.
 const PAUSE_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -221,6 +226,7 @@ async fn serve_until_over(
         let pipeline_for_play = gst_pipeline.clone();
         let started = started.clone();
         let cancel = cancel.clone();
+        let sink = sink.clone();
         async move {
             server
                 .serve(
@@ -375,10 +381,33 @@ async fn serve_until_over(
                     tracing::error!(error = %message, %details, "the DLNA pipeline failed");
                     return Err(NdError::Gst(message));
                 }
-                Some(pipeline::PipelineEvent::Eos) => return Ok(()),
+                Some(pipeline::PipelineEvent::Eos) => {
+                    tokio::select! {
+                        () = play_out(server, &sink, control) => {}
+                        _ = cancel.changed() => {}
+                    }
+                    return Ok(());
+                }
                 None => return Err(NdError::Gst("the DLNA pipeline event stream closed".into())),
             },
         }
+    }
+}
+
+/// Waits until the renderer has shown what it still held when the file ended:
+/// a `Stop` sent at once would cut it.
+async fn play_out(server: &StreamServer, sink: &gst::Element, control: &Service) {
+    let stopped = async {
+        server.finish(sink).await;
+        loop {
+            tokio::time::sleep(PLAY_OUT_POLL_INTERVAL).await;
+            if let Ok(TransportState::Idle) = avtransport::transport_state(control).await {
+                return;
+            }
+        }
+    };
+    if tokio::time::timeout(PLAY_OUT_LIMIT, stopped).await.is_err() {
+        tracing::debug!("the renderer did not say it had finished the file");
     }
 }
 
@@ -395,12 +424,7 @@ async fn start_picture(
     pipeline: &gst::Pipeline,
     cancel: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<bool> {
-    // `pipewiresrc` can hold this state change while it connects to the stream.
-    let starting = pipeline.clone();
-    tokio::task::spawn_blocking(move || starting.set_state(gst::State::Playing))
-        .await
-        .map_err(|e| NdError::Gst(e.to_string()))?
-        .map_err(|e| NdError::Gst(e.to_string()))?;
+    pipeline::play(pipeline).await?;
     let deadline = tokio::time::Instant::now() + PICTURE_START_TIMEOUT;
     while pipeline::negotiated_video_size(pipeline).is_none()
         && tokio::time::Instant::now() < deadline

@@ -2,7 +2,7 @@
 
 ## A receiver is not listed
 
-Check its Cast/Screen Mirroring mode, the selected protocol and whether automatic discovery is enabled. Cast (mDNS) and DLNA (SSDP) need local multicast discovery and a route back from the receiver; guest Wi-Fi isolation or VPN routing can prevent both. Miracast uses Wi-Fi Direct and needs compatible NetworkManager/hardware on a native installation. Do not disable your firewall globally as a troubleshooting step.
+Check its Cast/Screen Mirroring mode, the selected protocol and whether automatic discovery is enabled. Cast (mDNS) and DLNA (SSDP) need local multicast discovery and a route back from the receiver; guest Wi-Fi isolation or VPN routing can prevent both. Miracast uses Wi-Fi Direct and needs compatible NetworkManager/hardware on a native installation. The browser page is served on the first free TCP port from 8080 to 8085; a firewall must let the viewer reach it. Do not disable your firewall globally as a troubleshooting step.
 
 ## Video is slow, freezes, or is black
 

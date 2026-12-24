@@ -61,6 +61,7 @@ pub fn web_page_text(title: String, overrides: &[(String, String)]) -> nd_webrtc
             .unwrap_or_else(|| fallback.to_string())
     };
     nd_webrtc::PageText {
+        lang: pick("lang", "en"),
         title,
         prompt: pick(
             "prompt",
@@ -71,10 +72,7 @@ pub fn web_page_text(title: String, overrides: &[(String, String)]) -> nd_webrtc
             "wrong_pin",
             "That PIN is not right. Check the computer's screen.",
         ),
-        locked: pick(
-            "locked",
-            "Too many attempts. Wait half a minute and try again.",
-        ),
+        locked: pick("locked", "Too many attempts. Wait a while and try again."),
         connecting: pick("connecting", "Connecting…"),
         failed: pick(
             "failed",

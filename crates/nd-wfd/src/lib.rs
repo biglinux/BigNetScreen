@@ -322,7 +322,7 @@ pub mod cast {
     use std::net::IpAddr;
     use std::time::Duration;
 
-    use nd_net::firewall;
+    use nd_net::firewall::{self, FirewallLease};
     use tokio::net::TcpListener;
 
     use crate::rtsp::{RTSP_PORT, WfdCastConfig, cast_to_sink};
@@ -394,12 +394,25 @@ pub mod cast {
             // just established (`nd_core::radio`).
             let quiet = nd_core::radio::quiet();
 
-            let outcome = run_session(&device, &active, link, source, status, cancel.clone()).await;
+            let mut lease = FirewallLease::noop();
+            let outcome = run_session(
+                &device,
+                &active,
+                link,
+                source,
+                status,
+                &mut lease,
+                cancel.clone(),
+            )
+            .await;
             // Always tear the group down, errors and cancellation included.
             // The receiver has to see it go away before it will accept a new
             // one, and the next attempt depends on that.
             let teardown = disconnect(&device, &active).await;
             drop(quiet);
+            // After the group: firewalld may ask for a password to close them,
+            // and the television must not stay connected while it waits.
+            firewall::release(lease).await;
 
             match outcome {
                 Ok(()) => return teardown,
@@ -445,16 +458,16 @@ pub mod cast {
         link: LinkAddress,
         source: CaptureSource,
         status: &SinkStatus,
+        lease: &mut FirewallLease,
         cancel: tokio::sync::watch::Receiver<bool>,
     ) -> Result<()> {
         status.set(SinkState::EnsuringFirewall);
         let interface = device.interface(active).await?.ok_or_else(|| {
             NdError::Network("the Wi-Fi Direct group has no network interface".into())
         })?;
-        // Without this, with firewalld active (the default on BigLinux) the
-        // sink cannot reach TCP 7236 and the cast fails with no message at
-        // all.
-        let lease = firewall::ensure_ports_open(&interface).await?;
+        // Without this, where firewalld runs, the sink cannot reach TCP 7236
+        // and the cast fails with no message at all.
+        *lease = firewall::ensure_ports_open(&interface).await?;
 
         // Unknown counts as shared: the cap costs some sharpness, a shared
         // radio without it freezes the picture.
@@ -465,10 +478,7 @@ pub mod cast {
                 tracing::warn!(%err, "could not tell whether the Wi-Fi radio is shared");
                 true
             });
-        let result = serve(link, &interface, shared_radio, source, status, cancel).await;
-
-        firewall::release(lease).await;
-        result
+        serve(link, &interface, shared_radio, source, status, cancel).await
     }
 
     /// Whether a connection from `peer` came over the Wi-Fi Direct link: its
@@ -541,7 +551,6 @@ pub mod cast {
             .and_then(|media| media.control.clone());
         cfg.shared_radio = shared_radio;
 
-        status.set(SinkState::Streaming);
         // The RTSP session runs until TEARDOWN, an error, or the user stopping it.
         let result = tokio::select! {
             result = cast_to_sink(stream, cfg, status) => result,
@@ -566,9 +575,7 @@ pub mod cast {
                 interface,
                 "nothing joined the Wi-Fi Direct link; the receiver paired and dropped"
             );
-            "the receiver paired and then never joined — trying again with a fresh \
-             connection"
-                .to_string()
+            "the receiver paired and then never joined".to_string()
         } else {
             tracing::warn!(?peers, "the receiver joined but never opened RTSP");
             "the receiver joined but never started mirroring — check that Screen \
@@ -586,6 +593,58 @@ pub mod cast {
     mod tests {
         use super::*;
         use std::net::Ipv4Addr;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        #[tokio::test]
+        async fn stranger_never_takes_the_sinks_place() {
+            let link = LinkAddress {
+                ip: Ipv4Addr::LOCALHOST,
+                prefix: 32,
+            };
+            let status = SinkStatus::new();
+            let (_stop, cancel) = tokio::sync::watch::channel(false);
+            let source = CaptureSource::media_file(
+                nd_core::capture::MediaPlayback {
+                    control: None,
+                    start: None,
+                    source: nd_core::media::MediaSource::File("/nonexistent.mp4".into()),
+                    kind: nd_core::media::MediaKind::Video,
+                    title: String::new(),
+                    tracks: Default::default(),
+                },
+                (1920, 1080),
+            );
+            let served = serve(link, "nd-no-link", false, source, &status, cancel);
+            let connect = async |from: [u8; 4]| {
+                let socket = tokio::net::TcpSocket::new_v4()?;
+                socket.bind((from, 0).into())?;
+                socket.connect(([127, 0, 0, 1], RTSP_PORT).into()).await
+            };
+            let sinks = async {
+                let mut stranger = loop {
+                    match connect([127, 0, 0, 2]).await {
+                        Ok(stream) => break stream,
+                        Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+                    }
+                };
+                let mut sent = Vec::new();
+                let closed = stranger.read_to_end(&mut sent).await;
+                assert!(closed.is_err() || sent.is_empty(), "spoke to a stranger");
+
+                let mut sink = connect([127, 0, 0, 1]).await.unwrap();
+                let mut request = [0; 7];
+                sink.read_exact(&mut request).await.unwrap();
+                assert_eq!(&request, b"OPTIONS");
+                // Nothing streams before the negotiation ends.
+                assert_eq!(status.state(), SinkState::WaitStreaming);
+                sink.write_all(b"TEARDOWN * RTSP/1.0\r\nCSeq: 1\r\n\r\n")
+                    .await
+                    .unwrap();
+                sink.read_to_end(&mut sent).await.unwrap();
+            };
+            let (result, ()) = tokio::join!(served, sinks);
+            result.unwrap();
+        }
 
         #[test]
         fn only_link_peers_accepted() {

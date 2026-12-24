@@ -92,6 +92,21 @@ pub enum PipelineEvent {
     Eos,
 }
 
+/// Takes `pipeline` to `Playing` on a blocking thread: `pipewiresrc` can hold
+/// the state change while it connects to its stream.
+///
+/// # Errors
+///
+/// [`NdError::Gst`] when an element refuses to start.
+pub async fn play(pipeline: &gst::Pipeline) -> Result<()> {
+    let starting = pipeline.clone();
+    tokio::task::spawn_blocking(move || starting.set_state(gst::State::Playing))
+        .await
+        .map_err(|err| NdError::Gst(err.to_string()))?
+        .map_err(|err| NdError::Gst(err.to_string()))?;
+    Ok(())
+}
+
 /// The next error on `bus`, as one of reading `path`, and the element it
 /// came from.
 pub(crate) fn file_error(

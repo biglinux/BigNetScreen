@@ -19,7 +19,7 @@ use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use async_trait::async_trait;
 
 use crate::Result;
-use crate::pipeline::VideoSource;
+use crate::pipeline::{StreamConfig, VideoSource, VideoTarget};
 
 /// What is going to be captured.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,11 +159,20 @@ impl CaptureSource {
     /// compositor's coordinate space, which the specification warns "may not
     /// be equivalent to a size in a pixel coordinate space". Only the
     /// negotiated caps carry the delivered size, and a second PipeWire
-    /// connection cannot look up the portal's node to ask early, so Cast
-    /// mirroring and DLNA read the size from the running pipeline instead
-    /// (`crate::pipeline::negotiated_video_size`).
+    /// connection cannot look up the portal's node to ask early, so a link
+    /// that promised no size scales to [`Self::target_within`] and reads the
+    /// size from the running pipeline (`crate::pipeline::negotiated_video_size`).
     pub fn size_or(&self, default: (u32, u32)) -> (u32, u32) {
         self.size.unwrap_or(default)
+    }
+
+    /// The size to send where no receiver declared one: a file in the frame
+    /// it came with, a screen in the pixels captured, both within `ceiling`.
+    pub fn target_within(&self, ceiling: (u32, u32)) -> VideoTarget {
+        match (&self.media, self.size) {
+            (Some(_), Some(frame)) => VideoTarget::Exact(StreamConfig::fit_within(frame, ceiling)),
+            _ => VideoTarget::UpTo(ceiling),
+        }
     }
 }
 

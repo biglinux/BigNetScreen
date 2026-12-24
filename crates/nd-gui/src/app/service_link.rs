@@ -3,8 +3,8 @@
 //! and reconnects after the service goes away.
 //!
 //! [`ServiceState`] holds what the service last published and converts it into
-//! what the pages draw. Nothing here is translated: the service publishes
-//! shapes, and [`super::wording`] turns them into sentences.
+//! what the pages draw. The status line and the refusals are left to
+//! [`super::wording`].
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -17,8 +17,10 @@ use nd_core::media::PlaybackState;
 use nd_service::dbus::ServiceProxy;
 use nd_service::wire::{self, StatusKind};
 
+use super::wording::describe_status;
 use super::{AppCmd, AppModel};
 use crate::pages::{DeviceEntry, SessionInfo};
+use crate::tr;
 
 /// What the service last told us. Everything drawn comes from here.
 #[derive(Clone, Debug, PartialEq)]
@@ -174,11 +176,16 @@ impl ServiceState {
         self.receivers.iter().map(DeviceEntry::from_wire).collect()
     }
 
-    /// What is streaming right now.
+    /// What is shared right now: a session, or the files a receiver plays,
+    /// which leave the session idle.
     pub(super) fn session_info(&self) -> Option<SessionInfo> {
         let session = &self.session;
+        let stopping = self.status.is(StatusKind::Stopping);
         if session.is_idle() {
-            return None;
+            let media = &self.media;
+            return media
+                .active
+                .then(|| SessionInfo::playback(&media.title, media.index, media.total, stopping));
         }
         let kind = wire::kind_from_name(&session.kind);
         let round_trip =
@@ -199,8 +206,14 @@ impl ServiceState {
                 session.fps,
                 session.receivers,
             ),
-            state: wire::state_from_name(&session.state)
-                .unwrap_or(nd_core::sink::SinkState::Disconnected),
+            activity: if stopping {
+                tr!("Stopping…")
+            } else {
+                wire::state_from_name(&session.state)
+                    .map(crate::pages::state_label)
+                    .unwrap_or_default()
+            },
+            stopping,
             measurable: session.measurable,
             probe_failed: self.link_probe == wire::link_probe::UNREACHABLE,
             round_trip_ms: round_trip,
@@ -209,6 +222,13 @@ impl ServiceState {
                 pin: session.pin.clone(),
             }),
         })
+    }
+
+    /// The status line under the window title.
+    pub(super) fn describe(&self) -> String {
+        // The service counts the receivers it can only list, too.
+        let castable = self.receivers.iter().filter(|r| r.castable).count();
+        describe_status(&self.status, &self.session, castable)
     }
 
     /// The playback the media page draws, from the service's [`wire::Media`].
@@ -282,6 +302,36 @@ mod tests {
             LinkFailure::from_call(failed),
             LinkFailure::Lost(_)
         ));
+    }
+
+    #[test]
+    fn files_playing_show_as_shared() {
+        let mut state = ServiceState::default();
+        assert_eq!(state.session_info(), None);
+        state.media = wire::Media {
+            active: true,
+            title: "Song".into(),
+            index: 1,
+            total: 2,
+            ..wire::Media::idle()
+        };
+        let playing = state.session_info().expect("files play");
+        assert_eq!(playing.name, "Song");
+        assert!(!playing.stopping);
+        state.status = wire::Status::of(StatusKind::Stopping);
+        assert!(state.session_info().is_some_and(|info| info.stopping));
+    }
+
+    #[test]
+    fn session_being_stopped_says_so() {
+        let mut state = ServiceState::default();
+        state.session.id = "tv".into();
+        state.session.state = "streaming".into();
+        assert_eq!(state.session_info().unwrap().activity, tr!("Streaming"));
+        state.status = wire::Status::of(StatusKind::Stopping);
+        let stopping = state.session_info().unwrap();
+        assert_eq!(stopping.activity, tr!("Stopping…"));
+        assert!(stopping.stopping);
     }
 
     #[test]

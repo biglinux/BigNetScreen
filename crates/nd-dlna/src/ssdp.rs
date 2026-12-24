@@ -48,6 +48,9 @@ const MISSES_BEFORE_REMOVAL: u32 = 2;
 /// A reply is a few hundred bytes; anything larger is not an SSDP reply.
 const MAX_REPLY_BYTES: usize = 2048;
 
+/// A USN is a UUID and a device type, under a hundred bytes.
+const MAX_USN_BYTES: usize = 256;
+
 /// What one device said about itself in its reply.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Announcement {
@@ -78,8 +81,15 @@ pub(crate) fn parse_reply(reply: &str) -> Option<Announcement> {
         }
     }
     let (usn, location) = (usn?, location?);
-    // An empty or absurd value is a malformed reply, not a device.
-    if usn.is_empty() || Endpoint::parse(location).is_none() {
+    // An empty or absurd value is a malformed reply, not a device. The USN
+    // becomes the receiver's id, and an id D-Bus cannot carry would take the
+    // whole receiver list with it.
+    let printable = usn.bytes().all(|byte| (b' '..=b'~').contains(&byte));
+    if usn.is_empty()
+        || usn.len() > MAX_USN_BYTES
+        || !printable
+        || Endpoint::parse(location).is_none()
+    {
         return None;
     }
     Some(Announcement {
@@ -497,6 +507,23 @@ mod tests {
         let a = parse_reply(REPLY).expect("a well-formed reply");
         assert_eq!(a.location, "http://192.168.1.59:55000/dmr/ddd.xml");
         assert!(a.usn.starts_with("uuid:4D454930-0100"), "{}", a.usn);
+    }
+
+    #[test]
+    fn unusable_ids_are_refused() {
+        let reply = |usn: &str| {
+            format!("HTTP/1.1 200 OK\r\nLOCATION: http://10.0.0.5/d.xml\r\nUSN: {usn}\r\n\r\n")
+        };
+        assert!(parse_reply(&reply(&"x".repeat(MAX_USN_BYTES))).is_some());
+        for usn in [
+            "",
+            "uuid:\0x",
+            "uuid:\u{1b}x",
+            "uuid:\u{e9}",
+            &"x".repeat(MAX_USN_BYTES + 1),
+        ] {
+            assert!(parse_reply(&reply(usn)).is_none(), "{usn:?}");
+        }
     }
 
     #[test]

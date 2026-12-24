@@ -119,6 +119,9 @@ pub struct WfdTransport {
     /// Whether the radio carrying the link also serves another network, which
     /// holds the bitrate to [`SHARED_RADIO_MAX_BITRATE_KBPS`].
     pub shared_radio: bool,
+    /// Whether the sink plays sound: a sink that agreed to none gets a
+    /// programme with the picture alone.
+    pub sound: bool,
 }
 
 impl WfdTransport {
@@ -128,6 +131,7 @@ impl WfdTransport {
             rtp_port,
             local_rtp_port: LOCAL_RTP_PORT,
             shared_radio: false,
+            sound: true,
         }
     }
 }
@@ -137,8 +141,8 @@ impl WfdTransport {
 /// `source ! convert_scale ! encoder ! h264parse ! mpegtsmux ! rtpmp2tpay !
 /// rtpbin ! udpsink`, with an AAC branch into the same multiplex. What a WFD
 /// sink requires of it:
-/// - audio and video in one programme: the sink declared an audio and video
-///   session and discards a programme missing either;
+/// - audio and video in one programme: a sink that declared both discards a
+///   programme missing either;
 /// - video on PID 0x1011 and audio on 0x1100;
 /// - `perfect-rtptime=false`, so RTP timestamps follow the send clock rather
 ///   than the buffer count; the sink schedules display by them;
@@ -194,7 +198,11 @@ pub fn wfd_pipeline_description(
         ip = transport.sink_ip,
         port = transport.rtp_port,
         local = transport.local_rtp_port,
-        audio = cfg.audio_branch(source, &format!("mux.sink_{}", WFD_AUDIO_PID)),
+        audio = if transport.sound {
+            cfg.audio_branch(source, &format!("mux.sink_{WFD_AUDIO_PID}"))
+        } else {
+            String::new()
+        },
     )
 }
 

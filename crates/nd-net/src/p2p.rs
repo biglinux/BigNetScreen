@@ -26,7 +26,7 @@ use std::time::Duration;
 use futures::stream::{Stream, StreamExt};
 use zbus::Connection;
 use zbus::proxy::CacheProperties;
-use zbus::{OwnedObjectPath, Variant};
+use zbus::{MessageStream, OwnedObjectPath, Variant};
 
 use nd_core::{NdError, Result};
 
@@ -39,7 +39,8 @@ pub use neighbours::peers_on_link;
 /// source with its RTSP server on port 7236.
 ///
 /// Subelement 0 (Device Information), length 6:
-/// `0x0090` = device type source + WSD; `0x1c44` = 7236 (the RTSP port);
+/// `0x0090` = source, session available (`0x0010`), with
+/// the preferred connectivity bit (`0x0080`); `0x1c44` = 7236 (the RTSP port);
 /// `0x00c8` = 200 (the declared maximum throughput, in Mbps).
 const WFD_SOURCE_IES: &[u8] = &[0x00, 0x00, 0x06, 0x00, 0x90, 0x1c, 0x44, 0x00, 0xc8];
 
@@ -190,6 +191,14 @@ fn peer_from_reads(
     })
 }
 
+/// The peer whose Wi-Fi Display elements a `PropertiesChanged` signal reports.
+fn offer_changed(signal: &zbus::Message) -> Option<OwnedObjectPath> {
+    let body = signal.body();
+    let (_, changed, _): (&str, HashMap<&str, Variant<'_>>, Vec<&str>) = body.deserialize().ok()?;
+    changed.contains_key("WfdIEs").then_some(())?;
+    Some(signal.header().path()?.to_owned().into())
+}
+
 /// A handle to NetworkManager's Wi-Fi P2P device, holding its proxies for
 /// the whole discovery or session.
 pub struct P2pDevice {
@@ -214,6 +223,10 @@ impl P2pDevice {
             ))
         })?;
 
+        Self::on(conn).await
+    }
+
+    async fn on(conn: Connection) -> Result<Self> {
         let nm = NetworkManagerProxy::new(&conn)
             .await
             .map_err(|e| classify(e, "NetworkManager"))?;
@@ -234,16 +247,19 @@ impl P2pDevice {
                 .build()
                 .await
                 .map_err(NdError::network)?;
-            let kind = device.device_type().await.unwrap_or(0);
+            let read = async { Ok((device.device_type().await?, device.state().await?)) };
+            let (kind, state) = match read.await {
+                Ok(read) => read,
+                Err(e) if is_gone(&e) => continue,
+                Err(e) => return Err(classify(e, "Device")),
+            };
             if kind == DEVICE_TYPE_WIFI {
                 has_wifi = true;
             }
             // A P2P device whose radio NetworkManager does not manage, or that
             // has no supplicant behind it, cannot search: with two adapters it
             // may be listed before the one that can.
-            if kind == DEVICE_TYPE_WIFI_P2P
-                && device.state().await.unwrap_or(0) < DEVICE_STATE_DISCONNECTED
-            {
+            if kind == DEVICE_TYPE_WIFI_P2P && state < DEVICE_STATE_DISCONNECTED {
                 tracing::info!(path = %dev, "skipping a Wi-Fi P2P device that is not available");
                 unavailable = true;
                 continue;
@@ -508,8 +524,9 @@ impl P2pDevice {
     /// A stream of peer-list changes, driven by NetworkManager's signals (no
     /// polling).
     ///
-    /// It emits the already known peers first, then the changes. The stream
-    /// lives for as long as it is consumed.
+    /// It emits the already known peers first, then the changes. A peer whose
+    /// Wi-Fi Display offer changes, as when its screen mirroring is opened, is
+    /// emitted as added again. The stream lives for as long as it is consumed.
     ///
     /// # Errors
     ///
@@ -526,12 +543,24 @@ impl P2pDevice {
             .await
             .map_err(NdError::network)?;
 
+        let offers = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .sender("org.freedesktop.NetworkManager")
+            .path_namespace("/org/freedesktop/NetworkManager/WifiP2PPeer")
+            .interface("org.freedesktop.DBus.Properties")
+            .member("PropertiesChanged")
+            .build()
+            .map_err(NdError::network)?;
+        let offers = MessageStream::for_match_rule(offers, &self.conn, None)
+            .await
+            .map_err(NdError::network)?;
+
         // Initial snapshot: peers discovered before we subscribed to signals.
         let initial = futures::stream::iter(self.peers().await?).map(PeerEvent::Added);
 
-        let added = added.filter_map(move |signal| async move {
-            let args = signal.args().ok()?;
-            let path = args.peer;
+        let added = added.filter_map(|signal| async move { Some(signal.args().ok()?.peer) });
+        let offered = offers.filter_map(|signal| async move { offer_changed(&signal.ok()?) });
+        let added = futures::stream::select(added, offered).filter_map(move |path| async move {
             match self.read_peer(&path).await {
                 Ok(peer) => Some(PeerEvent::Added(peer)),
                 Err(err) => {
@@ -591,6 +620,109 @@ mod tests {
         let sink =
             peer_from_reads(&path, name(), mac(), Ok(WFD_SOURCE_IES.to_vec())).expect("read");
         assert!(sink.is_wfd);
+    }
+
+    struct Devices;
+
+    #[zbus::interface(name = "org.freedesktop.NetworkManager")]
+    impl Devices {
+        fn get_all_devices(&self) -> Vec<OwnedObjectPath> {
+            ["/d/wifi", "/d/off", "/d/gone", "/d/p2p"]
+                .map(|path| path.try_into().unwrap())
+                .into()
+        }
+    }
+
+    struct Radio(u32, u32);
+
+    #[zbus::interface(name = "org.freedesktop.NetworkManager.Device")]
+    impl Radio {
+        #[zbus(property)]
+        fn device_type(&self) -> u32 {
+            self.0
+        }
+        #[zbus(property)]
+        fn state(&self) -> u32 {
+            self.1
+        }
+    }
+
+    struct Peers;
+
+    #[zbus::interface(name = "org.freedesktop.NetworkManager.Device.WifiP2P")]
+    impl Peers {
+        #[zbus(property)]
+        fn peers(&self) -> Vec<OwnedObjectPath> {
+            vec![PEER.try_into().unwrap()]
+        }
+    }
+
+    const PEER: &str = "/org/freedesktop/NetworkManager/WifiP2PPeer/1";
+
+    struct Television {
+        offers: bool,
+    }
+
+    #[zbus::interface(name = "org.freedesktop.NetworkManager.WifiP2PPeer")]
+    impl Television {
+        #[zbus(property)]
+        fn name(&self) -> &str {
+            "TV"
+        }
+        #[zbus(property)]
+        fn hw_address(&self) -> &str {
+            "02:00:00:00:00:01"
+        }
+        #[zbus(property, name = "WfdIEs")]
+        fn wfd_ies(&self) -> Vec<u8> {
+            if self.offers {
+                WFD_SOURCE_IES.to_vec()
+            } else {
+                Vec::new()
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn screen_mirroring_opened_later_is_seen() {
+        let (client, service) = crate::tests::stand_in_bus(|bus| {
+            bus.serve_at("/org/freedesktop/NetworkManager", Devices)
+                .serve_at("/d/wifi", Radio(DEVICE_TYPE_WIFI, DEVICE_STATE_ACTIVATED))
+                .serve_at("/d/off", Radio(DEVICE_TYPE_WIFI_P2P, 20))
+                .serve_at(
+                    "/d/p2p",
+                    Radio(DEVICE_TYPE_WIFI_P2P, DEVICE_STATE_DISCONNECTED),
+                )
+                .serve_at("/d/p2p", Peers)
+                .serve_at(PEER, Television { offers: false })
+        })
+        .await;
+        let device = P2pDevice::on(client).await.unwrap();
+        assert_eq!(
+            device.path.as_str(),
+            "/d/p2p",
+            "a radio that is off, chosen"
+        );
+
+        let mut events = Box::pin(device.peer_events().await.unwrap());
+        let next = async |events: &mut std::pin::Pin<Box<_>>| {
+            let event = tokio::time::timeout(Duration::from_secs(5), StreamExt::next(events));
+            match event.await.expect("no event").unwrap() {
+                PeerEvent::Added(peer) => peer.is_wfd,
+                PeerEvent::Removed { path } => panic!("{path} removed"),
+            }
+        };
+        assert!(!next(&mut events).await);
+
+        let peer = service
+            .object_server()
+            .interface::<_, Television>(PEER)
+            .await
+            .unwrap();
+        peer.get_mut().await.offers = true;
+        let emitter = peer.signal_emitter();
+        peer.get().await.wfd_i_es_changed(emitter).await.unwrap();
+        assert!(next(&mut events).await);
     }
 
     #[test]
