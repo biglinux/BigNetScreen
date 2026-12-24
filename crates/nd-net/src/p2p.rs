@@ -213,9 +213,9 @@ impl P2pDevice {
     ///
     /// # Errors
     ///
-    /// [`NdError::Unsupported`] without a system bus or a Wi-Fi card that has
-    /// Wi-Fi Direct, and [`NdError::Network`] when NetworkManager fails to
-    /// answer.
+    /// [`NdError::Unsupported`] without a system bus, NetworkManager or a
+    /// Wi-Fi card that has Wi-Fi Direct, and [`NdError::Network`] when
+    /// NetworkManager fails to answer.
     pub async fn open() -> Result<Self> {
         let conn = Connection::system().await.map_err(|e| {
             NdError::Unsupported(format!(

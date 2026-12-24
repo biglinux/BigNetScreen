@@ -399,8 +399,8 @@ fn offer_audio(cfg: &MirrorConfig, ssrc: u32) -> Result<(Value, OfferedStream)> 
 ///
 /// # Errors
 ///
-/// [`NdError::Unsupported`] when the receiver does not answer in time or
-/// refuses the offer, and [`NdError::Protocol`] when the channel closes or the
+/// [`NdError::Unsupported`] when the receiver does not answer in time, refuses
+/// the offer or takes none of its picture, and [`NdError::Protocol`] when the channel closes or the
 /// answer does not match the offer.
 pub async fn negotiate(
     channel: &CastChannel,
