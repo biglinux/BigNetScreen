@@ -244,6 +244,7 @@ async fn serve_until_over(
 
     let deadline = tokio::time::sleep(FIRST_CLIENT_TIMEOUT);
     tokio::pin!(deadline);
+    let mut deadline_checked = false;
 
     // Some TVs fetch only after a slow SetAVTransportURI/Play handshake.
     // Read caps after that fetch, never publish the initial ceiling as fact.
@@ -316,7 +317,10 @@ async fn serve_until_over(
                 handshake.set(hand_over(control, url, server.media()));
             }
 
-            _ = &mut deadline, if !deadline.is_elapsed() => {
+            // Not `is_elapsed`: that holds as soon as the timer fires, even when
+            // another branch is the one taken.
+            _ = &mut deadline, if !deadline_checked => {
+                deadline_checked = true;
                 if !started.load(Ordering::SeqCst) {
                     return Err(NdError::Protocol(format!(
                         "the renderer never fetched the stream within {}s",
