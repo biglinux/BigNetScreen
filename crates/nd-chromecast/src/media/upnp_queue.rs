@@ -108,12 +108,12 @@ async fn hand_over(
             .flatten()
     };
     let url = server.url(index);
-    // A renderer holding something else may refuse a new URI.
-    let _ = avtransport::stop(control).await;
     // Reported and left as it is: the player's level is that of its own sound
     // and could send a television to full volume. Read before the hand-over,
     // which a slow answer would hold up.
     let volume = tv.volume().await;
+    // A renderer holding something else may refuse a new URI.
+    let _ = avtransport::stop(control).await;
     avtransport::set_file(
         control,
         &url,
