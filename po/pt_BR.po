@@ -1108,7 +1108,6 @@ msgstr ""
 msgid "{}: this is not a photo, video or music file that can be sent."
 msgstr "{}: não é uma foto, um vídeo ou uma música que possa ser enviada."
 
-
 #~ msgid "Local network only (Chromecast, DLNA, AirPlay)"
 #~ msgstr "Somente rede local (Chromecast, DLNA, AirPlay)"
 
