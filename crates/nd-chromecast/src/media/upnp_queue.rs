@@ -121,9 +121,6 @@ async fn hand_over(
     )
     .await
     .map_err(|err| refused(err, file))?;
-    avtransport::play(control)
-        .await
-        .map_err(|err| refused(err, file))?;
 
     let mut playback = PlaybackState {
         can_pause: true,
@@ -138,6 +135,10 @@ async fn hand_over(
         playback.volume = Some(volume);
         playback.muted = Some(muted);
     }
+    // Last: a slow answer after it would hide a short item's whole playback.
+    avtransport::play(control)
+        .await
+        .map_err(|err| refused(err, file))?;
     Ok(UpnpItem::new(url, playback, start))
 }
 
@@ -657,9 +658,14 @@ mod tests {
     #[tokio::test]
     async fn dlna_tv_gets_music_as_audio() {
         let (folder, items) = songs("tv-music", &["song"]);
-        let tv = Television::start(|action, _| match action {
-            "GetVolume" => Answer::Of("<CurrentVolume>40</CurrentVolume>".into()),
+        let mut level = 40;
+        let tv = Television::start(move |action, _| match action {
+            "GetVolume" => Answer::Of(format!("<CurrentVolume>{level}</CurrentVolume>")),
             "GetMute" => Answer::Of("<CurrentMute>0</CurrentMute>".into()),
+            "Play" => {
+                level = 70;
+                playing(action, "", "")
+            }
             _ => playing(action, "", "0:00:01"),
         })
         .await;
@@ -679,7 +685,7 @@ mod tests {
         let status = published(&session, |status| status.playback.seconds > 0.0).await;
         assert_eq!(status.playback.seconds, 1.0);
         assert_eq!(status.playback.duration, Some(180.0));
-        assert_eq!(status.playback.volume, Some(0.4));
+        assert_eq!(status.playback.volume, Some(0.4), "read before Play");
         assert!(session.receiver_fetches(), "no stream of ours to wait for");
 
         let handed = tv.asked("SetAVTransportURI").remove(0);
