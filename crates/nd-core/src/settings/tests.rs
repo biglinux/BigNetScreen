@@ -109,9 +109,12 @@ fn restore_replaces_unclear_values() {
         not_understood,
         ..Default::default()
     };
+    let saving = loaded.begin_save();
     loaded.restore();
     assert_eq!(loaded.settings, Settings::default());
     assert_eq!(loaded.not_understood, "# Mine\nfuture_option = 7\n");
+    loaded.end_save(&saving, None);
+    assert!(loaded.unsaved, "the save under way still wrote them");
 }
 
 #[test]

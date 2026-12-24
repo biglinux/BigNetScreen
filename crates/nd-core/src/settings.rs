@@ -433,6 +433,14 @@ impl Loaded {
         self.save_failed = false;
         self.clone()
     }
+
+    /// Takes note that `written` reached the file, last `modified` then. What
+    /// was changed or dropped meanwhile is still to be saved.
+    fn end_save(&mut self, written: &Self, modified: Option<SystemTime>) {
+        self.unsaved =
+            self.settings != written.settings || self.not_understood != written.not_understood;
+        self.modified = modified;
+    }
 }
 
 static CURRENT: RwLock<Option<Loaded>> = RwLock::new(None);
@@ -609,7 +617,7 @@ pub fn restore_defaults() {
 }
 
 /// Saves the latest in-memory settings, writing only when some are unsaved,
-/// and returns those the file then holds.
+/// and returns those now saved, as far as this process knows.
 /// Blocking: call off the GUI thread.
 /// Serializing before reading prevents a delayed writer restoring old values.
 ///
@@ -634,8 +642,7 @@ pub fn persist() -> std::io::Result<Settings> {
     {
         loaded.save_failed = saved.is_err();
         if saved.is_ok() && written.unsaved {
-            loaded.unsaved = loaded.settings != written.settings;
-            loaded.modified = modified(&path);
+            loaded.end_save(&written, modified(&path));
         }
     }
     saved.map(|()| written.settings)
