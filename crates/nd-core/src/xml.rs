@@ -22,10 +22,6 @@ pub fn escape(text: &str) -> String {
     out
 }
 
-/// The digits of the longest reference decoded, `&#x10FFFF;` or `&#1114111;`,
-/// with leading zeros to spare.
-const MAX_REFERENCE_BYTES: usize = 16;
-
 /// Text read out of XML or HTML markup, its predefined entities and character
 /// references decoded once; what is neither stays as it is.
 pub fn unescape(text: &str) -> Cow<'_, str> {
@@ -37,19 +33,19 @@ pub fn unescape(text: &str) -> Cow<'_, str> {
     while let Some(at) = rest.find('&') {
         let (before, reference) = rest.split_at(at);
         out.push_str(before);
-        // Searched this far only, or text full of `&` would cost its length squared.
-        let end = reference
-            .bytes()
-            .take(MAX_REFERENCE_BYTES)
-            .position(|byte| byte == b';');
-        if let Some((character, end)) =
-            end.and_then(|end| Some((character(&reference[1..end])?, end)))
-        {
+        let reference = &reference[1..];
+        // Searched up to the next `&` only, or text full of them would cost its
+        // length squared.
+        let named = reference
+            .find(['&', ';'])
+            .filter(|end| reference.as_bytes()[*end] == b';')
+            .and_then(|end| Some((character(&reference[..end])?, end)));
+        if let Some((character, end)) = named {
             out.push(character);
             rest = &reference[end + 1..];
         } else {
             out.push('&');
-            rest = &reference[1..];
+            rest = reference;
         }
     }
     out.push_str(rest);
@@ -87,6 +83,7 @@ mod tests {
         for (text, read) in [
             ("Maria&apos;s TV &amp; Sound", "Maria's TV & Sound"),
             ("&#77;&#x61;ria", "Maria"),
+            ("&#00000000000065;", "A"),
             ("&amp;lt;", "&lt;"),
             ("R&B; &#xD800; &", "R&B; &#xD800; &"),
             ("&#+65; &#x+41; é&é;", "&#+65; &#x+41; é&é;"),
