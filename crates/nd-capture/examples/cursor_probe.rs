@@ -83,6 +83,38 @@ async fn grab(source_type: SourceType, cursor_mode: u32) -> nd_core::Result<(Vec
     Ok((frame, width))
 }
 
+/// Where two frames differ, in pixels.
+struct ChangedArea {
+    min: (usize, usize),
+    max: (usize, usize),
+    pixels: usize,
+}
+
+/// The area where two RGB frames of `width` differ, if they do: a pointer is a
+/// compact block of roughly 24x24, while noise is scattered.
+fn changed_area(hidden: &[u8], embedded: &[u8], width: usize) -> Option<ChangedArea> {
+    let (hidden, embedded) = (hidden.as_chunks::<3>().0, embedded.as_chunks::<3>().0);
+    let width = width.max(1);
+    let mut changed = hidden
+        .iter()
+        .zip(embedded)
+        .enumerate()
+        .filter(|(_, (before, after))| before != after)
+        .map(|(pixel, _)| (pixel % width, pixel / width));
+    let first = changed.next()?;
+    let mut area = ChangedArea {
+        min: first,
+        max: first,
+        pixels: 1,
+    };
+    for (x, y) in changed {
+        area.min = (area.min.0.min(x), area.min.1.min(y));
+        area.max = (area.max.0.max(x), area.max.1.max(y));
+        area.pixels += 1;
+    }
+    Some(area)
+}
+
 #[tokio::main]
 async fn main() -> nd_core::Result<()> {
     tracing_subscriber::fmt()
@@ -124,35 +156,14 @@ async fn main() -> nd_core::Result<()> {
         embedded.len()
     );
     println!("bytes differing: {differing} of {total} ({pct:.2}%)");
-    // A count alone cannot tell a pointer from noise. Where the differing
-    // pixels *are* can: a pointer is a compact block of roughly 24x24, while
-    // anything else is scattered.
-    let stride_px = width.max(1);
-    let (mut min_x, mut min_y, mut max_x, mut max_y) = (usize::MAX, usize::MAX, 0usize, 0usize);
-    let mut pixels = 0usize;
-    for i in (0..total).step_by(3) {
-        if hidden[i] != embedded[i]
-            || hidden[i + 1] != embedded[i + 1]
-            || hidden[i + 2] != embedded[i + 2]
-        {
-            let pixel = i / 3;
-            let (x, y) = (pixel % stride_px, pixel / stride_px);
-            min_x = min_x.min(x);
-            max_x = max_x.max(x);
-            min_y = min_y.min(y);
-            max_y = max_y.max(y);
-            pixels += 1;
-        }
-    }
-
-    if pixels == 0 {
+    let Some(ChangedArea { min, max, pixels }) = changed_area(&hidden, &embedded, width) else {
         println!("\n=> the compositor is NOT drawing the pointer: the frames are identical");
         return Ok(());
-    }
+    };
 
-    let (w, h) = (max_x - min_x + 1, max_y - min_y + 1);
+    let (w, h) = (max.0 - min.0 + 1, max.1 - min.1 + 1);
     println!("pixels changed: {pixels}");
-    println!("area: {w}x{h} at ({min_x},{min_y})");
+    println!("area: {w}x{h} at ({},{})", min.0, min.1);
     let compact = w <= 64 && h <= 64;
     if compact {
         println!("\n=> a pointer-sized block was drawn: the cursor IS in the stream");

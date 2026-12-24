@@ -34,6 +34,7 @@ impl Television {
         let service = |name: &str| UpnpService {
             control_url: format!("http://{address}/{name}"),
             service_type: format!("urn:schemas-upnp-org:service:{name}:1"),
+            description_url: None,
         };
         let renderer = UpnpRenderer {
             address: address.ip(),

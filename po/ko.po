@@ -14,7 +14,7 @@ msgstr ""
 "Plural-Forms: nplurals=1; plural=0;\n"
 "X-Generator: LangForge\n"
 
-#: crates/nd-gui/src/pages/settings.rs:143
+#: crates/nd-gui/src/pages/settings.rs
 msgid ""
 "0 lets the system choose. Set one only if you opened a port on your firewall "
 "by hand."
@@ -22,62 +22,61 @@ msgstr ""
 "0이면 시스템이 선택합니다. 방화벽에서 포트를 직접 열어 놓은 경우에만 설정하세"
 "요."
 
-#: crates/nd-gui/src/pages/options.rs:525
+#: crates/nd-gui/src/pages/options.rs
 msgid "A new screen beside yours, to use as a second monitor"
 msgstr "내 화면 옆에 생기는 새 화면으로, 보조 모니터로 사용할 수 있습니다"
 
-#: crates/nd-gui/src/app/wording.rs:100
+#: crates/nd-gui/src/app/wording.rs
 msgid "A stream is already running"
 msgstr "이미 스트리밍이 실행 중입니다"
 
-#: crates/nd-gui/src/pages/options.rs:46
+#: crates/nd-gui/src/pages/options.rs
 msgid "A window"
 msgstr "창"
 
-#: crates/nd-gui/src/app/mod.rs:744
+#: crates/nd-gui/src/app/mod.rs
 msgid "About BigNetScreen"
 msgstr "BigNetScreen 정보"
 
-#: crates/nd-gui/src/pages/media/mod.rs:124
+#: crates/nd-gui/src/pages/media/mod.rs
 msgid "Add a folder"
 msgstr "폴더 추가"
 
-#: crates/nd-gui/src/pages/share.rs:181 crates/nd-gui/src/pages/share.rs:450
-#, fuzzy
+#: crates/nd-gui/src/pages/share.rs crates/nd-gui/src/pages/share.rs
 msgid "Address copied"
-msgstr "주소"
+msgstr "주소가 복사됨"
 
-#: crates/nd-gui/src/pages/options.rs:579
+#: crates/nd-gui/src/pages/options.rs
 msgid "Adds a “BigNetScreen” output: only what you send to it is shared"
 msgstr "“BigNetScreen” 출력을 추가합니다. 이 출력으로 보낸 소리만 공유됩니다"
 
-#: crates/nd-gui/src/pages/settings.rs:124
+#: crates/nd-gui/src/pages/settings.rs
 msgid "Advanced"
 msgstr "고급"
 
-#: crates/nd-gui/src/pages/mod.rs:145
+#: crates/nd-gui/src/pages/mod.rs
 msgid "AirPlay"
 msgstr "AirPlay"
 
-#: crates/nd-gui/src/pages/options.rs:603
+#: crates/nd-gui/src/pages/options.rs
 msgid "All"
 msgstr "전체"
 
-#: crates/nd-gui/src/pages/options.rs:573
+#: crates/nd-gui/src/pages/options.rs
 msgid "All computer sound"
 msgstr "컴퓨터의 모든 소리"
 
-#: crates/nd-gui/src/pages/share.rs:315
+#: crates/nd-gui/src/pages/share.rs
 msgid ""
 "Any phone, tablet or computer on this network opens an address and enters a "
 "PIN"
 msgstr "이 네트워크의 휴대폰, 태블릿, 컴퓨터에서 주소를 열고 PIN을 입력합니다"
 
-#: crates/nd-gui/src/pages/options.rs:226
+#: crates/nd-gui/src/pages/options.rs
 msgid "Audio"
 msgstr "오디오"
 
-#: crates/nd-gui/src/app/dialogs.rs:249
+#: crates/nd-gui/src/app/dialogs.rs
 msgid ""
 "Authenticate when prompted. Downloading and building the package may take a "
 "few minutes. Keep the app open until installation finishes."
@@ -85,39 +84,41 @@ msgstr ""
 "인증 요청이 표시되면 인증하세요. 패키지를 다운로드하고 빌드하는 데 몇 분 정"
 "도 걸릴 수 있습니다. 설치가 끝날 때까지 앱을 열어 두세요."
 
-#: crates/nd-gui/src/pages/settings.rs:90
+#: crates/nd-gui/src/pages/settings.rs
 msgid "Automatic"
 msgstr "자동"
 
-#: crates/nd-gui/src/pages/settings.rs:104
+#: crates/nd-gui/src/pages/settings.rs
 msgid "Automatic discovery"
 msgstr "자동 검색"
 
-#: crates/nd-gui/src/app/wording.rs:27 crates/nd-gui/src/pages/mod.rs:337
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Automatic discovery is off"
 msgstr "자동 검색이 꺼져 있습니다"
 
-#: crates/nd-gui/src/pages/mod.rs:95
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Available"
 msgstr "사용 가능"
 
-#: crates/nd-gui/src/pages/media/mod.rs:230
-#: crates/nd-gui/src/pages/media/mod.rs:740
+#: crates/nd-gui/src/pages/media/mod.rs
+#: crates/nd-gui/src/pages/media/tests.rs
 msgid "Back 10 seconds"
 msgstr "10초 뒤로"
 
-#: crates/nd-gui/src/pages/options.rs:265
-#: crates/nd-gui/src/pages/options.rs:452
+#: crates/nd-gui/src/pages/options.rs
+#: crates/nd-gui/src/pages/options.rs
 msgid "Balanced"
 msgstr "균형"
 
-#: crates/nd-gui/src/app/dialogs.rs:195
+#: crates/nd-gui/src/app/dialogs.rs
 msgid ""
 "BigNetScreen could not change the file where it remembers receivers. Check "
 "that its data folder can be read and written, then choose Trust again."
 msgstr ""
+"BigNetScreen이 수신기를 기억하는 파일을 변경할 수 없습니다. 데이터 폴더를 읽"
+"고 쓸 수 있는지 확인한 다음 ‘다시 신뢰’를 선택하세요."
 
-#: crates/nd-gui/src/pages/mod.rs:343
+#: crates/nd-gui/src/pages/mod.rs
 msgid ""
 "BigNetScreen finds receivers and shares through its service, bignetscreend. "
 "Reinstall BigNetScreen to restore it."
@@ -125,7 +126,7 @@ msgstr ""
 "BigNetScreen은 bignetscreend 서비스를 통해 수신기를 찾고 공유합니다. 복원하려"
 "면 BigNetScreen을 다시 설치하세요."
 
-#: crates/nd-gui/src/pages/options.rs:306
+#: crates/nd-gui/src/pages/options.rs
 msgid ""
 "Buffering smooths uneven playback and delays everything, the pointer "
 "included. Chromecast may ignore it."
@@ -133,36 +134,36 @@ msgstr ""
 "버퍼링은 고르지 않은 재생을 부드럽게 하지만 포인터를 포함한 모든 것이 지연됩"
 "니다. Chromecast는 이 설정을 무시할 수 있습니다."
 
-#: crates/nd-gui/src/app/dialogs.rs:126 crates/nd-gui/src/pages/settings.rs:228
-#: crates/nd-gui/src/pages/share.rs:472
+#: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/pages/settings.rs
+#: crates/nd-gui/src/pages/share.rs
 msgid "Cancel"
 msgstr "취소"
 
-#: crates/nd-gui/src/pages/settings.rs:166
+#: crates/nd-gui/src/pages/settings.rs
 msgid "Changes are saved automatically"
 msgstr "변경 사항은 자동으로 저장됩니다"
 
-#: crates/nd-gui/src/pages/mod.rs:338
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Choose Search to look once."
 msgstr "한 번만 검색하려면 ‘검색’을 누르세요."
 
-#: crates/nd-gui/src/pages/media/library.rs:158
+#: crates/nd-gui/src/pages/media/library.rs
 msgid "Choose a folder"
 msgstr "폴더 선택"
 
-#: crates/nd-gui/src/pages/media/library.rs:160
+#: crates/nd-gui/src/pages/media/library.rs
 msgid "Choose files"
 msgstr "파일 선택"
 
-#: crates/nd-gui/src/pages/options.rs:604
+#: crates/nd-gui/src/pages/options.rs
 msgid "Chosen apps"
 msgstr "선택한 앱"
 
-#: crates/nd-gui/src/pages/mod.rs:139
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Chromecast"
 msgstr "Chromecast"
 
-#: crates/nd-gui/src/pages/share.rs:267
+#: crates/nd-gui/src/pages/share.rs
 msgid ""
 "Chromecast and DLNA receivers must be on the same network. For Miracast, "
 "open screen mirroring on the TV, then search again."
@@ -170,55 +171,54 @@ msgstr ""
 "Chromecast 및 DLNA 수신기는 같은 네트워크에 있어야 합니다. Miracast는 TV에서 "
 "화면 미러링을 연 다음 다시 검색하세요."
 
-#: crates/nd-gui/src/pages/settings.rs:87
-#, fuzzy
+#: crates/nd-gui/src/pages/settings.rs
 msgid "Chromecast, DLNA and AirPlay receivers are on the local network"
-msgstr "Chromecast를 사용하려면 두 기기를 같은 Wi-Fi 네트워크에 연결하세요."
+msgstr "Chromecast, DLNA 및 AirPlay 수신기는 로컬 네트워크에 있습니다"
 
-#: crates/nd-gui/src/pages/media/mod.rs:170
+#: crates/nd-gui/src/pages/media/mod.rs
 msgid "Clear queue"
 msgstr "재생 대기열 비우기"
 
-#: crates/nd-gui/src/app/dialogs.rs:50 crates/nd-gui/src/app/dialogs.rs:301
-#: crates/nd-gui/src/app/dialogs.rs:323 crates/nd-gui/src/pages/options.rs:923
+#: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/app/dialogs.rs
+#: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/pages/options.rs
 msgid "Close"
 msgstr "닫기"
 
-#: crates/nd-gui/src/app/dialogs.rs:229
+#: crates/nd-gui/src/app/dialogs.rs
 msgid "Close without saving"
 msgstr "저장하지 않고 닫기"
 
-#: crates/nd-gui/src/app/wording.rs:40 crates/nd-gui/src/pages/mod.rs:92
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Connected"
 msgstr "연결됨"
 
-#: crates/nd-gui/src/pages/mod.rs:328
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Connecting to the sharing service…"
 msgstr "공유 서비스에 연결하는 중…"
 
-#: crates/nd-gui/src/app/mod.rs:338 crates/nd-gui/src/app/session.rs:125
-#: crates/nd-gui/src/app/wording.rs:28 crates/nd-gui/src/app/wording.rs:171
-#: crates/nd-gui/src/pages/mod.rs:169
+#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/session.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Connecting…"
 msgstr "연결 중…"
 
-#: crates/nd-gui/src/app/dialogs.rs:73
+#: crates/nd-gui/src/app/dialogs.rs
 msgid "Copy details"
 msgstr "세부 정보 복사"
 
-#: crates/nd-gui/src/pages/share.rs:183
+#: crates/nd-gui/src/pages/share.rs
 msgid "Copy the address"
 msgstr "주소 복사"
 
-#: crates/nd-gui/src/app/wording.rs:174
+#: crates/nd-gui/src/app/wording.rs
 msgid "Could not connect. Make sure both devices are on the same network."
 msgstr "연결할 수 없습니다. 두 기기가 같은 네트워크에 있는지 확인하세요."
 
-#: crates/nd-gui/src/app/dialogs.rs:194
+#: crates/nd-gui/src/app/dialogs.rs
 msgid "Could not forget this receiver's identity"
 msgstr "이 수신기의 식별 정보를 지울 수 없습니다"
 
-#: crates/nd-gui/src/app/wording.rs:75
+#: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Could not prepare the BigNetScreen sound output. Check the Sound option and "
 "try again."
@@ -226,53 +226,52 @@ msgstr ""
 "BigNetScreen 소리 출력을 준비할 수 없습니다. ‘소리’ 옵션을 확인하고 다시 시도"
 "하세요."
 
-#: crates/nd-gui/src/app/dialogs.rs:182 crates/nd-gui/src/app/wording.rs:80
+#: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/app/wording.rs
 msgid "Could not save settings"
 msgstr "설정을 저장할 수 없습니다"
 
-#: crates/nd-gui/src/pages/options.rs:888
+#: crates/nd-gui/src/pages/options.rs
 msgid "Custom size"
 msgstr "사용자 지정 크기"
 
-#: crates/nd-gui/src/pages/options.rs:305
+#: crates/nd-gui/src/pages/options.rs
 msgid "Delay"
 msgstr "지연"
 
-#: crates/nd-gui/src/app/mod.rs:260
+#: crates/nd-gui/src/app/mod.rs
 msgid "Details"
 msgstr "세부 정보"
 
-#: crates/nd-gui/src/app/wording.rs:141
-#, fuzzy
+#: crates/nd-gui/src/app/wording.rs
 msgid "Device discovery is unavailable. Open Discovery details to see why."
-msgstr "기기 검색을 사용할 수 없습니다. 이유를 보려면 ‘세부 정보’를 여세요."
+msgstr ""
+"기기 검색을 사용할 수 없습니다. 이유를 보려면 ‘검색 세부 정보’를 여세요."
 
-#: crates/nd-gui/src/app/dialogs.rs:35
+#: crates/nd-gui/src/app/dialogs.rs
 msgid "Device discovery problems"
 msgstr "기기 검색 문제"
 
-#: crates/nd-gui/src/pages/share.rs:222
+#: crates/nd-gui/src/pages/share.rs
 msgid "Devices nearby"
 msgstr "주변 기기"
 
-#: crates/nd-gui/src/pages/device_row.rs:164
+#: crates/nd-gui/src/pages/device_row.rs
 msgid "Did not prove it is the same device used before"
 msgstr "이전에 사용한 기기와 같은 기기임을 증명하지 못했습니다"
 
-#: crates/nd-gui/src/pages/settings.rs:82
+#: crates/nd-gui/src/pages/settings.rs
 msgid "Discovery and devices"
 msgstr "검색 및 기기"
 
-#: crates/nd-gui/src/app/mod.rs:250
-#, fuzzy
+#: crates/nd-gui/src/app/mod.rs
 msgid "Discovery details"
-msgstr "검색 및 기기"
+msgstr "검색 세부 정보"
 
-#: crates/nd-gui/src/pages/mod.rs:96 crates/nd-gui/src/pages/mod.rs:296
+#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
 msgid "Discovery only"
 msgstr "검색 전용"
 
-#: crates/nd-gui/src/pages/settings.rs:130
+#: crates/nd-gui/src/pages/settings.rs
 msgid ""
 "Encode on the graphics card, which is faster and uses far less processor. "
 "Turn it off if the picture arrives wrong, broken or not at all."
@@ -280,98 +279,98 @@ msgstr ""
 "그래픽 카드에서 인코딩하므로 더 빠르고 프로세서를 훨씬 적게 사용합니다. 화면"
 "이 잘못 표시되거나 깨지거나 아예 나오지 않으면 끄세요."
 
-#: crates/nd-gui/src/app/wording.rs:160
+#: crates/nd-gui/src/app/wording.rs
 msgid "Enter the PIN shown on the computer that is sharing."
 msgstr "공유 중인 컴퓨터에 표시된 PIN을 입력하세요."
 
-#: crates/nd-gui/src/pages/settings.rs:224
+#: crates/nd-gui/src/pages/settings.rs
 msgid ""
 "Every setting returns to its default, including this computer's name and the "
 "fixed port."
 msgstr ""
 "이 컴퓨터의 이름과 고정 포트를 포함한 모든 설정이 기본값으로 돌아갑니다."
 
-#: crates/nd-gui/src/pages/options.rs:517
+#: crates/nd-gui/src/pages/options.rs
 msgid "Everything on your screen, as you see it"
 msgstr "보이는 그대로의 화면 전체"
 
-#: crates/nd-gui/src/pages/options.rs:574
+#: crates/nd-gui/src/pages/options.rs
 msgid "Everything this computer plays, notifications included"
 msgstr "알림을 포함해 이 컴퓨터에서 재생되는 모든 소리"
 
-#: crates/nd-gui/src/pages/options.rs:47
+#: crates/nd-gui/src/pages/options.rs
 msgid "Extra screen"
 msgstr "추가 화면"
 
-#: crates/nd-gui/src/pages/mod.rs:93 crates/nd-gui/src/pages/mod.rs:174
+#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
 msgid "Failed"
 msgstr "실패"
 
-#: crates/nd-gui/src/pages/options.rs:48 crates/nd-gui/src/pages/share.rs:279
+#: crates/nd-gui/src/pages/options.rs crates/nd-gui/src/pages/share.rs
 msgid "Files"
 msgstr "파일"
 
-#: crates/nd-gui/src/pages/options.rs:266
-#: crates/nd-gui/src/pages/options.rs:453
+#: crates/nd-gui/src/pages/options.rs
+#: crates/nd-gui/src/pages/options.rs
 msgid "Film"
 msgstr "영화"
 
-#: crates/nd-gui/src/pages/media/mod.rs:530
+#: crates/nd-gui/src/pages/media/mod.rs
 msgid "Finished"
 msgstr "완료"
 
-#: crates/nd-gui/src/pages/settings.rs:141
+#: crates/nd-gui/src/pages/settings.rs
 msgid "Fixed port"
 msgstr "고정 포트"
 
-#: crates/nd-gui/src/pages/share.rs:338
+#: crates/nd-gui/src/pages/share.rs
 msgid "For OBS and other video production software on the network"
 msgstr "네트워크의 OBS 및 기타 영상 제작 소프트웨어용"
 
-#: crates/nd-gui/src/pages/options.rs:462
+#: crates/nd-gui/src/pages/options.rs
 msgid "For files, used only when this computer converts them"
-msgstr ""
+msgstr "파일의 경우 이 컴퓨터가 변환할 때만 사용됩니다"
 
-#: crates/nd-gui/src/pages/options.rs:263
+#: crates/nd-gui/src/pages/options.rs
 msgid "For using the computer on the big screen"
 msgstr "큰 화면에서 컴퓨터를 사용할 때"
 
-#: crates/nd-gui/src/pages/device_row.rs:94
+#: crates/nd-gui/src/pages/device_row.rs
 msgid ""
 "Forget the device remembered for this receiver and trust the one that "
 "answers next"
 msgstr "이 수신기로 기억된 기기를 지우고 다음에 응답하는 기기를 신뢰합니다"
 
-#: crates/nd-gui/src/pages/media/mod.rs:246
-#: crates/nd-gui/src/pages/media/mod.rs:741
+#: crates/nd-gui/src/pages/media/mod.rs
+#: crates/nd-gui/src/pages/media/tests.rs
 msgid "Forward 10 seconds"
 msgstr "10초 앞으로"
 
-#: crates/nd-gui/src/pages/options.rs:702
+#: crates/nd-gui/src/pages/options.rs
 msgid "Frames per second"
 msgstr "초당 프레임 수"
 
-#: crates/nd-gui/src/pages/settings.rs:128
+#: crates/nd-gui/src/pages/settings.rs
 msgid "Hardware acceleration"
 msgstr "하드웨어 가속"
 
-#: crates/nd-gui/src/pages/options.rs:685
+#: crates/nd-gui/src/pages/options.rs
 msgid "Height (pixels)"
 msgstr "높이(픽셀)"
 
-#: crates/nd-gui/src/app/dialogs.rs:40
+#: crates/nd-gui/src/app/dialogs.rs
 msgid "Hide this warning"
-msgstr ""
+msgstr "이 경고 숨기기"
 
-#: crates/nd-gui/src/pages/options.rs:885
+#: crates/nd-gui/src/pages/options.rs
 msgid "High (1080p)"
 msgstr "높음(1080p)"
 
-#: crates/nd-gui/src/app/dialogs.rs:326
+#: crates/nd-gui/src/app/dialogs.rs
 msgid "Install"
 msgstr "설치"
 
-#: crates/nd-gui/src/app/dialogs.rs:280
+#: crates/nd-gui/src/app/dialogs.rs
 msgid ""
 "Installation failed or authentication was cancelled. You can try again or "
 "install the library manually."
@@ -379,89 +378,88 @@ msgstr ""
 "설치에 실패했거나 인증이 취소되었습니다. 다시 시도하거나 라이브러리를 직접 설"
 "치할 수 있습니다."
 
-#: crates/nd-gui/src/app/dialogs.rs:248
+#: crates/nd-gui/src/app/dialogs.rs
 msgid "Installing NDI…"
 msgstr "NDI 설치 중…"
 
-#: crates/nd-gui/src/pages/media/mod.rs:539 crates/nd-gui/src/pages/mod.rs:228
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/mod.rs
 msgid "Item {position} of {total}"
 msgstr "{total}개 중 {position}번째 항목"
 
-#: crates/nd-gui/src/app/dialogs.rs:228
+#: crates/nd-gui/src/app/dialogs.rs
 msgid "Keep open"
 msgstr "열어 두기"
 
-#: crates/nd-gui/src/app/dialogs.rs:211
-#, fuzzy
+#: crates/nd-gui/src/app/dialogs.rs
 msgid "Keep sharing"
 msgstr "계속 공유"
 
-#: crates/nd-gui/src/app/wording.rs:139
+#: crates/nd-gui/src/app/wording.rs
 msgid "Local network discovery is unavailable. Check your network connection."
 msgstr "로컬 네트워크 검색을 사용할 수 없습니다. 네트워크 연결을 확인하세요."
 
-#: crates/nd-gui/src/pages/settings.rs:92
+#: crates/nd-gui/src/pages/settings.rs
 msgid "Local network only"
-msgstr ""
+msgstr "로컬 네트워크만"
 
-#: crates/nd-gui/src/pages/settings.rs:106
+#: crates/nd-gui/src/pages/settings.rs
 msgid "Look for receivers as soon as the app starts"
 msgstr "앱 시작 시 수신기 자동 검색"
 
-#: crates/nd-gui/src/pages/media/mod.rs:492
+#: crates/nd-gui/src/pages/media/mod.rs
 msgid "Looking for files…"
 msgstr "파일을 찾는 중…"
 
-#: crates/nd-gui/src/pages/mod.rs:329
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Looking for receivers…"
 msgstr "수신기를 찾는 중…"
 
-#: crates/nd-gui/src/pages/options.rs:262
-#: crates/nd-gui/src/pages/options.rs:451
+#: crates/nd-gui/src/pages/options.rs
+#: crates/nd-gui/src/pages/options.rs
 msgid "Low"
 msgstr "낮음"
 
-#: crates/nd-gui/src/pages/options.rs:887
+#: crates/nd-gui/src/pages/options.rs
 msgid "Low (480p)"
 msgstr "낮음(480p)"
 
-#: crates/nd-gui/src/app/mod.rs:221
+#: crates/nd-gui/src/app/mod.rs
 msgid "Main menu"
 msgstr "주 메뉴"
 
-#: crates/nd-gui/src/pages/options.rs:883
+#: crates/nd-gui/src/pages/options.rs
 msgid "Maximum (2160p)"
 msgstr "최대 (2160p)"
 
-#: crates/nd-gui/src/pages/mod.rs:253
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Measuring…"
 msgstr "측정 중…"
 
-#: crates/nd-gui/src/pages/options.rs:886
+#: crates/nd-gui/src/pages/options.rs
 msgid "Medium (720p)"
 msgstr "중간(720p)"
 
-#: crates/nd-gui/src/pages/options.rs:287
+#: crates/nd-gui/src/pages/options.rs
 msgid "Microphone"
 msgstr "마이크"
 
-#: crates/nd-gui/src/pages/options.rs:630
-#: crates/nd-gui/src/pages/options.rs:636
+#: crates/nd-gui/src/pages/options.rs
+#: crates/nd-gui/src/pages/options.rs
 msgid "Microphone volume"
 msgstr "마이크 음량"
 
-#: crates/nd-gui/src/pages/mod.rs:146
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Miracast"
 msgstr "Miracast"
 
-#: crates/nd-gui/src/app/wording.rs:119
+#: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Miracast does not work in the Flatpak build (it needs the system "
 "NetworkManager)"
 msgstr ""
 "Miracast는 Flatpak 빌드에서 작동하지 않습니다(시스템 NetworkManager가 필요함)"
 
-#: crates/nd-gui/src/app/wording.rs:134
+#: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Miracast is unavailable. Check that Wi-Fi is enabled, or share with a web "
 "browser."
@@ -469,7 +467,7 @@ msgstr ""
 "Miracast를 사용할 수 없습니다. Wi-Fi가 켜져 있는지 확인하거나 웹 브라우저로 "
 "공유하세요."
 
-#: crates/nd-gui/src/app/wording.rs:126
+#: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Miracast needs a Wi-Fi adapter, and this computer has none. Casting over the "
 "network still works."
@@ -477,42 +475,42 @@ msgstr ""
 "Miracast에는 Wi-Fi 어댑터가 필요하지만 이 컴퓨터에는 어댑터가 없습니다. 네트"
 "워크를 통한 캐스팅은 계속 작동합니다."
 
-#: crates/nd-gui/src/pages/settings.rs:91
+#: crates/nd-gui/src/pages/settings.rs
 msgid "Miracast only"
 msgstr "Miracast만"
 
-#: crates/nd-gui/src/app/wording.rs:132
+#: crates/nd-gui/src/app/wording.rs
 msgid "Miracast unavailable: this Wi-Fi card does not support Wi-Fi Direct"
 msgstr ""
 "Miracast를 사용할 수 없음: 이 Wi-Fi 카드는 Wi-Fi Direct를 지원하지 않습니다"
 
-#: crates/nd-gui/src/pages/options.rs:621
+#: crates/nd-gui/src/pages/options.rs
 msgid "Mix your voice into what is sent"
 msgstr "보내는 내용에 내 목소리 섞기"
 
-#: crates/nd-gui/src/app/dialogs.rs:95
+#: crates/nd-gui/src/app/dialogs.rs
 msgid ""
 "More than one screen is connected. The receiver shows the one you choose."
 msgstr ""
 "화면이 두 개 이상 연결되어 있습니다. 선택한 화면이 수신기에 표시됩니다."
 
-#: crates/nd-gui/src/pages/media/mod.rs:298
+#: crates/nd-gui/src/pages/media/mod.rs
 msgid "Music"
 msgstr "음악"
 
-#: crates/nd-gui/src/pages/share.rs:337
+#: crates/nd-gui/src/pages/share.rs
 msgid "NDI"
 msgstr "NDI"
 
-#: crates/nd-gui/src/app/dialogs.rs:279
+#: crates/nd-gui/src/app/dialogs.rs
 msgid "NDI installation did not finish"
 msgstr "NDI 설치가 완료되지 않았습니다"
 
-#: crates/nd-gui/src/app/dialogs.rs:273
+#: crates/nd-gui/src/app/dialogs.rs
 msgid "NDI installed"
 msgstr "NDI가 설치되었습니다"
 
-#: crates/nd-gui/src/app/dialogs.rs:314
+#: crates/nd-gui/src/app/dialogs.rs
 msgid ""
 "NDI needs a proprietary library that is not included with BigNetScreen. "
 "Install ndi-sdk from the AUR and the required build tools? Your system will "
@@ -522,254 +520,251 @@ msgstr ""
 "않습니다. AUR에서 ndi-sdk와 필요한 빌드 도구를 설치할까요? 시스템에서 관리자 "
 "인증을 요청합니다. 다른 공유 방법은 이 라이브러리 없이도 작동합니다."
 
-#: crates/nd-gui/src/app/dialogs.rs:318
-#, fuzzy
+#: crates/nd-gui/src/app/dialogs.rs
 msgid ""
 "NDI needs a proprietary library that is not included with BigNetScreen. "
 "Install the NDI 5 or 6 runtime for your distribution, then share with NDI "
 "again. Other sharing methods work without it."
 msgstr ""
 "NDI를 사용하려면 독점 라이브러리가 필요하지만 BigNetScreen에는 포함되어 있지 "
-"않습니다. 배포판에 맞는 NDI 5 또는 6 런타임을 설치한 다음 앱을 다시 시작하세"
-"요. 다른 공유 방법은 이 라이브러리 없이도 작동합니다."
+"않습니다. 사용 중인 배포판에 맞는 NDI 5 또는 6 런타임을 설치한 다음 NDI로 다"
+"시 공유하세요. 다른 공유 방법은 이 라이브러리 없이도 작동합니다."
 
-#: crates/nd-gui/src/app/dialogs.rs:322 crates/nd-gui/src/app/wording.rs:31
+#: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/app/wording.rs
 msgid "NDI runtime required"
 msgstr "NDI 런타임이 필요합니다"
 
-#: crates/nd-gui/src/app/dialogs.rs:336
+#: crates/nd-gui/src/app/dialogs.rs
 msgid "NDI setup"
 msgstr "NDI 설정"
 
-#: crates/nd-gui/src/app/wording.rs:91
+#: crates/nd-gui/src/app/wording.rs
 msgid "NDI support could not be loaded. Reinstall BigNetScreen to restore it."
 msgstr ""
 "NDI 지원을 불러올 수 없습니다. 복원하려면 BigNetScreen을 다시 설치하세요."
 
-#: crates/nd-gui/src/pages/mod.rs:251
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Network response: {} ms. This is not the picture delay."
 msgstr "네트워크 응답: {} ms. 화면 지연 시간이 아닙니다."
 
-#: crates/nd-gui/src/pages/media/mod.rs:253
-#: crates/nd-gui/src/pages/media/mod.rs:742
+#: crates/nd-gui/src/pages/media/mod.rs
+#: crates/nd-gui/src/pages/media/tests.rs
 msgid "Next file"
 msgstr "다음 파일"
 
-#: crates/nd-gui/src/pages/media/mod.rs:500
+#: crates/nd-gui/src/pages/media/mod.rs
 msgid "No music in {}. Use “Select files” to pick them elsewhere."
 msgstr "{}에 음악이 없습니다. 다른 곳에서 고르려면 ‘파일 선택’을 사용하세요."
 
-#: crates/nd-gui/src/pages/media/mod.rs:498
+#: crates/nd-gui/src/pages/media/mod.rs
 msgid "No photos in {}. Use “Select files” to pick them elsewhere."
 msgstr "{}에 사진이 없습니다. 다른 곳에서 고르려면 ‘파일 선택’을 사용하세요."
 
-#: crates/nd-gui/src/app/wording.rs:26 crates/nd-gui/src/app/wording.rs:237
-#: crates/nd-gui/src/pages/mod.rs:331
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "No receivers found"
 msgstr "수신기를 찾을 수 없음"
 
-#: crates/nd-gui/src/pages/mod.rs:128
+#: crates/nd-gui/src/pages/mod.rs
 msgid "No receivers yet"
 msgstr "아직 수신기가 없습니다"
 
-#: crates/nd-gui/src/pages/options.rs:570
+#: crates/nd-gui/src/pages/options.rs
 msgid "No sound"
 msgstr "소리 없음"
 
-#: crates/nd-gui/src/pages/media/mod.rs:499
+#: crates/nd-gui/src/pages/media/mod.rs
 msgid "No videos in {}. Use “Select files” to pick them elsewhere."
 msgstr "{}에 비디오가 없습니다. 다른 곳에서 고르려면 ‘파일 선택’을 사용하세요."
 
-#: crates/nd-gui/src/pages/options.rs:461
-#: crates/nd-gui/src/pages/options.rs:763
+#: crates/nd-gui/src/pages/options.rs
+#: crates/nd-gui/src/pages/options.rs
 msgid "Not used for files"
 msgstr "파일에는 사용되지 않음"
 
-#: crates/nd-gui/src/pages/media/mod.rs:216
+#: crates/nd-gui/src/pages/media/mod.rs
 msgid "Now playing"
 msgstr "지금 재생 중"
 
-#: crates/nd-gui/src/pages/options.rs:602
-#: crates/nd-gui/src/pages/options.rs:620
-#: crates/nd-gui/src/pages/options.rs:654
+#: crates/nd-gui/src/pages/options.rs
+#: crates/nd-gui/src/pages/options.rs
+#: crates/nd-gui/src/pages/options.rs
 msgid "Off"
 msgstr "끔"
 
-#: crates/nd-gui/src/pages/options.rs:621
+#: crates/nd-gui/src/pages/options.rs
 msgid "On"
 msgstr "켬"
 
-#: crates/nd-gui/src/pages/share.rs:154
+#: crates/nd-gui/src/pages/share.rs
 msgid "On the TV, phone or computer, open:"
 msgstr "TV, 휴대폰 또는 컴퓨터에서 다음 주소를 여세요:"
 
-#: crates/nd-gui/src/pages/options.rs:578
+#: crates/nd-gui/src/pages/options.rs
 msgid "Only chosen applications"
 msgstr "선택한 앱만"
 
-#: crates/nd-gui/src/pages/share.rs:265
+#: crates/nd-gui/src/pages/share.rs
 msgid ""
 "Only receivers that play files are listed: Chromecast, DLNA televisions and "
 "Miracast."
 msgstr ""
 "파일을 재생할 수 있는 수신기만 표시됩니다: Chromecast, DLNA TV, Miracast."
 
-#: crates/nd-gui/src/pages/options.rs:521
+#: crates/nd-gui/src/pages/options.rs
 msgid "Only the window you pick; the rest stays private"
 msgstr "선택한 창만 공유되고 나머지는 비공개로 유지됩니다"
 
-#: crates/nd-gui/src/pages/options.rs:585
+#: crates/nd-gui/src/pages/options.rs
 msgid "Open sound settings"
 msgstr "소리 설정 열기"
 
-#: crates/nd-gui/src/pages/options.rs:908
+#: crates/nd-gui/src/pages/options.rs
 msgid "Open your desktop's sound settings to choose the BigNetScreen output."
 msgstr "데스크톱 환경의 소리 설정을 열어 BigNetScreen 출력을 선택하세요."
 
-#: crates/nd-gui/src/pages/mod.rs:170
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Opening the firewall port…"
 msgstr "방화벽 포트를 여는 중…"
 
-#: crates/nd-gui/src/pages/share.rs:294
+#: crates/nd-gui/src/pages/share.rs
 msgid "Other ways to share"
 msgstr "다른 공유 방법"
 
-#: crates/nd-gui/src/pages/media/mod.rs:239
+#: crates/nd-gui/src/pages/media/mod.rs
 msgid "Pause"
 msgstr "일시 정지"
 
-#: crates/nd-gui/src/pages/media/mod.rs:298
+#: crates/nd-gui/src/pages/media/mod.rs
 msgid "Photos"
 msgstr "사진"
 
-#: crates/nd-gui/src/pages/options.rs:529
+#: crates/nd-gui/src/pages/options.rs
 msgid "Photos, videos and music, played by the receiver"
 msgstr "수신기가 재생하는 사진, 비디오, 음악"
 
-#: crates/nd-gui/src/pages/mod.rs:172
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Preparing the video…"
 msgstr "비디오를 준비하는 중…"
 
-#: crates/nd-gui/src/pages/share.rs:350
+#: crates/nd-gui/src/pages/share.rs
 msgid "Publish with NDI"
 msgstr "NDI로 송출"
 
-#: crates/nd-gui/src/pages/share.rs:204
-#, fuzzy
+#: crates/nd-gui/src/pages/share.rs
 msgid "QR code that opens the address"
-msgstr "주소 복사"
+msgstr "주소를 여는 QR 코드"
 
-#: crates/nd-gui/src/pages/options.rs:296
+#: crates/nd-gui/src/pages/options.rs
 msgid "Quality"
 msgstr "품질"
 
-#: crates/nd-gui/src/pages/media/mod.rs:160
+#: crates/nd-gui/src/pages/media/mod.rs
 msgid "Queue"
 msgstr "재생 대기열"
 
-#: crates/nd-gui/src/pages/settings.rs:86
-#, fuzzy
+#: crates/nd-gui/src/pages/settings.rs
 msgid "Receivers to look for"
-msgstr "어떤 종류의 수신기를 찾을지"
+msgstr "검색할 수신기"
 
-#: crates/nd-gui/src/app/mod.rs:708 crates/nd-gui/src/pages/mod.rs:340
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/pages/mod.rs
 msgid "Reconnecting to the sharing service…"
 msgstr "공유 서비스에 다시 연결하는 중…"
 
-#: crates/nd-gui/src/pages/media/queue.rs:78
+#: crates/nd-gui/src/pages/media/queue.rs
 msgid "Remove from queue"
 msgstr "재생 대기열에서 제거"
 
-#: crates/nd-gui/src/pages/settings.rs:229
+#: crates/nd-gui/src/pages/settings.rs
 msgid "Restore"
 msgstr "복원"
 
-#: crates/nd-gui/src/pages/settings.rs:223
+#: crates/nd-gui/src/pages/settings.rs
 msgid "Restore default settings?"
 msgstr "기본 설정으로 복원하시겠습니까?"
 
-#: crates/nd-gui/src/pages/settings.rs:176
+#: crates/nd-gui/src/pages/settings.rs
 msgid "Restore defaults"
 msgstr "기본값 복원"
 
-#: crates/nd-gui/src/pages/media/mod.rs:239
-#: crates/nd-gui/src/pages/media/mod.rs:739
+#: crates/nd-gui/src/pages/media/mod.rs
+#: crates/nd-gui/src/pages/media/tests.rs
 msgid "Resume"
 msgstr "재생 재개"
 
-#: crates/nd-gui/src/app/mod.rs:233
+#: crates/nd-gui/src/app/mod.rs
 msgid "Search"
 msgstr "검색"
 
-#: crates/nd-gui/src/app/mod.rs:229
+#: crates/nd-gui/src/app/mod.rs
 msgid "Search for devices again (F5)"
 msgstr "기기 다시 검색(F5)"
 
-#: crates/nd-gui/src/app/mod.rs:589 crates/nd-gui/src/app/wording.rs:21
+#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/wording.rs
 msgid "Searching…"
 msgstr "검색 중…"
 
-#: crates/nd-gui/src/pages/media/mod.rs:115
+#: crates/nd-gui/src/pages/media/mod.rs
 msgid "Select files"
 msgstr "파일 선택"
 
-#: crates/nd-gui/src/pages/share.rs:557
+#: crates/nd-gui/src/pages/share.rs
 msgid "Select files below first"
 msgstr "먼저 아래에서 파일을 선택하세요"
 
-#: crates/nd-gui/src/pages/media/mod.rs:509
+#: crates/nd-gui/src/pages/media/mod.rs
 msgid "Select files, then choose Share on a device above."
 msgstr "파일을 선택한 다음 위에 있는 기기에서 ‘공유’를 누르세요."
 
-#: crates/nd-gui/src/pages/media/library.rs:92
+#: crates/nd-gui/src/pages/media/library.rs
 msgid "Select up to {} file at a time."
 msgid_plural "Select up to {} files at a time."
 msgstr[0] "한 번에 최대 {}개 파일까지 선택할 수 있습니다."
 
-#: crates/nd-gui/src/app/wording.rs:30 crates/nd-gui/src/pages/mod.rs:234
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Sending files…"
 msgstr "파일 전송 중…"
 
-#: crates/nd-gui/src/app/dialogs.rs:164 crates/nd-gui/src/app/mod.rs:517
-#: crates/nd-gui/src/app/mod.rs:743
+#: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/app/mod.rs
+#: crates/nd-gui/src/app/window.rs
 msgid "Settings"
 msgstr "설정"
 
-#: crates/nd-gui/src/pages/device_row.rs:87
-#: crates/nd-gui/src/pages/options.rs:275 crates/nd-gui/src/pages/share.rs:326
-#: crates/nd-gui/src/pages/share.rs:349
+#: crates/nd-gui/src/pages/device_row.rs
+#: crates/nd-gui/src/pages/options.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/share.rs
 msgid "Share"
 msgstr "공유"
 
-#: crates/nd-gui/src/pages/device_row.rs:102
+#: crates/nd-gui/src/pages/device_row.rs
 msgid "Share to {}"
 msgstr "{}에 공유"
 
-#: crates/nd-gui/src/pages/share.rs:327
+#: crates/nd-gui/src/pages/share.rs
 msgid "Share with a web browser"
 msgstr "웹 브라우저로 공유"
 
-#: crates/nd-gui/src/app/dialogs.rs:350
+#: crates/nd-gui/src/app/dialogs.rs
 msgid "Share your screen with TVs, projectors and web browsers"
 msgstr "TV, 프로젝터, 웹 브라우저로 화면을 공유하세요"
 
-#: crates/nd-gui/src/app/dialogs.rs:159
+#: crates/nd-gui/src/app/dialogs.rs
 msgid "Sharing could not be completed"
 msgstr "공유를 완료할 수 없습니다"
 
-#: crates/nd-gui/src/app/wording.rs:60 crates/nd-gui/src/app/wording.rs:268
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr "공유를 완료할 수 없습니다. 이유를 보려면 ‘세부 정보’를 여세요."
 
-#: crates/nd-gui/src/app/session.rs:244 crates/nd-gui/src/app/wording.rs:32
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs
 msgid "Sharing failed"
 msgstr "공유 실패"
 
-#: crates/nd-gui/src/app/mod.rs:705
+#: crates/nd-gui/src/app/session.rs
 msgid "Sharing service not installed"
 msgstr "공유 서비스가 설치되지 않음"
 
-#: crates/nd-gui/src/app/wording.rs:96
+#: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Sharing with a web browser needs GStreamer's WebRTC plugins, which this "
 "system does not have."
@@ -777,83 +772,82 @@ msgstr ""
 "웹 브라우저로 공유하려면 GStreamer의 WebRTC 플러그인이 필요하지만 이 시스템에"
 "는 없습니다."
 
-#: crates/nd-gui/src/app/mod.rs:209
+#: crates/nd-gui/src/app/mod.rs
 msgid "Show the options"
 msgstr "옵션 표시"
 
-#: crates/nd-gui/src/pages/options.rs:266
+#: crates/nd-gui/src/pages/options.rs
 msgid "Smoothest, for watching"
 msgstr "가장 부드러움, 감상용"
 
-#: crates/nd-gui/src/pages/options.rs:281
+#: crates/nd-gui/src/pages/options.rs
 msgid "Sound"
 msgstr "소리"
 
-#: crates/nd-gui/src/pages/options.rs:922
+#: crates/nd-gui/src/pages/options.rs
 msgid "Sound settings"
 msgstr "소리 설정"
 
-#: crates/nd-gui/src/pages/media/mod.rs:168
+#: crates/nd-gui/src/pages/media/mod.rs
 msgid "Stop and clear queue"
 msgstr "중지 후 재생 대기열 비우기"
 
-#: crates/nd-gui/src/app/dialogs.rs:212
-#, fuzzy
+#: crates/nd-gui/src/app/dialogs.rs
 msgid "Stop and switch"
-msgstr "중지 후 전환"
+msgstr "중지하고 전환"
 
-#: crates/nd-gui/src/pages/media/mod.rs:261
+#: crates/nd-gui/src/pages/media/mod.rs
 msgid "Stop sending"
 msgstr "전송 중지"
 
-#: crates/nd-gui/src/pages/share.rs:211
+#: crates/nd-gui/src/pages/share.rs
 msgid "Stop sharing"
 msgstr "공유 중지"
 
-#: crates/nd-gui/src/pages/options.rs:460
+#: crates/nd-gui/src/pages/options.rs
 msgid "Stop sharing to change it"
 msgstr "변경하려면 공유를 중지하세요"
 
-#: crates/nd-gui/src/app/dialogs.rs:208
+#: crates/nd-gui/src/app/dialogs.rs
 msgid "Stop the current sharing?"
 msgstr "현재 공유를 중지하시겠습니까?"
 
-#: crates/nd-gui/src/app/mod.rs:581 crates/nd-gui/src/app/service_link.rs:210
-#: crates/nd-gui/src/app/service_link.rs:333
-#: crates/nd-gui/src/app/wording.rs:29 crates/nd-gui/src/pages/mod.rs:232
+#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
+#: crates/nd-gui/src/app/service_link.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "중지 중…"
 
-#: crates/nd-gui/src/app/service_link.rs:330 crates/nd-gui/src/pages/mod.rs:173
+#: crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/pages/mod.rs
 msgid "Streaming"
 msgstr "스트리밍 중"
 
-#: crates/nd-gui/src/app/wording.rs:179
+#: crates/nd-gui/src/app/wording.rs
 msgid "Tap or click the picture for full screen."
 msgstr "전체 화면으로 보려면 화면을 탭하거나 클릭하세요."
 
-#: crates/nd-gui/src/pages/mod.rs:147
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Test"
 msgstr "테스트"
 
-#: crates/nd-gui/src/app/wording.rs:165
+#: crates/nd-gui/src/app/wording.rs
 msgid "That PIN is not right. Check the computer's screen."
 msgstr "PIN이 올바르지 않습니다. 컴퓨터 화면을 확인하세요."
 
-#: crates/nd-gui/src/app/wording.rs:85
+#: crates/nd-gui/src/app/wording.rs
 msgid ""
 "That device is no longer available. Search for devices and pick it again."
 msgstr ""
 "해당 기기를 더 이상 사용할 수 없습니다. 기기를 검색하여 다시 선택하세요."
 
-#: crates/nd-gui/src/app/wording.rs:93
+#: crates/nd-gui/src/app/wording.rs
 msgid ""
 "The NDI runtime does not support this processor, so installing it again will "
 "not help."
 msgstr ""
 "NDI 런타임이 이 프로세서를 지원하지 않으므로 다시 설치해도 해결되지 않습니다."
 
-#: crates/nd-gui/src/app/dialogs.rs:183
+#: crates/nd-gui/src/app/dialogs.rs
 msgid ""
 "The changes apply until BigNetScreen closes. Check that your configuration "
 "folder can be written."
@@ -861,28 +855,27 @@ msgstr ""
 "변경 사항은 BigNetScreen을 닫을 때까지 적용됩니다. 설정 폴더에 쓸 수 있는지 "
 "확인하세요."
 
-#: crates/nd-gui/src/app/dialogs.rs:209
+#: crates/nd-gui/src/app/dialogs.rs
 msgid "The current sharing stops before the new one starts."
 msgstr "새 공유가 시작되기 전에 현재 공유가 중지됩니다."
 
-#: crates/nd-gui/src/pages/options.rs:265
+#: crates/nd-gui/src/pages/options.rs
 msgid "The default"
 msgstr "기본값"
 
-#: crates/nd-gui/src/app/mod.rs:604
+#: crates/nd-gui/src/app/window.rs
 msgid "The details below say what went wrong."
 msgstr "아래 세부 정보에서 무엇이 잘못되었는지 확인할 수 있습니다."
 
-#: crates/nd-gui/src/pages/share.rs:511
+#: crates/nd-gui/src/pages/share.rs
 msgid "The device that answers on the next connection will be trusted"
 msgstr "다음 연결에서 응답하는 기기를 신뢰합니다"
 
-#: crates/nd-gui/src/pages/media/mod.rs:527
-#, fuzzy
+#: crates/nd-gui/src/pages/media/mod.rs
 msgid "The files could not be played."
-msgstr "공유를 완료할 수 없습니다"
+msgstr "파일을 재생할 수 없습니다."
 
-#: crates/nd-gui/src/pages/options.rs:297
+#: crates/nd-gui/src/pages/options.rs
 msgid ""
 "The largest picture sent; a smaller screen is sent as it is. Many Chromecast "
 "models stay at 1080p and 30 frames per second."
@@ -890,7 +883,7 @@ msgstr ""
 "전송되는 최대 화면 크기입니다. 이보다 작은 화면은 그대로 전송됩니다. 많은 "
 "Chromecast 모델은 1080p, 초당 30프레임까지만 지원합니다."
 
-#: crates/nd-gui/src/pages/share.rs:466
+#: crates/nd-gui/src/pages/share.rs
 msgid ""
 "The next device that answers for this receiver will be trusted and "
 "remembered. Do this only if you replaced or reset it and nobody else can "
@@ -899,50 +892,55 @@ msgstr ""
 "이 수신기로 다음에 응답하는 기기를 신뢰하고 기억합니다. 기기를 교체했거나 초"
 "기화했고 다른 사람이 이 네트워크에 접근할 수 없을 때만 이 작업을 하세요."
 
-#: crates/nd-gui/src/pages/media/mod.rs:547
-#, fuzzy
+#: crates/nd-gui/src/pages/media/mod.rs
 msgid "The receiver did not accept that."
-msgstr "수신기가 연결 확인에 응답하지 않았습니다"
+msgstr "수신기가 이 작업을 받아들이지 않았습니다."
 
-#: crates/nd-gui/src/app/wording.rs:108
-#, fuzzy
+#: crates/nd-gui/src/app/wording.rs
 msgid ""
 "The receiver did not answer in time, so the screen was not sent. Try again."
-msgstr "수신기가 연결 확인에 응답하지 않았습니다"
+msgstr ""
+"수신기가 제시간에 응답하지 않아 화면을 보내지 못했습니다. 다시 시도하세요."
 
-#: crates/nd-gui/src/pages/mod.rs:248
+#: crates/nd-gui/src/pages/mod.rs
 msgid "The receiver did not answer the connection check"
 msgstr "수신기가 연결 확인에 응답하지 않았습니다"
 
-#: crates/nd-gui/src/app/wording.rs:176
+#: crates/nd-gui/src/app/wording.rs
+msgid ""
+"The settings file could not be read, so nothing was shared. Open Details to "
+"see why."
+msgstr ""
+"설정 파일을 읽을 수 없어 아무것도 공유하지 않았습니다. 이유를 보려면 ‘세부 정"
+"보’를 여세요."
+
+#: crates/nd-gui/src/app/wording.rs
 msgid "The sharing has ended."
 msgstr "공유가 끝났습니다."
 
-#: crates/nd-gui/src/pages/mod.rs:342
+#: crates/nd-gui/src/pages/mod.rs
 msgid "The sharing service is not installed"
 msgstr "공유 서비스가 설치되어 있지 않습니다"
 
-#: crates/nd-gui/src/pages/options.rs:282
+#: crates/nd-gui/src/pages/options.rs
 msgid "The sound that goes with the picture."
 msgstr "화면과 함께 전송되는 소리입니다."
 
-#: crates/nd-gui/src/pages/settings.rs:114
-#, fuzzy
+#: crates/nd-gui/src/pages/settings.rs
 msgid "This computer's name ({} when empty)"
-msgstr "이 컴퓨터의 이름"
+msgstr "이 컴퓨터의 이름(비어 있으면 {})"
 
-#: crates/nd-gui/src/pages/options.rs:536
+#: crates/nd-gui/src/pages/options.rs
 msgid "This desktop cannot create an extra screen."
 msgstr "이 데스크톱 환경에서는 추가 화면을 만들 수 없습니다."
 
-#: crates/nd-gui/src/app/wording.rs:88
+#: crates/nd-gui/src/app/wording.rs
 msgid ""
 "This device can be found on the network, but BigNetScreen cannot share to it."
 msgstr ""
 "이 기기는 네트워크에서 찾을 수 있지만 BigNetScreen으로 공유할 수 없습니다."
 
-#: crates/nd-gui/src/app/wording.rs:101
-#, fuzzy
+#: crates/nd-gui/src/app/wording.rs
 msgid ""
 "This receiver did not prove it is the same device used before, so the screen "
 "was not sent. Someone on the network may be impersonating it. If you "
@@ -950,136 +948,136 @@ msgid ""
 "can also cause this, when another of its speakers answers."
 msgstr ""
 "이 수신기가 이전에 사용한 기기와 같은 기기임을 증명하지 못해 화면을 보내지 않"
-"았습니다. 네트워크의 누군가가 이 기기를 사칭하고 있을 수 있습니다. 기기를 교"
-"체했거나 초기화했다면 해당 행에서 ‘다시 신뢰’를 누르세요."
+"았습니다. 네트워크에서 누군가가 이 기기를 사칭하고 있을 수 있습니다. 기기를 "
+"교체했거나 초기화했다면 해당 행에서 ‘다시 신뢰’를 선택하세요. 스피커 그룹에"
+"서 다른 스피커가 응답할 때도 이런 일이 생길 수 있습니다."
 
-#: crates/nd-gui/src/app/wording.rs:67
+#: crates/nd-gui/src/app/wording.rs
 msgid "This receiver may not be the device used before. Open Details."
 msgstr ""
+"이 수신기는 이전에 사용한 기기가 아닐 수 있습니다. ‘세부 정보’를 여세요."
 
-#: crates/nd-gui/src/app/wording.rs:169
-#, fuzzy
+#: crates/nd-gui/src/app/wording.rs
 msgid "Too many attempts. Wait a while and try again."
-msgstr "시도 횟수가 너무 많습니다. 30초 후에 다시 시도하세요."
+msgstr "시도 횟수가 너무 많습니다. 잠시 기다린 후 다시 시도하세요."
 
-#: crates/nd-gui/src/pages/device_row.rs:86
-#: crates/nd-gui/src/pages/share.rs:473
+#: crates/nd-gui/src/pages/device_row.rs
+#: crates/nd-gui/src/pages/share.rs
 msgid "Trust again"
 msgstr "다시 신뢰"
 
-#: crates/nd-gui/src/pages/share.rs:465
+#: crates/nd-gui/src/pages/share.rs
 msgid "Trust this receiver again?"
 msgstr "이 수신기를 다시 신뢰하시겠습니까?"
 
-#: crates/nd-gui/src/pages/device_row.rs:101
+#: crates/nd-gui/src/pages/device_row.rs
 msgid "Trust {} again"
 msgstr "{} 다시 신뢰"
 
-#: crates/nd-gui/src/pages/mod.rs:332
+#: crates/nd-gui/src/pages/mod.rs
 msgid ""
 "Turn on your TV or projector and open screen mirroring, or share with a web "
 "browser."
 msgstr "TV나 프로젝터를 켜고 화면 미러링을 열거나 웹 브라우저로 공유하세요."
 
-#: crates/nd-gui/src/pages/options.rs:884
+#: crates/nd-gui/src/pages/options.rs
 msgid "Very high (1440p)"
 msgstr "매우 높음 (1440p)"
 
-#: crates/nd-gui/src/pages/media/mod.rs:298
+#: crates/nd-gui/src/pages/media/mod.rs
 msgid "Videos"
 msgstr "비디오"
 
-#: crates/nd-gui/src/app/dialogs.rs:331
+#: crates/nd-gui/src/app/dialogs.rs
 msgid "View ndi-sdk in the AUR"
 msgstr "AUR에서 ndi-sdk 보기"
 
-#: crates/nd-gui/src/pages/mod.rs:171
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Waiting for the receiver…"
 msgstr "수신기를 기다리는 중…"
 
-#: crates/nd-gui/src/app/wording.rs:162
+#: crates/nd-gui/src/app/wording.rs
 msgid "Watch"
 msgstr "시청하기"
 
-#: crates/nd-gui/src/pages/mod.rs:144 crates/nd-gui/src/pages/share.rs:314
+#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/share.rs
 msgid "Web browser"
 msgstr "웹 브라우저"
 
-#: crates/nd-gui/src/pages/options.rs:276
+#: crates/nd-gui/src/pages/options.rs
 msgid "What the receiver shows. Choose before picking where to share."
 msgstr "수신기에 표시할 내용입니다. 공유할 곳을 고르기 전에 선택하세요."
 
-#: crates/nd-gui/src/app/dialogs.rs:94
+#: crates/nd-gui/src/app/dialogs.rs
 msgid "Which screen do you want to share?"
 msgstr "어떤 화면을 공유하시겠습니까?"
 
-#: crates/nd-gui/src/pages/options.rs:45
+#: crates/nd-gui/src/pages/options.rs
 msgid "Whole screen"
 msgstr "전체 화면"
 
-#: crates/nd-gui/src/pages/options.rs:684
+#: crates/nd-gui/src/pages/options.rs
 msgid "Width (pixels)"
 msgstr "너비(픽셀)"
 
-#: crates/nd-gui/src/app/dialogs.rs:271
+#: crates/nd-gui/src/app/dialogs.rs
 msgid "You can now publish with NDI."
 msgstr "이제 NDI로 송출할 수 있습니다."
 
-#: crates/nd-gui/src/app/dialogs.rs:269
+#: crates/nd-gui/src/app/dialogs.rs
 msgid "You can publish with NDI as soon as the current sharing ends."
 msgstr "현재 공유가 끝나면 바로 NDI로 송출할 수 있습니다."
 
-#: crates/nd-gui/src/pages/options.rs:288
+#: crates/nd-gui/src/pages/options.rs
 msgid "Your voice, mixed into the sound that is sent."
 msgstr "보내는 소리에 섞이는 내 목소리입니다."
 
-#: crates/nd-gui/src/pages/share.rs:189
+#: crates/nd-gui/src/pages/share.rs
 msgid "and enter the PIN"
 msgstr "그런 다음 PIN을 입력하세요"
 
-#: crates/nd-gui/src/pages/mod.rs:183
+#: crates/nd-gui/src/pages/mod.rs
 msgid "delayed a few seconds"
 msgstr "몇 초 지연됨"
 
-#: crates/nd-gui/src/pages/device_row.rs:167
-#, fuzzy
+#: crates/nd-gui/src/pages/device_row.rs
 msgid "the last sharing failed"
-msgstr "공유 실패"
+msgstr "마지막 공유 실패"
 
-#: crates/nd-gui/src/pages/media/library.rs:48
+#: crates/nd-gui/src/pages/media/library.rs
 msgid "{folder}: {} file that is not a photo, video or music was left out."
 msgid_plural ""
 "{folder}: {} files that are not photos, videos or music were left out."
-msgstr[0] ""
+msgstr[0] "{folder}: 사진, 비디오 또는 음악이 아닌 파일 {}개를 제외했습니다."
 
-#: crates/nd-gui/src/pages/media/mod.rs:512
+#: crates/nd-gui/src/pages/media/mod.rs
 msgid "{} file selected"
 msgid_plural "{} files selected"
 msgstr[0] "{}개 파일 선택됨"
 
-#: crates/nd-gui/src/pages/mod.rs:131
+#: crates/nd-gui/src/pages/mod.rs
 msgid "{} receiver"
 msgid_plural "{} receivers"
 msgstr[0] "수신기 {}개"
 
-#: crates/nd-gui/src/app/wording.rs:23 crates/nd-gui/src/pages/share.rs:245
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/share.rs
 msgid "{} receiver found"
 msgid_plural "{} receivers found"
 msgstr[0] "수신기 {}개를 찾았습니다"
 
-#: crates/nd-gui/src/pages/media/library.rs:71
+#: crates/nd-gui/src/pages/media/library.rs
 msgid "{}: a file with this name cannot be sent. Rename it and try again."
-msgstr ""
+msgstr "{}: 이 이름의 파일은 보낼 수 없습니다. 이름을 바꾸고 다시 시도하세요."
 
-#: crates/nd-gui/src/pages/media/library.rs:29
+#: crates/nd-gui/src/pages/media/library.rs
 msgid ""
 "{}: this folder could not be opened. Check that you have permission to read "
 "it."
-msgstr ""
+msgstr "{}: 이 폴더를 열 수 없습니다. 읽기 권한이 있는지 확인하세요."
 
-#: crates/nd-gui/src/pages/media/library.rs:79
+#: crates/nd-gui/src/pages/media/library.rs
 msgid "{}: this is not a photo, video or music file that can be sent."
-msgstr ""
+msgstr "{}: 보낼 수 있는 사진, 비디오 또는 음악 파일이 아닙니다."
 
 #~ msgid "Local network only (Chromecast, DLNA, AirPlay)"
 #~ msgstr "로컬 네트워크만(Chromecast, DLNA, AirPlay)"

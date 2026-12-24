@@ -191,6 +191,51 @@ impl PortalBackend {
         self.remembers_selection && restores_selection(source_type, monitors)
     }
 
+    /// Starts what the person selects, or selected last time, and keeps the
+    /// token that restores it.
+    async fn start_selection(
+        &self,
+        proxy: &Screencast,
+        session: &Session<Screencast>,
+        source_type: SourceType,
+        cursor_mode: CursorMode,
+    ) -> Result<portal_start::StartedStream> {
+        let monitors = match source_type {
+            SourceType::Monitor if self.remembers_selection => monitor_count().await,
+            SourceType::Monitor | SourceType::Virtual | SourceType::Window => None,
+        };
+        let restorable = self.restorable(source_type, monitors);
+        let stored_token = restorable
+            .then(|| load_restore_token(source_type))
+            .flatten();
+        let options = selection_options(
+            source_type,
+            cursor_mode,
+            restorable,
+            stored_token.as_deref(),
+        );
+        proxy
+            .select_sources(session, options)
+            .await
+            .map_err(portal_err)?
+            .response()
+            .map_err(portal_err)?;
+
+        // Start is read as its documented dictionary, pipewire-serial included.
+        let streams = portal_start::start(proxy, session).await.inspect_err(|_| {
+            // An expired or revoked token fails every later attempt too:
+            // discarding it makes the next one ask for permission again.
+            if stored_token.is_some() {
+                tracing::info!("restore token rejected; discarding it");
+                clear_restore_token(source_type);
+            }
+        })?;
+        if restorable && let Some(token) = streams.restore_token.as_deref() {
+            store_restore_token(source_type, token);
+        }
+        Ok(streams)
+    }
+
     /// Opens a session and its stream. The session is recorded before
     /// anything can fail, so [`CaptureBackend::stop`] closes it.
     async fn open(&self, proxy: &Screencast, source_type: SourceType) -> Result<CaptureSource> {
@@ -208,42 +253,9 @@ impl PortalBackend {
             Ok(modes) if modes.contains(CursorMode::EMBEDDED) => CursorMode::EMBEDDED,
             _ => CursorMode::HIDDEN,
         };
-
-        let monitors = match source_type {
-            SourceType::Monitor if self.remembers_selection => monitor_count().await,
-            SourceType::Monitor | SourceType::Virtual | SourceType::Window => None,
-        };
-        let restorable = self.restorable(source_type, monitors);
-        let stored_token = restorable
-            .then(|| load_restore_token(source_type))
-            .flatten();
-        let options = selection_options(
-            source_type,
-            cursor_mode,
-            restorable,
-            stored_token.as_deref(),
-        );
-        proxy
-            .select_sources(&session, options)
-            .await
-            .map_err(portal_err)?
-            .response()
-            .map_err(portal_err)?;
-
-        // Start is read as its documented dictionary, pipewire-serial included.
-        let streams = portal_start::start(proxy, &session)
-            .await
-            .inspect_err(|_| {
-                // An expired or revoked token fails every later attempt too:
-                // discarding it makes the next one ask for permission again.
-                if stored_token.is_some() {
-                    tracing::info!("restore token rejected; discarding it");
-                    clear_restore_token(source_type);
-                }
-            })?;
-        if restorable && let Some(token) = streams.restore_token.as_deref() {
-            store_restore_token(source_type, token);
-        }
+        let streams = self
+            .start_selection(proxy, &session, source_type, cursor_mode)
+            .await?;
 
         let pipewire_fd = proxy
             .open_pipe_wire_remote(&session, Default::default())
@@ -488,44 +500,14 @@ pub async fn select_backend_for(
             return Box::new(PortalBackend::asking_every_time());
         }
         CapturePath::Portal => return Box::new(PortalBackend::new()),
-        CapturePath::Mutter => {
-            let backend = MutterWithPortalFallback::new();
-            let size = virtual_size(virtual_limit);
-            backend.mutter.set_virtual_size(size.0, size.1).await;
-            backend.mutter.set_monitor_connector(screen.clone()).await;
-            if backend.mutter.is_available().await {
-                tracing::info!("capturing through Mutter (forced by BIGNETSCREEN_CAPTURE)");
-                return Box::new(backend);
-            }
-            tracing::warn!(
-                "BIGNETSCREEN_CAPTURE=mutter, but org.gnome.Mutter.ScreenCast \
-                 is not on the bus; using the portal"
-            );
-            return Box::new(PortalBackend::new());
-        }
+        CapturePath::Mutter => return forced_mutter(virtual_size(virtual_limit), screen).await,
         CapturePath::Desktop => {}
     }
 
-    if source_type == SourceType::Virtual {
-        let size = virtual_size(virtual_limit);
-
-        let backend = MutterWithPortalFallback::new();
-        backend.mutter.set_virtual_size(size.0, size.1).await;
-        if backend.mutter.is_available().await {
-            tracing::info!("virtual monitor: trying Mutter directly (portal as fallback)");
-            return Box::new(backend);
-        }
-
-        let kwin = KWinBackend::new();
-        kwin.set_virtual_size(size.0, size.1).await;
-        if kwin.is_available().await {
-            tracing::info!(
-                width = size.0,
-                height = size.1,
-                "virtual monitor: asking the compositor over zkde_screencast"
-            );
-            return Box::new(kwin);
-        }
+    if source_type == SourceType::Virtual
+        && let Some(backend) = virtual_monitor_backend(virtual_size(virtual_limit)).await
+    {
+        return backend;
     }
 
     if source_type == SourceType::Monitor {
@@ -538,6 +520,44 @@ pub async fn select_backend_for(
     }
 
     Box::new(PortalBackend::new())
+}
+
+/// Mutter when it is on the bus, the portal otherwise.
+async fn forced_mutter(size: (u32, u32), screen: Option<String>) -> Box<dyn CaptureBackend> {
+    let backend = MutterWithPortalFallback::new();
+    backend.mutter.set_virtual_size(size.0, size.1).await;
+    backend.mutter.set_monitor_connector(screen).await;
+    if backend.mutter.is_available().await {
+        tracing::info!("capturing through Mutter (forced by BIGNETSCREEN_CAPTURE)");
+        return Box::new(backend);
+    }
+    tracing::warn!(
+        "BIGNETSCREEN_CAPTURE=mutter, but org.gnome.Mutter.ScreenCast \
+         is not on the bus; using the portal"
+    );
+    Box::new(PortalBackend::new())
+}
+
+/// The compositor able to create a screen of `size`, if this one is.
+async fn virtual_monitor_backend(size: (u32, u32)) -> Option<Box<dyn CaptureBackend>> {
+    let backend = MutterWithPortalFallback::new();
+    backend.mutter.set_virtual_size(size.0, size.1).await;
+    if backend.mutter.is_available().await {
+        tracing::info!("virtual monitor: trying Mutter directly (portal as fallback)");
+        return Some(Box::new(backend));
+    }
+
+    let kwin = KWinBackend::new();
+    kwin.set_virtual_size(size.0, size.1).await;
+    if kwin.is_available().await {
+        tracing::info!(
+            width = size.0,
+            height = size.1,
+            "virtual monitor: asking the compositor over zkde_screencast"
+        );
+        return Some(Box::new(kwin));
+    }
+    None
 }
 
 /// The screens a capture can name, when the compositor streams them directly;
@@ -602,21 +622,23 @@ pub(crate) fn is_valid_pipewire_target(node_id: u32, serial: Option<u64>) -> boo
     }
 }
 
-/// The GStreamer source fragment for a PipeWire node in the session's own
-/// daemon (no descriptor to pass).
-pub(crate) fn pipeline_source(node_id: u32) -> String {
-    nd_core::pipeline::VideoSource::PipeWire {
-        fd: None,
-        node_id,
-        serial: None,
-        min_buffers: None,
-    }
-    .description()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A bus of two: the connection the code under test gets, and the one
+    /// that answers it with the objects `serve` adds.
+    pub(crate) async fn stand_in_bus(
+        serve: impl FnOnce(zbus::connection::Builder<'static>) -> zbus::connection::Builder<'static>,
+    ) -> (zbus::Connection, zbus::Connection) {
+        use zbus::connection::Builder;
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let service = Builder::unix_stream(theirs)
+            .server(zbus::Guid::generate())
+            .p2p();
+        let client = Builder::unix_stream(ours).p2p();
+        futures::try_join!(client.build(), serve(service).build()).unwrap()
+    }
 
     #[test]
     fn only_a_screen_is_worth_restoring() {

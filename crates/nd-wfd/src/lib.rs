@@ -329,11 +329,11 @@ impl Sink for WfdSink {
 /// Orchestration of a complete Miracast session.
 pub mod cast {
     use super::*;
-    use std::net::IpAddr;
+    use std::net::{IpAddr, SocketAddr};
     use std::time::Duration;
 
     use nd_net::firewall::{self, FirewallLease};
-    use tokio::net::TcpListener;
+    use tokio::net::{TcpListener, TcpStream};
 
     use crate::rtsp::{RTSP_PORT, WfdCastConfig, cast_to_sink};
 
@@ -500,6 +500,30 @@ pub mod cast {
                 .any(|neighbour| neighbour.parse::<IpAddr>() == Ok(peer))
     }
 
+    /// The first connection to come over the Wi-Fi Direct link. It becomes the
+    /// RTP target, so one from elsewhere must not take the sink's place.
+    async fn accept_link_peer(
+        listener: &TcpListener,
+        link: LinkAddress,
+        interface: &str,
+    ) -> Result<(TcpStream, SocketAddr)> {
+        let mut refusal_logged = false;
+        loop {
+            let (stream, addr) = listener
+                .accept()
+                .await
+                .map_err(|e| NdError::Network(e.to_string()))?;
+            if is_link_peer(addr.ip(), link, &nd_net::p2p::peers_on_link(interface)) {
+                return Ok((stream, addr));
+            }
+            // Logged once: anyone on the LAN can repeat the connection.
+            if !refusal_logged {
+                tracing::warn!(%addr, "refused an RTSP connection from outside the Wi-Fi Direct link");
+                refusal_logged = true;
+            }
+        }
+    }
+
     async fn serve(
         link: LinkAddress,
         interface: &str,
@@ -520,33 +544,20 @@ pub mod cast {
         })?;
         tracing::info!(%our_ip, "RTSP/WFD server listening; waiting for the sink");
 
-        let deadline = tokio::time::Instant::now() + ACCEPT_TIMEOUT;
-        let mut refusal_logged = false;
-        let (stream, addr) = loop {
-            let accepted = tokio::select! {
-                result = tokio::time::timeout_at(deadline, listener.accept()) => result,
-                _ = cancel.changed() => return Ok(()),
-            };
-            let (stream, addr) = match accepted {
-                Ok(result) => result.map_err(|e| NdError::Network(e.to_string()))?,
-                Err(_) => {
-                    return Err(NdError::SinkNeverConnected {
-                        capture: Box::new(source),
-                        reason: never_connected_reason(interface),
-                    });
-                }
-            };
-            // The first accepted peer becomes the RTP target, so one from
-            // elsewhere must not take the sink's place.
-            if is_link_peer(addr.ip(), link, &nd_net::p2p::peers_on_link(interface)) {
-                break (stream, addr);
-            }
-            // Logged once: anyone on the LAN can repeat the connection.
-            if !refusal_logged {
-                tracing::warn!(%addr, "refused an RTSP connection from outside the Wi-Fi Direct link");
-                refusal_logged = true;
-            }
+        let accepted = tokio::select! {
+            accepted = tokio::time::timeout(
+                ACCEPT_TIMEOUT,
+                accept_link_peer(&listener, link, interface),
+            ) => accepted,
+            _ = cancel.changed() => return Ok(()),
         };
+        let Ok(accepted) = accepted else {
+            return Err(NdError::SinkNeverConnected {
+                capture: Box::new(source),
+                reason: never_connected_reason(interface),
+            });
+        };
+        let (stream, addr) = accepted?;
         tracing::info!(%addr, "the sink connected");
 
         status.set(SinkState::WaitStreaming);

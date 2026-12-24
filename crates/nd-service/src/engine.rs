@@ -558,7 +558,9 @@ impl Engine {
         }
         self.audio_pending = false;
         let result = if self.settings.virtual_audio && self.settings.system_audio {
-            nd_core::virtual_sink::ensure().await
+            // One on its way out takes its card with it: asked again until then.
+            let free = nd_core::virtual_sink::ensure_if_free().await;
+            free.map(|free| self.audio_pending = !free)
         } else {
             nd_core::virtual_sink::remove().await
         };

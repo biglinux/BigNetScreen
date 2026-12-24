@@ -97,9 +97,9 @@ pub enum VideoSource {
     /// targeted.
     PipeWire {
         fd: Option<RawFd>,
-        /// The node ID, targeted only when the portal gave no serial.
+        /// The node ID, targeted only when there is no serial.
         node_id: u32,
-        /// The portal's `pipewire-serial`, which unlike a node ID is never
+        /// The node's `object.serial`, which unlike a node ID is never
         /// reused for another object.
         serial: Option<u64>,
         /// The smallest buffer pool to accept from the producer.

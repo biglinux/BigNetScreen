@@ -56,13 +56,11 @@ def marks_strings(path: Path) -> bool:
     return bool(SINGULAR.search(text) or PLURAL.search(text))
 
 
-def main() -> int:
-    stamp = _timestamp()
-    version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
+def listed_sources() -> list[Path] | None:
+    """The Rust files of POTFILES.in, or None after saying what is wrong with it."""
     if not POTFILES.exists():
         print(f"{POTFILES} not found", file=sys.stderr)
-        return 1
-
+        return None
     sources = [
         ROOT / line.strip()
         for line in POTFILES.read_text(encoding="utf-8").splitlines()
@@ -77,35 +75,38 @@ def main() -> int:
         print(f"error: {path.relative_to(ROOT)} is listed in po/POTFILES.in but does not exist", file=sys.stderr)
     for path in unlisted:
         print(f"error: {path.relative_to(ROOT)} marks strings but is not listed in po/POTFILES.in", file=sys.stderr)
-    if missing or unlisted:
-        return 1
+    return None if missing or unlisted else sources
 
-    # msgid -> (references, optional plural)
+
+def marked_strings(sources: list[Path]) -> dict[str, tuple[list[str], str | None]]:
+    """Each msgid with the files that show it and its plural, if it has one."""
     entries: dict[str, tuple[list[str], str | None]] = {}
-
     for path in sources:
         text = path.read_text(encoding="utf-8")
-        rel = path.relative_to(ROOT)
+        rel = str(path.relative_to(ROOT))
 
         for match in PLURAL.finditer(text):
-            line = text[: match.start()].count("\n") + 1
             singular, plural = clean(match.group(1)), clean(match.group(2))
             refs, _ = entries.get(singular, ([], None))
-            refs.append(f"{rel}:{line}")
+            if rel not in refs:
+                refs.append(rel)
             entries[singular] = (refs, plural)
 
         for match in SINGULAR.finditer(text):
-            line = text[: match.start()].count("\n") + 1
             msgid = clean(match.group(1))
             refs, plural = entries.get(msgid, ([], None))
-            refs.append(f"{rel}:{line}")
+            if rel not in refs:
+                refs.append(rel)
             entries[msgid] = (refs, plural)
+    return entries
 
+
+def header(version: str, stamp: str) -> list[str]:
     # The header is never marked `fuzzy`, and its fields must not be left at
     # the template defaults. gettext ignores the metadata of a fuzzy header, and
     # tooling that reads the catalogue then sees a project with no name, which
     # translation tools report as an empty textdomain.
-    out = [
+    return [
         "# BigNetScreen translation template.",
         "# Copyright (C) 2026 BigCommunity",
         "# This file is distributed under the same license as BigNetScreen.",
@@ -126,6 +127,15 @@ def main() -> int:
         "",
     ]
 
+
+def main() -> int:
+    stamp = _timestamp()
+    version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
+    sources = listed_sources()
+    if sources is None:
+        return 1
+    entries = marked_strings(sources)
+    out = header(version, stamp)
     for msgid in sorted(entries):
         refs, plural = entries[msgid]
         out.append(f"#: {' '.join(refs)}")

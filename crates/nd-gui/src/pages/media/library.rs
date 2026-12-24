@@ -9,7 +9,7 @@ use crate::{tr, tr_n};
 use big_os_kit::settings::{UserDir, home_dir, user_dir};
 use nd_chromecast::file_server::{MediaFile, MediaKind};
 use relm4::gtk::{self, prelude::*};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The most files the grid shows, newest first.
 pub(super) const GRID_LIMIT: usize = 60;
@@ -21,42 +21,7 @@ pub(super) fn inspect_paths(paths: Vec<PathBuf>) -> (Vec<MediaFile>, Vec<String>
     let mut refused = Vec::new();
     for path in paths {
         let candidates = if path.is_dir() {
-            let entries = match std::fs::read_dir(&path) {
-                Ok(entries) => entries,
-                Err(err) => {
-                    tracing::warn!(folder = %path.display(), %err, "could not list a folder");
-                    refused.push(
-                        tr!("{}: this folder could not be opened. Check that you have permission to read it.")
-                            .replace("{}", &path.display().to_string()),
-                    );
-                    continue;
-                }
-            };
-            let mut paths: Vec<_> = entries
-                .flatten()
-                .map(|entry| entry.path())
-                .filter(|path| path.is_file())
-                .take(64 * nd_core::media::MAX_FILES)
-                .collect();
-            // Sorted before the queue limit applies, so a large folder
-            // contributes its first files by name rather than arbitrary ones.
-            let listed = paths.len();
-            paths.retain(|path| MediaFile::names_media(path));
-            let skipped = listed - paths.len();
-            if skipped > 0 {
-                refused.push(
-                    tr_n!(
-                        "{folder}: {} file that is not a photo, video or music was left out.",
-                        "{folder}: {} files that are not photos, videos or music were left out.",
-                        skipped
-                    )
-                    .replace("{}", &skipped.to_string())
-                    .replace("{folder}", &path.display().to_string()),
-                );
-            }
-            paths.sort();
-            paths.truncate(nd_core::media::MAX_FILES + 1);
-            paths
+            folder_files(&path, &mut refused)
         } else {
             vec![path]
         };
@@ -84,6 +49,47 @@ pub(super) fn inspect_paths(paths: Vec<PathBuf>) -> (Vec<MediaFile>, Vec<String>
         }
     }
     (files, refused)
+}
+
+/// The media files directly in `folder`, by name, up to one past the queue's
+/// limit; what was left out goes to `refused`.
+fn folder_files(folder: &Path, refused: &mut Vec<String>) -> Vec<PathBuf> {
+    let entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(err) => {
+            tracing::warn!(folder = %folder.display(), %err, "could not list a folder");
+            refused.push(
+                tr!("{}: this folder could not be opened. Check that you have permission to read it.")
+                    .replace("{}", &folder.display().to_string()),
+            );
+            return Vec::new();
+        }
+    };
+    let mut paths: Vec<_> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file())
+        .take(64 * nd_core::media::MAX_FILES)
+        .collect();
+    let listed = paths.len();
+    paths.retain(|path| MediaFile::names_media(path));
+    let skipped = listed - paths.len();
+    if skipped > 0 {
+        refused.push(
+            tr_n!(
+                "{folder}: {} file that is not a photo, video or music was left out.",
+                "{folder}: {} files that are not photos, videos or music were left out.",
+                skipped
+            )
+            .replace("{}", &skipped.to_string())
+            .replace("{folder}", &folder.display().to_string()),
+        );
+    }
+    // Sorted before the queue limit applies, so a large folder contributes
+    // its first files by name rather than arbitrary ones.
+    paths.sort();
+    paths.truncate(nd_core::media::MAX_FILES + 1);
+    paths
 }
 
 /// Why files past the queue's limit were left out.

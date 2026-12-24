@@ -355,6 +355,8 @@ pub struct UpnpService {
     /// The service type the renderer announced, version included. Actions
     /// are sent under this type, so its version is the one they use.
     pub service_type: String,
+    /// Where the renderer describes the service's values, when it says.
+    pub description_url: Option<String>,
 }
 
 /// Where a UPnP renderer is driven.

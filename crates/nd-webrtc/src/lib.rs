@@ -17,7 +17,6 @@ mod page;
 mod server;
 
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::StreamExt;
@@ -36,9 +35,6 @@ pub use page::PageText;
 
 /// The publisher's stable identifier in the receiver list.
 pub const ID: &str = "local:webrtc-publisher";
-
-/// How often the pipeline is asked for its picture size until it has one.
-const SIZE_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// The name the element carries in every description.
 const SINK_NAME: &str = "web-output";
@@ -161,11 +157,43 @@ impl WebRtcPublisher {
         }
     }
 
-    async fn publish(
+    /// Reports what `session` sends and to how many, until it is cancelled or
+    /// its pipeline ends.
+    async fn follow(
         &self,
-        source: CaptureSource,
-        mut cancelled: tokio::sync::watch::Receiver<bool>,
+        session: &mut Session,
+        fps: u32,
+        mut cancelled: watch::Receiver<bool>,
     ) -> Result<()> {
+        let mut receivers = session.receivers_watch();
+        let mut announced = false;
+        loop {
+            tokio::select! {
+                _ = cancelled.changed() => return Ok(()),
+                size = pipeline::measured_video_size(session.guard.pipeline()), if !announced => {
+                    announced = true;
+                    session.rate_for(size, fps);
+                    self.status.set_link(StreamLink {
+                        width: size.0,
+                        height: size.1,
+                        fps,
+                        endpoint: None,
+                        receivers: Some(session.receivers()),
+                    });
+                }
+                // The session holds the sender, so the count cannot close first.
+                Ok(()) = receivers.changed() => {
+                    self.status.set_receivers(*receivers.borrow_and_update());
+                }
+                event = session.events.next() => match event {
+                    Some(PipelineEvent::Error { message, .. }) => return Err(NdError::Gst(message)),
+                    Some(PipelineEvent::Eos) | None => return Ok(()),
+                }
+            }
+        }
+    }
+
+    async fn publish(&self, source: CaptureSource, cancelled: watch::Receiver<bool>) -> Result<()> {
         let _radio = nd_core::radio::quiet();
         let preferences = nd_core::settings::current();
         let audio = match source.audio_source() {
@@ -189,36 +217,7 @@ impl WebRtcPublisher {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session.access.clone());
         self.status.set(SinkState::Streaming);
 
-        let mut receivers = session.receivers_watch();
-        let mut measure = tokio::time::interval(SIZE_POLL_INTERVAL);
-        let mut measured = false;
-        let outcome = loop {
-            tokio::select! {
-                _ = cancelled.changed() => break Ok(()),
-                _ = measure.tick(), if !measured => {
-                    let Some(size) = session.picture_size() else {
-                        continue;
-                    };
-                    measured = true;
-                    session.rate_for(size, preferences.fps);
-                    self.status.set_link(StreamLink {
-                        width: size.0,
-                        height: size.1,
-                        fps: preferences.fps,
-                        endpoint: None,
-                        receivers: Some(session.receivers()),
-                    });
-                }
-                // The session holds the sender, so the count cannot close first.
-                Ok(()) = receivers.changed() => {
-                    self.status.set_receivers(*receivers.borrow_and_update());
-                }
-                event = session.events.next() => match event {
-                    Some(PipelineEvent::Error { message, .. }) => break Err(NdError::Gst(message)),
-                    Some(PipelineEvent::Eos) | None => break Ok(()),
-                }
-            }
-        };
+        let outcome = self.follow(&mut session, preferences.fps, cancelled).await;
         self.access
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -257,11 +256,6 @@ impl Session {
     /// Where receivers come to, and the PIN that lets them in.
     pub fn access(&self) -> &SinkAccess {
         &self.access
-    }
-
-    /// The size of the picture sent, once the capture has shown its own.
-    fn picture_size(&self) -> Option<(u32, u32)> {
-        pipeline::negotiated_video_size(self.guard.pipeline())
     }
 
     /// Rates the encoders of the receivers still to come for `size`.
@@ -444,6 +438,9 @@ impl Sink for WebRtcPublisher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn the_publishing_elements_are_installed() {
@@ -497,14 +494,93 @@ mod tests {
         }
     }
 
+    /// The encoders `session` sets up from here on.
+    fn watch_encoders(session: &Session) -> Arc<Mutex<Vec<gst::Element>>> {
+        let encoders = Arc::new(Mutex::new(Vec::new()));
+        let set_up = encoders.clone();
+        session.sink.connect("encoder-setup", false, move |values| {
+            let encoder = values[3].get::<gst::Element>().unwrap();
+            set_up.lock().unwrap().push(encoder);
+            Some(false.into())
+        });
+        encoders
+    }
+
+    async fn measured_picture(session: &Session) -> (u32, u32) {
+        let picture = pipeline::measured_video_size(session.guard.pipeline());
+        tokio::time::timeout(Duration::from_secs(30), picture)
+            .await
+            .expect("the capture has a picture size")
+    }
+
+    /// The token the PIN buys, asked for like the page does.
+    async fn token_for_pin(access: &SinkAccess) -> String {
+        let address = access.url.trim_start_matches("http://");
+        let stream = tokio::net::TcpStream::connect(address).await.unwrap();
+        let (mut sender, connection) =
+            hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream))
+                .await
+                .unwrap();
+        tokio::spawn(connection);
+        let request = http::Request::builder()
+            .method("POST")
+            .uri("/pin")
+            .header("host", "x")
+            .header("content-type", "text/plain")
+            .body(http_body_util::Full::new(bytes::Bytes::from(
+                access.pin.clone(),
+            )))
+            .unwrap();
+        let response = sender.send_request(request).await.unwrap();
+        assert_eq!(response.status(), 200);
+        let body = http_body_util::BodyExt::collect(response.into_body())
+            .await
+            .unwrap();
+        String::from_utf8(body.to_bytes().to_vec()).unwrap()
+    }
+
+    /// A receiver playing `endpoint`, and the count of frames it decoded.
+    fn play_endpoint(endpoint: &str) -> (PipelineGuard, Arc<AtomicUsize>) {
+        let receiver = gst::parse::launch(
+            "whepclientsrc name=client ! queue ! fakesink name=out sync=false signal-handoffs=true",
+        )
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let client = receiver.by_name("client").unwrap();
+        client.set_property("stun-server", None::<String>);
+        client
+            .property::<gst::glib::Object>("signaller")
+            .set_property("whep-endpoint", endpoint);
+        let frames = Arc::new(AtomicUsize::new(0));
+        let counted = frames.clone();
+        let sink = receiver.by_name("out").unwrap();
+        sink.connect("handoff", false, move |_| {
+            counted.fetch_add(1, Ordering::Relaxed);
+            None
+        });
+        let guard = PipelineGuard::new(receiver);
+        guard.pipeline().set_state(gst::State::Playing).unwrap();
+        (guard, frames)
+    }
+
+    /// Waits a while for ten frames; the count the receiver got to.
+    async fn ten_frames(receiver: &gst::Pipeline, frames: &AtomicUsize) -> usize {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while frames.load(Ordering::Relaxed) < 10 && Instant::now() < deadline {
+            let bus = receiver.bus().unwrap();
+            if let Some(error) = bus.pop_filtered(&[gst::MessageType::Error]) {
+                panic!("receiver failed: {error:?}");
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        frames.load(Ordering::Relaxed)
+    }
+
     /// A real receiver (`whepclientsrc`, from the same plugin) joins
     /// through the front door with the PIN and gets decoded video.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn receiver_with_pin_gets_video() {
-        use std::sync::Arc;
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        use std::time::{Duration, Instant};
-
         assert!(available());
         if net::lan_ip().await.is_err() {
             eprintln!("no network; skipping the end-to-end check");
@@ -520,91 +596,13 @@ mod tests {
         )
         .await
         .expect("the publication starts");
-        let url = session.access.url.clone();
-        let encoders = Arc::new(Mutex::new(Vec::new()));
-        let set_up = encoders.clone();
-        session.sink.connect("encoder-setup", false, move |values| {
-            let encoder = values[3].get::<gst::Element>().unwrap();
-            set_up.lock().unwrap().push(encoder);
-            Some(false.into())
-        });
-        let picture = async {
-            loop {
-                if let Some(size) = session.picture_size() {
-                    return size;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        };
-        let size = tokio::time::timeout(Duration::from_secs(30), picture)
-            .await
-            .expect("the capture has a picture size");
-        session.rate_for(size, 30);
+        let encoders = watch_encoders(&session);
+        session.rate_for(measured_picture(&session).await, 30);
 
-        // The PIN buys the token, like the page does.
-        let (mut sender, connection) = {
-            let addr: std::net::SocketAddr = url.trim_start_matches("http://").parse().unwrap();
-            let stream = tokio::net::TcpStream::connect(addr).await.unwrap();
-            hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream))
-                .await
-                .unwrap()
-        };
-        tokio::spawn(connection);
-        let request = http::Request::builder()
-            .method("POST")
-            .uri("/pin")
-            .header("host", "x")
-            .header("content-type", "text/plain")
-            .body(http_body_util::Full::new(bytes::Bytes::from(
-                session.access.pin.clone(),
-            )))
-            .unwrap();
-        let response = sender.send_request(request).await.unwrap();
-        assert_eq!(response.status(), 200);
-        let token = String::from_utf8(
-            http_body_util::BodyExt::collect(response.into_body())
-                .await
-                .unwrap()
-                .to_bytes()
-                .to_vec(),
-        )
-        .unwrap();
-
-        let receiver = gst::parse::launch(
-            "whepclientsrc name=client ! queue ! fakesink name=out sync=false signal-handoffs=true",
-        )
-        .unwrap()
-        .downcast::<gst::Pipeline>()
-        .unwrap();
-        let client = receiver.by_name("client").unwrap();
-        client.set_property("stun-server", None::<String>);
-        client
-            .property::<gst::glib::Object>("signaller")
-            .set_property("whep-endpoint", format!("{url}/whep?token={token}"));
-        let _receiver_guard = PipelineGuard::new(receiver.clone());
-        let frames = Arc::new(AtomicUsize::new(0));
-        let counted = frames.clone();
-        receiver
-            .by_name("out")
-            .unwrap()
-            .connect("handoff", false, move |_| {
-                counted.fetch_add(1, Ordering::Relaxed);
-                None
-            });
-        receiver.set_state(gst::State::Playing).unwrap();
-
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while frames.load(Ordering::Relaxed) < 10 && Instant::now() < deadline {
-            if let Some(error) = receiver
-                .bus()
-                .unwrap()
-                .pop_filtered(&[gst::MessageType::Error])
-            {
-                panic!("receiver failed: {error:?}");
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        let received = frames.load(Ordering::Relaxed);
+        let token = token_for_pin(&session.access).await;
+        let endpoint = format!("{}/whep?token={token}", session.access.url);
+        let (receiver, frames) = play_endpoint(&endpoint);
+        let received = ten_frames(receiver.pipeline(), &frames).await;
         let receivers = session.receivers();
         let rates: Vec<_> = encoders
             .lock()
@@ -614,7 +612,7 @@ mod tests {
             .map(|encoder| encoder.property::<u32>("bitrate"))
             .collect();
         eprintln!("WebRTC loopback: {received} frames, {receivers} receiver(s)");
-        let _ = tokio::task::spawn_blocking(move || drop(_receiver_guard)).await;
+        let _ = tokio::task::spawn_blocking(move || drop(receiver)).await;
         session.close().await;
         assert!(received >= 10, "decoded frames received: {received}");
         assert_eq!(receivers, 1, "the publisher counts its receiver");

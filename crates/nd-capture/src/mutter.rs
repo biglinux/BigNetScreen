@@ -7,8 +7,9 @@
 //!
 //! Differences from the portal:
 //! - there is no PipeWire descriptor: the node lives in the session's own
-//!   PipeWire daemon, so [`CaptureSource::pipewire_fd`] is `None`, and there
-//!   is no serial, so the node id is the target;
+//!   PipeWire daemon, so [`CaptureSource::pipewire_fd`] is `None`;
+//! - Mutter announces a node id alone, so the serial that targets the stream is
+//!   read from the daemon as soon as the node is announced;
 //! - the session is only visible to the D-Bus connection that created it,
 //!   which is why the [`Connection`] is kept alongside the paths;
 //! - unavailable under Flatpak, whose sandbox does not reach Mutter.
@@ -50,6 +51,9 @@ const KEEP_ALIVE_RETRY_DELAY: Duration = Duration::from_millis(400);
 
 /// How long to wait for `PipeWireStreamAdded`.
 const STREAM_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How often a node the daemon does not list yet is looked for again.
+const NODE_LISTING_DELAY: Duration = Duration::from_millis(50);
 
 /// Mutter's `CursorMode`: 0 = hidden, 1 = embedded in the video, 2 = metadata.
 const CURSOR_MODE_EMBEDDED: u32 = 1;
@@ -104,6 +108,15 @@ trait ScreenCastSession {
 trait ScreenCastStream {
     #[zbus(signal)]
     fn pipe_wire_stream_added(&self, node_id: u32) -> zbus::Result<()>;
+}
+
+/// A stream's node in the session's PipeWire daemon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct StreamNode {
+    id: u32,
+    /// Its `object.serial`, which an old daemon does not give. Unlike the id, it
+    /// is never given to another object.
+    serial: Option<u64>,
 }
 
 /// An active Mutter session.
@@ -222,7 +235,7 @@ impl MutterBackend {
         &self,
         conn: &Connection,
         connector: &str,
-    ) -> Result<(OwnedObjectPath, u32)> {
+    ) -> Result<(OwnedObjectPath, StreamNode)> {
         let (session_path, session) = create_session(conn).await?;
         let properties = self.recording_properties().await;
         let recorded = async {
@@ -234,7 +247,7 @@ impl MutterBackend {
         }
         .await;
         match recorded {
-            Ok(node_id) => Ok((session_path, node_id)),
+            Ok(node) => Ok((session_path, node)),
             Err(err) => {
                 if let Err(stop) = session.stop().await {
                     tracing::warn!(err = %stop, "the failed Mutter session did not stop");
@@ -270,10 +283,10 @@ impl MutterBackend {
             .record_virtual(self.virtual_properties(size).await)
             .await
             .map_err(cap_err)?;
-        let node_id = start_and_wait_for_node(&conn, &session, stream_path).await?;
+        let node = start_and_wait_for_node(&conn, &session, stream_path).await?;
 
         *self.layout.lock().await = layout_before.clone();
-        let keep_alive = keep_virtual_stream_alive(node_id).await?;
+        let keep_alive = keep_virtual_stream_alive(node).await?;
         if let Some(active) = self.active.lock().await.as_mut() {
             active.keep_alive = Some(keep_alive);
         }
@@ -303,14 +316,15 @@ impl MutterBackend {
         }
 
         tracing::info!(
-            node_id = monitor_node,
+            node_id = monitor_node.id,
+            pipewire_serial = ?monitor_node.serial,
             %connector,
             "extra screen ready, captured as a monitor so the pointer is included"
         );
         Ok(CaptureSource {
             pipewire_fd: None,
-            node_id: monitor_node,
-            pipewire_serial: None,
+            node_id: monitor_node.id,
+            pipewire_serial: monitor_node.serial,
             source_type: SourceType::Virtual,
             size: Some(size),
             // Mutter's advertised buffer range is not in front of us the way
@@ -335,16 +349,16 @@ impl MutterBackend {
                 .ok_or_else(|| NdError::Capture("could not identify the primary monitor".into()))?,
         };
         tracing::info!(%connector, "capturing a monitor through Mutter");
-        let (session, node_id) = self.open_monitor(&conn, &connector).await?;
+        let (session, node) = self.open_monitor(&conn, &connector).await?;
         *self.active.lock().await = Some(ActiveSession::new(conn, session));
 
-        tracing::info!(node_id, "Mutter capture started");
+        tracing::info!(node_id = node.id, pipewire_serial = ?node.serial, "Mutter capture started");
         Ok(CaptureSource {
             // Mutter publishes into the user session's PipeWire daemon: there
             // is no descriptor to hand over.
             pipewire_fd: None,
-            node_id,
-            pipewire_serial: None,
+            node_id: node.id,
+            pipewire_serial: node.serial,
             source_type,
             size: None,
             min_buffers: None,
@@ -357,6 +371,27 @@ impl Default for MutterBackend {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Whether Mutter is on `conn`, in a version this code was written against.
+async fn speaks_known_version(conn: &Connection) -> bool {
+    let Ok(proxy) = ScreenCastProxy::new(conn).await else {
+        return false;
+    };
+    // The property only answers if the service really exists (zbus proxies
+    // are lazy).
+    let Ok(version) = proxy.version().await else {
+        return false;
+    };
+    let known = (MIN_API_VERSION..=MAX_API_VERSION).contains(&version);
+    if !known {
+        tracing::info!(
+            version,
+            supported = format!("{MIN_API_VERSION}..={MAX_API_VERSION}"),
+            "org.gnome.Mutter.ScreenCast version outside the known range; using the portal"
+        );
+    }
+    known
 }
 
 /// Creates a screen-cast session on `conn`.
@@ -389,7 +424,7 @@ async fn start_and_wait_for_node(
     conn: &Connection,
     session: &ScreenCastSessionProxy<'_>,
     stream_path: OwnedObjectPath,
-) -> Result<u32> {
+) -> Result<StreamNode> {
     let stream = ScreenCastStreamProxy::builder(conn)
         .path(stream_path)
         .build()
@@ -400,16 +435,65 @@ async fn start_and_wait_for_node(
         .await
         .map_err(cap_err)?;
     session.start().await.map_err(cap_err)?;
-    match tokio::time::timeout(STREAM_TIMEOUT, added.next()).await {
-        Ok(Some(signal)) => Ok(signal.args().map_err(cap_err)?.node_id),
-        Ok(None) => Err(NdError::Capture(
-            "Mutter closed the stream before announcing the PipeWire node".into(),
-        )),
-        Err(_) => Err(NdError::Capture(format!(
-            "Mutter did not announce the PipeWire node within {}s",
-            STREAM_TIMEOUT.as_secs()
-        ))),
+    let announced = async {
+        let signal = added.next().await.ok_or_else(|| {
+            NdError::Capture("Mutter closed the stream before announcing the PipeWire node".into())
+        })?;
+        listed_node(signal.args().map_err(cap_err)?.node_id).await
+    };
+    tokio::time::timeout(STREAM_TIMEOUT, announced)
+        .await
+        .map_err(|_| {
+            NdError::Capture(format!(
+                "Mutter's stream was not in PipeWire within {}s",
+                STREAM_TIMEOUT.as_secs()
+            ))
+        })?
+}
+
+/// Waits until the session's PipeWire daemon lists the node `id`, which gives
+/// its serial. A node that never shows up is never captured by its id.
+async fn listed_node(id: u32) -> Result<StreamNode> {
+    nd_core::pipeline::init()?;
+    loop {
+        let listed = tokio::task::spawn_blocking(move || {
+            // From the plugin `pipewiresrc` comes from.
+            let provider = gstreamer::DeviceProviderFactory::by_name("pipewiredeviceprovider")
+                .ok_or_else(|| {
+                    NdError::Gst("GStreamer's PipeWire device provider is missing".into())
+                })?;
+            let nodes = provider.devices();
+            let properties = nodes.iter().filter_map(|node| node.properties());
+            stream_node(id, properties)
+        })
+        .await
+        .map_err(cap_err)??;
+        if let Some(node) = listed {
+            return Ok(node);
+        }
+        tokio::time::sleep(NODE_LISTING_DELAY).await;
     }
+}
+
+/// The node `id` among the `listed` nodes' properties.
+fn stream_node(
+    id: u32,
+    listed: impl Iterator<Item = gstreamer::Structure>,
+) -> Result<Option<StreamNode>> {
+    let wanted = id.to_string();
+    for properties in listed {
+        if properties.get::<&str>("object.id") != Ok(wanted.as_str()) {
+            continue;
+        }
+        let serial = properties
+            .get_optional::<&str>("object.serial")
+            .map_err(cap_err)?
+            .map(str::parse)
+            .transpose()
+            .map_err(cap_err)?;
+        return Ok(Some(StreamNode { id, serial }));
+    }
+    Ok(None)
 }
 
 /// Holds the virtual stream open with a minimal pipeline.
@@ -417,8 +501,14 @@ async fn start_and_wait_for_node(
 /// A virtual monitor exists only while something consumes its stream. The
 /// caller reads the monitor stream instead, so without this the screen would
 /// vanish the moment it was created.
-async fn keep_virtual_stream_alive(node_id: u32) -> Result<PipelineGuard> {
-    let source = crate::pipeline_source(node_id);
+async fn keep_virtual_stream_alive(node: StreamNode) -> Result<PipelineGuard> {
+    let source = nd_core::pipeline::VideoSource::PipeWire {
+        fd: None,
+        node_id: node.id,
+        serial: node.serial,
+        min_buffers: None,
+    }
+    .description();
     // Without `videoconvert` the pipeline fails to negotiate and
     // `gstpipewiresrc` reports "target not found". `videorate drop-only` in
     // front of it keeps this cheap: the frames are thrown away, and
@@ -517,28 +607,10 @@ impl CaptureBackend for MutterBackend {
         if crate::is_sandboxed() {
             return false;
         }
-        let Ok(conn) = Connection::session().await else {
-            return false;
-        };
-        let Ok(proxy) = ScreenCastProxy::new(&conn).await else {
-            return false;
-        };
-        // The property only answers if the service really exists (zbus proxies
-        // are lazy).
-        let Ok(version) = proxy.version().await else {
-            return false;
-        };
-        // A private GNOME API: past the versions this code was written
-        // against, the portal is the safer path.
-        if !(MIN_API_VERSION..=MAX_API_VERSION).contains(&version) {
-            tracing::info!(
-                version,
-                supported = format!("{MIN_API_VERSION}..={MAX_API_VERSION}"),
-                "org.gnome.Mutter.ScreenCast version outside the known range; using the portal"
-            );
-            return false;
+        match Connection::session().await {
+            Ok(conn) => speaks_known_version(&conn).await,
+            Err(_) => false,
         }
-        true
     }
 
     async fn supported_sources(&self) -> Vec<SourceType> {
@@ -638,5 +710,51 @@ mod tests {
             backend.start(SourceType::Window).await,
             Err(NdError::Unsupported(_))
         ));
+    }
+
+    struct Compositor(i32);
+
+    #[zbus::interface(name = "org.gnome.Mutter.ScreenCast")]
+    impl Compositor {
+        #[zbus(property)]
+        fn version(&self) -> i32 {
+            self.0
+        }
+    }
+
+    #[tokio::test]
+    async fn unknown_mutter_versions_are_refused() {
+        for (version, spoken) in [(2, false), (3, true), (4, true), (5, false)] {
+            let (conn, _mutter) = crate::tests::stand_in_bus(|bus| {
+                bus.serve_at("/org/gnome/Mutter/ScreenCast", Compositor(version))
+            })
+            .await;
+            assert_eq!(speaks_known_version(&conn).await, spoken, "{version}");
+        }
+    }
+
+    #[test]
+    fn stream_is_targeted_by_serial() {
+        gstreamer::init().unwrap();
+        // The keys and string values of `pipewiredeviceprovider`, PipeWire 1.6.
+        let listed = |id: &str, serial: Option<&str>| {
+            let builder = gstreamer::Structure::builder("pipewire-proplist")
+                .field("media.class", "Stream/Output/Video")
+                .field("object.id", id);
+            match serial {
+                Some(serial) => builder.field("object.serial", serial).build(),
+                None => builder.build(),
+            }
+        };
+        let camera = || listed("41", Some("7"));
+        let found = |id, serial| {
+            let nodes = [camera(), listed("42", serial)];
+            stream_node(id, nodes.into_iter())
+        };
+        let node = |serial| Some(StreamNode { id: 42, serial });
+        let past_u32 = Some("4294967419");
+        assert_eq!(found(42, past_u32).unwrap(), node(Some(4_294_967_419)));
+        assert_eq!(found(42, None).unwrap(), node(None), "an older daemon");
+        assert_eq!(found(43, past_u32).unwrap(), None, "not listed yet");
     }
 }

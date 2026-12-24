@@ -230,7 +230,7 @@ impl Settings {
 
     fn to_file(&self) -> String {
         format!(
-            "# BigNetScreen settings. Edited by the application; safe to edit by hand.\n\
+            "{FILE_HEADER}\n\
              protocol = {}\n\
              quality = {}\n\
              custom_width = {}\n\
@@ -262,68 +262,70 @@ impl Settings {
         )
     }
 
-    /// Reads what it recognises, keeps the default for the rest, and returns
-    /// the lines no setting here answers to: a newer version's file, or one
+    /// Reads what it understands, keeps the default for the rest, and returns
+    /// the other lines, comments included: a newer version's file, or one
     /// edited by hand with a typo, must not stop the application from starting.
     fn from_file(text: &str) -> (Self, String) {
         let mut settings = Settings::default();
-        let mut unrecognised = String::new();
+        let mut not_understood = String::new();
         for line in text.lines().map(str::trim) {
-            if line.is_empty() || line.starts_with('#') {
+            if line.is_empty() || line == FILE_HEADER {
                 continue;
             }
-            let recognised = line
-                .split_once('=')
-                .is_some_and(|(key, value)| settings.read_key(key.trim(), value.trim()));
-            if !recognised {
-                tracing::debug!(line, "unknown setting kept as it is");
-                unrecognised.push_str(line);
-                unrecognised.push('\n');
+            let understood = key_and_value(line)
+                .and_then(|(key, value)| settings.read_key(key, value))
+                .is_some();
+            if !understood {
+                tracing::debug!(line, "settings line kept as it is");
+                not_understood.push_str(line);
+                not_understood.push('\n');
             }
         }
-        (settings, unrecognised)
+        (settings, not_understood)
     }
 
-    /// Whether `key` is a setting. A value it cannot parse keeps the default.
-    fn read_key(&mut self, key: &str, value: &str) -> bool {
+    /// Takes the setting `key` from `value`, a number brought within its bounds.
+    /// `None`, with nothing changed, when there is no such setting or it takes
+    /// no such value.
+    fn read_key(&mut self, key: &str, value: &str) -> Option<()> {
         match key {
-            "protocol" => self.protocol = Protocol::parse(value).unwrap_or_default(),
-            "quality" => self.quality = Quality::parse(value).unwrap_or_default(),
-            "custom_width" => read_number(value, |n| self.custom_width = valid_dimension(n)),
-            "custom_height" => read_number(value, |n| self.custom_height = valid_dimension(n)),
-            "fps" => read_number(value, |fps| self.fps = fps.clamp(1, 60)),
-            "hardware_encoding" => read_switch(value, &mut self.hardware_encoding),
-            "system_audio" => read_switch(value, &mut self.system_audio),
-            "virtual_audio" => read_switch(value, &mut self.virtual_audio),
-            "microphone" => read_switch(value, &mut self.microphone),
-            "mic_volume" => read_number(value, |volume| self.mic_volume = volume.min(100) as u8),
-            "auto_discovery" => read_switch(value, &mut self.auto_discovery),
-            "latency" => self.latency = parse_latency(value).unwrap_or(self.latency),
+            "protocol" => self.protocol = Protocol::parse(value)?,
+            "quality" => self.quality = Quality::parse(value)?,
+            "custom_width" => self.custom_width = valid_dimension(value.parse().ok()?),
+            "custom_height" => self.custom_height = valid_dimension(value.parse().ok()?),
+            "fps" => self.fps = value.parse::<u32>().ok()?.clamp(1, 60),
+            "hardware_encoding" => self.hardware_encoding = value.parse().ok()?,
+            "system_audio" => self.system_audio = value.parse().ok()?,
+            "virtual_audio" => self.virtual_audio = value.parse().ok()?,
+            "microphone" => self.microphone = value.parse().ok()?,
+            "mic_volume" => self.mic_volume = value.parse::<u32>().ok()?.min(100) as u8,
+            "auto_discovery" => self.auto_discovery = value.parse().ok()?,
+            "latency" => self.latency = parse_latency(value)?,
             // Written by versions that had a film switch and nothing else.
             // Read so upgrading keeps the choice; never written again.
             "film_mode" if value == "true" => self.latency = crate::latency::Profile::Film,
             "film_mode" => {}
             "device_name" => self.device_name = value.to_string(),
-            "port" => self.port = value.parse().unwrap_or(self.port),
-            _ => return false,
+            "port" => self.port = value.parse().ok()?,
+            _ => return None,
         }
-        true
+        Some(())
     }
 }
 
-/// A value that is no number keeps the default. Read wide, so one too large for
-/// its field is brought within bounds instead of ignored.
-fn read_number(value: &str, set: impl FnOnce(u32)) {
-    if let Ok(number) = value.parse() {
-        set(number);
-    }
+const FILE_HEADER: &str =
+    "# BigNetScreen settings. Edited by the application; safe to edit by hand.";
+
+fn key_and_value(line: &str) -> Option<(&str, &str)> {
+    let (key, value) = line.split_once('=')?;
+    Some((key.trim(), value.trim()))
 }
 
-/// A value that is neither `true` nor `false` keeps the default.
-fn read_switch(value: &str, switch: &mut bool) {
-    if let Ok(on) = value.parse() {
-        *switch = on;
-    }
+/// The value `text`, a settings file, gives `key`.
+fn value_of<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    text.lines()
+        .filter_map(key_and_value)
+        .find_map(|(name, value)| (name == key).then_some(value))
 }
 
 /// The latency profile's name in the settings file.
@@ -335,8 +337,6 @@ fn latency_key(profile: crate::latency::Profile) -> &'static str {
     }
 }
 
-/// An unknown name keeps the default rather than inventing a profile: the file
-/// is hand-editable, and a typo should not silently change how a session feels.
 fn parse_latency(value: &str) -> Option<crate::latency::Profile> {
     match value {
         "low" => Some(crate::latency::Profile::Low),
@@ -360,8 +360,8 @@ pub fn valid_dimension(value: u32) -> u32 {
 #[derive(Clone, Default)]
 struct Loaded {
     settings: Settings,
-    /// The file's lines no setting here answers to, saved back with the rest.
-    unrecognised: String,
+    /// The file's lines that set nothing here, saved back with the rest.
+    not_understood: String,
     /// When the file was last changed, as of the read or save this holds.
     modified: Option<SystemTime>,
     /// Set when the file exists but could not be read: [`persist`] leaves it
@@ -377,8 +377,17 @@ struct Loaded {
 }
 
 impl Loaded {
-    /// The settings in force, unless they only stand in for an unread file.
+    /// The settings in force, unless they only stand in for an unread file, or
+    /// for a choice of sound it words in a way not understood.
     fn chosen(&self) -> std::io::Result<Settings> {
+        for key in ["system_audio", "virtual_audio"] {
+            if value_of(&self.not_understood, key).is_some() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("{key} is neither true nor false in the settings file"),
+                ));
+            }
+        }
         match self.read_error {
             Some(kind) if self.never_read => Err(std::io::Error::new(
                 kind,
@@ -386,6 +395,28 @@ impl Loaded {
             )),
             _ => Ok(self.settings.clone()),
         }
+    }
+
+    /// Puts `settings` in force. A line not understood goes once its setting is
+    /// chosen here, by a change or by restoring the settings already in force.
+    fn choose(&mut self, settings: &Settings) {
+        let (before, after) = (self.settings.to_file(), settings.to_file());
+        let restored = before == after;
+        let kept = |line: &&str| {
+            let Some((key, _)) = key_and_value(line) else {
+                return true;
+            };
+            let chosen = value_of(&after, key);
+            chosen.is_none() || (!restored && chosen == value_of(&before, key))
+        };
+        self.not_understood = self
+            .not_understood
+            .lines()
+            .filter(kept)
+            .map(|line| format!("{line}\n"))
+            .collect();
+        self.unsaved = true;
+        self.settings = settings.clone();
     }
 }
 
@@ -402,10 +433,10 @@ fn load(path: &Path) -> Loaded {
     let modified = modified(path);
     match std::fs::read_to_string(path) {
         Ok(text) => {
-            let (settings, unrecognised) = Settings::from_file(&text);
+            let (settings, not_understood) = Settings::from_file(&text);
             Loaded {
                 settings,
-                unrecognised,
+                not_understood,
                 modified,
                 ..Loaded::default()
             }
@@ -446,7 +477,7 @@ fn save(path: &Path, loaded: &Loaded) -> std::io::Result<()> {
     if !loaded.unsaved {
         return Ok(());
     }
-    let text = loaded.settings.to_file() + &loaded.unrecognised;
+    let text = loaded.settings.to_file() + &loaded.not_understood;
     crate::persistence::write_private(path, text.as_bytes())
 }
 
@@ -549,8 +580,7 @@ fn unless_unreadable(file: Loaded, in_force: Loaded) -> Loaded {
 pub fn set_in_memory(settings: &Settings) {
     let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
     let loaded = current.get_or_insert_with(load_current);
-    loaded.unsaved = true;
-    loaded.settings = settings.clone();
+    loaded.choose(settings);
     crate::latency::set(settings.latency);
 }
 
@@ -658,16 +688,63 @@ mod tests {
     #[test]
     fn newer_versions_keys_survive_a_save() {
         let path = std::env::temp_dir().join(format!("nd-settings-newer-{}", std::process::id()));
-        std::fs::write(&path, "fps = 60\nfilm_mode = true\nfuture_option = 7\n").unwrap();
+        let newer = "# Mine\nfps = 60\nfilm_mode = true\nfuture_option = 7\nquality = 8k\n";
+        std::fs::write(&path, newer).unwrap();
         let mut loaded = load(&path);
-        loaded.settings.fps = 24;
-        loaded.unsaved = true;
+        let chosen = Settings {
+            fps: 24,
+            ..loaded.settings.clone()
+        };
+        loaded.choose(&chosen);
         save(&path, &loaded).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
-        assert_eq!(read(&text), loaded.settings);
-        assert_eq!(text.matches("future_option = 7\n").count(), 1);
+        assert_eq!(read(&text), chosen);
+        for kept in [
+            "# Mine\n",
+            "future_option = 7\n",
+            "quality = 8k\n",
+            FILE_HEADER,
+        ] {
+            assert_eq!(text.matches(kept).count(), 1, "{kept}");
+        }
         assert!(!text.contains("film_mode"), "{text}");
+    }
+
+    #[test]
+    fn misworded_sound_choice_is_unknown() {
+        for (text, understood) in [
+            ("system_audio = off", false),
+            ("virtual_audio = yes", false),
+            ("# system_audio = off", true),
+            ("microphone = no", true),
+        ] {
+            let (settings, not_understood) = Settings::from_file(text);
+            let loaded = Loaded {
+                settings: settings.clone(),
+                not_understood,
+                ..Default::default()
+            };
+            assert_eq!(loaded.chosen().is_ok(), understood, "{text}");
+            let other_change = Settings {
+                fps: 24,
+                ..settings.clone()
+            };
+            let sound_change = Settings {
+                system_audio: !settings.system_audio,
+                virtual_audio: !settings.virtual_audio,
+                ..settings.clone()
+            };
+            for (change, settled) in [
+                (other_change, understood),
+                (sound_change, true),
+                (settings, true),
+            ] {
+                let mut changed = loaded.clone();
+                changed.choose(&change);
+                assert_eq!(changed.chosen().is_ok(), settled, "{text}: {change:?}");
+            }
+        }
     }
 
     #[test]
