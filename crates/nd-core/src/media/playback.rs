@@ -166,8 +166,8 @@ impl FilePlaybackControl {
     }
 
     /// [`Self::attach_held`], and, given a start, applies it on a worker before
-    /// a receiver can consume any buffers. `Ok(false)` when `cancel` fired first; the pipeline is then
-    /// stopped.
+    /// a receiver can consume any buffers. `Ok(false)` when `cancel` fired
+    /// first; the pipeline is then stopped.
     ///
     /// # Errors
     ///
@@ -190,7 +190,8 @@ impl FilePlaybackControl {
                 Ok(true)
             }
             _ = cancel.changed() => {
-                let _ = pipeline.set_state(gst::State::Null);
+                // Marked as stopped, or the worker could set it going again.
+                crate::pipeline::stop(pipeline);
                 let _ = prepare.await;
                 Ok(false)
             }
@@ -587,6 +588,34 @@ mod tests {
         let _ = film.set_state(gst::State::Null);
         assert_eq!(state, gst::State::Null);
         assert!(paused.is_err());
+    }
+
+    /// Stop pressed before the film is prepared, its address silent.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn early_stop_ends_the_preparation() {
+        pipeline::init().unwrap();
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let film = VideoSource::Media {
+            source: MediaSource::Url(format!("http://{}/film", silent.local_addr().unwrap())),
+            kind: MediaKind::Video,
+            title: "film".into(),
+            subtitle: None,
+        };
+        let description = format!("{} ! fakesink", film.description());
+        let guard = PipelineGuard::new(pipeline::build_pipeline(&description, 0).unwrap().0);
+        let start = PlaybackStart {
+            seconds: 7.0,
+            paused: false,
+            volume: 1.0,
+            muted: false,
+            height: 0,
+        };
+        let (stop, mut cancelled) = tokio::sync::watch::channel(false);
+        stop.send(true).unwrap();
+        let control = FilePlaybackControl::default();
+        let preparing = control.attach_and_prepare(guard.pipeline(), Some(start), &mut cancelled);
+        let ended = tokio::time::timeout(Duration::from_secs(5), preparing).await;
+        assert!(matches!(ended, Ok(Ok(false))), "{ended:?}");
     }
 
     /// Mirroring falls back to HTTP, and Miracast tries the next encoder.
