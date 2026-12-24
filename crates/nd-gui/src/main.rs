@@ -30,24 +30,27 @@ Without arguments, opens the graphical application.";
 
 fn main() -> ExitCode {
     // These answers must work without a display, portal or media plugins.
-    if let Some(argument) = std::env::args_os().nth(1) {
-        return match argument.to_str() {
-            Some("--version" | "-V") => {
-                println!("BigNetScreen {APP_VERSION}");
-                ExitCode::SUCCESS
-            }
-            Some("--help" | "-h") => {
-                println!("{USAGE}");
-                ExitCode::SUCCESS
-            }
-            _ => {
-                eprintln!(
-                    "bignetscreen: unknown argument `{}`\n\n{USAGE}",
-                    argument.to_string_lossy().escape_debug()
-                );
-                ExitCode::from(2)
-            }
-        };
+    let words: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|word| word.to_string_lossy().into_owned())
+        .collect();
+    match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] => {}
+        ["--version" | "-V"] => {
+            println!("BigNetScreen {APP_VERSION}");
+            return ExitCode::SUCCESS;
+        }
+        ["--help" | "-h"] => {
+            println!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        _ => {
+            eprintln!(
+                "bignetscreen: cannot take `{}`\n\n{USAGE}",
+                words.join(" ").escape_debug()
+            );
+            return ExitCode::from(2);
+        }
     }
     std::sync::LazyLock::force(&STARTED);
     tracing_subscriber::fmt()
