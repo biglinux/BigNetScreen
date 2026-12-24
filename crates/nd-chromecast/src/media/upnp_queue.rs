@@ -110,6 +110,12 @@ async fn hand_over(
     let url = server.url(index);
     // A renderer holding something else may refuse a new URI.
     let _ = avtransport::stop(control).await;
+    // The TV's own volume, reported and left as it is: the player's level is
+    // that of its own sound, and applied as the set's master volume it can
+    // send a television to full volume. Read first: a slow answer after `Play`
+    // would hide a short item, and one between the URI and `Play` would let
+    // another sender's item in.
+    let volume = tv.volume().await;
     avtransport::set_file(
         control,
         &url,
@@ -122,20 +128,14 @@ async fn hand_over(
     .await
     .map_err(|err| refused(err, file))?;
 
-    let mut playback = PlaybackState {
+    let playback = PlaybackState {
         can_pause: true,
         can_seek: true,
         duration,
+        volume: volume.map(|(level, _)| level),
+        muted: volume.map(|(_, muted)| muted),
         ..Default::default()
     };
-    // The TV's own volume, reported and left as it is: the player's level is
-    // that of its own sound, and applied as the set's master volume it can
-    // send a television to full volume.
-    if let Some((volume, muted)) = tv.volume().await {
-        playback.volume = Some(volume);
-        playback.muted = Some(muted);
-    }
-    // Last: a slow answer after it would hide a short item's whole playback.
     avtransport::play(control)
         .await
         .map_err(|err| refused(err, file))?;
