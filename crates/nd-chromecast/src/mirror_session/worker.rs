@@ -514,13 +514,16 @@ mod tests {
         let begun = Instant::now();
         let worker = Worker::new(sender, inbox, signals.clone(), None);
         let thread = std::thread::spawn(move || worker.run());
-        while finished.try_recv().is_err() && begun.elapsed() < Duration::from_secs(5) {
+        let mut outcome = finished.try_recv();
+        while outcome.is_err() && begun.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(5));
+            outcome = finished.try_recv();
         }
         let ended = begun.elapsed();
         signals.stop.store(true, Ordering::Release);
         thread.join().unwrap();
         pipeline.set_state(gst::State::Null).unwrap();
+        assert!(matches!(outcome, Ok(Ok(()))));
         // Nobody acknowledged the picture.
         let shown = delay + LAST_ACK_TIMEOUT;
         assert!(

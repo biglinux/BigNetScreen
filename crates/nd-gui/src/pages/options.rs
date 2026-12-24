@@ -499,7 +499,7 @@ impl OptionsPanel {
                 _ => false,
             };
             row.explain(reason, notice);
-            set_applied(row, added && reason.is_none());
+            set_applied(row, added && !files);
         }
     }
 }

@@ -525,6 +525,9 @@ impl Component for AppModel {
                 self.begin(Request::Files(files, target), &sender);
             }
             AppMsg::ControlMedia(command) => {
+                if let nd_core::media::MediaCommand::Remove(path) = &command {
+                    self.leave_out_of_pending(path);
+                }
                 let (name, value, path) = wire::media_command_args(&command);
                 self.call(&sender, move |service| async move {
                     service.control_media(name, value, &path).await

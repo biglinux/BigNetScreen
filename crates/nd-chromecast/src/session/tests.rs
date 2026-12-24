@@ -340,12 +340,12 @@ async fn stop_ends_a_connection_attempt() {
     let (ip, port) = (address.ip(), address.port());
     let video = pipeline::VideoSource::Test;
     let status = SinkStatus::new();
-    // A computer without a sound server runs this too.
-    let previous = nd_core::settings::current();
+    // A computer without a sound server runs this too. The settings stay: tests
+    // of one process share them.
     nd_core::settings::set_in_memory(&nd_core::settings::Settings {
         system_audio: false,
         microphone: false,
-        ..previous.clone()
+        ..nd_core::settings::current()
     });
     for mirroring in [true, false] {
         let (handle, cancelled) = cancellation();
@@ -369,7 +369,6 @@ async fn stop_ends_a_connection_attempt() {
             () = person => panic!("still connecting, mirroring: {mirroring}"),
         }
     }
-    nd_core::settings::set_in_memory(&previous);
 }
 
 #[test]

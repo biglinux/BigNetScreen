@@ -21,7 +21,7 @@ use tokio::sync::mpsc;
 use nd_core::provider::{DiscoveryEvent, Provider};
 use nd_core::sink::Sink;
 use nd_core::{NdError, Result};
-use nd_net::p2p::{LanAddress, LanAddresses};
+use nd_net::p2p::{LanAddress, LanAddresses, Reach};
 
 use crate::DlnaSink;
 use crate::upnp::Endpoint;
@@ -148,7 +148,7 @@ fn search_sources(
     default_route: impl FnOnce() -> Option<Ipv4Addr>,
 ) -> Vec<Ipv4Addr> {
     let mut sources: Vec<Ipv4Addr> = listed.iter().map(|address| address.ip).collect();
-    if listed.iter().all(|address| !address.routed)
+    if listed.iter().all(|address| address.reach != Reach::Routed)
         && let Some(lan) = default_route()
         && !sources.contains(&lan)
     {
@@ -409,11 +409,11 @@ mod tests {
     fn unlisted_lan_is_searched_too() {
         let bridge = LanAddress {
             ip: Ipv4Addr::new(172, 17, 0, 1),
-            routed: false,
+            reach: Reach::Bridge,
         };
         let wired = LanAddress {
             ip: Ipv4Addr::new(192, 168, 1, 20),
-            routed: true,
+            reach: Reach::Routed,
         };
         let tether = Ipv4Addr::new(192, 168, 44, 5);
         for (listed, default_route, searched) in [

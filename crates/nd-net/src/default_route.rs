@@ -108,8 +108,8 @@ fn is_lan_device(device: &Path) -> bool {
 mod tests {
     use super::*;
 
-    /// A line as the kernel prints it, from `(interface,
-    /// destination, gateway, metric, mask)`.
+    /// A line as the kernel prints it, from
+    /// `(interface, destination, gateway, metric, mask)`.
     fn line((interface, to, via, metric, mask): (&str, [u8; 4], [u8; 4], u32, [u8; 4])) -> String {
         let hex = |address: [u8; 4]| format!("{:08X}", u32::from_ne_bytes(address));
         let flags = if via == [0; 4] { "0001" } else { "0003" };

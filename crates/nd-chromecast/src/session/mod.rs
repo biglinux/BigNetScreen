@@ -480,7 +480,8 @@ impl LoadedStream {
 
 /// Waits until the receiver has played what it still held when the file ended:
 /// a STOP sent at once would cut it. `Some` when it let go of the file first,
-/// with whose item it holds.
+/// with whose item it holds. A failure it reports is only logged: the whole file
+/// was sent, and its last seconds are all that can be missing.
 async fn play_out(
     channel: &CastChannel,
     app: &LaunchedApp,
@@ -555,8 +556,8 @@ fn receiver_event(
 /// The Default Media Receiver does not close the connection when it cannot
 /// play something: it answers `LOAD_FAILED`, or reports the stream it dropped
 /// ([`LoadedStream::dropped`]). An `INVALID_REQUEST` here is a late answer to
-/// another command: the LOAD waits for its own. Without interpreting that, the app would say
-/// "streaming" to a TV sitting on its home screen.
+/// another command: the LOAD waits for its own. Without interpreting that, the
+/// app would say "streaming" to a TV sitting on its home screen.
 fn media_error(event: &CastEvent) -> Option<String> {
     let kind = event.payload.get("type").and_then(Value::as_str)?;
     match kind {

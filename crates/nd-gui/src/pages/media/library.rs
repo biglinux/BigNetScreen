@@ -19,6 +19,7 @@ pub(super) const GRID_LIMIT: usize = 60;
 pub(super) fn inspect_paths(paths: Vec<PathBuf>) -> (Vec<MediaFile>, Vec<String>) {
     let mut files = Vec::new();
     let mut refused = Vec::new();
+    let mut inspected = 0;
     for path in paths {
         let candidates = if path.is_dir() {
             folder_files(&path, &mut refused)
@@ -26,10 +27,11 @@ pub(super) fn inspect_paths(paths: Vec<PathBuf>) -> (Vec<MediaFile>, Vec<String>
             vec![path]
         };
         for candidate in candidates {
-            if files.len() + refused.len() >= nd_core::media::MAX_FILES {
+            if inspected == nd_core::media::MAX_FILES {
                 refused.push(too_many_files());
                 return (files, refused);
             }
+            inspected += 1;
             // The service takes paths as D-Bus strings, which are UTF-8.
             if candidate.to_str().is_none() {
                 refused.push(
@@ -177,6 +179,20 @@ pub(super) fn open_file_dialog(
 mod tests {
     use super::*;
     use std::os::unix::ffi::OsStrExt;
+
+    #[test]
+    fn full_folder_fills_the_queue() {
+        let folder = std::env::temp_dir().join(format!("bignetscreen-full-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("fixture folder");
+        std::fs::write(folder.join("notes.txt"), b"x").expect("fixture file");
+        for photo in 0..nd_core::media::MAX_FILES {
+            std::fs::write(folder.join(format!("{photo}.jpg")), b"x").expect("fixture file");
+        }
+        let (files, refused) = inspect_paths(vec![folder.clone()]);
+        std::fs::remove_dir_all(folder).expect("fixture folder");
+        assert_eq!(files.len(), nd_core::media::MAX_FILES);
+        assert_eq!(refused.len(), 1, "{refused:?}");
+    }
 
     #[test]
     fn folder_says_what_it_left_out() {

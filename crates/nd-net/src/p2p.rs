@@ -31,7 +31,7 @@ use zbus::{MessageStream, OwnedObjectPath, Variant};
 use nd_core::{NdError, Result};
 
 use crate::networkmanager::{DeviceProxy, NetworkManagerProxy, WifiP2pPeerProxy, WifiP2pProxy};
-pub use crate::networkmanager::{LanAddress, LanAddresses};
+pub use crate::networkmanager::{LanAddress, LanAddresses, Reach};
 pub use group::{ActiveState, LinkAddress};
 pub use neighbours::peers_on_link;
 
@@ -39,9 +39,9 @@ pub use neighbours::peers_on_link;
 /// source with its RTSP server on port 7236.
 ///
 /// Subelement 0 (Device Information), length 6:
-/// `0x0090` = source, session available (`0x0010`), with
-/// the preferred connectivity bit (`0x0080`); `0x1c44` = 7236 (the RTSP port);
-/// `0x00c8` = 200 (the declared maximum throughput, in Mbps).
+/// `0x0090` = source, session available (`0x0010`), with the preferred
+/// connectivity bit (`0x0080`); `0x1c44` = 7236 (the RTSP port); `0x00c8` = 200
+/// (the declared maximum throughput, in Mbps).
 const WFD_SOURCE_IES: &[u8] = &[0x00, 0x00, 0x06, 0x00, 0x90, 0x1c, 0x44, 0x00, 0xc8];
 
 /// The duration of each scan requested from NetworkManager.
@@ -213,9 +213,9 @@ impl P2pDevice {
     ///
     /// # Errors
     ///
-    /// [`NdError::Unsupported`] without a system bus or a Wi-Fi card that has
-    /// Wi-Fi Direct, and [`NdError::Network`] when NetworkManager fails to
-    /// answer.
+    /// [`NdError::Unsupported`] without a system bus, NetworkManager or a
+    /// Wi-Fi card that has Wi-Fi Direct, and [`NdError::Network`] when
+    /// NetworkManager fails to answer.
     pub async fn open() -> Result<Self> {
         let conn = Connection::system().await.map_err(|e| {
             NdError::Unsupported(format!(
@@ -265,8 +265,10 @@ impl P2pDevice {
                 continue;
             }
             if kind == DEVICE_TYPE_WIFI_P2P {
+                // A signal can arrive before the cache follows what it says.
                 let p2p = WifiP2pProxy::builder(&conn)
                     .path(dev.clone())
+                    .cache_properties(CacheProperties::No)
                     .build()
                     .await
                     .map_err(NdError::network)?;
@@ -559,7 +561,11 @@ impl P2pDevice {
         let initial = futures::stream::iter(self.peers().await?).map(PeerEvent::Added);
 
         let added = added.filter_map(|signal| async move { Some(signal.args().ok()?.peer) });
-        let offered = offers.filter_map(|signal| async move { offer_changed(&signal.ok()?) });
+        // The rule matches the peers of every Wi-Fi Direct device.
+        let offered = offers.filter_map(move |signal| async move {
+            let peer = offer_changed(&signal.ok()?)?;
+            self.p2p.peers().await.ok()?.contains(&peer).then_some(peer)
+        });
         let added = futures::stream::select(added, offered).filter_map(move |path| async move {
             match self.read_peer(&path).await {
                 Ok(peer) => Some(PeerEvent::Added(peer)),
@@ -658,6 +664,7 @@ mod tests {
     }
 
     const PEER: &str = "/org/freedesktop/NetworkManager/WifiP2PPeer/1";
+    const OTHER_RADIOS_PEER: &str = "/org/freedesktop/NetworkManager/WifiP2PPeer/2";
 
     struct Television {
         offers: bool,
@@ -695,6 +702,7 @@ mod tests {
                 )
                 .serve_at("/d/p2p", Peers)
                 .serve_at(PEER, Television { offers: false })
+                .serve_at(OTHER_RADIOS_PEER, Television { offers: false })
         })
         .await;
         let device = P2pDevice::on(client).await.unwrap();
@@ -714,11 +722,12 @@ mod tests {
         };
         assert!(!next(&mut events).await);
 
-        let peer = service
-            .object_server()
-            .interface::<_, Television>(PEER)
-            .await
-            .unwrap();
+        let objects = service.object_server();
+        let other = objects.interface::<_, Television>(OTHER_RADIOS_PEER);
+        let other = other.await.unwrap();
+        let emitter = other.signal_emitter();
+        other.get().await.wfd_i_es_changed(emitter).await.unwrap();
+        let peer = objects.interface::<_, Television>(PEER).await.unwrap();
         peer.get_mut().await.offers = true;
         let emitter = peer.signal_emitter();
         peer.get().await.wfd_i_es_changed(emitter).await.unwrap();

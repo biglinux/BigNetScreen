@@ -225,8 +225,6 @@ impl<'a> DecodedQueue<'a> {
             photo: file.kind() == MediaKind::Photo,
             photo_started: None,
             polls: 0,
-            started_at: self.start.map_or(0.0, |start| start.seconds),
-            shown: false,
         };
         let mut poll = tokio::time::interval(Duration::from_millis(250));
         poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -310,10 +308,6 @@ struct ItemPlayback {
     /// When a photo first showed; it stays [`PHOTO_SECONDS`].
     photo_started: Option<tokio::time::Instant>,
     polls: u32,
-    /// Where in the file it started, in seconds.
-    started_at: f64,
-    /// Whether a picture or sound of it has left.
-    shown: bool,
 }
 
 impl ItemPlayback {
@@ -322,7 +316,7 @@ impl ItemPlayback {
         match result {
             Ok(()) => {}
             // The file's own fault, not the receiver's.
-            Err(NdError::Gst(reason)) if !self.shown => {
+            Err(NdError::Gst(reason)) if !self.control.began() => {
                 queue.fail(format!("{} could not be played: {reason}", file.title()));
                 return Ok(ItemEnd::Failed);
             }
@@ -346,7 +340,6 @@ impl ItemPlayback {
         shared: &Shared,
     ) -> bool {
         let mut playback = self.control.state();
-        self.shown |= playback.seconds > self.started_at;
         // Read back every few seconds: the remote moves it too. One that gave
         // none before the item has the stream's level moved until the next.
         self.polls += 1;
@@ -623,16 +616,25 @@ mod tests {
         let undecodable = || NdError::Gst("no decoder".into());
         let gone = NdError::Protocol("the receiver stopped responding".into());
         let (never, a_second) = (Duration::ZERO, Duration::from_secs(1));
-        for (error, played_for, skipped) in [
-            (undecodable(), never, true),
-            (undecodable(), a_second, false),
-            (gone, never, false),
+        // The film cannot be sought, so it plays from its beginning.
+        let late = PlaybackStart {
+            seconds: 120.0,
+            paused: false,
+            volume: 1.0,
+            muted: false,
+            height: 0,
+        };
+        for (error, start, played_for, skipped) in [
+            (undecodable(), None, never, true),
+            (undecodable(), None, a_second, false),
+            (undecodable(), Some(late), a_second, false),
+            (gone, None, never, false),
         ] {
-            let case = format!("{error} after {played_for:?}");
+            let case = format!("{error} after {played_for:?} from {start:?}");
             let sink = RecordingSink::new();
             *sink.failure.lock().unwrap() = Some((error, played_for));
             let files = vec![fixture("odd.mp4"), fixture("good.mp4")];
-            let session = MediaSession::start_mirroring(sink.clone(), files, None).unwrap();
+            let session = MediaSession::start_mirroring(sink.clone(), files, start).unwrap();
             sink.play_out.notify_one();
             let ended = finished(&session).await;
             let started = sink.started.lock().unwrap().len();
@@ -829,8 +831,6 @@ mod tests {
             photo: false,
             photo_started: None,
             polls: 0,
-            started_at: 0.0,
-            shown: false,
         };
         let shared = Shared::default();
         let (_commands, incoming) = mpsc::channel(1);

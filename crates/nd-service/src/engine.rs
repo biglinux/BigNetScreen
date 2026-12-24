@@ -497,7 +497,7 @@ impl Engine {
         settings::set_in_memory(&new);
         // Before the rest is applied, which can wait seconds for the sound
         // server while the window saves something else.
-        let persisted = tokio::task::spawn_blocking(settings::persist)
+        let persisted = tokio::task::spawn_blocking(|| settings::persist().map(drop))
             .await
             .map_err(|err| err.to_string())
             .and_then(|result| result.map_err(|err| err.to_string()));
@@ -509,9 +509,10 @@ impl Engine {
         persisted
     }
 
-    /// Takes the preferences this process has just read or saved, acting at once on the ones
-    /// that cannot wait for the next session. A sound card that fails shows in
-    /// the status: files are sent without it, and a cast that needs it refuses.
+    /// Takes the preferences this process has just read or saved, acting at
+    /// once on the ones that cannot wait for the next session. A sound card
+    /// that fails shows in the status: files are sent without it, and a cast
+    /// that needs it refuses.
     async fn apply_settings(&mut self, new: Settings) {
         let protocol_changed = new.protocol != self.settings.protocol;
         let discovery_changed = new.auto_discovery != self.settings.auto_discovery;

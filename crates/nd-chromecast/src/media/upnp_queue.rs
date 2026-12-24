@@ -108,6 +108,10 @@ async fn hand_over(
             .flatten()
     };
     let url = server.url(index);
+    // Reported and left as it is: the player's level is that of its own sound
+    // and could send a television to full volume. Read before the hand-over,
+    // which a slow answer would hold up.
+    let volume = tv.volume().await;
     // A renderer holding something else may refuse a new URI.
     let _ = avtransport::stop(control).await;
     avtransport::set_file(
@@ -121,23 +125,18 @@ async fn hand_over(
     )
     .await
     .map_err(|err| refused(err, file))?;
-    avtransport::play(control)
-        .await
-        .map_err(|err| refused(err, file))?;
 
-    let mut playback = PlaybackState {
+    let playback = PlaybackState {
         can_pause: true,
         can_seek: true,
         duration,
+        volume: volume.map(|(level, _)| level),
+        muted: volume.map(|(_, muted)| muted),
         ..Default::default()
     };
-    // The TV's own volume, reported and left as it is: the player's level is
-    // that of its own sound, and applied as the set's master volume it can
-    // send a television to full volume.
-    if let Some((volume, muted)) = tv.volume().await {
-        playback.volume = Some(volume);
-        playback.muted = Some(muted);
-    }
+    avtransport::play(control)
+        .await
+        .map_err(|err| refused(err, file))?;
     Ok(UpnpItem::new(url, playback, start))
 }
 
@@ -654,12 +653,36 @@ mod tests {
         read_request(&mut client).await.0
     }
 
+    /// The TV was handed a WAV song, and is served one.
+    async fn check_handed_song(handed: &str) {
+        let metadata = nd_dlna::upnp::tag_text(handed, "CurrentURIMetaData").unwrap();
+        for described in [
+            "object.item.audioItem.musicTrack",
+            "http-get:*:audio/wav:DLNA.ORG_OP=01",
+        ] {
+            assert!(metadata.contains(described), "{metadata}");
+        }
+        let served = fetched(handed).await;
+        assert!(served.starts_with("HTTP/1.1 200"), "{served}");
+        for header in [
+            "Content-Type: audio/wav",
+            "contentFeatures.dlna.org: DLNA.ORG_OP=01",
+        ] {
+            assert!(served.contains(header), "{served}");
+        }
+    }
+
     #[tokio::test]
     async fn dlna_tv_gets_music_as_audio() {
         let (folder, items) = songs("tv-music", &["song"]);
-        let tv = Television::start(|action, _| match action {
-            "GetVolume" => Answer::Of("<CurrentVolume>40</CurrentVolume>".into()),
+        let mut level = 40;
+        let tv = Television::start(move |action, _| match action {
+            "GetVolume" => Answer::Of(format!("<CurrentVolume>{level}</CurrentVolume>")),
             "GetMute" => Answer::Of("<CurrentMute>0</CurrentMute>".into()),
+            "Play" => {
+                level = 70;
+                playing(action, "", "")
+            }
             _ => playing(action, "", "0:00:01"),
         })
         .await;
@@ -679,25 +702,10 @@ mod tests {
         let status = published(&session, |status| status.playback.seconds > 0.0).await;
         assert_eq!(status.playback.seconds, 1.0);
         assert_eq!(status.playback.duration, Some(180.0));
-        assert_eq!(status.playback.volume, Some(0.4));
+        assert_eq!(status.playback.volume, Some(0.4), "read before Play");
         assert!(session.receiver_fetches(), "no stream of ours to wait for");
 
-        let handed = tv.asked("SetAVTransportURI").remove(0);
-        let metadata = nd_dlna::upnp::tag_text(&handed, "CurrentURIMetaData").unwrap();
-        for described in [
-            "object.item.audioItem.musicTrack",
-            "http-get:*:audio/wav:DLNA.ORG_OP=01",
-        ] {
-            assert!(metadata.contains(described), "{metadata}");
-        }
-        let served = fetched(&handed).await;
-        assert!(served.starts_with("HTTP/1.1 200"), "{served}");
-        for header in [
-            "Content-Type: audio/wav",
-            "contentFeatures.dlna.org: DLNA.ORG_OP=01",
-        ] {
-            assert!(served.contains(header), "{served}");
-        }
+        check_handed_song(&tv.asked("SetAVTransportURI")[0]).await;
 
         session.stop();
         assert_eq!(finished(&session).await.error, None);

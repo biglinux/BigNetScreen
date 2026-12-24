@@ -244,6 +244,7 @@ async fn serve_until_over(
 
     let deadline = tokio::time::sleep(FIRST_CLIENT_TIMEOUT);
     tokio::pin!(deadline);
+    let mut deadline_checked = false;
 
     // Some TVs fetch only after a slow SetAVTransportURI/Play handshake.
     // Read caps after that fetch, never publish the initial ceiling as fact.
@@ -316,7 +317,10 @@ async fn serve_until_over(
                 handshake.set(hand_over(control, url, server.media()));
             }
 
-            _ = &mut deadline, if !deadline.is_elapsed() => {
+            // Not `is_elapsed`: that holds as soon as the timer fires, even when
+            // another branch is the one taken.
+            _ = &mut deadline, if !deadline_checked => {
+                deadline_checked = true;
                 if !started.load(Ordering::SeqCst) {
                     return Err(NdError::Protocol(format!(
                         "the renderer never fetched the stream within {}s",
@@ -362,7 +366,15 @@ async fn serve_until_over(
                 }
                 Some(pipeline::PipelineEvent::Eos) => {
                     let told_to_play = async {
-                        if handed_over { Ok(()) } else { (&mut handshake).await }
+                        if !handed_over {
+                            (&mut handshake).await?;
+                        }
+                        if !futures::future::FusedFuture::is_terminated(&*telling)
+                            && let Err(err) = (&mut telling).await
+                        {
+                            tracing::warn!(%err, "the renderer did not follow the pause");
+                        }
+                        Ok(())
                     };
                     // A file can end before the hand-over that lets its pause in.
                     if let Some(playback) = playback {
@@ -454,7 +466,7 @@ async fn play_out(
         flushed.store(true, Ordering::SeqCst);
         std::future::pending().await
     };
-    let held = AtomicBool::new(false);
+    let held = AtomicBool::new(paused_here.load(Ordering::SeqCst));
     let shown = async {
         match told_to_play.await {
             Ok(()) => {}
@@ -486,7 +498,8 @@ async fn play_out(
 }
 
 /// Waits until the renderer says it has nothing left to show, and passes the
-/// app's pauses on meanwhile. `held` says that it holds the picture.
+/// app's pauses on meanwhile. `held` says that it holds the picture, or is
+/// being told to.
 async fn until_shown(
     control: &Service,
     file_pipeline: &gst::Pipeline,
@@ -504,6 +517,7 @@ async fn until_shown(
         let whole = flushed.load(Ordering::SeqCst);
         let paused = heading_for_pause(file_pipeline);
         if paused != paused_here.swap(paused, Ordering::SeqCst) {
+            held.store(paused, Ordering::SeqCst);
             let told = if paused {
                 avtransport::pause(control).await
             } else {

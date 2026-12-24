@@ -403,18 +403,43 @@ impl Loaded {
     /// changed here.
     fn choose(&mut self, settings: &Settings) {
         let (before, after) = (self.settings.to_file(), settings.to_file());
-        let kept = |line: &&str| {
-            key_and_value(line)
-                .is_none_or(|(key, _)| value_of(&before, key) == value_of(&after, key))
-        };
+        self.drop_settings(|key| value_of(&before, key) != value_of(&after, key));
+        self.unsaved = true;
+        self.settings = settings.clone();
+    }
+
+    /// Puts the defaults in force. Of the lines not understood, only comments
+    /// and settings that are not among those here stay.
+    fn restore(&mut self) {
+        let defaults = Settings::default();
+        self.choose(&defaults);
+        let known = defaults.to_file();
+        self.drop_settings(|key| value_of(&known, key).is_some());
+    }
+
+    /// Drops the lines not understood whose key is `dropped`.
+    fn drop_settings(&mut self, dropped: impl Fn(&str) -> bool) {
         self.not_understood = self
             .not_understood
             .lines()
-            .filter(kept)
+            .filter(|line| key_and_value(line).is_none_or(|(key, _)| !dropped(key)))
             .map(|line| format!("{line}\n"))
             .collect();
-        self.unsaved = true;
-        self.settings = settings.clone();
+    }
+
+    /// What a save starting now writes. Until it fails, a file that changes is
+    /// its own doing, not another program's edit.
+    fn begin_save(&mut self) -> Self {
+        self.save_failed = false;
+        self.clone()
+    }
+
+    /// Notes that `written` is in the file, whose time is `modified`. Whatever
+    /// differs from it is still to be saved.
+    fn end_save(&mut self, written: &Self, modified: Option<SystemTime>) {
+        self.unsaved =
+            self.settings != written.settings || self.not_understood != written.not_understood;
+        self.modified = modified;
     }
 }
 
@@ -573,8 +598,8 @@ fn unless_unreadable(file: Loaded, in_force: Loaded) -> Loaded {
 /// coalesces a slider's stream of values into one [`persist`] instead of a
 /// write per pixel of movement.
 ///
-/// Settings equal to those in force are to be saved too: restoring the defaults
-/// replaces whatever the file holds.
+/// Settings equal to those in force are to be saved too: the file may hold
+/// others.
 pub fn set_in_memory(settings: &Settings) {
     let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
     let loaded = current.get_or_insert_with(load_current);
@@ -582,7 +607,17 @@ pub fn set_in_memory(settings: &Settings) {
     crate::latency::set(settings.latency);
 }
 
-/// Saves the latest in-memory settings, writing only when some are unsaved.
+/// [`set_in_memory`] with the defaults, which also replace a value of these
+/// settings that was not understood.
+pub fn restore_defaults() {
+    let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
+    let loaded = current.get_or_insert_with(load_current);
+    loaded.restore();
+    crate::latency::set(loaded.settings.latency);
+}
+
+/// Saves the latest in-memory settings, writing only when some are unsaved,
+/// and returns those now saved, as far as this process knows.
 /// Blocking: call off the GUI thread.
 /// Serializing before reading prevents a delayed writer restoring old values.
 ///
@@ -590,11 +625,15 @@ pub fn set_in_memory(settings: &Settings) {
 ///
 /// No configuration directory, a settings file that existed but could not be
 /// read when it was loaded, or the write failing.
-pub fn persist() -> std::io::Result<()> {
+pub fn persist() -> std::io::Result<Settings> {
     static WRITER: Mutex<()> = Mutex::new(());
     let _writer = WRITER.lock().unwrap_or_else(|err| err.into_inner());
     let path = path().ok_or_else(|| std::io::Error::other("no configuration directory"))?;
-    let written = current_loaded();
+    let written = CURRENT
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_or_insert_with(load_current)
+        .begin_save();
     let saved = save(&path, &written);
     if let Some(loaded) = CURRENT
         .write()
@@ -603,11 +642,10 @@ pub fn persist() -> std::io::Result<()> {
     {
         loaded.save_failed = saved.is_err();
         if saved.is_ok() && written.unsaved {
-            loaded.unsaved = loaded.settings != written.settings;
-            loaded.modified = modified(&path);
+            loaded.end_save(&written, modified(&path));
         }
     }
-    saved
+    saved.map(|()| written.settings)
 }
 
 #[cfg(test)]

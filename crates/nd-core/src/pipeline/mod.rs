@@ -576,7 +576,7 @@ mod tests {
         assert!(queue.parent().is_none());
     }
 
-    /// Guards: concurrency: a mixer with an input nothing feeds refuses a seek.
+    /// A mixer with an input nothing feeds refuses a seek.
     #[test]
     fn unfed_sound_leaves_before_preroll() {
         init().unwrap();

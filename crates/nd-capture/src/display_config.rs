@@ -256,8 +256,10 @@ impl LayoutSnapshot {
                 Ok(()) => return Ok(()),
                 Err(err) => last = err.to_string(),
             }
-            tracing::debug!(attempt, %last, "the extra screen was not placed; retrying");
-            tokio::time::sleep(RETRY_DELAY).await;
+            tracing::debug!(attempt, %last, "the extra screen was not placed");
+            if attempt < EXTEND_ATTEMPTS {
+                tokio::time::sleep(RETRY_DELAY).await;
+            }
         }
         Err(NdError::Capture(format!(
             "could not arrange the extra screen: {last}"
@@ -315,8 +317,10 @@ impl LayoutSnapshot {
                 Ok(()) => return Ok(()),
                 Err(err) => {
                     last = err.to_string();
-                    tracing::debug!(attempt, %err, "layout restore rejected; retrying");
-                    tokio::time::sleep(RETRY_DELAY).await;
+                    tracing::debug!(attempt, %err, "layout restore rejected");
+                    if attempt < RESTORE_ATTEMPTS {
+                        tokio::time::sleep(RETRY_DELAY).await;
+                    }
                 }
             }
         }

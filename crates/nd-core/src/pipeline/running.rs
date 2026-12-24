@@ -37,7 +37,7 @@ pub(crate) fn change_state(pipeline: &gst::Pipeline, state: gst::State) -> Resul
 /// Takes `pipeline` to `Null`. `pipewiresrc` holds that for half a minute
 /// when its node was gone at the start: past `STOP_LIMIT` the rest happens
 /// on a thread of its own. The locked state, which has no other meaning
-/// without a parent, tells [`change_state`] that it comes too late.
+/// without a parent, tells `change_state` that it comes too late.
 pub fn stop(pipeline: &gst::Pipeline) {
     pipeline.set_locked_state(true);
     let owned = pipeline.clone();

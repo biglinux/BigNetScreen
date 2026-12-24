@@ -217,7 +217,11 @@ impl Component for SettingsPage {
             SettingsMsg::SetDeviceName(name) => self.settings.device_name = name,
             SettingsMsg::SetPort(port) => self.settings.port = port,
             SettingsMsg::Refresh => {
-                sender.spawn_oneshot_command(|| (settings::refresh(), settings::persist().is_ok()));
+                sender.spawn_oneshot_command(|| {
+                    let refreshed = settings::refresh();
+                    let saved = settings::persist().is_ok_and(|saved| saved == refreshed);
+                    (refreshed, saved)
+                });
                 return;
             }
             SettingsMsg::Reset => {
@@ -241,6 +245,7 @@ impl Component for SettingsPage {
                 return;
             }
             SettingsMsg::ResetConfirmed => {
+                settings::restore_defaults();
                 self.settings = Settings::default();
                 self.show(widgets);
             }
@@ -282,7 +287,7 @@ impl SettingsPage {
         settings::set_in_memory(&self.settings);
         self.pending_write.arm(SAVE_DELAY, move || {
             relm4::spawn(async move {
-                let result = relm4::spawn_blocking(settings::persist)
+                let result = relm4::spawn_blocking(|| settings::persist().map(drop))
                     .await
                     .map_err(|err| err.to_string())
                     .and_then(|result| result.map_err(|err| err.to_string()));

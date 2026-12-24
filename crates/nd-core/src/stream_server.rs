@@ -248,18 +248,19 @@ impl StreamServer {
             // bursts.
             let mut flushed = true;
             for (id, connection) in &lock(&self.attendance).open {
-                match connection.takes_more() {
-                    Ok(true) if took_more.insert(*id) => flushed = false,
-                    Ok(true) => {
-                        if let Err(err) = connection.stream.shutdown(std::net::Shutdown::Write) {
-                            tracing::debug!(%err, "the receiver had already left");
-                        }
-                    }
-                    Ok(false) => {
-                        took_more.remove(id);
-                        flushed = false;
-                    }
-                    Err(err) => tracing::warn!(%err, "could not end a receiver's stream"),
+                // Unknown, the still count decides: a stream left open keeps
+                // the receiver waiting for more.
+                let takes_more = connection.takes_more().unwrap_or_else(|err| {
+                    tracing::warn!(%err, "could not check a receiver's stream");
+                    true
+                });
+                if !takes_more {
+                    took_more.remove(id);
+                    flushed = false;
+                } else if took_more.insert(*id) {
+                    flushed = false;
+                } else if let Err(err) = connection.stream.shutdown(std::net::Shutdown::Write) {
+                    tracing::debug!(%err, "the receiver had already left");
                 }
             }
             if flushed {
@@ -323,6 +324,17 @@ impl StreamServer {
                 return Ok(());
             }
             let admitted = tokio::select! {
+                biased;
+                _ = cancel.changed() => {
+                    tracing::debug!("stream server stopped on request");
+                    return Ok(());
+                }
+                Some(admitted) = admitting.next() => admitted,
+                _ = slow_client.changed() => {
+                    return Err(NdError::Network(
+                        "the receiver stopped reading fast enough; the stream queue limit was reached".into(),
+                    ));
+                }
                 accepted = self.listener.accept(), if admitting.len() < ADMITTED_AT_ONCE => {
                     match accepted {
                         // Another address must not take a place.
@@ -333,16 +345,6 @@ impl StreamServer {
                         Err(err) => http::after_accept_error(&err).await,
                     }
                     continue;
-                }
-                Some(admitted) = admitting.next() => admitted,
-                _ = slow_client.changed() => {
-                    return Err(NdError::Network(
-                        "the receiver stopped reading fast enough; the stream queue limit was reached".into(),
-                    ));
-                }
-                _ = cancel.changed() => {
-                    tracing::debug!("stream server stopped on request");
-                    return Ok(());
                 }
             };
 

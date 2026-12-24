@@ -694,7 +694,7 @@ msgstr "בחר קבצים ואז בחר “שיתוף” באחד המכשירי
 #: crates/nd-gui/src/pages/media/library.rs
 msgid "Select up to {} file at a time."
 msgid_plural "Select up to {} files at a time."
-msgstr[0] "ניתן לבחור עד קובץ {} בכל פעם."
+msgstr[0] "ניתן לבחור עד {} קובץ בכל פעם."
 msgstr[1] "ניתן לבחור עד {} קבצים בכל פעם."
 
 #: crates/nd-gui/src/app/mod.rs
@@ -1017,13 +1017,13 @@ msgstr "השיתוף האחרון נכשל"
 msgid "{folder}: {} file that is not a photo, video or music was left out."
 msgid_plural ""
 "{folder}: {} files that are not photos, videos or music were left out."
-msgstr[0] "{folder}: הושמט קובץ {} שאינו תמונה, סרטון או מוזיקה."
+msgstr[0] "{folder}: הושמט {} קובץ שאינו תמונה, סרטון או מוזיקה."
 msgstr[1] "{folder}: הושמטו {} קבצים שאינם תמונות, סרטונים או מוזיקה."
 
 #: crates/nd-gui/src/pages/media/mod.rs
 msgid "{} file selected"
 msgid_plural "{} files selected"
-msgstr[0] "נבחר קובץ {}"
+msgstr[0] "נבחר {} קובץ"
 msgstr[1] "נבחרו {} קבצים"
 
 #: crates/nd-gui/src/pages/mod.rs

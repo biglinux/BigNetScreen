@@ -64,9 +64,13 @@ fn file_edited_after_failed_save_wins() {
     };
     let untouched = refreshed(in_force(modified(&path)), &path);
     let edited = refreshed(in_force(Some(SystemTime::UNIX_EPOCH)), &path);
+    let mut saving = in_force(Some(SystemTime::UNIX_EPOCH));
+    saving.begin_save();
+    let saved_again = refreshed(saving, &path);
     std::fs::remove_file(&path).unwrap();
     assert_eq!(untouched.settings.device_name, "Mine");
     assert_eq!(edited.settings.device_name, "File");
+    assert_eq!(saved_again.settings.device_name, "Mine");
 }
 
 #[test]
@@ -94,6 +98,35 @@ fn newer_versions_keys_survive_a_save() {
         assert_eq!(text.matches(kept).count(), 1, "{kept}");
     }
     assert!(!text.contains("film_mode"), "{text}");
+}
+
+#[test]
+fn restore_replaces_unclear_values() {
+    let (settings, not_understood) =
+        Settings::from_file("# Mine\nquality = 8k\nvirtual_audio = yes\nfuture_option = 7\n");
+    let mut loaded = Loaded {
+        settings,
+        not_understood,
+        ..Default::default()
+    };
+    loaded.restore();
+    assert_eq!(loaded.settings, Settings::default());
+    assert_eq!(loaded.not_understood, "# Mine\nfuture_option = 7\n");
+}
+
+#[test]
+fn restore_outlasts_an_older_save() {
+    let (settings, not_understood) = Settings::from_file("quality = 8k\n");
+    let mut loaded = Loaded {
+        settings,
+        not_understood,
+        ..Default::default()
+    };
+    let written = loaded.begin_save();
+    loaded.restore();
+    assert_eq!(loaded.settings, written.settings, "it reads as the default");
+    loaded.end_save(&written, None);
+    assert!(loaded.unsaved);
 }
 
 #[test]

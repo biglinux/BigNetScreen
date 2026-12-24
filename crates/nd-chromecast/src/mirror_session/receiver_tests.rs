@@ -263,22 +263,23 @@ async fn mirror_file_from(
     .expect("the file ends the session")
 }
 
-/// [`mirror_file`], and the link it announces.
+/// [`mirror_file`] to its end, and the link it announced.
 async fn announced_file(
     receiver: &TestReceiver,
     path: std::path::PathBuf,
     control: &FilePlaybackControl,
-) -> (Result<()>, nd_core::sink::StreamLink) {
+) -> Result<nd_core::sink::StreamLink> {
     let status = SinkStatus::new();
     let announced = async {
         loop {
             if let Some(link) = status.link() {
-                break link;
+                break Ok(link);
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     };
-    tokio::join!(mirror_file(receiver, path, control, &status), announced)
+    let ((), link) = tokio::try_join!(mirror_file(receiver, path, control, &status), announced)?;
+    Ok(link)
 }
 
 /// The next file follows, though the sound nobody hears has more to play.
@@ -288,10 +289,9 @@ async fn picture_alone_plays_the_film_out() {
     let film = crate::session::tests::test_film("mirror-film", 2, 4);
     let (receiver, _) = local_receiver("mirror-film-receiver", 0).await;
     let control = FilePlaybackControl::default();
-    let (ended, link) = announced_file(&receiver, film.clone(), &control).await;
+    let link = announced_file(&receiver, film.clone(), &control).await;
     std::fs::remove_dir_all(film.parent().unwrap()).unwrap();
-    ended.unwrap();
-    assert!(link.without_sound, "the person is told");
+    assert!(link.unwrap().without_sound, "the person is told");
     assert!(control.played_to_end());
     assert!(control.keeps_timeline(), "a seek goes on in the session");
 }
@@ -315,10 +315,9 @@ async fn silent_film_stays_mirrored() {
     let film = crate::session::tests::test_film("mirror-silent", 1, 0);
     let (receiver, _) = local_receiver("mirror-silent-receiver", 1).await;
     let control = FilePlaybackControl::default();
-    let (ended, link) = announced_file(&receiver, film.clone(), &control).await;
+    let link = announced_file(&receiver, film.clone(), &control).await;
     std::fs::remove_dir_all(film.parent().unwrap()).unwrap();
-    ended.unwrap();
-    assert!(!link.without_sound);
+    assert!(!link.unwrap().without_sound);
 }
 
 /// The television takes a while to answer, and a person may pause meanwhile.
@@ -356,11 +355,11 @@ async fn early_pause_holds_the_film() {
         tokio::time::sleep(Duration::from_millis(500)).await;
         let later = pictures.load(Ordering::Relaxed);
         set_paused(false).await;
-        (held, later)
+        Ok((held, later))
     };
-    let (ended, ((paused, before), later)) = tokio::join!(session, person);
+    let ended = tokio::try_join!(session, person);
     std::fs::remove_dir_all(film.parent().unwrap()).unwrap();
-    ended.unwrap();
+    let ((), ((paused, before), later)) = ended.unwrap();
     assert!(paused);
     assert_eq!(before, later, "pictures went on");
     assert!(control.played_to_end());
@@ -386,11 +385,11 @@ async fn seek_brings_ended_picture_back() {
             .await
             .unwrap()
             .unwrap();
-        before
+        Ok(before)
     };
-    let (ended, before) = tokio::join!(session, person);
+    let ended = tokio::try_join!(session, person);
     std::fs::remove_dir_all(film.parent().unwrap()).unwrap();
-    ended.unwrap();
+    let ((), before) = ended.unwrap();
     assert!(control.played_to_end());
     let shown = pictures.load(Ordering::Relaxed);
     // The film's second of picture, less what the encoder's rate leaves out.
