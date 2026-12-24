@@ -565,7 +565,7 @@ impl MediaSession {
         };
         let waiting = slot.is_some();
         *slot = Some(merge(slot.take(), command.clone()));
-        if waiting {
+        if waiting && !self.commands.is_closed() {
             return Ok(());
         }
         self.commands.try_send(command).map_err(|_| {
