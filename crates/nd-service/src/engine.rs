@@ -497,7 +497,7 @@ impl Engine {
         settings::set_in_memory(&new);
         // Before the rest is applied, which can wait seconds for the sound
         // server while the window saves something else.
-        let persisted = tokio::task::spawn_blocking(settings::persist)
+        let persisted = tokio::task::spawn_blocking(|| settings::persist().map(drop))
             .await
             .map_err(|err| err.to_string())
             .and_then(|result| result.map_err(|err| err.to_string()));

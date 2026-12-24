@@ -105,7 +105,7 @@ impl AppModel {
         }
         let service = self.service.clone();
         sender.oneshot_command(async move {
-            let result = relm4::spawn_blocking(settings::persist)
+            let result = relm4::spawn_blocking(|| settings::persist().map(drop))
                 .await
                 .map_err(|err| err.to_string())
                 .and_then(|result| result.map_err(|err| err.to_string()));

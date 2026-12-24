@@ -608,7 +608,8 @@ pub fn restore_defaults() {
     crate::latency::set(loaded.settings.latency);
 }
 
-/// Saves the latest in-memory settings, writing only when some are unsaved.
+/// Saves the latest in-memory settings, writing only when some are unsaved,
+/// and returns those the file then holds.
 /// Blocking: call off the GUI thread.
 /// Serializing before reading prevents a delayed writer restoring old values.
 ///
@@ -616,7 +617,7 @@ pub fn restore_defaults() {
 ///
 /// No configuration directory, a settings file that existed but could not be
 /// read when it was loaded, or the write failing.
-pub fn persist() -> std::io::Result<()> {
+pub fn persist() -> std::io::Result<Settings> {
     static WRITER: Mutex<()> = Mutex::new(());
     let _writer = WRITER.lock().unwrap_or_else(|err| err.into_inner());
     let path = path().ok_or_else(|| std::io::Error::other("no configuration directory"))?;
@@ -637,7 +638,7 @@ pub fn persist() -> std::io::Result<()> {
             loaded.modified = modified(&path);
         }
     }
-    saved
+    saved.map(|()| written.settings)
 }
 
 #[cfg(test)]
