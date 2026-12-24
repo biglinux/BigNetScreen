@@ -227,7 +227,7 @@ impl WfdSession<'_> {
                 Next::End => return Ok(()),
                 Next::KeyFrame => self.force_key_frame(),
                 Next::Stream(format, port) => {
-                    tracing::info!(sink = %self.cfg.sink_ip, port, "PLAY — starting the stream");
+                    tracing::info!(sink = %self.cfg.sink_ip, port, "PLAY: starting the stream");
                     let monitored = start_pipeline(self.cfg, format, port, self.status).await?;
                     self.playing = Some(pipeline::PipelineGuard::new(monitored.pipeline));
                     self.pipeline_events = Some(monitored.events);
