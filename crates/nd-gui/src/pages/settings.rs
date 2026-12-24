@@ -241,6 +241,7 @@ impl Component for SettingsPage {
                 return;
             }
             SettingsMsg::ResetConfirmed => {
+                settings::restore_defaults();
                 self.settings = Settings::default();
                 self.show(widgets);
             }

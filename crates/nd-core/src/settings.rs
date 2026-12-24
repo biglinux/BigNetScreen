@@ -403,18 +403,28 @@ impl Loaded {
     /// changed here.
     fn choose(&mut self, settings: &Settings) {
         let (before, after) = (self.settings.to_file(), settings.to_file());
-        let kept = |line: &&str| {
-            key_and_value(line)
-                .is_none_or(|(key, _)| value_of(&before, key) == value_of(&after, key))
-        };
+        self.drop_settings(|key| value_of(&before, key) != value_of(&after, key));
+        self.unsaved = true;
+        self.settings = settings.clone();
+    }
+
+    /// Puts the defaults in force. Of the lines not understood, only comments
+    /// and settings that are not among those here stay.
+    fn restore(&mut self) {
+        let defaults = Settings::default();
+        self.choose(&defaults);
+        let known = defaults.to_file();
+        self.drop_settings(|key| value_of(&known, key).is_some());
+    }
+
+    /// Drops the lines not understood whose key is `dropped`.
+    fn drop_settings(&mut self, dropped: impl Fn(&str) -> bool) {
         self.not_understood = self
             .not_understood
             .lines()
-            .filter(kept)
+            .filter(|line| key_and_value(line).is_none_or(|(key, _)| !dropped(key)))
             .map(|line| format!("{line}\n"))
             .collect();
-        self.unsaved = true;
-        self.settings = settings.clone();
     }
 
     /// What a save starting now writes. Until it fails, a file that changes is
@@ -580,13 +590,22 @@ fn unless_unreadable(file: Loaded, in_force: Loaded) -> Loaded {
 /// coalesces a slider's stream of values into one [`persist`] instead of a
 /// write per pixel of movement.
 ///
-/// Settings equal to those in force are to be saved too: restoring the defaults
-/// replaces whatever the file holds.
+/// Settings equal to those in force are to be saved too: the file may hold
+/// others.
 pub fn set_in_memory(settings: &Settings) {
     let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
     let loaded = current.get_or_insert_with(load_current);
     loaded.choose(settings);
     crate::latency::set(settings.latency);
+}
+
+/// [`set_in_memory`] with the defaults, which also replace a value of these
+/// settings that was not understood.
+pub fn restore_defaults() {
+    let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
+    let loaded = current.get_or_insert_with(load_current);
+    loaded.restore();
+    crate::latency::set(loaded.settings.latency);
 }
 
 /// Saves the latest in-memory settings, writing only when some are unsaved.

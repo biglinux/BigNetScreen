@@ -101,6 +101,20 @@ fn newer_versions_keys_survive_a_save() {
 }
 
 #[test]
+fn restore_replaces_unclear_values() {
+    let (settings, not_understood) =
+        Settings::from_file("# Mine\nquality = 8k\nvirtual_audio = yes\nfuture_option = 7\n");
+    let mut loaded = Loaded {
+        settings,
+        not_understood,
+        ..Default::default()
+    };
+    loaded.restore();
+    assert_eq!(loaded.settings, Settings::default());
+    assert_eq!(loaded.not_understood, "# Mine\nfuture_option = 7\n");
+}
+
+#[test]
 fn unclear_sound_choice_sends_less() {
     for (text, sound) in [
         ("system_audio = off", (false, false)),

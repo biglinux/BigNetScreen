@@ -17,7 +17,9 @@ value belongs to the value. A number outside the range of `fps`, `mic_volume`,
 `custom_width` or `custom_height` becomes the nearest one allowed. An unknown key or
 a value that does not parse, a negative number included, keeps the default, so a typo
 never stops the application; `system_audio` becomes `false` and `virtual_audio`
-`true` instead, which send less sound. The window keeps such a line, and your comments, until you change that setting. A file that
+`true` instead, which send less sound. The window keeps such a
+line until you change that setting or restore the defaults, and always keeps your
+comments. A file that
 exists but cannot be read is left untouched: the settings read before stay in force,
 or the defaults when there were none, and the window saves nothing until it comes to
 the front with the file readable again. With no settings read before, sharing is
