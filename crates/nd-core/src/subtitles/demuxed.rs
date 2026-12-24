@@ -5,8 +5,8 @@
 use gst::prelude::*;
 use gstreamer as gst;
 
-use super::Container;
-use super::cues::{Cue, MAX_CUES, ass_text, plain_text};
+use super::cues::{Cue, Lines, MAX_CUES, ass_text, plain_text};
+use super::{Container, MAX_SUBTITLE_BYTES};
 
 /// The lines of the `place`-th subtitle track of a Matroska or MP4 file.
 /// Blocking: it reads the whole file.
@@ -86,7 +86,7 @@ pub(super) fn demuxed_cues(
         .pipeline()
         .set_state(gst::State::Playing)
         .map_err(|err| gst_error(&err))?;
-    let mut cues = Vec::new();
+    let mut cues = Lines::default();
     let bus = guard
         .pipeline()
         .bus()
@@ -96,14 +96,8 @@ pub(super) fn demuxed_cues(
             "try-pull-sample",
             &[&gst::ClockTime::from_mseconds(500)],
         );
-        if let Some(message) = bus.pop_filtered(&[gst::MessageType::Error])
-            && let gst::MessageView::Error(error) = message.view()
-        {
-            return Err(crate::NdError::Gst(format!(
-                "{}: {}",
-                path.display(),
-                error.error()
-            )));
+        if let Some((error, _)) = crate::pipeline::file_error(&bus, path) {
+            return Err(error);
         }
         let Some(sample) = sample else {
             if lines.property::<bool>("eos") {
@@ -114,7 +108,15 @@ pub(super) fn demuxed_cues(
         let (Some(buffer), Some(caps)) = (sample.buffer(), sample.caps()) else {
             continue;
         };
-        let (Some(start), Ok(map)) = (buffer.pts(), buffer.map_readable()) else {
+        let (Some(pts), Ok(map)) = (buffer.pts(), buffer.map_readable()) else {
+            continue;
+        };
+        // Matroska's timestamps are the ones its index gives.
+        let segment = sample
+            .segment()
+            .filter(|_| matches!(container, Container::Mp4))
+            .and_then(|segment| segment.downcast_ref::<gst::ClockTime>());
+        let Some((start, end)) = shown(segment, pts, buffer.duration()) else {
             continue;
         };
         let text = String::from_utf8_lossy(&map);
@@ -126,21 +128,37 @@ pub(super) fn demuxed_cues(
             }
             _ => plain_text(&text),
         };
-        cues.push(Cue {
+        let taken = cues.push(Cue {
             start: start.nseconds(),
-            end: buffer
-                .duration()
-                .map(|duration| start.nseconds().saturating_add(duration.nseconds())),
+            end: end.map(gst::ClockTime::nseconds),
             text,
         });
-        if cues.len() > MAX_CUES {
+        if taken.is_none() {
             return Err(crate::NdError::Unsupported(format!(
-                "{}: over {MAX_CUES} subtitle lines",
+                "{}: over {MAX_CUES} subtitle lines or {MAX_SUBTITLE_BYTES} bytes",
                 path.display()
             )));
         }
     }
-    Ok(cues)
+    Ok(cues.into_cues())
+}
+
+/// When a line at `pts` shows, or `None` when its `segment` leaves it out: an
+/// MP4 edit list moves and cuts a track's lines through its segments.
+fn shown(
+    segment: Option<&gst::FormattedSegment<gst::ClockTime>>,
+    pts: gst::ClockTime,
+    duration: Option<gst::ClockTime>,
+) -> Option<(gst::ClockTime, Option<gst::ClockTime>)> {
+    let end = duration.map(|duration| pts.saturating_add(duration));
+    let Some(segment) = segment else {
+        return Some((pts, end));
+    };
+    let (start, cut) = segment.clip(pts, end)?;
+    Some((
+        segment.to_stream_time(start?)?,
+        end.and(cut).and_then(|end| segment.to_stream_time(end)),
+    ))
 }
 
 /// Pango markup's text with its entities read back; the tags stay for
@@ -151,4 +169,28 @@ fn unescape_markup(text: &str) -> String {
         .replace("&quot;", "\"")
         .replace("&apos;", "'")
         .replace("&amp;", "&")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ISO/IEC 14496-12, 8.6.6: an edit with a media time of 1.5 s plays the
+    /// track from there.
+    #[test]
+    fn edited_line_is_moved_and_cut() {
+        gst::init().unwrap();
+        let time = gst::ClockTime::from_mseconds;
+        let mut segment = gst::FormattedSegment::<gst::ClockTime>::new();
+        segment.set_start(time(1500));
+        segment.set_time(time(0));
+        let line = |pts, duration: Option<u64>| {
+            shown(Some(&segment), time(pts), duration.map(time))
+                .map(|(start, end)| (start.mseconds(), end.map(gst::ClockTime::mseconds)))
+        };
+        assert_eq!(line(0, Some(1000)), None);
+        assert_eq!(line(1000, Some(1500)), Some((0, Some(1000))));
+        assert_eq!(line(4000, Some(1000)), Some((2500, Some(3500))));
+        assert_eq!(line(4000, None), Some((2500, None)));
+    }
 }

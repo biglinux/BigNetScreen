@@ -28,7 +28,7 @@ pub fn set_encoder_bitrate(pipeline: &gst::Pipeline, encoder: H264Encoder, kbps:
             true
         }
         H264Encoder::OpenH264 => {
-            element.set_property_from_str("bitrate", &(kbps as u64 * 1000).to_string());
+            element.set_property_from_str("bitrate", &(u64::from(kbps) * 1000).to_string());
             true
         }
         H264Encoder::V4l2H264 => false,
@@ -254,7 +254,7 @@ impl H264Encoder {
                 "v4l2h264enc name=enc extra-controls=\"controls,h264_profile={v4l2_profile},\
                  h264_i_frame_period={gop},video_bitrate={bps},\
                  repeat_sequence_header=1\"",
-                bps = kbps as u64 * 1000,
+                bps = u64::from(kbps) * 1000,
                 v4l2_profile = match cfg.profile {
                     // V4L2_MPEG_VIDEO_H264_PROFILE_BASELINE and _HIGH.
                     H264Profile::ConstrainedBaseline => 0,
@@ -267,8 +267,8 @@ impl H264Encoder {
                  complexity=low scene-change-detection=false \
                  enable-frame-skip=true multi-thread=0 \
                  gop-size={gop} bitrate={bps} max-bitrate={maxbps}",
-                bps = kbps as u64 * 1000,
-                maxbps = kbps as u64 * 1200,
+                bps = u64::from(kbps) * 1000,
+                maxbps = u64::from(kbps) * 1200,
             ),
         }
     }

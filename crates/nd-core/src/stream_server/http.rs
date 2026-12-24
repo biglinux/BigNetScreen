@@ -117,7 +117,7 @@ pub(super) fn response_headers(verdict: Verdict, media: MediaType) -> String {
 ///
 /// Public so file serving rejects exactly what this server rejects.
 pub fn request_line(request: &str) -> Option<(&str, &str)> {
-    if !request.is_ascii() || request.len() > MAX_REQUEST_BYTES {
+    if request.len() > MAX_REQUEST_BYTES {
         return None;
     }
     let mut lines = request.strip_suffix("\r\n\r\n")?.split("\r\n");
@@ -127,7 +127,7 @@ pub fn request_line(request: &str) -> Option<(&str, &str)> {
         || method.is_empty()
         || !method.bytes().all(token_char)
         || !target.starts_with('/')
-        || target.bytes().any(|b| b <= 32 || b == 127)
+        || target.bytes().any(|b| b <= 32 || b >= 127)
         || !matches!(version, "HTTP/1.0" | "HTTP/1.1")
     {
         return None;
@@ -172,6 +172,11 @@ fn token_char(b: u8) -> bool {
 
 /// Reads one request head, at most `MAX_REQUEST_BYTES`, within one deadline
 /// for the whole request so a client trickling bytes cannot hold the reader.
+///
+/// # Errors
+///
+/// [`NdError::Network`] when the head is late, cut short or too large, and
+/// [`NdError::Protocol`] when it is not HTTP.
 pub async fn read_request<R: AsyncRead + Unpin>(stream: &mut R) -> Result<String> {
     read_request_with_timeout(stream, REQUEST_TIMEOUT).await
 }
@@ -200,8 +205,9 @@ async fn read_request_with_timeout<R: AsyncRead + Unpin>(
             break;
         }
     }
-    let request = String::from_utf8(buffer)
-        .map_err(|_| NdError::Protocol("invalid HTTP header encoding".into()))?;
+    // Bytes that are not UTF-8 stay non-ASCII, which `request_line` takes only
+    // in a header's value (RFC 9110, 5.5).
+    let request = String::from_utf8_lossy_owned(buffer);
     if request_line(&request).is_none() {
         return Err(NdError::Protocol("malformed HTTP request".into()));
     }
@@ -212,6 +218,10 @@ async fn read_request_with_timeout<R: AsyncRead + Unpin>(
 ///
 /// After a timeout the connection is dropped, never retried on a partially
 /// written response.
+///
+/// # Errors
+///
+/// [`NdError::Network`] when the peer stops reading or the connection fails.
 pub async fn write_bounded(stream: &mut TcpStream, bytes: &[u8]) -> Result<()> {
     tokio::time::timeout(Duration::from_secs(5), stream.write_all(bytes))
         .await
@@ -348,6 +358,17 @@ mod tests {
             "GET /secret HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\n\r\n",
             "GET /secret HTTP/1.1\r\nHost: a\r\n folded: bad\r\n\r\n",
             "GET /secret HTTP/1.1\r\nHost: a\r\nX: \0\r\n\r\n",
+            "GET /secret HTTP/1.1\r\nHost: a\r\nRange: bytes=0-\r\nRange: bytes=1-\r\n\r\n",
+            "GET /secret HTTP/1.1 extra\r\nHost: a\r\n\r\n",
+            "GET /secret HTTP/2.0\r\nHost: a\r\n\r\n",
+            "G(T /secret HTTP/1.1\r\nHost: a\r\n\r\n",
+            "GET http://a/secret HTTP/1.1\r\nHost: a\r\n\r\n",
+            "GET /sec\tret HTTP/1.1\r\nHost: a\r\n\r\n",
+            "GET /secr\u{e9}t HTTP/1.1\r\nHost: a\r\n\r\n",
+            &format!(
+                "GET /secret HTTP/1.1\r\nHost: a\r\nX: {}\r\n\r\n",
+                "x".repeat(MAX_REQUEST_BYTES)
+            ),
         ] {
             assert!(request_line(raw).is_none(), "accepted {raw:?}");
         }
@@ -361,7 +382,8 @@ mod tests {
     async fn header_reader_rejects_bad_input() {
         for bytes in [
             b"GET /secret HTTP/1.1\r\nHost: a\r\n".to_vec(),
-            b"GET /secret HTTP/1.1\r\nHost: \xff\r\n\r\n".to_vec(),
+            b"GET /secr\xe9t HTTP/1.1\r\nHost: a\r\n\r\n".to_vec(),
+            b"GET /secret HTTP/1.1\r\nHost: a\r\nX-\xe3: b\r\n\r\n".to_vec(),
             format!(
                 "GET /secret HTTP/1.1\r\nHost: a\r\nX: {}\r\n\r\n",
                 "x".repeat(MAX_REQUEST_BYTES)
@@ -369,6 +391,21 @@ mod tests {
             .into_bytes(),
         ] {
             assert!(read_request(&mut bytes.as_slice()).await.is_err());
+        }
+    }
+
+    /// A television may send its name, in Latin-1 as in UTF-8.
+    #[tokio::test]
+    async fn header_value_takes_any_text() {
+        for name in [b"S\xe3o".as_slice(), "S\u{e3}o".as_bytes()] {
+            let request = [
+                b"GET /secret HTTP/1.1\r\nHost: a\r\nX-Name: ",
+                name,
+                b"\r\n\r\n",
+            ]
+            .concat();
+            let request = read_request(&mut request.as_slice()).await.unwrap();
+            assert_eq!(request_line(&request), Some(("GET", "/secret")));
         }
     }
 

@@ -24,6 +24,9 @@ pub struct Renderer {
 }
 
 impl Renderer {
+    /// # Errors
+    ///
+    /// [`NdError::Protocol`] when the AVTransport control address is unusable.
     pub fn new(renderer: &UpnpRenderer) -> Result<Self> {
         let service = |service: &UpnpService, name| {
             Service::from_parts(&service.control_url, &service.service_type, name)
@@ -45,6 +48,10 @@ impl Renderer {
 
     /// The formats the renderer lists as ones it plays. Empty when it does
     /// not say: that is no answer, not "nothing".
+    ///
+    /// # Errors
+    ///
+    /// The renderer was not reached or refused the question.
     pub async fn accepted_formats(&self) -> Result<Vec<Accepted>> {
         let Some(control) = &self.connection_manager else {
             return Ok(Vec::new());
@@ -69,6 +76,10 @@ impl Renderer {
         Some((level, mute))
     }
 
+    /// # Errors
+    ///
+    /// The renderer has no volume control, was not reached or refused the
+    /// level.
     pub async fn set_volume(&self, level: f64) -> Result<()> {
         let control = self.rendering_control()?;
         let arguments = format!(
@@ -79,6 +90,10 @@ impl Renderer {
         Ok(())
     }
 
+    /// # Errors
+    ///
+    /// The renderer has no volume control, was not reached or refused the
+    /// change.
     pub async fn set_mute(&self, muted: bool) -> Result<()> {
         let control = self.rendering_control()?;
         let arguments = format!(

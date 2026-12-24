@@ -2,7 +2,7 @@
 
 use std::process::Command;
 
-fn status(program: &str, args: &[&str]) -> i32 {
+fn status<S: AsRef<std::ffi::OsStr>>(program: &str, args: &[S]) -> i32 {
     Command::new(program)
         .args(args)
         // No session bus: a command that reaches it fails as an unreachable
@@ -30,6 +30,42 @@ fn client_exit_statuses() {
     assert_eq!(status(ctl, &["media", "seek-to", "-3"]), 2);
     assert_eq!(status(ctl, &["cast", "tv", "bogus"]), 2);
     assert_eq!(status(ctl, &["list"]), 1);
+}
+
+/// Words a command would ignore are refused, and a help request anywhere is
+/// answered: `stop --help` must not end somebody's share.
+#[test]
+fn stray_words_run_nothing() {
+    let ctl = env!("CARGO_BIN_EXE_bignetscreenctl");
+    for line in [
+        &["stop", "now"][..],
+        &["restart", "now"],
+        &["list", "all"],
+        &["discovery", "on", "off"],
+        &["cast", "tv", "screen", "extra"],
+    ] {
+        assert_eq!(status(ctl, line), 2, "{line:?}");
+    }
+    assert_eq!(status(ctl, &["stop", "--help"]), 0);
+    assert_eq!(status(ctl, &["cast", "tv", "-h"]), 0);
+    assert_eq!(status(ctl, &["--version"]), 0);
+}
+
+#[test]
+fn odd_arguments_and_pipes_end_quietly() {
+    use std::os::unix::ffi::OsStrExt;
+    let ctl = env!("CARGO_BIN_EXE_bignetscreenctl");
+    let name = std::ffi::OsStr::from_bytes(b"film-\xff.mkv");
+    assert_eq!(status(ctl, &["send".as_ref(), "tv".as_ref(), name]), 2);
+    // `| true`: the read end is closed before the usage is written.
+    let (reader, writer) = std::io::pipe().expect("a pipe opens");
+    drop(reader);
+    let piped = Command::new(ctl)
+        .arg("help")
+        .stdout(writer)
+        .status()
+        .expect("the program runs");
+    assert_eq!(piped.code(), Some(0));
 }
 
 #[test]

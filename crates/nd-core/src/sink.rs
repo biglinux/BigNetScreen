@@ -137,8 +137,8 @@ pub struct StreamLink {
     pub endpoint: Option<SocketAddr>,
     /// How many receivers are pulling the stream, when the protocol can tell.
     ///
-    /// Only NDI publishes to whoever asks, so only NDI knows this. `None` on
-    /// the point-to-point protocols, where "streaming" already means one
+    /// NDI and the browser page serve whoever asks, so they know this. `None`
+    /// on the point-to-point protocols, where "streaming" already means one
     /// receiver is on the other end.
     pub receivers: Option<u32>,
 }
@@ -213,7 +213,7 @@ impl SinkStatus {
 
     /// Updates how many receivers are connected, once the session is running.
     ///
-    /// Quiet unless the number changes: the poll behind it runs every second.
+    /// Quiet unless the number changes: NDI polls it every second.
     pub fn set_receivers(&self, receivers: u32) {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(link) = guard.link.as_mut()

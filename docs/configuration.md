@@ -12,14 +12,16 @@ window writes it whenever a control changes; it can also be edited by hand. The
 window and the service read it when they start, so a hand edit takes effect the next
 time both start.
 
-Each line is `key = value`; `#` starts a comment. An unknown key or a value that does
+Each line is `key = value`. A line starting with `#` is a comment; a `#` after a
+value belongs to the value. A number outside the range of `fps`, `mic_volume`,
+`custom_width` or `custom_height` becomes the nearest one allowed. An unknown key or a value that does
 not parse keeps the default, so a typo never stops the application. A file that
 exists but cannot be read is left untouched: the session runs on defaults, and saving
 is refused until the file is readable again.
 
 | Key | Values | Default | Meaning |
 | --- | --- | --- | --- |
-| `protocol` | `auto`, `miracast`, `cast` | `auto` | Which transport to prefer when a receiver offers several. |
+| `protocol` | `auto`, `miracast`, `cast` | `auto` | Which receivers to look for: all, only Miracast, or only those on the local network (Chromecast, DLNA, AirPlay). |
 | `quality` | `max` (2160p), `ultra` (1440p), `high` (1080p), `medium` (720p), `low` (480p), `900p`, `800p`, `1200p`, `1600p`, `ultrawide` (3440x1440), `custom` | `high` | The largest picture sent. The receiver and encoder may lower it. |
 | `custom_width`, `custom_height` | 160 to 7680, rounded down to even | 1920, 1080 | The size used by `quality = custom`. |
 | `fps` | 1 to 60 | 30 | Frames per second asked of the encoder. |
@@ -47,14 +49,14 @@ values and names can change between versions.
 | Variable | Effect |
 | --- | --- |
 | `BIGNETSCREEN_FPS_LOG=1` | Log each second the frame rate arriving from the compositor and leaving the encoder. |
-| `BIGNETSCREEN_LATENCY=1` | Log every five seconds how old frames are at each pipeline stage, on this computer only. |
+| `BIGNETSCREEN_LATENCY` | Set to anything: log every five seconds how old frames are at each pipeline stage, on this computer only. |
 | `BIGNETSCREEN_ENCODER` | Use this H.264 encoder element (for example `vah264enc`, `x264enc`) when installed, overriding the driver rules and the hardware setting. |
-| `BIGNETSCREEN_GPU_PATH=1` | Keep frames on the graphics card between capture and encoder (DMA-BUF and GL). Fails to start where that interop is missing. |
+| `BIGNETSCREEN_GPU_PATH=1` | Cast mirroring: keep frames on the graphics card between capture and encoder (DMA-BUF and GL). Acts only with the `nvh264enc` encoder and a screen no larger than the picture sent. Fails to start where that interop is missing. |
 | `BIGNETSCREEN_CAPTURE` | `portal` or `mutter`: force the capture backend of the window's casts. Casts from other programs always use the portal. |
 | `BIGNETSCREEN_CAPTURE_KEEPALIVE_MS` | Milliseconds between repeated frames when the compositor sends no damage (1 to 5000, default 33). |
-| `BIGNETSCREEN_AUDIO_BUFFER_MS` | The audio capture buffer in milliseconds (default 40). |
+| `BIGNETSCREEN_AUDIO_BUFFER_MS` | The audio capture buffer in milliseconds (5 to 500, default 40). |
 | `BIGNETSCREEN_PIPELINE_LATENCY_MS` | The pipeline latency in milliseconds, replacing the profile's. |
-| `BIGNETSCREEN_GOP` | Frames between key frames. |
+| `BIGNETSCREEN_GOP` | Frames between key frames, at least 1. Without it: one second of frames, ten for Miracast, and no fixed distance in Cast mirroring. |
 | `BIGNETSCREEN_RTP_SYNC=1` | Miracast: pace RTP output to the clock, as the film profile does. |
 | `BIGNETSCREEN_CAST_BITRATE_KBPS` | Cast mirroring: the video bitrate, still bounded by the pacer. |
 | `BIGNETSCREEN_CAST_TARGET_DELAY_MS` | Cast mirroring: the receiver's playout delay (0 to 1000), fixed for the whole session, which stops the low-latency profile from moving it. Current receivers end a session offered 0. |
@@ -62,10 +64,10 @@ values and names can change between versions.
 | `BIGNETSCREEN_CC_SYNC_METHOD` | Cast HTTP: the stream's sync method (default `next-keyframe`). |
 | `BIGNETSCREEN_CC_LAG_TARGET` | Cast HTTP: the starting lag target in seconds (default 0.9). |
 | `BIGNETSCREEN_CC_DRAIN_RATE` | Cast HTTP: the playback rate used to drain lag (default 1.2). |
-| `BIGNETSCREEN_CC_NO_DRAIN` | Cast HTTP: never speed playback up to drain lag. |
-| `NETWORK_DISPLAYS_DUMMY` | List a fake receiver, for testing the interface without one. |
+| `BIGNETSCREEN_CC_NO_DRAIN` | Set to anything: Cast HTTP never speeds playback up to drain lag. |
+| `NETWORK_DISPLAYS_DUMMY` | Set to anything: list two fake receivers, for testing the interface without a real one. |
 
-`BIGNETSCREEN_LOCALEDIR` points the window at uncompiled translations from a
-checkout (`make run` sets it). `BIGNETSCREEN_LAYOUT_DIR`, `BIGNETSCREEN_LEAK_CYCLES`
+`BIGNETSCREEN_LOCALEDIR` points the window at compiled translations that are not
+installed (`make run` builds them in the checkout and sets it). `BIGNETSCREEN_LAYOUT_DIR`, `BIGNETSCREEN_LEAK_CYCLES`
 and `BIGNETSCREEN_MEDIA_TEST_SNAPSHOT` are read only by tests; the first two are
 described in [testing](testing.md).

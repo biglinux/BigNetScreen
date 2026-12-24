@@ -571,7 +571,11 @@ mod tests {
     #[test]
     fn lag_meter_detects_a_stall() {
         let mut meter = LagMeter::new();
-        meter.start(std::time::Instant::now() - Duration::from_secs(10));
+        meter.start(
+            std::time::Instant::now()
+                .checked_sub(Duration::from_secs(10))
+                .unwrap(),
+        );
         // First sample: with no earlier reference, there is no stall.
         meter.observe(&json!({"status": [{"currentTime": 8.0}]}));
         assert!(!meter.stalled);
@@ -586,7 +590,11 @@ mod tests {
     #[test]
     fn lag_samples_stay_bounded() {
         let mut meter = LagMeter::new();
-        meter.start(std::time::Instant::now() - Duration::from_secs(10));
+        meter.start(
+            std::time::Instant::now()
+                .checked_sub(Duration::from_secs(10))
+                .unwrap(),
+        );
         for _ in 0..MAX_LAG_SAMPLES * 3 {
             meter.observe(&json!({"status": [{"currentTime": 8.0}]}));
         }

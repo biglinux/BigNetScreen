@@ -399,19 +399,15 @@ impl Component for MediaPage {
                     return;
                 }
                 self.inspection_generation += 1;
-                sender
-                    .output(MediaOutput::Send(self.chosen.clone(), target))
-                    .ok();
+                let _ = sender.output(MediaOutput::Send(self.chosen.clone(), target));
             }
             MediaMsg::Cancel => {
-                sender.output(MediaOutput::Cancel).ok();
+                let _ = sender.output(MediaOutput::Cancel);
             }
             MediaMsg::Remove(path) => {
                 self.chosen.retain(|file| file.path != path);
                 if self.playing() {
-                    sender
-                        .output(MediaOutput::Control(MediaCommand::Remove(path)))
-                        .ok();
+                    let _ = sender.output(MediaOutput::Control(MediaCommand::Remove(path)));
                 }
             }
             MediaMsg::Clear => {
@@ -419,12 +415,12 @@ impl Component for MediaPage {
                 self.chosen.clear();
                 self.refused.clear();
                 if self.playing() {
-                    sender.output(MediaOutput::Cancel).ok();
+                    let _ = sender.output(MediaOutput::Cancel);
                 }
             }
             MediaMsg::Control(command) => {
                 if self.playing() {
-                    sender.output(MediaOutput::Control(command)).ok();
+                    let _ = sender.output(MediaOutput::Control(command));
                 }
             }
             MediaMsg::Status(status) => {
@@ -452,7 +448,7 @@ impl MediaPage {
         let chosen = !self.chosen.is_empty();
         if chosen != self.announced_chosen {
             self.announced_chosen = chosen;
-            sender.output(MediaOutput::Chosen(chosen)).ok();
+            let _ = sender.output(MediaOutput::Chosen(chosen));
         }
         for (index, file) in self.listed.iter().enumerate() {
             let selected = self.chosen.iter().any(|chosen| chosen.path == file.path);
@@ -671,7 +667,7 @@ mod tests {
             Some("/tmp/Video & friends.mp4"),
             "a plain-text row shows the path as written"
         );
-        page.emit(MediaMsg::Scanned(0, vec![second.clone()]));
+        page.emit(MediaMsg::Scanned(0, vec![second]));
         flush();
         assert_eq!(
             page.model().chosen.len(),

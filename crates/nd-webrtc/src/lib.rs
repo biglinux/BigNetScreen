@@ -94,7 +94,7 @@ fn apply_encoder_policy(driver: GpuDriver) {
 /// for the adaptive controller to climb when the network allows and a floor
 /// below which the picture would stop being a screen.
 fn bitrates(size: (u32, u32), fps: u32) -> (u32, u32, u32) {
-    let pixels_per_second = size.0 as u64 * size.1 as u64 * fps.max(1) as u64;
+    let pixels_per_second = u64::from(size.0) * u64::from(size.1) * u64::from(fps.max(1));
     let start = (pixels_per_second * 8 / 100).clamp(1_000_000, 20_000_000) as u32;
     let max = (start * 2).min(30_000_000);
     let min = 800_000;
@@ -262,6 +262,12 @@ impl Session {
     }
 
     /// Starts publishing `video` (and `audio`, if any) at `size` and `fps`.
+    ///
+    /// # Errors
+    ///
+    /// [`NdError::Unsupported`] when a plugin is missing, [`NdError::Network`]
+    /// when this computer has no address or port to serve on, and
+    /// [`NdError::Gst`] when the pipeline does not start.
     pub async fn start(
         video: &pipeline::VideoSource,
         audio: Option<pipeline::AudioSource>,

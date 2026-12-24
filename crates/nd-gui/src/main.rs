@@ -10,6 +10,8 @@ mod i18n;
 mod ndi_setup;
 mod pages;
 
+use std::process::ExitCode;
+
 use app::AppModel;
 use relm4::RelmApp;
 
@@ -19,26 +21,33 @@ static STARTED: std::sync::LazyLock<std::time::Instant> =
 
 pub const APP_VERSION: &str = nd_service::VERSION;
 
-fn main() {
-    // These diagnostics must work without a display, portal or media plugins.
-    if std::env::args_os().len() == 2 {
-        match std::env::args_os()
-            .nth(1)
-            .as_deref()
-            .and_then(std::ffi::OsStr::to_str)
-        {
-            Some("--version") | Some("-V") => {
+const USAGE: &str = "\
+BigNetScreen: share a Linux screen with network receivers.
+
+Usage: bignetscreen [--version | --help]
+
+Without arguments, opens the graphical application.";
+
+fn main() -> ExitCode {
+    // These answers must work without a display, portal or media plugins.
+    if let Some(argument) = std::env::args_os().nth(1) {
+        return match argument.to_str() {
+            Some("--version" | "-V") => {
                 println!("BigNetScreen {APP_VERSION}");
-                return;
+                ExitCode::SUCCESS
             }
-            Some("--help") | Some("-h") => {
-                println!(
-                    "BigNetScreen — share a Linux screen with network receivers.\n\nUsage: bignetscreen [--version | --help]\n\nWithout arguments, opens the graphical application."
+            Some("--help" | "-h") => {
+                println!("{USAGE}");
+                ExitCode::SUCCESS
+            }
+            _ => {
+                eprintln!(
+                    "bignetscreen: unknown argument `{}`\n\n{USAGE}",
+                    argument.to_string_lossy().escape_debug()
                 );
-                return;
+                ExitCode::from(2)
             }
-            _ => {}
-        }
+        };
     }
     std::sync::LazyLock::force(&STARTED);
     tracing_subscriber::fmt()
@@ -77,4 +86,5 @@ fn main() {
     );
     big_gtk_kit::install();
     app.run::<AppModel>(());
+    ExitCode::SUCCESS
 }

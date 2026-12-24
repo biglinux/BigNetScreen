@@ -503,7 +503,7 @@ mod tests {
             let cpu = cpu_seconds() - cpu_before;
             eprintln!(
                 "{label:<28} frames={frames} wall={wall:.2}s cpu={cpu:.2}s cpu/frame={:.2}ms",
-                cpu * 1000.0 / frames as f64
+                cpu * 1000.0 / f64::from(frames)
             );
         }
         assert!(available());

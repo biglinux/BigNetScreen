@@ -45,7 +45,11 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Invocation, String> {
 const IDLE_GRACE: Duration = Duration::from_secs(180);
 
 fn main() -> ExitCode {
-    let foreground = match parse(std::env::args().skip(1)) {
+    let foreground = match parse(
+        std::env::args_os()
+            .skip(1)
+            .map(|arg| arg.to_string_lossy().into_owned()),
+    ) {
         Ok(Invocation::Serve { foreground }) => foreground,
         Ok(Invocation::Help) => {
             println!("{USAGE}");

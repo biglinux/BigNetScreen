@@ -114,6 +114,10 @@ impl SubtitleStyle {
     /// `shadow-color` (`#AARRGGBB`), `backdrop` (`outline` or `box`),
     /// `outline-size` and `shadow-offset` (scaled pixels). An unknown key is
     /// left out: a newer player may know more.
+    ///
+    /// # Errors
+    ///
+    /// A known key's value has the wrong type or is out of range.
     pub fn set(&mut self, key: &str, value: StyleValue<'_>) -> Result<(), StyleError> {
         let invalid = || StyleError(format!("subtitle style {key}: {value:?} is out of range"));
         let color = |text: &str| Argb::parse(text).ok_or_else(invalid);
@@ -263,10 +267,23 @@ pub fn webvtt(path: &std::path::Path) -> crate::Result<String> {
         .pipeline()
         .set_state(gst::State::Playing)
         .map_err(|err| crate::NdError::Gst(err.to_string()))?;
+    let bus = guard
+        .pipeline()
+        .bus()
+        .ok_or_else(|| crate::NdError::Gst("the pipeline has no bus".into()))?;
+    let failure = || crate::pipeline::file_error(&bus, path).map(|(error, _)| error);
     let mut text = String::new();
-    while let Some(sample) = sink
-        .emit_by_name::<Option<gst::Sample>>("try-pull-sample", &[&gst::ClockTime::from_seconds(5)])
-    {
+    // Only the end of the file ends it: a slow disk gives no sample for a while.
+    while !sink.property::<bool>("eos") {
+        if let Some(error) = failure() {
+            return Err(error);
+        }
+        let Some(sample) = sink.emit_by_name::<Option<gst::Sample>>(
+            "try-pull-sample",
+            &[&gst::ClockTime::from_mseconds(500)],
+        ) else {
+            continue;
+        };
         let Some(map) = sample
             .buffer()
             .and_then(|buffer| buffer.map_readable().ok())
@@ -282,18 +299,8 @@ pub fn webvtt(path: &std::path::Path) -> crate::Result<String> {
             )));
         }
     }
-    let failed = guard
-        .pipeline()
-        .bus()
-        .and_then(|bus| bus.pop_filtered(&[gst::MessageType::Error]));
-    if let Some(message) = failed
-        && let gst::MessageView::Error(error) = message.view()
-    {
-        return Err(crate::NdError::Gst(format!(
-            "{}: {}",
-            path.display(),
-            error.error()
-        )));
+    if let Some(error) = failure() {
+        return Err(error);
     }
     if !text.contains("-->") {
         return Err(crate::NdError::Unsupported(format!(
@@ -339,6 +346,11 @@ impl Container {
 pub fn embedded_webvtt(path: &std::path::Path, place: u32) -> crate::Result<String> {
     let unreadable =
         |why: String| crate::NdError::Unsupported(format!("{}: {why}", path.display()));
+    // Opening a FIFO would wait for a writer.
+    let metadata = std::fs::metadata(path).map_err(|err| unreadable(err.to_string()))?;
+    if !metadata.is_file() {
+        return Err(unreadable("not a regular file".into()));
+    }
     let file = std::fs::File::open(path).map_err(|err| unreadable(err.to_string()))?;
     let container = Container::of(&file)
         .ok_or_else(|| unreadable("neither a Matroska nor an MP4 file".into()))?;

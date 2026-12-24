@@ -89,6 +89,11 @@ pub fn negotiated_video_size(pipeline: &gst::Pipeline) -> Option<(u32, u32)> {
 ///
 /// Only for a receiver whose ANSWER declares a decoder smaller than the screen.
 /// Left alone otherwise, so the capture reaches the encoder untouched.
+///
+/// # Errors
+///
+/// [`NdError::Gst`] when `pipeline` has no mirroring capsfilter or the caps do
+/// not parse.
 pub fn pin_video_size(pipeline: &gst::Pipeline, cfg: &StreamConfig) -> Result<()> {
     let filter = pipeline
         .by_name(SCALE_CAPS)

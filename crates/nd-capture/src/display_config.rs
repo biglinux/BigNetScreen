@@ -200,6 +200,11 @@ impl LayoutSnapshot {
     /// The user's monitors keep the exact mode, scale and position they had.
     /// The new screen goes in at scale 1.0: it exists to receive a video
     /// stream, and any other scale would only make the receiver upscale.
+    ///
+    /// # Errors
+    ///
+    /// [`NdError::Capture`] when the compositor cannot say how the monitors are
+    /// arranged, or refuses the new arrangement.
     pub async fn extend_with(
         &self,
         conn: &Connection,
@@ -247,6 +252,11 @@ impl LayoutSnapshot {
     /// not the current one ("the requested configuration is based on stale
     /// information"), and the serial keeps changing while the virtual monitor
     /// is being torn down.
+    ///
+    /// # Errors
+    ///
+    /// [`NdError::Capture`] when the compositor cannot be reached, or still
+    /// refuses the arrangement after the last try.
     pub async fn restore(&self, conn: &Connection) -> Result<()> {
         let proxy = DisplayConfigProxy::new(conn)
             .await
@@ -349,7 +359,7 @@ fn logical_width(
     if !scale.is_finite() || scale <= 0.0 {
         return None;
     }
-    Some(((extent as f64) / scale).round() as i32)
+    Some((f64::from(extent) / scale).round() as i32)
 }
 
 /// Waits for the virtual monitor to show up and returns its connector name

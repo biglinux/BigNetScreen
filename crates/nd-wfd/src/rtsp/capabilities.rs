@@ -27,7 +27,7 @@ pub struct WfdMode {
 
 impl WfdMode {
     fn pixels(&self) -> u64 {
-        self.width as u64 * self.height as u64
+        u64::from(self.width) * u64::from(self.height)
     }
 }
 
@@ -258,8 +258,9 @@ impl SinkCaps {
 
         pool.into_iter().min_by_key(|m| {
             // |m.width / m.height - src_w / src_h| in thousandths, in integers.
-            let cross = (m.width as i64 * src_h as i64) - (src_w as i64 * m.height as i64);
-            let aspect_diff = cross.abs() * 1000 / (m.height as i64 * src_h as i64);
+            let cross =
+                (i64::from(m.width) * i64::from(src_h)) - (i64::from(src_w) * i64::from(m.height));
+            let aspect_diff = cross.abs() * 1000 / (i64::from(m.height) * i64::from(src_h));
             (
                 aspect_diff,
                 std::cmp::Reverse(m.pixels()),

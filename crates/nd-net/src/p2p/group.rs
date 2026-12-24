@@ -66,6 +66,10 @@ impl P2pDevice {
     /// activating a `wifi-p2p` connection with us in the WFD source role.
     /// Returns the active connection's path (follow it with
     /// [`active_state`](Self::active_state)).
+    ///
+    /// # Errors
+    ///
+    /// `peer_path` is no object path, or NetworkManager refuses the connection.
     pub async fn connect(&self, peer_path: &str) -> Result<OwnedObjectPath> {
         let mut connection: HashMap<&str, Variant<'_>> = HashMap::new();
         connection.insert("type", Variant::from("wifi-p2p"));
@@ -111,6 +115,10 @@ impl P2pDevice {
     }
 
     /// Tears down the P2P group.
+    ///
+    /// # Errors
+    ///
+    /// NetworkManager refuses. A group already gone is not an error.
     pub async fn disconnect(&self, active: &OwnedObjectPath) -> Result<()> {
         match self.nm.deactivate_connection(&active.as_ref()).await {
             Ok(()) => Ok(()),
@@ -133,6 +141,11 @@ impl P2pDevice {
     /// If the object vanished (the connection dropped, common on the Realtek
     /// driver), it returns `Deactivated`. Other D-Bus errors are propagated,
     /// so "the group dropped" stays distinct from "the bus is in trouble".
+    ///
+    /// # Errors
+    ///
+    /// [`NdError::Network`] for a D-Bus failure other than the object being
+    /// gone.
     pub async fn active_state(&self, active: &OwnedObjectPath) -> Result<ActiveState> {
         let proxy = match self.active_proxy(active).await {
             Ok(p) => p,
@@ -148,6 +161,11 @@ impl P2pDevice {
 
     /// The local IPv4 addresses assigned to an active connection (our IP on
     /// the P2P link, where the WFD RTSP server will listen).
+    ///
+    /// # Errors
+    ///
+    /// [`NdError::Network`] for a D-Bus failure. A connection already gone has
+    /// no addresses.
     pub async fn addresses(&self, active: &OwnedObjectPath) -> Result<Vec<LinkAddress>> {
         let ac = self.active_proxy(active).await?;
         // The connection can vanish between reading the state and this call
@@ -200,6 +218,11 @@ impl P2pDevice {
     ///
     /// Needed to ask firewalld to open the port only on that link, rather
     /// than on the whole machine.
+    ///
+    /// # Errors
+    ///
+    /// [`NdError::Network`] for a D-Bus failure. A connection already gone has
+    /// no interface.
     pub async fn interface(&self, active: &OwnedObjectPath) -> Result<Option<String>> {
         let ac = self.active_proxy(active).await?;
         let devices = match ac.devices().await {
@@ -235,6 +258,10 @@ impl P2pDevice {
 
     /// Forms the group and waits until there is a usable local IP, retrying
     /// because the Realtek driver often drops the group right after forming it.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::connect_and_wait_cancelled`], except the cancellation.
     pub async fn connect_and_wait(
         &self,
         peer_path: &str,
@@ -248,6 +275,11 @@ impl P2pDevice {
 
     /// [`Self::connect_and_wait`] that gives up, tearing the group down, once
     /// `cancel` turns true or its sender is dropped.
+    ///
+    /// # Errors
+    ///
+    /// [`NdError::Cancelled`] once cancelled, otherwise the last attempt's
+    /// failure.
     pub async fn connect_and_wait_cancelled(
         &self,
         peer_path: &str,
@@ -403,8 +435,8 @@ fn current_username() -> Option<String> {
 
 /// `getuid(2)` without pulling the `libc` crate into the dependency graph.
 fn current_uid() -> u32 {
-    // SAFETY: getuid takes no arguments, touches no memory and cannot fail,
-    // so declaring it safe holds for every call.
+    // getuid takes no arguments, touches no memory and cannot fail, so
+    // declaring it safe holds for every call.
     unsafe extern "C" {
         safe fn getuid() -> u32;
     }

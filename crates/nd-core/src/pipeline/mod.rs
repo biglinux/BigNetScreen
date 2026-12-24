@@ -72,6 +72,10 @@ pub use wfd::{
 static GST_INIT: OnceLock<std::result::Result<(), String>> = OnceLock::new();
 
 /// Initialises GStreamer exactly once per process.
+///
+/// # Errors
+///
+/// [`NdError::Gst`] when GStreamer cannot start, the same one on every call.
 pub fn init() -> Result<()> {
     GST_INIT
         .get_or_init(|| gst::init().map_err(|e| e.to_string()))
@@ -86,6 +90,20 @@ pub enum PipelineEvent {
     Error { message: String, debug: String },
     /// End of stream.
     Eos,
+}
+
+/// The next error on `bus`, as one of reading `path`, and the element it
+/// came from.
+pub(crate) fn file_error(
+    bus: &gst::Bus,
+    path: &std::path::Path,
+) -> Option<(NdError, Option<gst::Object>)> {
+    let message = bus.pop_filtered(&[gst::MessageType::Error])?;
+    let gst::MessageView::Error(error) = message.view() else {
+        return None;
+    };
+    let text = format!("{}: {}", path.display(), error.error());
+    Some((NdError::Gst(text), message.src().cloned()))
 }
 
 /// Takes the branch from `queue` to the file mixer out of `pipeline` and
@@ -231,6 +249,10 @@ fn start_mux_with_every_track(pipeline: &gst::Pipeline) {
 /// `latency_ms` of [`PIPELINE_LATENCY_AUTO`] lets GStreamer use the minimum
 /// the pipeline reports. Errors and end of stream arrive on the returned
 /// channel.
+///
+/// # Errors
+///
+/// Those of [`build_configured_pipeline`].
 pub fn build_pipeline(
     description: &str,
     latency_ms: u64,
@@ -240,6 +262,11 @@ pub fn build_pipeline(
 
 /// [`build_pipeline`], with `configure` run on the parsed pipeline before
 /// READY, when elements may open devices or sockets.
+///
+/// # Errors
+///
+/// [`NdError::Gst`] when the description does not parse or the pipeline does
+/// not reach READY, and whatever `configure` returns.
 pub fn build_configured_pipeline(
     description: &str,
     latency_ms: u64,
@@ -314,11 +341,11 @@ fn forward_bus_message(
     recalculating: &Arc<AtomicBool>,
 ) {
     let send = |event| {
-        if let Err(err) = events
+        let sent = events
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .try_send(event)
-        {
+            .try_send(event);
+        if let Err(err) = sent {
             tracing::debug!(event = ?err.into_inner(), "pipeline event dropped");
         }
     };
@@ -462,7 +489,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("nd-eos-{}.wav", std::process::id()));
         crate::pipeline::write_test_media(&format!(
             "audiotestsrc num-buffers=10 ! wavenc ! filesink location={}",
-            quoted(&path.to_string_lossy())
+            quoted(&path)
         ));
         let source = VideoSource::Media {
             source: crate::media::MediaSource::File(path.clone()),
@@ -504,7 +531,7 @@ mod tests {
             };
             let description = format!(
                 "videotestsrc num-buffers=15 ! video/x-raw,width=320,height=240,framerate=30/1 ! vp8enc deadline=1 ! matroskamux name=mux ! filesink location={} {audio}",
-                quoted(&path.to_string_lossy())
+                quoted(&path)
             );
             crate::pipeline::write_test_media(&description);
             let video = VideoSource::Media {
@@ -549,6 +576,39 @@ mod tests {
     }
 
     #[test]
+    fn online_failure_hides_the_address() {
+        use futures::StreamExt;
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for mut client in listener.incoming().flatten() {
+                let _ = client.read(&mut [0; 1024]);
+                let _ = client.write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+        let source = VideoSource::Media {
+            source: crate::media::MediaSource::Url(format!("http://{address}/secret-film")),
+            kind: crate::media::MediaKind::Video,
+            title: "film".into(),
+            subtitle: None,
+        };
+        let description = format!("{} ! fakesink", source.description());
+        let (pipeline, mut events) = build_pipeline(&description, 0).unwrap();
+        let guard = PipelineGuard::new(pipeline);
+        let _ = guard.pipeline().set_state(gst::State::Playing);
+        let event = futures::executor::block_on(events.next());
+        assert!(
+            matches!(event, Some(PipelineEvent::Error { .. })),
+            "{event:?}"
+        );
+        let told = format!("{event:?}");
+        assert!(!told.contains("secret"), "{told}");
+    }
+
+    #[test]
     fn pipeline_guard_sets_null() {
         // A pipeline dropped while playing leaves its elements running.
         init().expect("gstreamer");
@@ -558,15 +618,15 @@ mod tests {
             .expect("it is a Pipeline");
         pipeline.set_state(gst::State::Playing).expect("playing");
 
-        let copia = pipeline.clone();
+        let kept = pipeline.clone();
         {
             let _guard = PipelineGuard::new(pipeline);
         }
 
         assert_eq!(
-            copia.current_state(),
+            kept.current_state(),
             gst::State::Null,
-            "o guarda precisa levar o pipeline a NULL ao sair de escopo"
+            "the guard takes the pipeline to NULL when it leaves scope"
         );
     }
 

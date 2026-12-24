@@ -231,6 +231,10 @@ impl MonitoredPipeline {
 }
 
 /// Builds a pipeline and installs the probe that counts encoded frames.
+///
+/// # Errors
+///
+/// Those of [`build_pipeline`].
 pub fn build_monitored(
     description: &str,
     latency_ms: u64,
@@ -256,6 +260,10 @@ pub fn build_monitored(
 /// `encoder` field is replaced with each candidate in turn. The probe builds
 /// the same encoder description the session will, so a property the hardware
 /// rejects fails here rather than on the receiver.
+///
+/// # Errors
+///
+/// [`NdError::Unsupported`] when no candidate produces a frame.
 pub async fn working_encoder(
     driver: GpuDriver,
     acceleration: Acceleration,
@@ -294,6 +302,10 @@ pub async fn working_encoder(
 
 /// The highest-priority installed encoder the driver and the preference allow,
 /// without running it.
+///
+/// # Errors
+///
+/// [`NdError::Unsupported`] when no allowed encoder is installed.
 pub fn best_encoder(driver: GpuDriver, acceleration: Acceleration) -> Result<H264Encoder> {
     let installed = probe_encoders();
     if let Some(forced) = forced_encoder(&installed) {

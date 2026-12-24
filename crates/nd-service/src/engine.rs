@@ -127,6 +127,9 @@ impl Handle {
         self.snapshots.clone()
     }
 
+    /// # Errors
+    ///
+    /// The engine has stopped.
     pub async fn send(&self, command: Command) -> Result<(), String> {
         self.commands
             .send(command)
@@ -134,6 +137,9 @@ impl Handle {
             .map_err(|_| "the session service is not running".to_string())
     }
 
+    /// # Errors
+    ///
+    /// The reason the engine refused the session, or that it has stopped.
     pub async fn cast(
         &self,
         id: String,
@@ -157,6 +163,9 @@ impl Handle {
             .map_err(|_| "the session service stopped answering".to_string())?
     }
 
+    /// # Errors
+    ///
+    /// The reason the engine refused the files, or that it has stopped.
     pub async fn send_media(&self, target: String, files: Vec<MediaFile>) -> Result<(), String> {
         let (reply, answer) = oneshot::channel();
         self.send(Command::SendMedia {
@@ -403,13 +412,25 @@ impl Engine {
     }
 
     async fn set_auto_discovery(&mut self, on: bool) -> Result<(), String> {
-        self.settings.auto_discovery = on;
-        settings::set_in_memory(&self.settings);
+        // The whole file is written back: what the window or an editor saved
+        // since this process read it must be in it.
+        let new = Settings {
+            auto_discovery: on,
+            ..settings::refresh()
+        };
+        settings::set_in_memory(&new);
+        // Before the rest is applied, which can wait seconds for the sound
+        // server while the window saves something else.
         let persisted = tokio::task::spawn_blocking(settings::persist)
             .await
             .map_err(|err| err.to_string())
             .and_then(|result| result.map_err(|err| err.to_string()));
-        self.apply_discovery_preference();
+        // Asked again, it still starts or ends a search.
+        if self.settings.auto_discovery == on && self.settings.protocol == new.protocol {
+            self.apply_discovery_preference();
+        }
+        // A sound card that fails shows in the status; the preference is saved.
+        let _ = self.apply_settings(new).await;
         persisted
     }
 

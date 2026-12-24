@@ -360,7 +360,7 @@ impl Component for OptionsPanel {
                 // that always works, rather than failing at the receiver.
                 if !available && self.share == Share::Extra {
                     self.share = Share::Screen;
-                    sender.output(OptionsOutput::Share(self.share)).ok();
+                    let _ = sender.output(OptionsOutput::Share(self.share));
                 }
                 self.show();
                 return;
@@ -379,7 +379,7 @@ impl Component for OptionsPanel {
             OptionsMsg::Share(share) => {
                 if share != self.share {
                     self.share = share;
-                    sender.output(OptionsOutput::Share(share)).ok();
+                    let _ = sender.output(OptionsOutput::Share(share));
                     self.show();
                 }
                 return;
@@ -406,9 +406,7 @@ impl Component for OptionsPanel {
         }
         if self.settings != before {
             self.show();
-            sender
-                .output(OptionsOutput::Settings(self.settings.clone()))
-                .ok();
+            let _ = sender.output(OptionsOutput::Settings(self.settings.clone()));
         }
     }
 }

@@ -60,6 +60,10 @@ impl SessionHandle {
 /// `status` receives the transitions for the UI to follow. The `CaptureSource`
 /// is kept alive to the end: the PipeWire descriptor is used by the pipeline
 /// for the whole session.
+///
+/// # Errors
+///
+/// Those of [`run_with_video`].
 pub async fn run(
     receiver_ip: IpAddr,
     // The control port the receiver announced over mDNS.
@@ -90,6 +94,12 @@ pub async fn run(
 ///
 /// Kept apart from [`run`] so a test pattern can be streamed during field
 /// testing without opening the screen capture dialog.
+///
+/// # Errors
+///
+/// The stream server cannot be bound, no encoder works, the receiver cannot be
+/// reached or refuses the stream, or the pipeline fails. Ending through
+/// `cancel` is not an error.
 pub async fn run_with_video(
     receiver_ip: IpAddr,
     receiver_port: u16,

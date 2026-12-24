@@ -61,6 +61,11 @@ impl DlnaSink {
     /// Fails for a device that cannot be played to. That is the point: SSDP
     /// answers come from anything that speaks UPnP, and offering the user a
     /// row that can only ever produce an error is worse than not listing it.
+    ///
+    /// # Errors
+    ///
+    /// The device does not answer with its description, or lists no usable
+    /// AVTransport service.
     pub async fn describe(announcement: &Announcement) -> Result<Self> {
         let location = Endpoint::parse(&announcement.location).ok_or_else(|| {
             NdError::Protocol("the renderer announced an unusable address".into())
@@ -154,7 +159,14 @@ impl Sink for DlnaSink {
         }
         self.status.reset();
 
-        let result = session::run(self.address, &self.control, source, &self.status, cancel).await;
+        let result = Box::pin(session::run(
+            self.address,
+            &self.control,
+            source,
+            &self.status,
+            cancel,
+        ))
+        .await;
         // Cleared however it ended: a session that ended on its own (the file
         // finished, the viewer stopped it on the remote) must not refuse the
         // next one. Only ours: a stopped session may still be finishing when

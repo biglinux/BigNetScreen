@@ -116,7 +116,7 @@ impl FactoryComponent for DeviceRow {
                     Some(RowAction::TrustAgain) => DeviceRowOutput::TrustAgain(id),
                     None => return,
                 };
-                sender.output(output).ok();
+                let _ = sender.output(output);
             }
         }
     }
