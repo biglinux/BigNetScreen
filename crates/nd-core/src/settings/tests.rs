@@ -64,9 +64,13 @@ fn file_edited_after_failed_save_wins() {
     };
     let untouched = refreshed(in_force(modified(&path)), &path);
     let edited = refreshed(in_force(Some(SystemTime::UNIX_EPOCH)), &path);
+    let mut saving = in_force(Some(SystemTime::UNIX_EPOCH));
+    saving.begin_save();
+    let saved_again = refreshed(saving, &path);
     std::fs::remove_file(&path).unwrap();
     assert_eq!(untouched.settings.device_name, "Mine");
     assert_eq!(edited.settings.device_name, "File");
+    assert_eq!(saved_again.settings.device_name, "Mine");
 }
 
 #[test]

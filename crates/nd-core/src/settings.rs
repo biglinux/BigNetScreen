@@ -416,6 +416,13 @@ impl Loaded {
         self.unsaved = true;
         self.settings = settings.clone();
     }
+
+    /// What a save starting now writes. Until it fails, a file that changes is
+    /// its own doing, not another program's edit.
+    fn begin_save(&mut self) -> Self {
+        self.save_failed = false;
+        self.clone()
+    }
 }
 
 static CURRENT: RwLock<Option<Loaded>> = RwLock::new(None);
@@ -594,7 +601,11 @@ pub fn persist() -> std::io::Result<()> {
     static WRITER: Mutex<()> = Mutex::new(());
     let _writer = WRITER.lock().unwrap_or_else(|err| err.into_inner());
     let path = path().ok_or_else(|| std::io::Error::other("no configuration directory"))?;
-    let written = current_loaded();
+    let written = CURRENT
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_or_insert_with(load_current)
+        .begin_save();
     let saved = save(&path, &written);
     if let Some(loaded) = CURRENT
         .write()
