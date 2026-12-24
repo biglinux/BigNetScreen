@@ -15,6 +15,7 @@ use futures::StreamExt;
 use nd_core::capture::SourceType;
 use nd_service::dbus::ServiceProxy;
 use nd_service::wire::{Session, Status, StatusKind, WITHOUT_SOUND, refusal, source_from_name};
+use zbus::names::OwnedUniqueName;
 
 const USAGE: &str = "\
 bignetscreenctl: share a screen from the command line
@@ -272,14 +273,14 @@ async fn watch(service: &ServiceProxy<'_>) -> Result<(), Failure> {
     let mut current = service.clone();
     let mut shown = read_status(service).await?;
     say(&shown)?;
-    let mut running = true;
+    let mut followed = owner(service).await?;
     loop {
         tokio::select! {
             Some(_) = statuses.next() => {}
             Some(_) = sessions.next() => {}
             Some(owner) = owners.next() => {
-                running = owner.is_some();
-                if running {
+                followed = owner.map(Into::into);
+                if followed.is_some() {
                     // The other proxy keeps what the service before said.
                     current = ServiceProxy::new(service.inner().connection())
                         .await
@@ -290,10 +291,10 @@ async fn watch(service: &ServiceProxy<'_>) -> Result<(), Failure> {
             }
             else => return Ok(()),
         }
-        let status = if running {
+        let status = if followed.is_some() {
             match read_status(&current).await {
                 // It left before it answered.
-                Err(_) if !has_owner(service).await? => None,
+                Err(_) if owner(service).await? != followed => None,
                 status => Some(status?),
             }
         } else {
@@ -307,14 +308,19 @@ async fn watch(service: &ServiceProxy<'_>) -> Result<(), Failure> {
     }
 }
 
-async fn has_owner(service: &ServiceProxy<'_>) -> Result<bool, Failure> {
+/// Who runs the service, if anybody does.
+async fn owner(service: &ServiceProxy<'_>) -> Result<Option<OwnedUniqueName>, Failure> {
     let proxy = service.inner();
-    zbus::fdo::DBusProxy::new(proxy.connection())
+    let owner = zbus::fdo::DBusProxy::new(proxy.connection())
         .await
         .map_err(bus)?
-        .name_has_owner(proxy.destination().clone())
-        .await
-        .map_err(|err| bus(err.into()))
+        .get_name_owner(proxy.destination().clone())
+        .await;
+    match owner {
+        Ok(owner) => Ok(Some(owner)),
+        Err(zbus::fdo::Error::NameHasNoOwner(_)) => Ok(None),
+        Err(err) => Err(bus(err.into())),
+    }
 }
 
 /// The command, number and path `ControlMedia` takes, from the words after
