@@ -12,18 +12,17 @@ window writes it whenever a control changes; it can also be edited by hand. The
 window reads it again each time it comes to the front, and the service at the start of
 each sharing session, so a hand edit applies to the next one.
 
-Each line is `key = value`. A line starting with `#` is a comment; a `#` after a
-value belongs to the value. A number outside the range of `fps`, `mic_volume`,
-`custom_width` or `custom_height` becomes the nearest one allowed. An unknown key or
-a value that does not parse, a negative number included, keeps the default, so a typo
-never stops the application; `system_audio` becomes `false` and `virtual_audio`
-`true` instead, which send less sound. The window keeps such a
-line until you change that setting or restore the defaults, and always keeps your
-comments. A file that
-exists but cannot be read is left untouched: the settings read before stay in force,
-or the defaults when there were none, and the window saves nothing until it comes to
-the front with the file readable again. With no settings read before, sharing is
-refused until the file can be read: the defaults may send sound you turned off.
+Each line is `key = value`. A line starting with `#` is a comment; a `#` after a value
+belongs to the value. A number outside the range of `fps`, `mic_volume`,
+`custom_width` or `custom_height` becomes the nearest one allowed. An unknown key or a
+value that does not parse, a negative number included, keeps the default, so a typo
+never stops the application; `system_audio` becomes `false` and `virtual_audio` `true`
+instead, which send less sound. The window keeps such a line until you change that
+setting or restore the defaults, and always keeps your comments. A file that exists
+but cannot be read is left untouched: the settings read before stay in force, or the
+defaults when there were none, and the window saves nothing until it comes to the
+front with the file readable again. With no settings read before, sharing is refused
+until the file can be read: the defaults may send sound you turned off.
 
 | Key | Values | Default | Meaning |
 | --- | --- | --- | --- |
