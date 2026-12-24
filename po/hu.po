@@ -42,7 +42,7 @@ msgstr "A BigNetScreen névjegye"
 msgid "Add a folder"
 msgstr "Mappa hozzáadása"
 
-#: crates/nd-gui/src/pages/share.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/share.rs
 msgid "Address copied"
 msgstr "Cím másolva"
 
@@ -104,12 +104,10 @@ msgstr "Az automatikus felderítés ki van kapcsolva"
 msgid "Available"
 msgstr "Elérhető"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Back 10 seconds"
 msgstr "Ugrás 10 másodperccel vissza"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Balanced"
 msgstr "Kiegyensúlyozott"
@@ -185,7 +183,6 @@ msgstr "A Chromecast-, DLNA- és AirPlay-fogadók a helyi hálózaton vannak"
 msgid "Clear queue"
 msgstr "Lejátszási sor ürítése"
 
-#: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/app/dialogs.rs
 #: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/pages/options.rs
 msgid "Close"
 msgstr "Bezárás"
@@ -203,8 +200,7 @@ msgid "Connecting to the sharing service…"
 msgstr "Kapcsolódás a megosztási szolgáltatáshoz…"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/session.rs
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Connecting…"
 msgstr "Csatlakozás…"
 
@@ -276,7 +272,7 @@ msgstr "Felderítés és eszközök"
 msgid "Discovery details"
 msgstr "Felderítés részletei"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Discovery only"
 msgstr "Csak felderítés"
 
@@ -313,7 +309,7 @@ msgstr "Minden, amit ez a számítógép lejátszik, az értesítéseket is bele
 msgid "Extra screen"
 msgstr "További képernyő"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Failed"
 msgstr "Sikertelen"
 
@@ -321,7 +317,6 @@ msgstr "Sikertelen"
 msgid "Files"
 msgstr "Fájlok"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Film"
 msgstr "Film"
@@ -354,8 +349,7 @@ msgstr ""
 "A fogadóhoz megjegyzett eszköz elfelejtése, és a következőként válaszoló "
 "eszköz megbízhatónak tekintése"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Forward 10 seconds"
 msgstr "Ugrás 10 másodperccel előre"
 
@@ -430,7 +424,6 @@ msgid "Looking for receivers…"
 msgstr "Fogadók keresése…"
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Low"
 msgstr "Alacsony"
 
@@ -458,7 +451,6 @@ msgstr "Közepes (720p)"
 msgid "Microphone"
 msgstr "Mikrofon"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Microphone volume"
 msgstr "Mikrofon hangereje"
@@ -533,10 +525,10 @@ msgid ""
 "Install ndi-sdk from the AUR and the required build tools? Your system will "
 "ask for administrator authentication. Other sharing methods work without it."
 msgstr ""
-"Az NDI működéséhez saját tulajdonú könyvtár szükséges, amelyet a "
+"Az NDI működéséhez zárt forrású programkönyvtár szükséges, amelyet a "
 "BigNetScreen nem tartalmaz. Szeretné telepíteni az ndi-sdk csomagot az AUR-"
 "ból és a szükséges buildeszközöket? A rendszer rendszergazdai hitelesítést "
-"fog kérni. A többi megosztási mód e könyvtár nélkül is működik."
+"fog kérni. A többi megosztási mód e programkönyvtár nélkül is működik."
 
 #: crates/nd-gui/src/app/dialogs.rs
 msgid ""
@@ -544,10 +536,10 @@ msgid ""
 "Install the NDI 5 or 6 runtime for your distribution, then share with NDI "
 "again. Other sharing methods work without it."
 msgstr ""
-"Az NDI működéséhez saját tulajdonú könyvtár szükséges, amelyet a "
+"Az NDI működéséhez zárt forrású programkönyvtár szükséges, amelyet a "
 "BigNetScreen nem tartalmaz. Telepítse az NDI 5 vagy 6 futtatókörnyezetet a "
 "disztribúciójához, majd ossza meg újra NDI-vel. A többi megosztási mód e "
-"könyvtár nélkül is működik."
+"programkönyvtár nélkül is működik."
 
 #: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/app/wording.rs
 msgid "NDI runtime required"
@@ -567,8 +559,7 @@ msgstr ""
 msgid "Network response: {} ms. This is not the picture delay."
 msgstr "Hálózati válaszidő: {} ms. Ez nem a kép késleltetése."
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Next file"
 msgstr "Következő fájl"
 
@@ -582,8 +573,7 @@ msgid "No photos in {}. Use “Select files” to pick them elsewhere."
 msgstr ""
 "Nincs fénykép itt: {}. Máshonnan a „Fájlok kiválasztása” gombbal választhat."
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "No receivers found"
 msgstr "Nem található fogadó"
 
@@ -591,7 +581,7 @@ msgstr "Nem található fogadó"
 msgid "No receivers yet"
 msgstr "Még nincs fogadó"
 
-#: crates/nd-gui/src/pages/options.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/options.rs
 msgid "No sound"
 msgstr "Nincs hang"
 
@@ -601,7 +591,6 @@ msgstr ""
 "Nincs videó itt: {}. Máshonnan a „Fájlok kiválasztása” gombbal választhat."
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Not used for files"
 msgstr "Fájloknál nem használatos"
 
@@ -609,8 +598,6 @@ msgstr "Fájloknál nem használatos"
 msgid "Now playing"
 msgstr "Most játszott"
 
-#: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Off"
 msgstr "Ki"
@@ -713,8 +700,7 @@ msgstr "Visszaállítja az alapértelmezett beállításokat?"
 msgid "Restore defaults"
 msgstr "Alapértékek visszaállítása"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Resume"
 msgstr "Folytatás"
 
@@ -758,8 +744,7 @@ msgstr "Fájlok küldése…"
 msgid "Settings"
 msgstr "Beállítások"
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/options.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/share.rs
 msgid "Share"
 msgstr "Megosztás"
@@ -780,7 +765,7 @@ msgstr "Ossza meg képernyőjét tévékkel, projektorokkal és webböngészőkk
 msgid "Sharing could not be completed"
 msgstr "A megosztást nem sikerült befejezni"
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/wording.rs
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr ""
 "A megosztást nem sikerült befejezni. Az okát a Részletek megnyitásával "
@@ -843,7 +828,6 @@ msgid "Stop the current sharing?"
 msgstr "Leállítja a jelenlegi megosztást?"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
-#: crates/nd-gui/src/app/service_link.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Leállítás…"
@@ -997,8 +981,7 @@ msgstr ""
 msgid "Too many attempts. Wait a while and try again."
 msgstr "Túl sok próbálkozás. Várjon egy kicsit, majd próbálja újra."
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/share.rs
 msgid "Trust again"
 msgstr "Bizalom visszaállítása"
 

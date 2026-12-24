@@ -6,7 +6,7 @@
 //! request triage, the descriptor handed to GStreamer, and real MPEG-TS bytes
 //! on the connection.
 
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 use gst::prelude::*;
@@ -65,25 +65,72 @@ async fn read_http_response(stream: &mut TcpStream, want: usize) -> (String, Vec
     (headers, body)
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn serves_mpegts_to_the_receiver() {
-    assert!(
-        media_stack_available(),
-        "DEPENDENCY: GStreamer Cast media plugins are required"
-    );
+/// A stream server with a test pattern behind it, on loopback.
+struct TestStream {
+    url: String,
+    address: SocketAddr,
+    pipeline: gst::Pipeline,
+    cancel: tokio::sync::watch::Sender<bool>,
+    serving: tokio::task::JoinHandle<nd_core::Result<()>>,
+}
 
-    let loopback = IpAddr::V4(Ipv4Addr::LOCALHOST);
-    let server = StreamServer::bind(loopback, CAST_MEDIA)
-        .await
-        .expect("servidor do stream");
-    let url = server.url();
-    let addr = server.local_addr();
+impl TestStream {
+    async fn start() -> Self {
+        assert!(
+            media_stack_available(),
+            "DEPENDENCY: GStreamer Cast media plugins are required"
+        );
+        let loopback = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let server = StreamServer::bind(loopback, CAST_MEDIA)
+            .await
+            .expect("a stream server");
+        let (url, address) = (server.url(), server.local_addr());
+        let pipeline = test_pattern();
+        let sink = pipeline.by_name(TS_HTTP_SINK_NAME).expect("the named sink");
+        let (cancel, cancelled) = tokio::sync::watch::channel(false);
+        let play = pipeline.clone();
+        let serving = tokio::spawn(async move {
+            let start = move || {
+                play.set_state(gst::State::Playing)
+                    .map(|_| ())
+                    .map_err(|e| nd_core::NdError::Gst(e.to_string()))
+            };
+            server.serve(sink, start, cancelled).await
+        });
+        Self {
+            url,
+            address,
+            pipeline,
+            cancel,
+            serving,
+        }
+    }
 
+    /// Asks for `path` as the Chromecast would, up to `want` bytes of body.
+    async fn get(&self, path: &str, want: usize) -> (String, Vec<u8>) {
+        let mut client = TcpStream::connect(self.address).await.expect("connect");
+        let request = format!("GET {path} HTTP/1.1\r\nHost: {}\r\n\r\n", self.address);
+        client
+            .write_all(request.as_bytes())
+            .await
+            .expect("send the GET");
+        read_http_response(&mut client, want).await
+    }
+
+    async fn stop(self) {
+        let _ = self.cancel.send(true);
+        let _ = tokio::time::timeout(Duration::from_secs(5), self.serving).await;
+        let _ = self.pipeline.set_state(gst::State::Null);
+    }
+}
+
+/// The pipeline of a small test pattern, as the session builds it.
+fn test_pattern() -> gst::Pipeline {
     let encoder = pipeline::best_encoder(
         pipeline::GpuDriver::Unknown,
         pipeline::Acceleration::Allowed,
     )
-    .expect("algum encoder");
+    .expect("an encoder");
     let cfg = StreamConfig {
         width: 640,
         height: 480,
@@ -97,46 +144,29 @@ async fn serves_mpegts_to_the_receiver() {
         None,
     );
     let (gst_pipeline, _events) =
-        pipeline::build_pipeline(&desc, cfg.latency_ms()).expect("pipeline");
+        pipeline::build_pipeline(&desc, cfg.latency_ms()).expect("a pipeline");
+    gst_pipeline
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn serves_mpegts_to_the_receiver() {
+    let stream = TestStream::start().await;
 
     // `build_pipeline` has to leave `Null`, or `multisocketsink` refuses the
     // client and the stream is empty.
-    let (_, state, _) = gst_pipeline.state(gst::ClockTime::from_seconds(1));
+    let (_, state, _) = stream.pipeline.state(gst::ClockTime::from_seconds(1));
     assert_ne!(
         state,
         gst::State::Null,
         "the pipeline must not come back in Null: the sink would refuse the client"
     );
 
-    let sink = gst_pipeline
-        .by_name(TS_HTTP_SINK_NAME)
-        .expect("multisocketsink presente e nomeado");
-
-    let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
-    let play = gst_pipeline.clone();
-    let serving = tokio::spawn(async move {
-        server
-            .serve(
-                sink,
-                move || {
-                    play.set_state(gst::State::Playing)
-                        .map(|_| ())
-                        .map_err(|e| nd_core::NdError::Gst(e.to_string()))
-                },
-                cancel_rx,
-            )
-            .await
-    });
-
-    // A client doing what the Chromecast would do.
-    let path = url.rsplit_once('/').map(|(_, t)| format!("/{t}")).unwrap();
-    let mut client = TcpStream::connect(addr).await.expect("conectar");
-    client
-        .write_all(format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\n\r\n").as_bytes())
-        .await
-        .expect("enviar GET");
-
-    let (headers, body) = read_http_response(&mut client, 8192).await;
+    let path = stream
+        .url
+        .rsplit_once('/')
+        .map(|(_, token)| format!("/{token}"))
+        .unwrap();
+    let (headers, body) = stream.get(&path, 8192).await;
 
     assert!(headers.starts_with("HTTP/1.1 200 OK"), "{headers}");
     assert!(headers.contains("video/mp2t"), "{headers}");
@@ -153,53 +183,15 @@ async fn serves_mpegts_to_the_receiver() {
         assert_eq!(packet[0], 0x47, "MPEG-TS packet sync is broken");
         assert_eq!(packet[1] & 0x80, 0, "transport error flag is set");
     }
-
-    let _ = cancel_tx.send(true);
-    drop(client);
-    let _ = tokio::time::timeout(Duration::from_secs(5), serving).await;
-    let _ = gst_pipeline.set_state(gst::State::Null);
+    stream.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_wrong_token_gets_nothing() {
-    assert!(
-        media_stack_available(),
-        "DEPENDENCY: GStreamer Cast media plugins are required"
-    );
-
-    let loopback = IpAddr::V4(Ipv4Addr::LOCALHOST);
-    let server = StreamServer::bind(loopback, CAST_MEDIA)
-        .await
-        .expect("servidor");
-    let addr = server.local_addr();
-
-    let cfg = StreamConfig::default();
-    let desc = pipeline::ts_http_pipeline_description(
-        &cfg,
-        &VideoSource::Test,
-        nd_core::pipeline::VideoTarget::Exact((cfg.width, cfg.height)),
-        None,
-    );
-    let (gst_pipeline, _events) =
-        pipeline::build_pipeline(&desc, cfg.latency_ms()).expect("pipeline");
-    let sink = gst_pipeline.by_name(TS_HTTP_SINK_NAME).expect("sink");
-
-    let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
-    let serving = tokio::spawn(async move { server.serve(sink, || Ok(()), cancel_rx).await });
-
-    let mut client = TcpStream::connect(addr).await.expect("conectar");
-    client
-        .write_all(b"GET /token-errado HTTP/1.1\r\nHost: x\r\n\r\n")
-        .await
-        .expect("GET");
-
-    let (headers, body) = read_http_response(&mut client, 0).await;
+    let stream = TestStream::start().await;
+    let (headers, body) = stream.get("/wrong-token", 0).await;
     // 404 rather than 403: a portscan should not even confirm a server is here.
     assert!(headers.starts_with("HTTP/1.1 404"), "{headers}");
     assert!(body.is_empty(), "leaked {} bytes of media", body.len());
-
-    let _ = cancel_tx.send(true);
-    drop(client);
-    let _ = tokio::time::timeout(Duration::from_secs(5), serving).await;
-    let _ = gst_pipeline.set_state(gst::State::Null);
+    stream.stop().await;
 }

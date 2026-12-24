@@ -304,6 +304,28 @@ mod tests {
         assert_eq!(described_volume_maximum(""), None);
     }
 
+    /// A renderer that announces where its volume service is described.
+    async fn described_renderer() -> (tokio::net::TcpListener, Renderer) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let location = format!("http://{}/dmr.xml", listener.local_addr().unwrap());
+        let announced = "<service>\
+             <serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType>\
+             <SCPDURL>/rc.xml</SCPDURL><controlURL>/rc</controlURL></service>";
+        let location = upnp::Endpoint::parse(&location).unwrap();
+        let control = Service::find(announced, &location, RENDERING_CONTROL).unwrap();
+        let renderer = Renderer::new(&UpnpRenderer {
+            address: control.endpoint.addr.ip(),
+            av_transport: UpnpService {
+                service_type: "urn:schemas-upnp-org:service:AVTransport:1".into(),
+                ..control.to_upnp()
+            },
+            rendering_control: Some(control.to_upnp()),
+            connection_manager: None,
+        })
+        .unwrap();
+        (listener, renderer)
+    }
+
     /// On a scale that ends at 50, half the slider is level 25.
     #[tokio::test]
     async fn volume_follows_the_renderer_scale() {
@@ -313,23 +335,7 @@ mod tests {
             (scale_of_50, 1, "25"),
             (None, 0, "50"),
         ] {
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let location = format!("http://{}/dmr.xml", listener.local_addr().unwrap());
-            let announced = "<service>\
-                 <serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType>\
-                 <SCPDURL>/rc.xml</SCPDURL><controlURL>/rc</controlURL></service>";
-            let location = upnp::Endpoint::parse(&location).unwrap();
-            let control = Service::find(announced, &location, RENDERING_CONTROL).unwrap();
-            let renderer = Renderer::new(&UpnpRenderer {
-                address: control.endpoint.addr.ip(),
-                av_transport: UpnpService {
-                    service_type: "urn:schemas-upnp-org:service:AVTransport:1".into(),
-                    ..control.to_upnp()
-                },
-                rendering_control: Some(control.to_upnp()),
-                connection_manager: None,
-            })
-            .unwrap();
+            let (listener, renderer) = described_renderer().await;
             let television = async {
                 let mut described = 0;
                 loop {

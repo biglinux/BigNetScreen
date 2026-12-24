@@ -43,7 +43,7 @@ msgstr "Σχετικά με το BigNetScreen"
 msgid "Add a folder"
 msgstr "Προσθήκη φακέλου"
 
-#: crates/nd-gui/src/pages/share.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/share.rs
 msgid "Address copied"
 msgstr "Η διεύθυνση αντιγράφηκε"
 
@@ -105,12 +105,10 @@ msgstr "Η αυτόματη ανακάλυψη είναι απενεργοποι
 msgid "Available"
 msgstr "Διαθέσιμο"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Back 10 seconds"
 msgstr "Πίσω 10 δευτερόλεπτα"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Balanced"
 msgstr "Ισορροπημένη"
@@ -185,7 +183,6 @@ msgstr "Οι δέκτες Chromecast, DLNA και AirPlay βρίσκονται �
 msgid "Clear queue"
 msgstr "Εκκαθάριση ουράς"
 
-#: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/app/dialogs.rs
 #: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/pages/options.rs
 msgid "Close"
 msgstr "Κλείσιμο"
@@ -203,8 +200,7 @@ msgid "Connecting to the sharing service…"
 msgstr "Σύνδεση με την υπηρεσία κοινής χρήσης…"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/session.rs
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Connecting…"
 msgstr "Σύνδεση…"
 
@@ -276,7 +272,7 @@ msgstr "Ανακάλυψη και συσκευές"
 msgid "Discovery details"
 msgstr "Λεπτομέρειες ανακάλυψης"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Discovery only"
 msgstr "Μόνο ανακάλυψη"
 
@@ -314,7 +310,7 @@ msgstr "Ό,τι αναπαράγει αυτός ο υπολογιστής, μα�
 msgid "Extra screen"
 msgstr "Επιπλέον οθόνη"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Failed"
 msgstr "Αποτυχία"
 
@@ -322,7 +318,6 @@ msgstr "Αποτυχία"
 msgid "Files"
 msgstr "Αρχεία"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Film"
 msgstr "Ταινία"
@@ -356,8 +351,7 @@ msgstr ""
 "Ξεχάστε τη συσκευή που έχει απομνημονευθεί για αυτόν τον δέκτη και "
 "εμπιστευτείτε αυτήν που θα απαντήσει στη συνέχεια"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Forward 10 seconds"
 msgstr "Μπροστά 10 δευτερόλεπτα"
 
@@ -432,7 +426,6 @@ msgid "Looking for receivers…"
 msgstr "Αναζήτηση δεκτών…"
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Low"
 msgstr "Χαμηλή"
 
@@ -460,7 +453,6 @@ msgstr "Μεσαία (720p)"
 msgid "Microphone"
 msgstr "Μικρόφωνο"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Microphone volume"
 msgstr "Ένταση μικροφώνου"
@@ -571,8 +563,7 @@ msgstr ""
 msgid "Network response: {} ms. This is not the picture delay."
 msgstr "Απόκριση δικτύου: {} ms. Αυτή δεν είναι η καθυστέρηση της εικόνας."
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Next file"
 msgstr "Επόμενο αρχείο"
 
@@ -588,8 +579,7 @@ msgstr ""
 "Δεν υπάρχουν φωτογραφίες στον φάκελο {}. Χρησιμοποιήστε την «Επιλογή "
 "αρχείων» για να επιλέξετε αρχεία από αλλού."
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "No receivers found"
 msgstr "Δεν βρέθηκαν δέκτες"
 
@@ -597,7 +587,7 @@ msgstr "Δεν βρέθηκαν δέκτες"
 msgid "No receivers yet"
 msgstr "Δεν υπάρχουν δέκτες ακόμα"
 
-#: crates/nd-gui/src/pages/options.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/options.rs
 msgid "No sound"
 msgstr "Χωρίς ήχο"
 
@@ -608,7 +598,6 @@ msgstr ""
 "να επιλέξετε αρχεία από αλλού."
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Not used for files"
 msgstr "Δεν ισχύει για αρχεία"
 
@@ -616,8 +605,6 @@ msgstr "Δεν ισχύει για αρχεία"
 msgid "Now playing"
 msgstr "Αναπαραγωγή τώρα"
 
-#: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Off"
 msgstr "Ανενεργό"
@@ -720,8 +707,7 @@ msgstr "Επαναφορά των προεπιλεγμένων ρυθμίσεω�
 msgid "Restore defaults"
 msgstr "Επαναφορά προεπιλογών"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Resume"
 msgstr "Συνέχιση"
 
@@ -766,8 +752,7 @@ msgstr "Αποστολή αρχείων…"
 msgid "Settings"
 msgstr "Ρυθμίσεις"
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/options.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/share.rs
 msgid "Share"
 msgstr "Κοινή χρήση"
@@ -790,7 +775,7 @@ msgstr ""
 msgid "Sharing could not be completed"
 msgstr "Δεν ήταν δυνατή η ολοκλήρωση της κοινής χρήσης"
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/wording.rs
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr ""
 "Δεν ήταν δυνατή η ολοκλήρωση της κοινής χρήσης. Ανοίξτε τις «Λεπτομέρειες» "
@@ -853,7 +838,6 @@ msgid "Stop the current sharing?"
 msgstr "Διακοπή της τρέχουσας κοινής χρήσης;"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
-#: crates/nd-gui/src/app/service_link.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Διακοπή…"
@@ -1008,8 +992,7 @@ msgstr ""
 msgid "Too many attempts. Wait a while and try again."
 msgstr "Πάρα πολλές προσπάθειες. Περιμένετε λίγο και δοκιμάστε ξανά."
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/share.rs
 msgid "Trust again"
 msgstr "Εκ νέου εμπιστοσύνη"
 

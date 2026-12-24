@@ -81,33 +81,7 @@ impl CastChannel {
         start: Option<nd_core::media::PlaybackStart>,
         subtitles: Option<&TextTrack<'_>>,
     ) -> Result<Option<Value>> {
-        let mut load = json!({
-            "type": "LOAD",
-            "sessionId": app.session_id,
-            "autoplay": start.is_none(),
-            "currentTime": start.map(|s| s.seconds).unwrap_or(0.0),
-            "media": {
-                "contentId": url,
-                "contentType": file.content_type(),
-                "streamType": "BUFFERED",
-                "metadata": {
-                    "metadataType": 0,
-                    "title": file.title(),
-                    "subtitle": sender_name,
-                },
-            },
-        });
-        if let Some(track) = subtitles {
-            load["media"]["tracks"] = json!([{
-                "trackId": SUBTITLE_TRACK_ID,
-                "type": "TEXT",
-                "subtype": "SUBTITLES",
-                "trackContentId": track.url,
-                "trackContentType": "text/vtt",
-            }]);
-            load["media"]["textTrackStyle"] = text_track_style(track.style);
-            load["activeTrackIds"] = json!([SUBTITLE_TRACK_ID]);
-        }
+        let load = item_request(app, url, file, sender_name, start, subtitles);
         let response = self.request(NS_MEDIA, &app.transport_id, load).await?;
 
         // A refusal comes back as a message, not as a transport error: without
@@ -155,9 +129,8 @@ impl CastChannel {
             .ok_or_else(|| NdError::Protocol("LOAD returned no media session".into()))?;
         if file.kind() != nd_core::media::MediaKind::Photo {
             response = self
-                .request(
-                    NS_MEDIA,
-                    &app.transport_id,
+                .start_step(
+                    app,
                     json!({
                         "type": "SET_VOLUME", "mediaSessionId": session,
                         "volume": {"level": start.volume, "muted": start.muted},
@@ -180,11 +153,7 @@ impl CastChannel {
         }
         if !start.paused {
             response = self
-                .request(
-                    NS_MEDIA,
-                    &app.transport_id,
-                    json!({"type":"PLAY", "mediaSessionId": session}),
-                )
+                .start_step(app, json!({"type":"PLAY", "mediaSessionId": session}))
                 .await?;
             if crate::media::active_status(&response, session, url).is_none() {
                 return Err(NdError::Protocol(
@@ -194,6 +163,58 @@ impl CastChannel {
         }
         Ok(response)
     }
+
+    /// One request of [`Self::apply_start`]. `INVALID_PLAYER_STATE` is the
+    /// player's answer once it gave the item up, which it does after the LOAD
+    /// it acknowledged.
+    async fn start_step(&self, app: &LaunchedApp, request: Value) -> Result<Value> {
+        let response = self.request(NS_MEDIA, &app.transport_id, request).await?;
+        if response.get("type").and_then(Value::as_str) == Some("INVALID_PLAYER_STATE") {
+            return Err(NdError::Unsupported(
+                "the receiver loaded this file and could not start it".into(),
+            ));
+        }
+        Ok(response)
+    }
+}
+
+/// The LOAD of [`CastChannel::load_item`].
+fn item_request(
+    app: &LaunchedApp,
+    url: &str,
+    file: &crate::media::MediaItem,
+    sender_name: &str,
+    start: Option<nd_core::media::PlaybackStart>,
+    subtitles: Option<&TextTrack<'_>>,
+) -> Value {
+    let mut load = json!({
+        "type": "LOAD",
+        "sessionId": app.session_id,
+        "autoplay": start.is_none(),
+        "currentTime": start.map(|s| s.seconds).unwrap_or(0.0),
+        "media": {
+            "contentId": url,
+            "contentType": file.content_type(),
+            "streamType": "BUFFERED",
+            "metadata": {
+                "metadataType": 0,
+                "title": file.title(),
+                "subtitle": sender_name,
+            },
+        },
+    });
+    if let Some(track) = subtitles {
+        load["media"]["tracks"] = json!([{
+            "trackId": SUBTITLE_TRACK_ID,
+            "type": "TEXT",
+            "subtype": "SUBTITLES",
+            "trackContentId": track.url,
+            "trackContentType": "text/vtt",
+        }]);
+        load["media"]["textTrackStyle"] = text_track_style(track.style);
+        load["activeTrackIds"] = json!([SUBTITLE_TRACK_ID]);
+    }
+    load
 }
 
 /// The answer to a LOAD that a later one, from any sender, replaced before it

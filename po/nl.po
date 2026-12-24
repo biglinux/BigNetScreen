@@ -42,7 +42,7 @@ msgstr "Over BigNetScreen"
 msgid "Add a folder"
 msgstr "Map toevoegen"
 
-#: crates/nd-gui/src/pages/share.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/share.rs
 msgid "Address copied"
 msgstr "Adres gekopieerd"
 
@@ -105,12 +105,10 @@ msgstr "Automatische detectie is uit"
 msgid "Available"
 msgstr "Beschikbaar"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Back 10 seconds"
 msgstr "10 seconden terug"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Balanced"
 msgstr "Gebalanceerd"
@@ -186,7 +184,6 @@ msgstr ""
 msgid "Clear queue"
 msgstr "Wachtrij wissen"
 
-#: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/app/dialogs.rs
 #: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/pages/options.rs
 msgid "Close"
 msgstr "Sluiten"
@@ -204,8 +201,7 @@ msgid "Connecting to the sharing service…"
 msgstr "Verbinden met de deelservice…"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/session.rs
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Connecting…"
 msgstr "Verbinden…"
 
@@ -277,7 +273,7 @@ msgstr "Detectie en apparaten"
 msgid "Discovery details"
 msgstr "Details over detectie"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Discovery only"
 msgstr "Alleen detectie"
 
@@ -313,7 +309,7 @@ msgstr "Alles wat deze computer afspeelt, inclusief meldingen"
 msgid "Extra screen"
 msgstr "Extra scherm"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Failed"
 msgstr "Mislukt"
 
@@ -321,7 +317,6 @@ msgstr "Mislukt"
 msgid "Files"
 msgstr "Bestanden"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Film"
 msgstr "Film"
@@ -354,8 +349,7 @@ msgstr ""
 "Het apparaat dat voor deze ontvanger is onthouden vergeten en het apparaat "
 "vertrouwen dat als volgende antwoordt"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Forward 10 seconds"
 msgstr "10 seconden vooruit"
 
@@ -430,7 +424,6 @@ msgid "Looking for receivers…"
 msgstr "Op zoek naar ontvangers…"
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Low"
 msgstr "Laag"
 
@@ -458,7 +451,6 @@ msgstr "Medium (720p)"
 msgid "Microphone"
 msgstr "Microfoon"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Microphone volume"
 msgstr "Microfoonvolume"
@@ -567,8 +559,7 @@ msgstr ""
 msgid "Network response: {} ms. This is not the picture delay."
 msgstr "Netwerkrespons: {} ms. Dit is niet de beeldvertraging."
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Next file"
 msgstr "Volgend bestand"
 
@@ -584,8 +575,7 @@ msgstr ""
 "Geen foto's in {}. Gebruik ‘Bestanden selecteren’ om bestanden elders te "
 "kiezen."
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "No receivers found"
 msgstr "Geen ontvangers gevonden"
 
@@ -593,7 +583,7 @@ msgstr "Geen ontvangers gevonden"
 msgid "No receivers yet"
 msgstr "Nog geen ontvangers"
 
-#: crates/nd-gui/src/pages/options.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/options.rs
 msgid "No sound"
 msgstr "Geen geluid"
 
@@ -604,7 +594,6 @@ msgstr ""
 "kiezen."
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Not used for files"
 msgstr "Niet van toepassing op bestanden"
 
@@ -612,8 +601,6 @@ msgstr "Niet van toepassing op bestanden"
 msgid "Now playing"
 msgstr "Wordt nu afgespeeld"
 
-#: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Off"
 msgstr "Uit"
@@ -716,8 +703,7 @@ msgstr "Standaardinstellingen herstellen?"
 msgid "Restore defaults"
 msgstr "Standaardwaarden herstellen"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Resume"
 msgstr "Hervatten"
 
@@ -760,8 +746,7 @@ msgstr "Bezig met verzenden…"
 msgid "Settings"
 msgstr "Instellingen"
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/options.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/share.rs
 msgid "Share"
 msgstr "Delen"
@@ -782,7 +767,7 @@ msgstr "Deel je scherm met tv's, projectoren en webbrowsers"
 msgid "Sharing could not be completed"
 msgstr "Delen kon niet worden voltooid"
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/wording.rs
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr "Delen kon niet worden voltooid. Open ‘Details’ om te zien waarom."
 
@@ -843,7 +828,6 @@ msgid "Stop the current sharing?"
 msgstr "Huidige deelsessie stoppen?"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
-#: crates/nd-gui/src/app/service_link.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Stoppen…"
@@ -923,8 +907,8 @@ msgid ""
 "reach this network."
 msgstr ""
 "Het volgende apparaat dat voor deze ontvanger antwoordt, wordt vertrouwd en "
-"onthouden. Doe dit alleen als je het apparaat hebt vervangen of teruggezet "
-"en niemand anders toegang heeft tot dit netwerk."
+"onthouden. Doe dit alleen als je het apparaat hebt vervangen of gereset en "
+"niemand anders toegang heeft tot dit netwerk."
 
 #: crates/nd-gui/src/pages/media/mod.rs
 msgid "The receiver did not accept that."
@@ -985,9 +969,10 @@ msgid ""
 msgstr ""
 "Deze ontvanger heeft niet bewezen dat het hetzelfde apparaat is als eerder, "
 "dus het scherm is niet verzonden. Mogelijk doet iemand in het netwerk zich "
-"ervoor voor. Als je het apparaat hebt vervangen of teruggezet, kies dan "
-"‘Opnieuw vertrouwen’ in de rij ervan. Een luidsprekergroep kan dit ook "
-"veroorzaken, wanneer een andere luidspreker ervan antwoordt."
+"voor als dit apparaat. Als je het apparaat hebt vervangen of gereset, kies "
+"dan ‘Opnieuw vertrouwen’ op de regel van dat apparaat. Een luidsprekergroep "
+"kan dit ook veroorzaken, wanneer een andere luidspreker uit die groep "
+"antwoordt."
 
 #: crates/nd-gui/src/app/wording.rs
 msgid "This receiver may not be the device used before. Open Details."
@@ -999,8 +984,7 @@ msgstr ""
 msgid "Too many attempts. Wait a while and try again."
 msgstr "Te veel pogingen. Wacht even en probeer het opnieuw."
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/share.rs
 msgid "Trust again"
 msgstr "Opnieuw vertrouwen"
 

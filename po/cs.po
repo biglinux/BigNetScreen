@@ -42,7 +42,7 @@ msgstr "O aplikaci BigNetScreen"
 msgid "Add a folder"
 msgstr "Přidat složku"
 
-#: crates/nd-gui/src/pages/share.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/share.rs
 msgid "Address copied"
 msgstr "Adresa zkopírována"
 
@@ -101,12 +101,10 @@ msgstr "Automatické zjišťování je vypnuté"
 msgid "Available"
 msgstr "Dostupné"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Back 10 seconds"
 msgstr "Zpět o 10 sekund"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Balanced"
 msgstr "Vyvážené"
@@ -181,7 +179,6 @@ msgstr "Přijímače Chromecast, DLNA a AirPlay jsou v místní síti"
 msgid "Clear queue"
 msgstr "Vymazat frontu"
 
-#: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/app/dialogs.rs
 #: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/pages/options.rs
 msgid "Close"
 msgstr "Zavřít"
@@ -199,8 +196,7 @@ msgid "Connecting to the sharing service…"
 msgstr "Připojování ke službě sdílení…"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/session.rs
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Connecting…"
 msgstr "Připojování…"
 
@@ -270,7 +266,7 @@ msgstr "Zjišťování a zařízení"
 msgid "Discovery details"
 msgstr "Podrobnosti o zjišťování"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Discovery only"
 msgstr "Pouze zjišťování"
 
@@ -306,7 +302,7 @@ msgstr "Vše, co tento počítač přehrává, včetně upozornění"
 msgid "Extra screen"
 msgstr "Přídavná obrazovka"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Failed"
 msgstr "Selhalo"
 
@@ -314,7 +310,6 @@ msgstr "Selhalo"
 msgid "Files"
 msgstr "Soubory"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Film"
 msgstr "Film"
@@ -347,8 +342,7 @@ msgstr ""
 "Zapomenout zařízení uložené pro tento přijímač a důvěřovat tomu, které "
 "odpoví jako další"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Forward 10 seconds"
 msgstr "Vpřed o 10 sekund"
 
@@ -421,7 +415,6 @@ msgid "Looking for receivers…"
 msgstr "Hledání přijímačů…"
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Low"
 msgstr "Nízké"
 
@@ -449,7 +442,6 @@ msgstr "Střední (720p)"
 msgid "Microphone"
 msgstr "Mikrofon"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Microphone volume"
 msgstr "Hlasitost mikrofonu"
@@ -552,8 +544,7 @@ msgstr "Podporu NDI nelze načíst. Obnovíte ji přeinstalováním BigNetScreen
 msgid "Network response: {} ms. This is not the picture delay."
 msgstr "Odezva sítě: {} ms. Nejde o zpoždění obrazu."
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Next file"
 msgstr "Další soubor"
 
@@ -568,8 +559,7 @@ msgstr ""
 "Ve složce {} nejsou žádné fotografie. Pomocí „Vybrat soubory“ je vyberete "
 "odjinud."
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "No receivers found"
 msgstr "Nebyly nalezeny žádné přijímače"
 
@@ -577,7 +567,7 @@ msgstr "Nebyly nalezeny žádné přijímače"
 msgid "No receivers yet"
 msgstr "Zatím žádné přijímače"
 
-#: crates/nd-gui/src/pages/options.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/options.rs
 msgid "No sound"
 msgstr "Bez zvuku"
 
@@ -587,7 +577,6 @@ msgstr ""
 "Ve složce {} nejsou žádná videa. Pomocí „Vybrat soubory“ je vyberete odjinud."
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Not used for files"
 msgstr "Netýká se souborů"
 
@@ -595,8 +584,6 @@ msgstr "Netýká se souborů"
 msgid "Now playing"
 msgstr "Právě se přehrává"
 
-#: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Off"
 msgstr "Vypnuto"
@@ -698,8 +685,7 @@ msgstr "Obnovit výchozí nastavení?"
 msgid "Restore defaults"
 msgstr "Obnovit výchozí"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Resume"
 msgstr "Pokračovat"
 
@@ -743,8 +729,7 @@ msgstr "Odesílání souborů…"
 msgid "Settings"
 msgstr "Nastavení"
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/options.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/share.rs
 msgid "Share"
 msgstr "Sdílet"
@@ -765,7 +750,7 @@ msgstr "Sdílejte obrazovku na televizory, projektory a do webových prohlíže�
 msgid "Sharing could not be completed"
 msgstr "Sdílení nelze dokončit"
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/wording.rs
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr "Sdílení nelze dokončit. Důvod zjistíte v Podrobnostech."
 
@@ -826,7 +811,6 @@ msgid "Stop the current sharing?"
 msgstr "Zastavit aktuální sdílení?"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
-#: crates/nd-gui/src/app/service_link.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Zastavování…"
@@ -976,8 +960,7 @@ msgstr ""
 msgid "Too many attempts. Wait a while and try again."
 msgstr "Příliš mnoho pokusů. Chvíli počkejte a zkuste to znovu."
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/share.rs
 msgid "Trust again"
 msgstr "Znovu důvěřovat"
 

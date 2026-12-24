@@ -60,6 +60,7 @@ pub(super) async fn start_pipeline(
         // healthy session.
         endpoint: None,
         receivers: None,
+        without_sound: false,
     });
 
     let mut failure = None;

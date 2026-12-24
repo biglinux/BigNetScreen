@@ -9,6 +9,10 @@ pub enum NdError {
     #[error("gstreamer: {0}")]
     Gst(String),
 
+    /// No H.264 encoder of this computer works, whatever is played.
+    #[error("encoder: {0}")]
+    Encoder(String),
+
     /// Screen capture failure (portal/Mutter).
     #[error("capture: {0}")]
     Capture(String),

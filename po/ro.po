@@ -43,7 +43,7 @@ msgstr "Despre BigNetScreen"
 msgid "Add a folder"
 msgstr "Adaugă un folder"
 
-#: crates/nd-gui/src/pages/share.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/share.rs
 msgid "Address copied"
 msgstr "Adresă copiată"
 
@@ -105,12 +105,10 @@ msgstr "Descoperirea automată este oprită"
 msgid "Available"
 msgstr "Disponibil"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Back 10 seconds"
 msgstr "Înapoi cu 10 secunde"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Balanced"
 msgstr "Echilibrată"
@@ -185,7 +183,6 @@ msgstr "Receptoarele Chromecast, DLNA și AirPlay se află în rețeaua locală"
 msgid "Clear queue"
 msgstr "Golește coada"
 
-#: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/app/dialogs.rs
 #: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/pages/options.rs
 msgid "Close"
 msgstr "Închide"
@@ -203,8 +200,7 @@ msgid "Connecting to the sharing service…"
 msgstr "Se conectează la serviciul de partajare…"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/session.rs
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Connecting…"
 msgstr "Se conectează…"
 
@@ -276,7 +272,7 @@ msgstr "Descoperire și dispozitive"
 msgid "Discovery details"
 msgstr "Detalii despre descoperire"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Discovery only"
 msgstr "Doar descoperire"
 
@@ -313,7 +309,7 @@ msgstr "Tot ce redă acest computer, inclusiv notificările"
 msgid "Extra screen"
 msgstr "Ecran suplimentar"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Failed"
 msgstr "Eșuat"
 
@@ -321,7 +317,6 @@ msgstr "Eșuat"
 msgid "Files"
 msgstr "Fișiere"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Film"
 msgstr "Film"
@@ -354,8 +349,7 @@ msgstr ""
 "Uitați dispozitivul memorat pentru acest receptor și acordați încredere "
 "celui care răspunde următorul"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Forward 10 seconds"
 msgstr "Înainte cu 10 secunde"
 
@@ -430,7 +424,6 @@ msgid "Looking for receivers…"
 msgstr "Se caută receptoare…"
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Low"
 msgstr "Redusă"
 
@@ -458,7 +451,6 @@ msgstr "Mediu (720p)"
 msgid "Microphone"
 msgstr "Microfon"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Microphone volume"
 msgstr "Volum microfon"
@@ -566,8 +558,7 @@ msgstr ""
 msgid "Network response: {} ms. This is not the picture delay."
 msgstr "Răspunsul rețelei: {} ms. Aceasta nu este întârzierea imaginii."
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Next file"
 msgstr "Fișierul următor"
 
@@ -583,8 +574,7 @@ msgstr ""
 "Nu există fotografii în {}. Folosiți „Selectează fișiere” pentru a le alege "
 "din altă parte."
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "No receivers found"
 msgstr "Nu s-au găsit receptoare"
 
@@ -592,7 +582,7 @@ msgstr "Nu s-au găsit receptoare"
 msgid "No receivers yet"
 msgstr "Încă nu există receptoare"
 
-#: crates/nd-gui/src/pages/options.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/options.rs
 msgid "No sound"
 msgstr "Fără sunet"
 
@@ -603,7 +593,6 @@ msgstr ""
 "alege din altă parte."
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Not used for files"
 msgstr "Nu se aplică fișierelor"
 
@@ -611,8 +600,6 @@ msgstr "Nu se aplică fișierelor"
 msgid "Now playing"
 msgstr "Redare curentă"
 
-#: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Off"
 msgstr "Oprit"
@@ -715,8 +702,7 @@ msgstr "Restabiliți setările implicite?"
 msgid "Restore defaults"
 msgstr "Restabilește valorile implicite"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Resume"
 msgstr "Reia"
 
@@ -761,8 +747,7 @@ msgstr "Se trimit fișiere…"
 msgid "Settings"
 msgstr "Setări"
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/options.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/share.rs
 msgid "Share"
 msgstr "Partajează"
@@ -783,7 +768,7 @@ msgstr "Partajați ecranul cu televizoare, proiectoare și browsere web"
 msgid "Sharing could not be completed"
 msgstr "Partajarea nu a putut fi finalizată"
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/wording.rs
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr ""
 "Partajarea nu a putut fi finalizată. Deschideți Detalii pentru a vedea "
@@ -846,7 +831,6 @@ msgid "Stop the current sharing?"
 msgstr "Opriți partajarea curentă?"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
-#: crates/nd-gui/src/app/service_link.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Se oprește…"
@@ -1003,8 +987,7 @@ msgstr ""
 msgid "Too many attempts. Wait a while and try again."
 msgstr "Prea multe încercări. Așteptați puțin și încercați din nou."
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/share.rs
 msgid "Trust again"
 msgstr "Acordă din nou încredere"
 

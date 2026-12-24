@@ -19,6 +19,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::ops::ControlFlow;
 use std::os::fd::{AsRawFd, RawFd};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -304,16 +305,16 @@ impl StreamServer {
         &self,
         sink: gst::Element,
         mut on_first_client: F,
-        cancel: tokio::sync::watch::Receiver<bool>,
+        mut cancel: tokio::sync::watch::Receiver<bool>,
     ) -> Result<()>
     where
         F: FnMut() -> Result<()> + Send,
     {
         let mut slow_client = watch_clients(&sink, self.attendance.clone());
+        drop_empty_buffers(&sink);
         if self.media != CAST_MEDIA {
             mark_join_points(&sink);
         }
-        let mut cancel = cancel;
         let mut served_any = false;
         let mut admitting = FuturesUnordered::new();
 
@@ -421,6 +422,36 @@ fn request_key_frame(sink: &gst::Element) {
         }
         None => tracing::debug!("no encoder to ask for a key frame"),
     }
+}
+
+/// Keeps buffers without a byte, which a muxer may push, from
+/// `multisocketsink`: it aborts the whole process on one.
+fn drop_empty_buffers(sink: &gst::Element) {
+    let Some(pad) = sink.static_pad("sink") else {
+        return;
+    };
+    pad.add_probe(
+        gst::PadProbeType::BUFFER | gst::PadProbeType::BUFFER_LIST,
+        |_, info| {
+            let left = match &mut info.data {
+                Some(gst::PadProbeData::Buffer(buffer)) => buffer.size(),
+                Some(gst::PadProbeData::BufferList(list)) => {
+                    if list.iter().any(|buffer| buffer.size() == 0) {
+                        list.make_mut().foreach_mut(|buffer, _| {
+                            ControlFlow::Continue((buffer.size() > 0).then_some(buffer))
+                        });
+                    }
+                    list.len()
+                }
+                _ => return gst::PadProbeReturn::Ok,
+            };
+            if left == 0 {
+                gst::PadProbeReturn::Drop
+            } else {
+                gst::PadProbeReturn::Ok
+            }
+        },
+    );
 }
 
 /// Wires the sink's client signals: a removed client's socket is closed, and

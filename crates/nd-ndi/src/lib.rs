@@ -158,6 +158,7 @@ impl NdiPublisher {
                         fps,
                         endpoint: None,
                         receivers: Some(0),
+                        without_sound: false,
                     });
                 }
                 _ = poll.tick() => {

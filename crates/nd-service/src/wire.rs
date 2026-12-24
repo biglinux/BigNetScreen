@@ -143,9 +143,13 @@ pub struct Status {
     pub count: u32,
     /// The receiver a `connecting`, `streaming` or `sending` refers to.
     pub display_name: String,
-    /// The cause of an `error`, from whichever layer produced it.
+    /// The cause of an `error`, from whichever layer produced it, or what a
+    /// `streaming` lacks: [`WITHOUT_SOUND`].
     pub detail: String,
 }
+
+/// The [`Status::detail`] of a session whose receiver takes the picture alone.
+pub const WITHOUT_SOUND: &str = "without-sound";
 
 /// The values of [`Status::kind`]. The names are the D-Bus contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

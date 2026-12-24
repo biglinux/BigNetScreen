@@ -308,6 +308,44 @@ async fn late_sink_writes_before_the_end() {
     assert_eq!(left, LEFT);
 }
 
+/// `multisocketsink` aborts the process on a buffer without memory.
+#[tokio::test]
+async fn empty_buffers_are_dropped() {
+    const SENT: &[u8] = b"a film";
+    let (guard, sink) = ready("appsrc name=in ! multisocketsink name=out sync=false");
+    let source = guard.pipeline().by_name("in").unwrap();
+    let server = loopback_server(CAST_MEDIA).await;
+    let address = server.listener.local_addr().unwrap();
+    let (cancel, cancelled) = tokio::sync::watch::channel(false);
+    let begin = || {
+        play(&guard)?;
+        let (empty, film) = (gst::Buffer::new(), gst::Buffer::from_slice(SENT));
+        let only_empty = gst::BufferList::from([empty.clone()]);
+        let mixed = gst::BufferList::from([empty.clone(), film.clone()]);
+        for (signal, pushed) in [
+            ("push-buffer", empty.to_value()),
+            ("push-buffer-list", only_empty.to_value()),
+            ("push-buffer-list", mixed.to_value()),
+            ("push-buffer", film.to_value()),
+        ] {
+            let flow = source.emit_by_name_with_values(signal, &[pushed]);
+            assert_eq!(flow.unwrap().get(), Ok(gst::FlowReturn::Ok));
+        }
+        Ok(())
+    };
+    let watching = async {
+        let mut client = receiver(address).await;
+        let sent_twice = |seen: &[u8]| http_body(seen).len() >= 2 * SENT.len();
+        let received = read_until(&mut client, sent_twice).await;
+        cancel.send_replace(true);
+        received
+    };
+    let serving = server.serve(sink, begin, cancelled);
+    let (served, received) = tokio::join!(serving, watching);
+    served.unwrap();
+    assert_eq!(http_body(&received), SENT.repeat(2));
+}
+
 #[tokio::test]
 async fn bursty_reader_gets_the_whole_end() {
     const SENT: usize = 4 * 1024 * 1024;

@@ -249,11 +249,14 @@ impl ServiceState {
             address: session.address.clone(),
             // The mode the two ends negotiated, empty until they have: the
             // preference would misstate a link that settled lower.
-            mode: crate::pages::describe_mode(
-                session.width,
-                session.height,
-                session.fps,
-                session.receivers,
+            mode: super::wording::with_shortfall(
+                crate::pages::describe_mode(
+                    session.width,
+                    session.height,
+                    session.fps,
+                    session.receivers,
+                ),
+                &self.status,
             ),
             activity: if stopping {
                 tr!("Stopping…")

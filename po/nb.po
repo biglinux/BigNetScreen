@@ -42,7 +42,7 @@ msgstr "Om BigNetScreen"
 msgid "Add a folder"
 msgstr "Legg til en mappe"
 
-#: crates/nd-gui/src/pages/share.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/share.rs
 msgid "Address copied"
 msgstr "Adressen er kopiert"
 
@@ -102,12 +102,10 @@ msgstr "Automatisk oppdagelse er av"
 msgid "Available"
 msgstr "Tilgjengelig"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Back 10 seconds"
 msgstr "10 sekunder tilbake"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Balanced"
 msgstr "Balansert"
@@ -182,7 +180,6 @@ msgstr "Chromecast-, DLNA- og AirPlay-mottakere er på det lokale nettverket"
 msgid "Clear queue"
 msgstr "Tøm køen"
 
-#: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/app/dialogs.rs
 #: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/pages/options.rs
 msgid "Close"
 msgstr "Lukk"
@@ -200,8 +197,7 @@ msgid "Connecting to the sharing service…"
 msgstr "Kobler til delingstjenesten…"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/session.rs
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Connecting…"
 msgstr "Kobler til…"
 
@@ -272,7 +268,7 @@ msgstr "Oppdagelse og enheter"
 msgid "Discovery details"
 msgstr "Detaljer om oppdagelse"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Discovery only"
 msgstr "Kun oppdagelse"
 
@@ -308,7 +304,7 @@ msgstr "Alt denne datamaskinen spiller av, også varsler"
 msgid "Extra screen"
 msgstr "Ekstra skjerm"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Failed"
 msgstr "Mislyktes"
 
@@ -316,7 +312,6 @@ msgstr "Mislyktes"
 msgid "Files"
 msgstr "Filer"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Film"
 msgstr "Film"
@@ -349,8 +344,7 @@ msgstr ""
 "Glem enheten som er husket for denne mottakeren, og stol på den som svarer "
 "neste gang"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Forward 10 seconds"
 msgstr "10 sekunder frem"
 
@@ -425,7 +419,6 @@ msgid "Looking for receivers…"
 msgstr "Søker etter mottakere…"
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Low"
 msgstr "Lav"
 
@@ -453,7 +446,6 @@ msgstr "Middels (720p)"
 msgid "Microphone"
 msgstr "Mikrofon"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Microphone volume"
 msgstr "Mikrofonvolum"
@@ -536,7 +528,7 @@ msgid ""
 "again. Other sharing methods work without it."
 msgstr ""
 "NDI krever et proprietært bibliotek som ikke følger med BigNetScreen. "
-"Installer NDI 5- eller 6-kjøremiljøet for distribusjonen din, og del "
+"Installer NDI 5- eller 6-kjøretidsmiljøet for distribusjonen din, og del "
 "deretter med NDI igjen. Andre delingsmetoder fungerer også uten dette "
 "biblioteket."
 
@@ -558,8 +550,7 @@ msgstr ""
 msgid "Network response: {} ms. This is not the picture delay."
 msgstr "Nettverkssvar: {} ms. Dette er ikke bildeforsinkelsen."
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Next file"
 msgstr "Neste fil"
 
@@ -571,8 +562,7 @@ msgstr "Ingen musikk i {}. Bruk «Velg filer» for å velge filer et annet sted.
 msgid "No photos in {}. Use “Select files” to pick them elsewhere."
 msgstr "Ingen bilder i {}. Bruk «Velg filer» for å velge filer et annet sted."
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "No receivers found"
 msgstr "Ingen mottakere funnet"
 
@@ -580,7 +570,7 @@ msgstr "Ingen mottakere funnet"
 msgid "No receivers yet"
 msgstr "Ingen mottakere ennå"
 
-#: crates/nd-gui/src/pages/options.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/options.rs
 msgid "No sound"
 msgstr "Ingen lyd"
 
@@ -589,7 +579,6 @@ msgid "No videos in {}. Use “Select files” to pick them elsewhere."
 msgstr "Ingen videoer i {}. Bruk «Velg filer» for å velge filer et annet sted."
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Not used for files"
 msgstr "Brukes ikke for filer"
 
@@ -597,8 +586,6 @@ msgstr "Brukes ikke for filer"
 msgid "Now playing"
 msgstr "Spilles nå"
 
-#: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Off"
 msgstr "Av"
@@ -700,8 +687,7 @@ msgstr "Gjenopprette standardinnstillingene?"
 msgid "Restore defaults"
 msgstr "Gjenopprett standardverdier"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Resume"
 msgstr "Gjenoppta"
 
@@ -744,8 +730,7 @@ msgstr "Sender filer…"
 msgid "Settings"
 msgstr "Innstillinger"
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/options.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/share.rs
 msgid "Share"
 msgstr "Del"
@@ -766,7 +751,7 @@ msgstr "Del skjermen din med TV-er, projektorer og nettlesere"
 msgid "Sharing could not be completed"
 msgstr "Delingen kunne ikke fullføres"
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/wording.rs
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr "Delingen kunne ikke fullføres. Åpne «Detaljer» for å se hvorfor."
 
@@ -827,7 +812,6 @@ msgid "Stop the current sharing?"
 msgstr "Stoppe den pågående delingen?"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
-#: crates/nd-gui/src/app/service_link.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Stopper…"
@@ -979,8 +963,7 @@ msgstr ""
 msgid "Too many attempts. Wait a while and try again."
 msgstr "For mange forsøk. Vent litt, og prøv igjen."
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/share.rs
 msgid "Trust again"
 msgstr "Stol på igjen"
 

@@ -112,6 +112,51 @@ enum ReceiverPacket {
     Other(u8),
 }
 
+/// Whether a block has the length its kind and its own counts call for.
+fn has_its_length(block: &[u8]) -> bool {
+    let (kind, count) = (block[1], usize::from(block[0] & 0x1f));
+    let minimum = match kind {
+        PT_SENDER_REPORT => 28 + 24 * count,
+        PT_RECEIVER_REPORT => 8 + 24 * count,
+        PT_APPLICATION_DEFINED => 12,
+        PT_PAYLOAD_SPECIFIC | 205 => 12,
+        PT_EXTENDED_REPORTS => 8,
+        _ => 4,
+    };
+    if block.len() < minimum {
+        return false;
+    }
+    match kind {
+        PT_PAYLOAD_SPECIFIC if count == 1 => block.len() == 12,
+        PT_PAYLOAD_SPECIFIC
+            if count == 15 && block.get(12..16) == Some(CAST_IDENTIFIER.as_slice()) =>
+        {
+            block.len() >= 20 && block.len() >= 20 + usize::from(block[17]) * 4
+        }
+        PT_EXTENDED_REPORTS => extended_reports_fit(&block[8..]),
+        _ => true,
+    }
+}
+
+/// Whether the reports of an extended report block fill it exactly.
+fn extended_reports_fit(mut reports: &[u8]) -> bool {
+    while !reports.is_empty() {
+        let Some(&[kind, _, high, low]) = reports.first_chunk() else {
+            return false;
+        };
+        let size = (usize::from(u16::from_be_bytes([high, low])) + 1) * 4;
+        // Receiver Reference Time Report
+        if kind == 4 && size != 12 {
+            return false;
+        }
+        let Some(rest) = reports.get(size..) else {
+            return false;
+        };
+        reports = rest;
+    }
+    true
+}
+
 /// The blocks of a compound datagram, or `None` unless the whole datagram is
 /// valid: a valid prefix followed by a truncated block must not acknowledge
 /// frames or request IDRs. The slices exclude RTCP padding, legal only on the
@@ -140,40 +185,8 @@ fn validated_blocks(packet: &[u8]) -> Option<Vec<&[u8]>> {
             }
             block = &block[..block.len() - padding];
         }
-        let count = usize::from(header[0] & 0x1f);
-        let minimum = match header[1] {
-            PT_SENDER_REPORT => 28 + 24 * count,
-            PT_RECEIVER_REPORT => 8 + 24 * count,
-            PT_APPLICATION_DEFINED => 12,
-            PT_PAYLOAD_SPECIFIC | 205 => 12,
-            PT_EXTENDED_REPORTS => 8,
-            _ => 4,
-        };
-        if block.len() < minimum {
+        if !has_its_length(block) {
             return None;
-        }
-        if header[1] == PT_PAYLOAD_SPECIFIC && count == 1 && block.len() != 12 {
-            return None;
-        }
-        if header[1] == PT_PAYLOAD_SPECIFIC
-            && count == 15
-            && block.get(12..16) == Some(CAST_IDENTIFIER.as_slice())
-            && (block.len() < 20 || block.len() < 20 + usize::from(block[17]) * 4)
-        {
-            return None;
-        }
-        if header[1] == PT_EXTENDED_REPORTS {
-            let mut pos = 8;
-            while pos < block.len() {
-                let xr = block.get(pos..pos + 4)?;
-                let size = (usize::from(u16::from_be_bytes([xr[2], xr[3]])) + 1) * 4;
-                block.get(pos..pos + size)?;
-                if xr[0] == 4 && size != 12 {
-                    // Receiver Reference Time Report
-                    return None;
-                }
-                pos += size;
-            }
         }
         blocks.push(block);
         offset = end;
@@ -446,7 +459,7 @@ mod tests {
     }
 
     #[test]
-    fn stats_accumulate() {
+    fn sent_packets_add_up() {
         let mut stats = SenderStats::default();
         stats.record(100);
         stats.record(250);
@@ -535,6 +548,17 @@ mod tests {
         assert!(parse_compound(&long_report).is_empty());
         long_report[11] = 2;
         assert_eq!(parse_compound(&long_report).len(), 1);
+        // Blocks whose own length does not fit their kind: a picture-loss
+        // request with a word more, Cast feedback cut before its loss count,
+        // a reference time report one word short.
+        let long_request = block(0x81, PT_PAYLOAD_SPECIFIC, 3);
+        let mut cut_feedback = block(0x8F, PT_PAYLOAD_SPECIFIC, 3);
+        cut_feedback[12..16].copy_from_slice(CAST_IDENTIFIER);
+        let mut short_time = block(0x80, PT_EXTENDED_REPORTS, 3);
+        short_time[8..12].copy_from_slice(&[4, 0, 0, 1]);
+        for odd in [long_request, cut_feedback, short_time] {
+            assert!(parse_compound(&odd).is_empty(), "{odd:?}");
+        }
         // Padding that would eat the header.
         let mut padded = block(0xA0, PT_APPLICATION_DEFINED, 2);
         padded[11] = 9;
@@ -628,7 +652,7 @@ mod tests {
     /// RFC 3550 §6.4.2 layout: report blocks of 24 bytes after the reporter's
     /// SSRC, last sender report and the delay since it in the last two words.
     #[test]
-    fn reads_the_report_block_about_our_stream() {
+    fn reads_our_streams_report_block() {
         let mut rr = vec![0x82, PT_RECEIVER_REPORT, 0, 13];
         rr.extend_from_slice(&100_002u32.to_be_bytes());
         for (ssrc, lsr, dlsr) in [(7u32, 1u32, 2u32), (100_001, 0xA3B4_C5D6, 0x0001_8000)] {

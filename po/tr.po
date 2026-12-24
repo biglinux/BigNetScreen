@@ -42,7 +42,7 @@ msgstr "BigNetScreen Hakkında"
 msgid "Add a folder"
 msgstr "Klasör ekle"
 
-#: crates/nd-gui/src/pages/share.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/share.rs
 msgid "Address copied"
 msgstr "Adres kopyalandı"
 
@@ -103,12 +103,10 @@ msgstr "Otomatik keşif kapalı"
 msgid "Available"
 msgstr "Kullanılabilir"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Back 10 seconds"
 msgstr "10 saniye geri"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Balanced"
 msgstr "Dengeli"
@@ -182,7 +180,6 @@ msgstr "Chromecast, DLNA ve AirPlay alıcıları yerel ağdadır"
 msgid "Clear queue"
 msgstr "Çalma sırasını temizle"
 
-#: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/app/dialogs.rs
 #: crates/nd-gui/src/app/dialogs.rs crates/nd-gui/src/pages/options.rs
 msgid "Close"
 msgstr "Kapat"
@@ -200,8 +197,7 @@ msgid "Connecting to the sharing service…"
 msgstr "Paylaşım hizmetine bağlanılıyor…"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/session.rs
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Connecting…"
 msgstr "Bağlanılıyor…"
 
@@ -270,7 +266,7 @@ msgstr "Keşif ve cihazlar"
 msgid "Discovery details"
 msgstr "Keşif ayrıntıları"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Discovery only"
 msgstr "Yalnızca keşif"
 
@@ -306,7 +302,7 @@ msgstr "Bu bilgisayarın çaldığı her şey, bildirimler dahil"
 msgid "Extra screen"
 msgstr "Ek ekran"
 
-#: crates/nd-gui/src/pages/mod.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/pages/mod.rs
 msgid "Failed"
 msgstr "Başarısız"
 
@@ -314,7 +310,6 @@ msgstr "Başarısız"
 msgid "Files"
 msgstr "Dosyalar"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Film"
 msgstr "Film"
@@ -346,8 +341,7 @@ msgid ""
 msgstr ""
 "Bu alıcı için hatırlanan cihazı unut ve bir sonraki yanıt veren cihaza güven"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Forward 10 seconds"
 msgstr "10 saniye ileri"
 
@@ -420,7 +414,6 @@ msgid "Looking for receivers…"
 msgstr "Alıcılar aranıyor…"
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Low"
 msgstr "Düşük"
 
@@ -448,7 +441,6 @@ msgstr "Orta (720p)"
 msgid "Microphone"
 msgstr "Mikrofon"
 
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Microphone volume"
 msgstr "Mikrofon ses düzeyi"
@@ -550,8 +542,7 @@ msgstr ""
 msgid "Network response: {} ms. This is not the picture delay."
 msgstr "Ağ yanıtı: {} ms. Bu, görüntü gecikmesi değildir."
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Next file"
 msgstr "Sonraki dosya"
 
@@ -567,8 +558,7 @@ msgstr ""
 "{} içinde fotoğraf yok. Başka bir yerden seçmek için “Dosya seç” düğmesini "
 "kullanın."
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
-#: crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "No receivers found"
 msgstr "Alıcı bulunamadı"
 
@@ -576,7 +566,7 @@ msgstr "Alıcı bulunamadı"
 msgid "No receivers yet"
 msgstr "Henüz alıcı yok"
 
-#: crates/nd-gui/src/pages/options.rs
+#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/options.rs
 msgid "No sound"
 msgstr "Ses yok"
 
@@ -587,7 +577,6 @@ msgstr ""
 "kullanın."
 
 #: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 msgid "Not used for files"
 msgstr "Dosyalar için kullanılmaz"
 
@@ -595,8 +584,6 @@ msgstr "Dosyalar için kullanılmaz"
 msgid "Now playing"
 msgstr "Şu an çalıyor"
 
-#: crates/nd-gui/src/pages/options.rs
-#: crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/options.rs
 msgid "Off"
 msgstr "Kapalı"
@@ -698,8 +685,7 @@ msgstr "Varsayılan ayarlar geri yüklensin mi?"
 msgid "Restore defaults"
 msgstr "Varsayılanları geri yükle"
 
-#: crates/nd-gui/src/pages/media/mod.rs
-#: crates/nd-gui/src/pages/media/tests.rs
+#: crates/nd-gui/src/pages/media/mod.rs crates/nd-gui/src/pages/media/tests.rs
 msgid "Resume"
 msgstr "Devam et"
 
@@ -742,8 +728,7 @@ msgstr "Dosyalar gönderiliyor…"
 msgid "Settings"
 msgstr "Ayarlar"
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/options.rs crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/options.rs
 #: crates/nd-gui/src/pages/share.rs
 msgid "Share"
 msgstr "Paylaş"
@@ -764,7 +749,7 @@ msgstr "Ekranınızı TV'ler, projektörler ve web tarayıcılarıyla paylaşın
 msgid "Sharing could not be completed"
 msgstr "Paylaşım tamamlanamadı"
 
-#: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/wording.rs
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr "Paylaşım tamamlanamadı. Nedenini görmek için Ayrıntılar'ı açın."
 
@@ -825,7 +810,6 @@ msgid "Stop the current sharing?"
 msgstr "Mevcut paylaşım durdurulsun mu?"
 
 #: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
-#: crates/nd-gui/src/app/service_link.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Durduruluyor…"
@@ -974,8 +958,7 @@ msgstr "Bu alıcı daha önce kullanılan cihaz olmayabilir. Ayrıntılar'ı aç
 msgid "Too many attempts. Wait a while and try again."
 msgstr "Çok fazla deneme yapıldı. Biraz bekleyip yeniden deneyin."
 
-#: crates/nd-gui/src/pages/device_row.rs
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/pages/device_row.rs crates/nd-gui/src/pages/share.rs
 msgid "Trust again"
 msgstr "Yeniden güven"
 
