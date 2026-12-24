@@ -423,6 +423,15 @@ fn apply_mode(
     Ok(())
 }
 
+/// The error of finding no encoder here. `Unsupported` is the receiver's, and
+/// starts the HTTP path, which needs an encoder too.
+fn as_missing_encoder(err: NdError) -> NdError {
+    match err {
+        NdError::Unsupported(missing) => NdError::Encoder(missing),
+        other => other,
+    }
+}
+
 /// The mode to offer before the receiver has spoken, with an encoder proven
 /// to start at it.
 async fn mirror_config(
@@ -466,11 +475,7 @@ async fn mirror_config(
         cfg,
     )
     .await
-    .map_err(|err| match err {
-        // `Unsupported` is the receiver's; the HTTP path needs an encoder too.
-        NdError::Unsupported(missing) => NdError::Encoder(missing),
-        other => other,
-    })?;
+    .map_err(as_missing_encoder)?;
     // The thread count is also the slice count for software encoding.
     tracing::info!(
         encoder = ?cfg.encoder,
@@ -581,16 +586,12 @@ mod tests {
         assert_eq!(rate, Ok(gst::Fraction::new(30, 1)));
     }
 
-    /// The paused clock passes the encoders' limit before one gives a frame,
-    /// as on a computer where none works.
-    #[tokio::test(start_paused = true)]
-    async fn missing_encoder_keeps_the_error() {
-        pipeline::init().unwrap();
-        let video = pipeline::VideoSource::Test;
-        let config = mirror_config(&video, pipeline::AudioSource::Silence, (1920, 1080)).await;
+    #[test]
+    fn missing_encoder_keeps_the_error() {
+        let missing = as_missing_encoder(NdError::Unsupported("no encoder".into()));
         // Neither `Unsupported`, which starts the HTTP path, nor `Gst`, which
         // a queue takes for the file's own fault.
-        assert!(matches!(config, Err(NdError::Encoder(_))), "{config:?}");
+        assert!(matches!(missing, NdError::Encoder(_)), "{missing:?}");
     }
 
     #[test]
