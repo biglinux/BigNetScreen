@@ -434,8 +434,8 @@ impl Loaded {
         self.clone()
     }
 
-    /// Takes note that `written` reached the file, last `modified` then. What
-    /// was changed or dropped meanwhile is still to be saved.
+    /// Notes that `written` is in the file, whose time is `modified`. Whatever
+    /// differs from it is still to be saved.
     fn end_save(&mut self, written: &Self, modified: Option<SystemTime>) {
         self.unsaved =
             self.settings != written.settings || self.not_understood != written.not_understood;
