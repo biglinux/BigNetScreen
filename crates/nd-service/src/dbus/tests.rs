@@ -407,7 +407,7 @@ async fn living_room() -> (
     (service, incoming, publisher)
 }
 
-/// Whether the service, idle on the bus, leaves after `called`.
+/// Whether the service, idle on the bus, leaves.
 async fn leaves(calls: &mut Calls, service: &zbus::Connection) -> bool {
     let leaving = calls.release_name(service);
     tokio::time::timeout(Duration::from_secs(5), leaving)

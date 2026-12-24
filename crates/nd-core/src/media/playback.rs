@@ -559,8 +559,7 @@ mod tests {
             .collect()
     }
 
-    /// Guards: concurrency: freed while it runs, a pipeline takes the process
-    /// with it.
+    /// Freed while it runs, a pipeline takes the process with it.
     #[test]
     fn late_pause_leaves_the_film_stopped() {
         pipeline::init().unwrap();

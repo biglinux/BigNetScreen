@@ -555,8 +555,8 @@ fn receiver_event(
 /// The Default Media Receiver does not close the connection when it cannot
 /// play something: it answers `LOAD_FAILED`, or reports the stream it dropped
 /// ([`LoadedStream::dropped`]). An `INVALID_REQUEST` here is a late answer to
-/// another command: the LOAD waits for its own. Without interpreting that, the app would say
-/// "streaming" to a TV sitting on its home screen.
+/// another command: the LOAD waits for its own. Without interpreting that, the
+/// app would say "streaming" to a TV sitting on its home screen.
 fn media_error(event: &CastEvent) -> Option<String> {
     let kind = event.payload.get("type").and_then(Value::as_str)?;
     match kind {

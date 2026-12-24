@@ -97,7 +97,7 @@ mod tests {
         assert_eq!(unescape(&escape(markup)), markup);
     }
 
-    /// Guards: hostile input: a device on the network sends this text.
+    /// A device on the network sends this text.
     #[test]
     fn ampersands_cost_their_length() {
         let text = "&".repeat(512 * 1024);

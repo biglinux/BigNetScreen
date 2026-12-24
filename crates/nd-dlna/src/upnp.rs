@@ -3,9 +3,10 @@
 //! ## Why a hand-written HTTP client
 //!
 //! The whole conversation with a renderer is a `GET` for each description, the
-//! device's and its volume service's, and SOAP `POST`s of roughly 600 bytes. A general HTTP
-//! client would be the largest dependency in the workspace for that, and the
-//! crate already hand-writes the server side of HTTP for the same reason.
+//! device's and its volume service's, and SOAP `POST`s of roughly 600 bytes. A
+//! general HTTP client would be the largest dependency in the workspace for
+//! that, and the crate already hand-writes the server side of HTTP for the
+//! same reason.
 //!
 //! ## The XML is untrusted
 //!
