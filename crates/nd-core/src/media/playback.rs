@@ -53,6 +53,8 @@ fn played_position(pipeline: &gst::Pipeline) -> Option<gst::ClockTime> {
 
 /// The elements that let the file's own picture and sound out on time.
 const FILE_SYNCS: [&str; 2] = ["file-video-sync", "file-audio-sync"];
+/// What repeats a photo's picture.
+const FILE_PHOTO: &str = "file-photo";
 
 /// Weak access to a file pipeline; never keeps a stopped session alive.
 #[derive(Clone, Debug, Default)]
@@ -101,7 +103,7 @@ impl FilePlaybackControl {
         self.attach(pipeline);
     }
 
-    /// Whether any picture or sound of the film or song has left its pipeline.
+    /// Whether any picture or sound of the file has left its pipeline.
     /// The answer outlives the pipeline.
     pub fn began(&self) -> bool {
         self.began.load(Ordering::Relaxed)
@@ -147,6 +149,7 @@ impl FilePlaybackControl {
         self.began.store(false, Ordering::Relaxed);
         for output in FILE_SYNCS
             .iter()
+            .chain([&FILE_PHOTO])
             .filter_map(|name| pipeline.by_name(name)?.static_pad("src"))
         {
             let began = self.began.clone();

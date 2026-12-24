@@ -189,6 +189,25 @@ fn resume_outlasts_the_held_pause() {
 }
 
 #[test]
+fn sent_photo_has_begun() {
+    let (path, _) = film("photo", 1);
+    let photo = VideoSource::Media {
+        source: MediaSource::File(path.clone()),
+        kind: MediaKind::Photo,
+        title: "photo".into(),
+        subtitle: None,
+    };
+    let description = format!("{} ! fakesink", photo.description());
+    let guard = PipelineGuard::new(pipeline::build_pipeline(&description, 0).unwrap().0);
+    let control = FilePlaybackControl::default();
+    control.attach(guard.pipeline());
+    guard.pipeline().set_state(gst::State::Paused).unwrap();
+    settled(guard.pipeline());
+    assert!(control.began());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn unseekable_stream_ignores_the_start() {
     pipeline::init().unwrap();
     let pipeline = gst::parse::launch(&format!(
