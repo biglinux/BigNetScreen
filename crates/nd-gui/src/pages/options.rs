@@ -915,7 +915,7 @@ fn open_sound_settings(root: &gtk::ScrolledWindow) {
         ("pavucontrol", "pavucontrol"),
     ]
     .into_iter()
-    .find(|(program, _)| gtk::glib::find_program_in_path(program).is_some());
+    .find(|(program, _)| big_os_kit::subprocess::program_on_path(program));
     let result = command
         .ok_or_else(|| tr!("Open your desktop's sound settings to choose the BigNetScreen output."))
         .and_then(|(_, command)| {
