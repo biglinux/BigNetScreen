@@ -264,6 +264,7 @@ fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
 /// The body sent as `chunks` (RFC 9112, 7.1), or `None` until the last one
 /// has arrived.
 fn joined_chunks(mut chunks: &[u8]) -> Result<Option<Vec<u8>>> {
+    let malformed = || NdError::Protocol("the device sent a malformed chunk".into());
     let mut body = Vec::new();
     loop {
         let Some(line_end) = chunks.windows(2).position(|pair| pair == b"\r\n") else {
@@ -274,7 +275,7 @@ fn joined_chunks(mut chunks: &[u8]) -> Result<Option<Vec<u8>>> {
             .and_then(|line| line.split(';').next())
             .and_then(|size| usize::from_str_radix(size.trim(), 16).ok())
             .filter(|size| *size <= MAX_RESPONSE_BYTES)
-            .ok_or_else(|| NdError::Protocol("the device sent a malformed chunk".into()))?;
+            .ok_or_else(malformed)?;
         if size == 0 {
             return Ok(Some(body));
         }
@@ -283,7 +284,9 @@ fn joined_chunks(mut chunks: &[u8]) -> Result<Option<Vec<u8>>> {
             return Ok(None);
         }
         body.extend_from_slice(&content[..size]);
-        chunks = &content[size + 2..];
+        chunks = content[size..]
+            .strip_prefix(b"\r\n")
+            .ok_or_else(malformed)?;
     }
 }
 
@@ -578,6 +581,10 @@ mod tests {
             (
                 "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n<ok/>\r\n",
                 true,
+            ),
+            (
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n<ok/>000\r\n",
+                false,
             ),
             (
                 "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nwat\r\n<ok/>",
