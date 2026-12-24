@@ -186,21 +186,17 @@ impl RemuxPlan {
     /// The HLS media playlist, segments named `0.ts`, `1.ts`…
     pub fn playlist(&self) -> String {
         let seconds = |nanoseconds: u64| nanoseconds as f64 / 1e9;
-        let longest = self
-            .segments
-            .iter()
-            .map(|(start, end)| end.saturating_sub(*start))
-            .max()
-            .unwrap_or(0);
+        let lengths: Vec<u64> = (0..self.segments.len())
+            .filter_map(|index| self.span(index))
+            .map(|span| span.end.saturating_sub(span.start))
+            .collect();
+        let longest = lengths.iter().copied().max().unwrap_or(0);
         let mut playlist = format!(
             "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-TARGETDURATION:{}\n",
             seconds(longest).ceil()
         );
-        for (index, (start, end)) in self.segments.iter().enumerate() {
-            playlist.push_str(&format!(
-                "#EXTINF:{:.3},\n{index}.ts\n",
-                seconds(end.saturating_sub(*start))
-            ));
+        for (index, length) in lengths.into_iter().enumerate() {
+            playlist.push_str(&format!("#EXTINF:{:.3},\n{index}.ts\n", seconds(length)));
         }
         playlist.push_str("#EXT-X-ENDLIST\n");
         playlist
@@ -346,12 +342,13 @@ mod tests {
     fn playlist_lists_every_segment() {
         let plan = RemuxPlan {
             segments: vec![(0, 5 * SECOND), (5 * SECOND, 9_500_000_000)],
-            lead: 0,
+            // The last segment runs that much longer than the film's length.
+            lead: 1_000_000_000,
             sound: None,
         };
         assert_eq!(
             plan.playlist(),
-            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-TARGETDURATION:5\n#EXTINF:5.000,\n0.ts\n#EXTINF:4.500,\n1.ts\n#EXT-X-ENDLIST\n"
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-TARGETDURATION:6\n#EXTINF:5.000,\n0.ts\n#EXTINF:5.500,\n1.ts\n#EXT-X-ENDLIST\n"
         );
     }
 }

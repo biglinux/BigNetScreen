@@ -148,10 +148,12 @@ pub(crate) fn ass_text(event: &str) -> String {
         match c {
             '{' => in_override = true,
             '}' if in_override => in_override = false,
-            // `\p` and a digit is the drawing scale, 0 or none for text;
-            // `\pos` and `\pbo` are other tags.
+            // `\p` and a number is the drawing scale, none or up to 0 for
+            // text; `\pos` and `\pbo` are other tags.
             '\\' if in_override && chars.next_if_eq(&'p').is_some() => {
-                if let Some(scale) = chars.next_if(char::is_ascii_digit) {
+                if chars.next_if_eq(&'-').is_some() {
+                    drawing = false;
+                } else if let Some(scale) = chars.next_if(char::is_ascii_digit) {
                     drawing = scale != '0';
                 } else if matches!(chars.peek(), Some('\\' | '}')) {
                     drawing = false;
@@ -240,8 +242,10 @@ mod tests {
             "ab"
         );
         assert_eq!(
-            ass_text("0,0,Default,,0,0,0,,{\\p1}m 0 0{\\p}a{\\p1}m 0 0{\\p\\b1}b"),
-            "ab"
+            ass_text(
+                "0,0,Default,,0,0,0,,{\\p1}m 0 0{\\p}a{\\p1}m 0 0{\\p\\b1}b{\\p1}m 0 0{\\p-1}c"
+            ),
+            "abc"
         );
     }
 }
