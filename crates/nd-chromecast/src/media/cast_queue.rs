@@ -121,7 +121,13 @@ impl<'a> CastQueue<'a> {
                     let reason = format!("the receiver could not play {}", file.title());
                     return Ok(ItemEnd::Failed(reason));
                 }
-                _ => {}
+                _ => {
+                    if let Some((_, resume)) = &mut playing.refused_reload
+                        && entry["playerState"] != "IDLE"
+                    {
+                        *resume = resume_point(self.shared, self.start);
+                    }
+                }
             }
         }
     }
@@ -775,6 +781,9 @@ mod tests {
         let viewer = async {
             receiver.asked("LOAD", 2).await;
             tokio::time::sleep(later).await;
+            let mut sought = status(1, "PLAYING", None);
+            sought["status"][0]["currentTime"] = 8.0.into();
+            receiver.say(NS_MEDIA, sought);
             receiver.say(NS_MEDIA, status(1, "IDLE", Some("INTERRUPTED")));
             receiver.asked("PLAY", 1).await;
             tokio::time::sleep(Duration::from_millis(200)).await;
@@ -808,7 +817,7 @@ mod tests {
         let (_, loads, error) =
             refused_subtitles("subtitles", LATE, Duration::from_millis(200)).await;
         assert_eq!(loads.len(), 3);
-        assert_eq!(loads[2]["currentTime"], 5.0);
+        assert_eq!(loads[2]["currentTime"], 8.0);
         assert!(loads[2].get("activeTrackIds").is_none(), "{}", loads[2]);
         assert!(error.contains("subtitles"));
     }
