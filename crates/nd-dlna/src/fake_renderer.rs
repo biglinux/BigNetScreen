@@ -4,12 +4,17 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
 /// The next request a control point makes to `listener`: the connection it is
-/// answered on, its request line and headers, and its body.
+/// answered on, its request line and headers, and its body. A connection the
+/// control point gave up before it asked anything is passed over.
 pub(crate) async fn next_request(listener: &TcpListener) -> (BufReader<TcpStream>, String, String) {
-    let (socket, _) = listener.accept().await.unwrap();
-    let mut socket = BufReader::new(socket);
-    let (headers, body) = read_request(&mut socket).await;
-    (socket, headers, body)
+    loop {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut socket = BufReader::new(socket);
+        if socket.fill_buf().await.is_ok_and(|sent| !sent.is_empty()) {
+            let (headers, body) = read_request(&mut socket).await;
+            return (socket, headers, body);
+        }
+    }
 }
 
 /// One HTTP request: its request line and headers, and its body.
