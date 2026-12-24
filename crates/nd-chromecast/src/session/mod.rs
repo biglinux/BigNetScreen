@@ -480,7 +480,8 @@ impl LoadedStream {
 
 /// Waits until the receiver has played what it still held when the file ended:
 /// a STOP sent at once would cut it. `Some` when it let go of the file first,
-/// with whose item it holds.
+/// with whose item it holds. A failure it reports is only logged: the whole file
+/// was sent, and its last seconds are all that can be missing.
 async fn play_out(
     channel: &CastChannel,
     app: &LaunchedApp,

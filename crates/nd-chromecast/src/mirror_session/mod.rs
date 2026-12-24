@@ -105,8 +105,9 @@ pub async fn run(
         status.set(SinkState::WaitSocket);
     }
     let playback = tokio::select! {
-        playback = &mut playback => Some(playback.unwrap_or(mirror::Playback::Chromium)),
+        biased;
         _ = cancel.wait_for(|stop| *stop) => None,
+        playback = &mut playback => Some(playback.unwrap_or(mirror::Playback::Chromium)),
     };
     let result = match playback {
         None => Ok(()),
