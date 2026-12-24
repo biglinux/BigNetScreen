@@ -110,11 +110,9 @@ async fn hand_over(
     let url = server.url(index);
     // A renderer holding something else may refuse a new URI.
     let _ = avtransport::stop(control).await;
-    // The TV's own volume, reported and left as it is: the player's level is
-    // that of its own sound, and applied as the set's master volume it can
-    // send a television to full volume. Read first: a slow answer after `Play`
-    // would hide a short item, and one between the URI and `Play` would let
-    // another sender's item in.
+    // Reported and left as it is: the player's level is that of its own sound
+    // and could send a television to full volume. Read before the hand-over,
+    // which a slow answer would hold up.
     let volume = tv.volume().await;
     avtransport::set_file(
         control,
