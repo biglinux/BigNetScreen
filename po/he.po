@@ -195,7 +195,7 @@ msgid "Connecting to the sharing service…"
 msgstr "מתחבר לשירות השיתוף…"
 
 #: crates/nd-gui/src/app/mod.rs:338 crates/nd-gui/src/app/session.rs:125
-#: crates/nd-gui/src/app/wording.rs:28 crates/nd-gui/src/app/wording.rs:156
+#: crates/nd-gui/src/app/wording.rs:28 crates/nd-gui/src/app/wording.rs:171
 #: crates/nd-gui/src/pages/mod.rs:169
 msgid "Connecting…"
 msgstr "מתחבר…"
@@ -208,7 +208,7 @@ msgstr "העתקת הפרטים"
 msgid "Copy the address"
 msgstr "העתקת הכתובת"
 
-#: crates/nd-gui/src/app/wording.rs:159
+#: crates/nd-gui/src/app/wording.rs:174
 msgid "Could not connect. Make sure both devices are on the same network."
 msgstr "לא ניתן היה להתחבר. ודא ששני המכשירים נמצאים באותה רשת."
 
@@ -239,7 +239,7 @@ msgstr "השהיה"
 msgid "Details"
 msgstr "פרטים"
 
-#: crates/nd-gui/src/app/wording.rs:137
+#: crates/nd-gui/src/app/wording.rs:141
 #, fuzzy
 msgid "Device discovery is unavailable. Open Discovery details to see why."
 msgstr "גילוי המכשירים אינו זמין. פתח את “פרטים” כדי לראות מדוע."
@@ -277,7 +277,7 @@ msgstr ""
 "קידוד בכרטיס הגרפי, מהיר יותר וחוסך הרבה עבודת מעבד. כבה אותו אם התמונה "
 "מגיעה שגויה, פגומה או לא מגיעה כלל."
 
-#: crates/nd-gui/src/app/wording.rs:145
+#: crates/nd-gui/src/app/wording.rs:160
 msgid "Enter the PIN shown on the computer that is sharing."
 msgstr "הזן את ה-PIN שמוצג במחשב המשתף."
 
@@ -391,7 +391,7 @@ msgstr "השאר פתוח"
 msgid "Keep sharing"
 msgstr "המשך שיתוף"
 
-#: crates/nd-gui/src/app/wording.rs:135
+#: crates/nd-gui/src/app/wording.rs:139
 msgid "Local network discovery is unavailable. Check your network connection."
 msgstr "גילוי ברשת המקומית אינו זמין. בדוק את החיבור לרשת."
 
@@ -449,20 +449,20 @@ msgstr "עוצמת מיקרופון"
 msgid "Miracast"
 msgstr "Miracast"
 
-#: crates/nd-gui/src/app/wording.rs:115
+#: crates/nd-gui/src/app/wording.rs:119
 msgid ""
 "Miracast does not work in the Flatpak build (it needs the system "
 "NetworkManager)"
 msgstr ""
 "Miracast אינו פועל בגרסת Flatpak (הוא דורש את NetworkManager של המערכת)"
 
-#: crates/nd-gui/src/app/wording.rs:130
+#: crates/nd-gui/src/app/wording.rs:134
 msgid ""
 "Miracast is unavailable. Check that Wi-Fi is enabled, or share with a web "
 "browser."
 msgstr "Miracast אינו זמין. ודא שה-Wi-Fi מופעל, או שתף עם דפדפן."
 
-#: crates/nd-gui/src/app/wording.rs:122
+#: crates/nd-gui/src/app/wording.rs:126
 msgid ""
 "Miracast needs a Wi-Fi adapter, and this computer has none. Casting over the "
 "network still works."
@@ -473,7 +473,7 @@ msgstr ""
 msgid "Miracast only"
 msgstr "Miracast בלבד"
 
-#: crates/nd-gui/src/app/wording.rs:128
+#: crates/nd-gui/src/app/wording.rs:132
 msgid "Miracast unavailable: this Wi-Fi card does not support Wi-Fi Direct"
 msgstr "Miracast אינו זמין: כרטיס ה-Wi-Fi הזה אינו תומך ב-Wi-Fi Direct"
 
@@ -553,7 +553,7 @@ msgstr "אין מוזיקה ב-{}. השתמש ב“בחירת קבצים” כד
 msgid "No photos in {}. Use “Select files” to pick them elsewhere."
 msgstr "אין תמונות ב-{}. השתמש ב“בחירת קבצים” כדי לבחור ממקום אחר."
 
-#: crates/nd-gui/src/app/wording.rs:26 crates/nd-gui/src/app/wording.rs:222
+#: crates/nd-gui/src/app/wording.rs:26 crates/nd-gui/src/app/wording.rs:237
 #: crates/nd-gui/src/pages/mod.rs:331
 msgid "No receivers found"
 msgstr "לא נמצאו מקלטים"
@@ -748,7 +748,7 @@ msgstr "שתף את המסך שלך עם טלוויזיות, מקרנים ודפ
 msgid "Sharing could not be completed"
 msgstr "לא ניתן היה להשלים את השיתוף"
 
-#: crates/nd-gui/src/app/wording.rs:60 crates/nd-gui/src/app/wording.rs:253
+#: crates/nd-gui/src/app/wording.rs:60 crates/nd-gui/src/app/wording.rs:268
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr "לא ניתן היה להשלים את השיתוף. פתח את “פרטים” כדי לראות מדוע."
 
@@ -818,7 +818,7 @@ msgstr "מפסיק…"
 msgid "Streaming"
 msgstr "מזרים"
 
-#: crates/nd-gui/src/app/wording.rs:164
+#: crates/nd-gui/src/app/wording.rs:179
 msgid "Tap or click the picture for full screen."
 msgstr "הקש או לחץ על התמונה למסך מלא."
 
@@ -826,7 +826,7 @@ msgstr "הקש או לחץ על התמונה למסך מלא."
 msgid "Test"
 msgstr "בדיקה"
 
-#: crates/nd-gui/src/app/wording.rs:150
+#: crates/nd-gui/src/app/wording.rs:165
 msgid "That PIN is not right. Check the computer's screen."
 msgstr "ה-PIN הזה שגוי. בדוק את המסך של המחשב."
 
@@ -891,11 +891,17 @@ msgstr ""
 msgid "The receiver did not accept that."
 msgstr "המקלט לא ענה לבדיקת החיבור"
 
+#: crates/nd-gui/src/app/wording.rs:108
+#, fuzzy
+msgid ""
+"The receiver did not answer in time, so the screen was not sent. Try again."
+msgstr "המקלט לא ענה לבדיקת החיבור"
+
 #: crates/nd-gui/src/pages/mod.rs:248
 msgid "The receiver did not answer the connection check"
 msgstr "המקלט לא ענה לבדיקת החיבור"
 
-#: crates/nd-gui/src/app/wording.rs:161
+#: crates/nd-gui/src/app/wording.rs:176
 msgid "The sharing has ended."
 msgstr "השיתוף הסתיים."
 
@@ -922,10 +928,12 @@ msgid ""
 msgstr "ניתן למצוא את המכשיר הזה ברשת, אך BigNetScreen אינו יכול לשתף אליו."
 
 #: crates/nd-gui/src/app/wording.rs:101
+#, fuzzy
 msgid ""
 "This receiver did not prove it is the same device used before, so the screen "
 "was not sent. Someone on the network may be impersonating it. If you "
-"replaced or reset the device, choose Trust again on its row."
+"replaced or reset the device, choose Trust again on its row. A speaker group "
+"can also cause this, when another of its speakers answers."
 msgstr ""
 "מקלט זה לא הוכיח שהוא אותו מכשיר ששימש בעבר, ולכן המסך לא נשלח. ייתכן שמישהו "
 "ברשת מתחזה אליו. אם החלפת או איפסת את המכשיר, בחר “מתן אמון מחדש” בשורה שלו."
@@ -934,7 +942,7 @@ msgstr ""
 msgid "This receiver may not be the device used before. Open Details."
 msgstr ""
 
-#: crates/nd-gui/src/app/wording.rs:154
+#: crates/nd-gui/src/app/wording.rs:169
 #, fuzzy
 msgid "Too many attempts. Wait a while and try again."
 msgstr "יותר מדי ניסיונות. המתן חצי דקה ונסה שוב."
@@ -974,7 +982,7 @@ msgstr "הצגת ndi-sdk ב‑AUR"
 msgid "Waiting for the receiver…"
 msgstr "ממתין למקלט…"
 
-#: crates/nd-gui/src/app/wording.rs:147
+#: crates/nd-gui/src/app/wording.rs:162
 msgid "Watch"
 msgstr "צפייה"
 

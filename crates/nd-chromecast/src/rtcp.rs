@@ -505,9 +505,40 @@ mod tests {
         // Declares 100 words but is only 8 bytes long.
         let p = packet(0x81, PT_RECEIVER_REPORT, 100, 4);
         assert_eq!(classify_receiver_packet(&p), None, "inconsistent length");
-        // Wrong version.
-        let p = packet(0x41, PT_RECEIVER_REPORT, 1, 4);
-        assert_eq!(classify_receiver_packet(&p), None, "invalid version");
+    }
+
+    /// RFC 3550, 6.4 and 6.6, RFC 3611, 3 and RFC 4585, 6.1: what each block
+    /// must hold for its fields to be read.
+    #[test]
+    fn blocks_shorter_than_their_fields_are_refused() {
+        let whole = [
+            block(0x81, PT_RECEIVER_REPORT, 7),
+            block(0x81, PT_PAYLOAD_SPECIFIC, 2),
+            block(0x80, PT_EXTENDED_REPORTS, 1),
+            block(0x80, PT_APPLICATION_DEFINED, 2),
+        ];
+        for block in whole {
+            assert_eq!(parse_compound(&block).len(), 1, "{block:?}");
+            let mut other_version = block.clone();
+            other_version[0] = 0x40 | block[0] & 0x3F;
+            assert!(parse_compound(&other_version).is_empty(), "{block:?}");
+            let mut short = block.clone();
+            short.truncate(block.len() - 4);
+            short[3] -= 1;
+            assert!(parse_compound(&short).is_empty(), "{short:?}");
+            assert_eq!(report_block_for(&short, 0, 0), None);
+            assert!(!picture_loss_for(&short, 0, 0));
+        }
+        // A report that says it goes on past its block.
+        let mut long_report = block(0x80, PT_EXTENDED_REPORTS, 4);
+        long_report[8..12].copy_from_slice(&[5, 0, 0, 3]);
+        assert!(parse_compound(&long_report).is_empty());
+        long_report[11] = 2;
+        assert_eq!(parse_compound(&long_report).len(), 1);
+        // Padding that would eat the header.
+        let mut padded = block(0xA0, PT_APPLICATION_DEFINED, 2);
+        padded[11] = 9;
+        assert!(parse_compound(&padded).is_empty());
     }
 
     fn block(first: u8, pt: u8, payload_words: u16) -> Vec<u8> {
@@ -722,9 +753,12 @@ mod tests {
             parse_cast_feedback(&packet).unwrap().checkpoint_frame_id,
             42
         );
-        let mut bad = packet.clone();
-        *bad.last_mut().unwrap() = 0;
-        assert!(parse_cast_feedback(&bad).is_none());
+        // The last one is longer than the block that carries it.
+        for padding in [0, 255] {
+            let mut bad = packet.clone();
+            *bad.last_mut().unwrap() = padding;
+            assert!(parse_cast_feedback(&bad).is_none(), "{padding}");
+        }
         packet.extend(feedback_block(43, &[]));
         assert!(parse_cast_feedback(&packet).is_none());
     }

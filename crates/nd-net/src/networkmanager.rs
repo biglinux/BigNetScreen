@@ -113,6 +113,9 @@ pub(crate) trait ActiveConnection {
 pub(crate) trait Ip4Config {
     #[zbus(property)]
     fn address_data(&self) -> zbus::Result<Vec<HashMap<String, OwnedVariant>>>;
+
+    #[zbus(property)]
+    fn gateway(&self) -> zbus::Result<String>;
 }
 
 /// `NM_ACTIVE_CONNECTION_STATE_ACTIVATED`.
@@ -128,12 +131,22 @@ const CONNECTION_ACTIVATED: u32 = 2;
 #[derive(Default)]
 pub struct LanAddresses {
     nm: Option<NetworkManagerProxy<'static>>,
-    /// The connections that are up, with the IPv4 configuration of those a
-    /// receiver may be on.
-    up: HashMap<OwnedObjectPath, Option<OwnedObjectPath>>,
+    /// The connections that are up, with the network of those a receiver may
+    /// be on.
+    up: HashMap<OwnedObjectPath, Option<Network>>,
+}
+
+struct Network {
+    /// Its IPv4 configuration.
+    config: OwnedObjectPath,
+    /// Whether it leads anywhere: the bridge of a container or a virtual
+    /// machine has no gateway.
+    routed: bool,
 }
 
 impl LanAddresses {
+    /// The addresses, those of a network with a gateway first.
+    ///
     /// # Errors
     ///
     /// NetworkManager is not on the system bus or does not list its
@@ -160,22 +173,29 @@ impl LanAddresses {
             // One disappearing connection must not hide the other active
             // networks: it is looked at again on the next sweep.
             if !self.up.contains_key(&path)
-                && let Ok(Some(config)) = lan_config(conn, &path).await
+                && let Ok(Some(network)) = lan_network(conn, &path).await
             {
-                self.up.insert(path.clone(), config);
+                self.up.insert(path.clone(), network);
             }
-            let Some(Some(config)) = self.up.get(&path) else {
+            let Some(Some(network)) = self.up.get(&path) else {
                 continue;
             };
-            match lan_address(conn, config).await {
-                Ok(Some(address)) if !addresses.contains(&address) => addresses.push(address),
-                Ok(_) => {}
+            match lan_address(conn, &network.config).await {
+                Ok(Some(address)) => addresses.push((!network.routed, address)),
+                Ok(None) => {}
                 Err(_) => {
                     self.up.remove(&path);
                 }
             }
         }
-        Ok(addresses)
+        addresses.sort_by_key(|(unrouted, _)| *unrouted);
+        let mut listed = Vec::with_capacity(addresses.len());
+        for (_, address) in addresses {
+            if !listed.contains(&address) {
+                listed.push(address);
+            }
+        }
+        Ok(listed)
     }
 }
 
@@ -186,12 +206,12 @@ async fn network_manager(conn: &Connection) -> zbus::Result<NetworkManagerProxy<
         .await
 }
 
-/// The IPv4 configuration of the connection at `path`, `Some(None)` when no
-/// receiver is searched for on its kind, and `None` while it is not up.
-async fn lan_config(
+/// The network of the connection at `path`, `Some(None)` when no receiver is
+/// searched for on its kind, and `None` while it is not up.
+async fn lan_network(
     conn: &Connection,
     path: &OwnedObjectPath,
-) -> zbus::Result<Option<Option<OwnedObjectPath>>> {
+) -> zbus::Result<Option<Option<Network>>> {
     let active = ActiveConnectionProxy::builder(conn)
         .path(path)
         .cache_properties(CacheProperties::No)
@@ -207,18 +227,27 @@ async fn lan_config(
     if active.state().await? != CONNECTION_ACTIVATED {
         return Ok(None);
     }
-    Ok(Some(Some(active.ip4_config().await?)))
+    let config = active.ip4_config().await?;
+    let routed = !ip4_config(conn, &config).await?.gateway().await?.is_empty();
+    Ok(Some(Some(Network { config, routed })))
+}
+
+async fn ip4_config<'a>(
+    conn: &Connection,
+    path: &'a OwnedObjectPath,
+) -> zbus::Result<Ip4ConfigProxy<'a>> {
+    Ip4ConfigProxy::builder(conn)
+        .path(path)
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await
 }
 
 async fn lan_address(
     conn: &Connection,
     config: &OwnedObjectPath,
 ) -> zbus::Result<Option<Ipv4Addr>> {
-    let ip4 = Ip4ConfigProxy::builder(conn)
-        .path(config)
-        .cache_properties(CacheProperties::No)
-        .build()
-        .await?;
+    let ip4 = ip4_config(conn, config).await?;
     Ok(ip4.address_data().await?.iter().take(64).find_map(|entry| {
         let address: Ipv4Addr = <&str>::try_from(entry.get("address")?).ok()?.parse().ok()?;
         (!address.is_loopback() && !address.is_unspecified() && !address.is_multicast())
@@ -231,15 +260,14 @@ mod tests {
     use super::*;
     use crate::tests::stand_in_bus;
 
-    struct Manager;
+    struct Manager(Vec<&'static str>);
 
     #[zbus::interface(name = "org.freedesktop.NetworkManager")]
     impl Manager {
         #[zbus(property)]
         fn active_connections(&self) -> Vec<OwnedObjectPath> {
-            ["/c/lan", "/c/vpn", "/c/wifi"]
-                .map(|path| path.try_into().unwrap())
-                .into()
+            let paths = self.0.iter();
+            paths.map(|path| (*path).try_into().unwrap()).collect()
         }
     }
 
@@ -265,13 +293,18 @@ mod tests {
         }
     }
 
-    struct Config(&'static str);
+    /// An address, and the gateway it goes out through.
+    struct Config(&'static str, &'static str);
 
     #[zbus::interface(name = "org.freedesktop.NetworkManager.IP4Config")]
     impl Config {
         #[zbus(property)]
         fn address_data(&self) -> Vec<HashMap<String, Variant<'static>>> {
             vec![HashMap::from([("address".into(), self.0.into())])]
+        }
+        #[zbus(property)]
+        fn gateway(&self) -> &str {
+            self.1
         }
     }
 
@@ -283,29 +316,54 @@ mod tests {
             config,
         };
         let (client, service) = stand_in_bus(|bus| {
-            bus.serve_at("/org/freedesktop/NetworkManager", Manager)
+            let up = vec!["/c/bridge", "/c/lan", "/c/again", "/c/vpn", "/c/wifi"];
+            bus.serve_at(MANAGER, Manager(up))
+                .serve_at("/c/bridge", active("bridge", 2, "/ip/bridge"))
+                .serve_at("/c/again", active("bond", 2, "/ip/lan"))
                 .serve_at("/c/lan", active("802-3-ethernet", 2, "/ip/lan"))
                 .serve_at("/c/vpn", active("wireguard", 2, "/ip/vpn"))
                 .serve_at("/c/wifi", active("802-11-wireless", 1, "/ip/wifi"))
-                .serve_at("/ip/lan", Config("192.0.2.1"))
-                .serve_at("/ip/vpn", Config("198.51.100.1"))
-                .serve_at("/ip/wifi", Config("203.0.113.1"))
+                .serve_at("/ip/bridge", Config("172.17.0.1", ""))
+                .serve_at("/ip/lan", Config("192.0.2.1", "192.0.2.254"))
+                .serve_at("/ip/vpn", Config("198.51.100.1", ""))
+                .serve_at("/ip/wifi", Config("203.0.113.1", "203.0.113.254"))
         })
         .await;
         let mut lan = LanAddresses {
             nm: Some(network_manager(&client).await.unwrap()),
             ..Default::default()
         };
-        assert_eq!(lan.read().await.unwrap(), [Ipv4Addr::new(192, 0, 2, 1)]);
+        let bridge = Ipv4Addr::new(172, 17, 0, 1);
+        assert_eq!(
+            lan.read().await.unwrap(),
+            [Ipv4Addr::new(192, 0, 2, 1), bridge],
+            "the network a television is on comes first, once"
+        );
 
         let objects = service.object_server();
         let wifi = objects.interface::<_, Active>("/c/wifi").await.unwrap();
         wifi.get_mut().await.state = CONNECTION_ACTIVATED;
         let renewed = objects.interface::<_, Config>("/ip/lan").await.unwrap();
         renewed.get_mut().await.0 = "192.0.2.77";
-        assert_eq!(
-            lan.read().await.unwrap(),
-            [Ipv4Addr::new(192, 0, 2, 77), Ipv4Addr::new(203, 0, 113, 1)]
-        );
+        let lan_ip = Ipv4Addr::new(192, 0, 2, 77);
+        let wifi_ip = Ipv4Addr::new(203, 0, 113, 1);
+        assert_eq!(lan.read().await.unwrap(), [lan_ip, wifi_ip, bridge]);
+
+        // A connection that left and one whose configuration was replaced are
+        // both looked at afresh.
+        let manager = objects.interface::<_, Manager>(MANAGER).await.unwrap();
+        manager.get_mut().await.0 = vec!["/c/lan"];
+        assert_eq!(lan.read().await.unwrap(), [lan_ip]);
+        wifi.get_mut().await.config = "/ip/bridge";
+        manager.get_mut().await.0 = vec!["/c/lan", "/c/wifi"];
+        assert_eq!(lan.read().await.unwrap(), [lan_ip, bridge]);
+
+        let wired = objects.interface::<_, Active>("/c/lan").await.unwrap();
+        wired.get_mut().await.config = "/ip/wifi";
+        assert!(objects.remove::<Config, _>("/ip/lan").await.unwrap());
+        assert_eq!(lan.read().await.unwrap(), [bridge]);
+        assert_eq!(lan.read().await.unwrap(), [wifi_ip, bridge]);
     }
+
+    const MANAGER: &str = "/org/freedesktop/NetworkManager";
 }

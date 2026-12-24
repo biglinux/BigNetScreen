@@ -50,7 +50,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     );
 
-    match mirror::negotiate(&channel, &app, ip, &cfg).await {
+    match mirror::negotiate(&channel, &app, ip, &cfg, 1).await {
         Ok(session) => {
             println!("\n✅ espelhamento negociado");
             println!("   receiver UDP port: {}", session.answer.udp_port);

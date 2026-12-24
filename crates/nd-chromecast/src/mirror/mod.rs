@@ -76,11 +76,8 @@ const TARGET_DELAY_VARIABLE: &str = "BIGNETSCREEN_CAST_TARGET_DELAY_MS";
 /// holds frames for this long before showing them, which is what smooths out
 /// uneven arrival and delays the pointer by the same amount.
 pub fn target_delay_ms() -> u32 {
-    let default = nd_core::latency::cast_playout_delay_ms(DEFAULT_TARGET_DELAY_MS);
-    resolve_target_delay_ms(
-        default,
-        std::env::var(TARGET_DELAY_VARIABLE).ok().as_deref(),
-    )
+    pinned_delay_ms(std::env::var(TARGET_DELAY_VARIABLE).ok().as_deref())
+        .unwrap_or_else(|| nd_core::latency::cast_playout_delay_ms(DEFAULT_TARGET_DELAY_MS))
 }
 
 /// Whether the session moves its playout delay with the link: in the
@@ -88,25 +85,25 @@ pub fn target_delay_ms() -> u32 {
 /// for a measurement.
 pub(crate) fn adapts_playout_delay() -> bool {
     nd_core::latency::current() == nd_core::latency::Profile::Low
-        && std::env::var_os(TARGET_DELAY_VARIABLE).is_none()
+        && pinned_delay_ms(std::env::var(TARGET_DELAY_VARIABLE).ok().as_deref()).is_none()
 }
 
-fn resolve_target_delay_ms(default: u32, override_value: Option<&str>) -> u32 {
-    match override_value {
-        Some(value) => match value.parse::<u32>() {
-            // No floor: a knob that exists to measure what the receiver will
-            // take cannot refuse the values worth measuring, zero included.
-            Ok(delay) => delay.min(1_000),
-            Err(_) => {
-                tracing::warn!(
-                    value,
-                    "invalid BIGNETSCREEN_CAST_TARGET_DELAY_MS; using profile default"
-                );
-                default
-            }
-        },
-        None => default,
+/// The delay the variable pins. No floor: a knob that exists to measure what
+/// the receiver will take cannot refuse the values worth measuring, zero
+/// included.
+fn pinned_delay_ms(value: Option<&str>) -> Option<u32> {
+    number_from(TARGET_DELAY_VARIABLE, value).map(|delay| delay.min(1_000))
+}
+
+/// The number in a diagnostic variable; one that is not a number is said and
+/// left out.
+fn number_from(variable: &str, value: Option<&str>) -> Option<u32> {
+    let value = value?;
+    let number = value.parse().ok();
+    if number.is_none() {
+        tracing::warn!(variable, value, "not a number; ignored");
     }
+    number
 }
 
 /// A stream's keys (the receiver decrypts with what we sent in the OFFER).
@@ -212,10 +209,8 @@ pub(crate) fn cast_bitrate_kbps(cfg: &nd_core::pipeline::StreamConfig) -> u32 {
     // whether a receiver that struggles with a mode is struggling with its
     // bitrate or with its pixel rate. Send the same mode with fewer bits and
     // see. Still held to the pacer, which is a physical limit and not a guess.
-    if let Some(kbps) = std::env::var("BIGNETSCREEN_CAST_BITRATE_KBPS")
-        .ok()
-        .and_then(|value| value.parse::<u32>().ok())
-    {
+    const VARIABLE: &str = "BIGNETSCREEN_CAST_BITRATE_KBPS";
+    if let Some(kbps) = number_from(VARIABLE, std::env::var(VARIABLE).ok().as_deref()) {
         return kbps.clamp(500, ceiling);
     }
     cfg.scaled_bitrate_kbps().min(ceiling)
@@ -250,6 +245,16 @@ impl Negotiated {
     /// Where to send the RTP.
     pub fn target(&self) -> (IpAddr, u16) {
         (self.receiver_ip, self.answer.udp_port)
+    }
+
+    /// Whether the receiver's limits leave room for the sound it accepted.
+    pub(crate) fn takes_audio(&self) -> bool {
+        self.audio().is_none()
+            || self
+                .answer
+                .audio_limits
+                .as_ref()
+                .is_none_or(|limits| limits.accept(self.offer.target_delay_ms))
     }
 
     /// The most playout delay the receiver declared it would hold, in ms.
@@ -357,7 +362,8 @@ pub(crate) fn build_offer(cfg: &MirrorConfig, seq_num: i64) -> Result<(Value, Of
     ))
 }
 
-/// Runs the full negotiation against an already connected receiver.
+/// Runs the full negotiation against an already connected receiver. Each one
+/// with the same `app` takes a `seq_num` of its own.
 ///
 /// # Errors
 ///
@@ -369,8 +375,8 @@ pub async fn negotiate(
     app: &LaunchedApp,
     receiver_ip: IpAddr,
     cfg: &MirrorConfig,
+    seq_num: i64,
 ) -> Result<Negotiated> {
-    let seq_num = 1;
     let (payload, offer) = build_offer(cfg, seq_num)?;
     tracing::debug!("sending the mirroring OFFER");
 
@@ -457,48 +463,37 @@ mod tests {
     }
 
     #[test]
-    fn invalid_delay_override_keeps_default() {
-        for default in [
-            DEFAULT_TARGET_DELAY_MS,
-            nd_core::latency::FILM_PLAYOUT_DELAY_MS,
+    fn unreadable_delay_pins_nothing() {
+        for value in [
+            None,
+            Some(""),
+            Some("invalid"),
+            Some("-1"),
+            Some("4294967296"),
         ] {
-            for value in [
-                None,
-                Some(""),
-                Some("invalid"),
-                Some("-1"),
-                Some("4294967296"),
-            ] {
-                assert_eq!(resolve_target_delay_ms(default, value), default);
-            }
+            assert_eq!(pinned_delay_ms(value), None);
         }
     }
 
     #[test]
-    fn delay_override_is_bounded() {
-        for default in [
-            DEFAULT_TARGET_DELAY_MS,
-            nd_core::latency::FILM_PLAYOUT_DELAY_MS,
+    fn pinned_delay_is_bounded() {
+        for (value, expected) in [
+            // Zero reaches the receiver: a floor would make a test of a
+            // shorter buffer report success without testing it.
+            ("0", 0),
+            ("50", 50),
+            ("1000", 1000),
+            ("4294967295", 1000),
         ] {
-            for (value, expected) in [
-                // Zero reaches the receiver: a floor would make a test of a
-                // shorter buffer report success without testing it.
-                ("0", 0),
-                ("50", 50),
-                ("100", 100),
-                ("1000", 1000),
-                ("4294967295", 1000),
-            ] {
-                assert_eq!(resolve_target_delay_ms(default, Some(value)), expected);
-            }
+            assert_eq!(pinned_delay_ms(Some(value)), Some(expected));
         }
     }
 
     #[test]
     fn offer_shares_audio_video_delay() {
-        for value in [None, Some("75"), Some("0"), Some("2000"), Some("invalid")] {
+        for target_delay_ms in [DEFAULT_TARGET_DELAY_MS, 0, 1_000] {
             let cfg = MirrorConfig {
-                target_delay_ms: resolve_target_delay_ms(DEFAULT_TARGET_DELAY_MS, value),
+                target_delay_ms,
                 ..Default::default()
             };
             let (payload, _) = build_offer(&cfg, 1).unwrap();

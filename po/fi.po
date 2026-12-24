@@ -199,7 +199,7 @@ msgid "Connecting to the sharing service…"
 msgstr "Yhdistetään jakopalveluun…"
 
 #: crates/nd-gui/src/app/mod.rs:338 crates/nd-gui/src/app/session.rs:125
-#: crates/nd-gui/src/app/wording.rs:28 crates/nd-gui/src/app/wording.rs:156
+#: crates/nd-gui/src/app/wording.rs:28 crates/nd-gui/src/app/wording.rs:171
 #: crates/nd-gui/src/pages/mod.rs:169
 msgid "Connecting…"
 msgstr "Yhdistetään…"
@@ -212,7 +212,7 @@ msgstr "Kopioi tiedot"
 msgid "Copy the address"
 msgstr "Kopioi osoite"
 
-#: crates/nd-gui/src/app/wording.rs:159
+#: crates/nd-gui/src/app/wording.rs:174
 msgid "Could not connect. Make sure both devices are on the same network."
 msgstr ""
 "Yhdistäminen epäonnistui. Varmista, että molemmat laitteet ovat samassa "
@@ -246,7 +246,7 @@ msgstr "Viive"
 msgid "Details"
 msgstr "Tiedot"
 
-#: crates/nd-gui/src/app/wording.rs:137
+#: crates/nd-gui/src/app/wording.rs:141
 #, fuzzy
 msgid "Device discovery is unavailable. Open Discovery details to see why."
 msgstr "Laitteiden etsintä ei ole käytettävissä. Avaa Tiedot nähdäksesi syyn."
@@ -285,7 +285,7 @@ msgstr ""
 "vähemmän. Poista käytöstä, jos kuva saapuu väärin, rikkinäisenä tai ei "
 "lainkaan."
 
-#: crates/nd-gui/src/app/wording.rs:145
+#: crates/nd-gui/src/app/wording.rs:160
 msgid "Enter the PIN shown on the computer that is sharing."
 msgstr "Syötä jakavan tietokoneen näytöllä näkyvä PIN-koodi."
 
@@ -403,7 +403,7 @@ msgstr "Pidä auki"
 msgid "Keep sharing"
 msgstr "Jatka jakamista"
 
-#: crates/nd-gui/src/app/wording.rs:135
+#: crates/nd-gui/src/app/wording.rs:139
 msgid "Local network discovery is unavailable. Check your network connection."
 msgstr "Lähiverkon etsintä ei ole käytettävissä. Tarkista verkkoyhteytesi."
 
@@ -461,14 +461,14 @@ msgstr "Mikrofonin äänenvoimakkuus"
 msgid "Miracast"
 msgstr "Miracast"
 
-#: crates/nd-gui/src/app/wording.rs:115
+#: crates/nd-gui/src/app/wording.rs:119
 msgid ""
 "Miracast does not work in the Flatpak build (it needs the system "
 "NetworkManager)"
 msgstr ""
 "Miracast ei toimi Flatpak-versiossa (se vaatii järjestelmän NetworkManagerin)"
 
-#: crates/nd-gui/src/app/wording.rs:130
+#: crates/nd-gui/src/app/wording.rs:134
 msgid ""
 "Miracast is unavailable. Check that Wi-Fi is enabled, or share with a web "
 "browser."
@@ -476,7 +476,7 @@ msgstr ""
 "Miracast ei ole käytettävissä. Tarkista, että Wi-Fi on päällä, tai jaa "
 "verkkoselaimeen."
 
-#: crates/nd-gui/src/app/wording.rs:122
+#: crates/nd-gui/src/app/wording.rs:126
 msgid ""
 "Miracast needs a Wi-Fi adapter, and this computer has none. Casting over the "
 "network still works."
@@ -488,7 +488,7 @@ msgstr ""
 msgid "Miracast only"
 msgstr "Vain Miracast"
 
-#: crates/nd-gui/src/app/wording.rs:128
+#: crates/nd-gui/src/app/wording.rs:132
 msgid "Miracast unavailable: this Wi-Fi card does not support Wi-Fi Direct"
 msgstr "Miracast ei ole käytettävissä: tämä Wi-Fi-kortti ei tue Wi-Fi Directiä"
 
@@ -574,7 +574,7 @@ msgstr ""
 "Kansiossa {} ei ole kuvia. Valitse tiedostoja muualta painikkeella ”Valitse "
 "tiedostot”."
 
-#: crates/nd-gui/src/app/wording.rs:26 crates/nd-gui/src/app/wording.rs:222
+#: crates/nd-gui/src/app/wording.rs:26 crates/nd-gui/src/app/wording.rs:237
 #: crates/nd-gui/src/pages/mod.rs:331
 msgid "No receivers found"
 msgstr "Ei löytynyt vastaanottimia"
@@ -772,7 +772,7 @@ msgstr "Jaa näyttösi televisioihin, projektoreihin ja verkkoselaimiin"
 msgid "Sharing could not be completed"
 msgstr "Jakamista ei voitu suorittaa loppuun"
 
-#: crates/nd-gui/src/app/wording.rs:60 crates/nd-gui/src/app/wording.rs:253
+#: crates/nd-gui/src/app/wording.rs:60 crates/nd-gui/src/app/wording.rs:268
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr "Jakamista ei voitu suorittaa loppuun. Avaa Tiedot nähdäksesi syyn."
 
@@ -843,7 +843,7 @@ msgstr "Pysäytetään…"
 msgid "Streaming"
 msgstr "Suoratoisto"
 
-#: crates/nd-gui/src/app/wording.rs:164
+#: crates/nd-gui/src/app/wording.rs:179
 msgid "Tap or click the picture for full screen."
 msgstr "Napauta tai napsauta kuvaa koko näytön tilaa varten."
 
@@ -851,7 +851,7 @@ msgstr "Napauta tai napsauta kuvaa koko näytön tilaa varten."
 msgid "Test"
 msgstr "Testi"
 
-#: crates/nd-gui/src/app/wording.rs:150
+#: crates/nd-gui/src/app/wording.rs:165
 msgid "That PIN is not right. Check the computer's screen."
 msgstr "PIN-koodi on väärä. Tarkista tietokoneen näyttö."
 
@@ -920,11 +920,17 @@ msgstr ""
 msgid "The receiver did not accept that."
 msgstr "Vastaanotin ei vastannut yhteystarkistukseen"
 
+#: crates/nd-gui/src/app/wording.rs:108
+#, fuzzy
+msgid ""
+"The receiver did not answer in time, so the screen was not sent. Try again."
+msgstr "Vastaanotin ei vastannut yhteystarkistukseen"
+
 #: crates/nd-gui/src/pages/mod.rs:248
 msgid "The receiver did not answer the connection check"
 msgstr "Vastaanotin ei vastannut yhteystarkistukseen"
 
-#: crates/nd-gui/src/app/wording.rs:161
+#: crates/nd-gui/src/app/wording.rs:176
 msgid "The sharing has ended."
 msgstr "Jakaminen on päättynyt."
 
@@ -951,10 +957,12 @@ msgid ""
 msgstr "Laite löytyy verkosta, mutta BigNetScreen ei voi jakaa siihen."
 
 #: crates/nd-gui/src/app/wording.rs:101
+#, fuzzy
 msgid ""
 "This receiver did not prove it is the same device used before, so the screen "
 "was not sent. Someone on the network may be impersonating it. If you "
-"replaced or reset the device, choose Trust again on its row."
+"replaced or reset the device, choose Trust again on its row. A speaker group "
+"can also cause this, when another of its speakers answers."
 msgstr ""
 "Tämä vastaanotin ei osoittanut olevansa sama laite kuin aiemmin, joten "
 "näyttöä ei lähetetty. Joku verkossa saattaa esiintyä sen nimissä. Jos olet "
@@ -964,7 +972,7 @@ msgstr ""
 msgid "This receiver may not be the device used before. Open Details."
 msgstr ""
 
-#: crates/nd-gui/src/app/wording.rs:154
+#: crates/nd-gui/src/app/wording.rs:169
 #, fuzzy
 msgid "Too many attempts. Wait a while and try again."
 msgstr "Liian monta yritystä. Odota puoli minuuttia ja yritä uudelleen."
@@ -1006,7 +1014,7 @@ msgstr "Näytä ndi-sdk AURissa"
 msgid "Waiting for the receiver…"
 msgstr "Odotetaan vastaanotinta…"
 
-#: crates/nd-gui/src/app/wording.rs:147
+#: crates/nd-gui/src/app/wording.rs:162
 msgid "Watch"
 msgstr "Katso"
 

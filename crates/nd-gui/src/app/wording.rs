@@ -101,8 +101,12 @@ pub(super) fn known_refusal(reason: &str) -> Option<String> {
         nd_chromecast::identity::IDENTITY_CHANGED => tr!(
             "This receiver did not prove it is the same device used before, so the screen was \
              not sent. Someone on the network may be impersonating it. If you replaced or reset \
-             the device, choose Trust again on its row."
+             the device, choose Trust again on its row. A speaker group can also cause this, when \
+             another of its speakers answers."
         ),
+        nd_chromecast::identity::IDENTITY_UNANSWERED => {
+            tr!("The receiver did not answer in time, so the screen was not sent. Try again.")
+        }
         _ => return None,
     };
     Some(sentence)

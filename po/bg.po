@@ -200,7 +200,7 @@ msgid "Connecting to the sharing service…"
 msgstr "Свързване с услугата за споделяне…"
 
 #: crates/nd-gui/src/app/mod.rs:338 crates/nd-gui/src/app/session.rs:125
-#: crates/nd-gui/src/app/wording.rs:28 crates/nd-gui/src/app/wording.rs:156
+#: crates/nd-gui/src/app/wording.rs:28 crates/nd-gui/src/app/wording.rs:171
 #: crates/nd-gui/src/pages/mod.rs:169
 msgid "Connecting…"
 msgstr "Свързване…"
@@ -213,7 +213,7 @@ msgstr "Копиране на подробностите"
 msgid "Copy the address"
 msgstr "Копиране на адреса"
 
-#: crates/nd-gui/src/app/wording.rs:159
+#: crates/nd-gui/src/app/wording.rs:174
 msgid "Could not connect. Make sure both devices are on the same network."
 msgstr ""
 "Неуспешно свързване. Уверете се, че двете устройства са в същата мрежа."
@@ -246,7 +246,7 @@ msgstr "Забавяне"
 msgid "Details"
 msgstr "Подробности"
 
-#: crates/nd-gui/src/app/wording.rs:137
+#: crates/nd-gui/src/app/wording.rs:141
 #, fuzzy
 msgid "Device discovery is unavailable. Open Discovery details to see why."
 msgstr ""
@@ -287,7 +287,7 @@ msgstr ""
 "малко. Изключете го, ако картината пристига грешна, повредена или изобщо не "
 "пристига."
 
-#: crates/nd-gui/src/app/wording.rs:145
+#: crates/nd-gui/src/app/wording.rs:160
 msgid "Enter the PIN shown on the computer that is sharing."
 msgstr "Въведете ПИН кода, показан на компютъра, който споделя."
 
@@ -406,7 +406,7 @@ msgstr "Без затваряне"
 msgid "Keep sharing"
 msgstr "Продължаване на споделянето"
 
-#: crates/nd-gui/src/app/wording.rs:135
+#: crates/nd-gui/src/app/wording.rs:139
 msgid "Local network discovery is unavailable. Check your network connection."
 msgstr ""
 "Откриването в локалната мрежа е недостъпно. Проверете мрежовата връзка."
@@ -465,14 +465,14 @@ msgstr "Сила на микрофона"
 msgid "Miracast"
 msgstr "Miracast"
 
-#: crates/nd-gui/src/app/wording.rs:115
+#: crates/nd-gui/src/app/wording.rs:119
 msgid ""
 "Miracast does not work in the Flatpak build (it needs the system "
 "NetworkManager)"
 msgstr ""
 "Miracast не работи в Flatpak версията (изисква системния NetworkManager)"
 
-#: crates/nd-gui/src/app/wording.rs:130
+#: crates/nd-gui/src/app/wording.rs:134
 msgid ""
 "Miracast is unavailable. Check that Wi-Fi is enabled, or share with a web "
 "browser."
@@ -480,7 +480,7 @@ msgstr ""
 "Miracast е недостъпен. Проверете дали Wi-Fi е включен или споделете с уеб "
 "браузър."
 
-#: crates/nd-gui/src/app/wording.rs:122
+#: crates/nd-gui/src/app/wording.rs:126
 msgid ""
 "Miracast needs a Wi-Fi adapter, and this computer has none. Casting over the "
 "network still works."
@@ -492,7 +492,7 @@ msgstr ""
 msgid "Miracast only"
 msgstr "Само Miracast"
 
-#: crates/nd-gui/src/app/wording.rs:128
+#: crates/nd-gui/src/app/wording.rs:132
 msgid "Miracast unavailable: this Wi-Fi card does not support Wi-Fi Direct"
 msgstr "Miracast е недостъпен: тази Wi-Fi карта не поддържа Wi-Fi Direct"
 
@@ -580,7 +580,7 @@ msgstr ""
 "Няма снимки в {}. Използвайте „Избор на файлове“, за да изберете от друго "
 "място."
 
-#: crates/nd-gui/src/app/wording.rs:26 crates/nd-gui/src/app/wording.rs:222
+#: crates/nd-gui/src/app/wording.rs:26 crates/nd-gui/src/app/wording.rs:237
 #: crates/nd-gui/src/pages/mod.rs:331
 msgid "No receivers found"
 msgstr "Не са открити приемници"
@@ -781,7 +781,7 @@ msgstr "Споделяйте екрана си с телевизори, прое
 msgid "Sharing could not be completed"
 msgstr "Споделянето не може да бъде завършено"
 
-#: crates/nd-gui/src/app/wording.rs:60 crates/nd-gui/src/app/wording.rs:253
+#: crates/nd-gui/src/app/wording.rs:60 crates/nd-gui/src/app/wording.rs:268
 msgid "Sharing could not be completed. Open Details to see why."
 msgstr ""
 "Споделянето не може да бъде завършено. Отворете „Подробности“, за да видите "
@@ -854,7 +854,7 @@ msgstr "Спиране…"
 msgid "Streaming"
 msgstr "Предаване"
 
-#: crates/nd-gui/src/app/wording.rs:164
+#: crates/nd-gui/src/app/wording.rs:179
 msgid "Tap or click the picture for full screen."
 msgstr "Докоснете или щракнете върху картината за цял екран."
 
@@ -862,7 +862,7 @@ msgstr "Докоснете или щракнете върху картината
 msgid "Test"
 msgstr "Тест"
 
-#: crates/nd-gui/src/app/wording.rs:150
+#: crates/nd-gui/src/app/wording.rs:165
 msgid "That PIN is not right. Check the computer's screen."
 msgstr "Грешен ПИН. Проверете екрана на компютъра."
 
@@ -935,11 +935,17 @@ msgstr ""
 msgid "The receiver did not accept that."
 msgstr "Приемникът не отговори на проверката на връзката"
 
+#: crates/nd-gui/src/app/wording.rs:108
+#, fuzzy
+msgid ""
+"The receiver did not answer in time, so the screen was not sent. Try again."
+msgstr "Приемникът не отговори на проверката на връзката"
+
 #: crates/nd-gui/src/pages/mod.rs:248
 msgid "The receiver did not answer the connection check"
 msgstr "Приемникът не отговори на проверката на връзката"
 
-#: crates/nd-gui/src/app/wording.rs:161
+#: crates/nd-gui/src/app/wording.rs:176
 msgid "The sharing has ended."
 msgstr "Споделянето приключи."
 
@@ -968,10 +974,12 @@ msgstr ""
 "него."
 
 #: crates/nd-gui/src/app/wording.rs:101
+#, fuzzy
 msgid ""
 "This receiver did not prove it is the same device used before, so the screen "
 "was not sent. Someone on the network may be impersonating it. If you "
-"replaced or reset the device, choose Trust again on its row."
+"replaced or reset the device, choose Trust again on its row. A speaker group "
+"can also cause this, when another of its speakers answers."
 msgstr ""
 "Този приемник не доказа, че е същото устройство като преди, затова екранът "
 "не беше изпратен. Някой в мрежата може да се представя за него. Ако сте "
@@ -981,7 +989,7 @@ msgstr ""
 msgid "This receiver may not be the device used before. Open Details."
 msgstr ""
 
-#: crates/nd-gui/src/app/wording.rs:154
+#: crates/nd-gui/src/app/wording.rs:169
 #, fuzzy
 msgid "Too many attempts. Wait a while and try again."
 msgstr "Твърде много опити. Изчакайте половин минута и опитайте отново."
@@ -1023,7 +1031,7 @@ msgstr "Преглед на ndi-sdk в AUR"
 msgid "Waiting for the receiver…"
 msgstr "Изчакване на приемника…"
 
-#: crates/nd-gui/src/app/wording.rs:147
+#: crates/nd-gui/src/app/wording.rs:162
 msgid "Watch"
 msgstr "Гледане"
 
