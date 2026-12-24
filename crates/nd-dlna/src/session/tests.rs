@@ -63,18 +63,17 @@ fn live_pattern() -> gst::Pipeline {
 }
 
 /// A film, a fake renderer to play it on and the settings that make neither
-/// need the computer's sound or GPU. Dropped, it leaves no trace of them.
+/// need the computer's sound or GPU. The settings stay: tests of one process
+/// share them, and another film may still be playing.
 struct Screening {
     listener: TcpListener,
     control: Service,
     film: std::path::PathBuf,
-    previous: Settings,
 }
 
 impl Screening {
     async fn of(name: &str, seconds: u32) -> Self {
         let film = test_film(name, seconds);
-        let previous = nd_core::settings::current();
         nd_core::settings::set_in_memory(&Settings {
             port: 0,
             system_audio: false,
@@ -87,7 +86,6 @@ impl Screening {
             control: av_transport(&listener),
             listener,
             film,
-            previous,
         }
     }
 
@@ -132,7 +130,6 @@ impl Screening {
 
 impl Drop for Screening {
     fn drop(&mut self) {
-        nd_core::settings::set_in_memory(&self.previous);
         let _ = std::fs::remove_file(&self.film);
     }
 }

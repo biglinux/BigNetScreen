@@ -270,7 +270,6 @@ mod tests {
     #[tokio::test]
     async fn ended_session_frees_the_slot() {
         nd_core::pipeline::init().unwrap();
-        let previous = nd_core::settings::current();
         nd_core::settings::set_in_memory(&nd_core::settings::Settings {
             port: 0,
             system_audio: false,
@@ -290,6 +289,5 @@ mod tests {
                 "attempt {attempt}: {err}"
             );
         }
-        nd_core::settings::set_in_memory(&previous);
     }
 }

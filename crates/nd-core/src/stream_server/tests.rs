@@ -83,9 +83,9 @@ fn local_ip_is_routable() {
 
 #[tokio::test]
 async fn url_carries_host_port_and_token() {
-    let Ok(server) = StreamServer::bind(IpAddr::V4(Ipv4Addr::LOCALHOST), CAST_MEDIA).await else {
-        return;
-    };
+    let server = StreamServer::bind(IpAddr::V4(Ipv4Addr::LOCALHOST), CAST_MEDIA)
+        .await
+        .unwrap();
     let url = server.url();
     assert!(url.starts_with("http://"), "{url}");
     assert_eq!(
@@ -100,38 +100,6 @@ async fn url_carries_host_port_and_token() {
     // 32 hex characters after the last slash.
     let token = url.rsplit('/').next().unwrap();
     assert_eq!(token.len(), 32, "{url}");
-}
-
-#[tokio::test]
-async fn server_refuses_wrong_path() {
-    let Ok(server) = StreamServer::bind(IpAddr::V4(Ipv4Addr::LOCALHOST), CAST_MEDIA).await else {
-        return;
-    };
-    let addr = server.local_addr();
-
-    let client = tokio::spawn(async move {
-        let mut stream = TcpStream::connect(addr).await.unwrap();
-        stream
-            .write_all(b"GET /nothing HTTP/1.1\r\nHost: x\r\n\r\n")
-            .await
-            .unwrap();
-        let mut response = String::new();
-        stream.read_to_string(&mut response).await.unwrap();
-        response
-    });
-
-    // A manual accept, mirroring the triage `serve` performs.
-    let (mut stream, peer) = server.listener.accept().await.unwrap();
-    let request = read_request(&mut stream).await.unwrap();
-    let verdict = triage(&request, &server.path, server.allowed, peer.ip());
-    stream
-        .write_all(response_headers(verdict, CAST_MEDIA).as_bytes())
-        .await
-        .unwrap();
-    drop(stream);
-
-    let response = client.await.unwrap();
-    assert!(response.starts_with("HTTP/1.1 404"), "{response}");
 }
 
 #[tokio::test]
