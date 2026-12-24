@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 
-use futures::StreamExt;
+use futures::{StreamExt, TryStreamExt};
 
 use nd_capture::Requester;
 use nd_chromecast::file_server::MediaFile;
@@ -28,6 +28,10 @@ use crate::{BUS_NAME, OBJECT_PATH};
 /// be served at once while clients catch up.
 pub const INTERFACE: &str = "br.com.biglinux.BigNetScreen1";
 
+/// How many files one call reads at once, for a long list to be ready in the
+/// time a caller waits.
+const INSPECTED_AT_ONCE: usize = 8;
+
 /// Reads the files to send, codecs included, off the bus's thread.
 async fn inspect_media(paths: Vec<String>) -> zbus::fdo::Result<Vec<MediaFile>> {
     if paths.is_empty() || paths.len() > nd_core::media::MAX_FILES {
@@ -36,18 +40,19 @@ async fn inspect_media(paths: Vec<String>) -> zbus::fdo::Result<Vec<MediaFile>> 
             nd_core::media::MAX_FILES
         )));
     }
-    let files = tokio::task::spawn_blocking(move || {
-        let mut files = Vec::with_capacity(paths.len());
-        for path in paths {
-            let file = MediaFile::inspect(std::path::Path::new(&path))
-                .map_err(|err| zbus::fdo::Error::InvalidArgs(format!("{path}: {err}")))?;
-            files.push(file.check_streams());
-        }
-        Ok::<_, zbus::fdo::Error>(files)
-    })
-    .await
-    .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))??;
-    Ok(files)
+    futures::stream::iter(paths)
+        .map(|path| async move {
+            tokio::task::spawn_blocking(move || {
+                MediaFile::inspect(std::path::Path::new(&path))
+                    .map(MediaFile::check_streams)
+                    .map_err(|err| zbus::fdo::Error::InvalidArgs(format!("{path}: {err}")))
+            })
+            .await
+            .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?
+        })
+        .buffered(INSPECTED_AT_ONCE)
+        .try_collect()
+        .await
 }
 
 /// The subtitle formats `subparse` reads, by extension.
@@ -163,28 +168,72 @@ fn media_command(command: &str, argument: f64, path: &str) -> zbus::fdo::Result<
         .ok_or_else(|| zbus::fdo::Error::InvalidArgs(format!("unknown media command `{command}`")))
 }
 
+fn playback_start(
+    (seconds, paused, volume, muted, height): (f64, bool, f64, bool, u32),
+) -> zbus::fdo::Result<PlaybackStart> {
+    PlaybackStart {
+        seconds,
+        paused,
+        volume,
+        muted,
+        height,
+    }
+    .validate()
+    .map_err(|err| zbus::fdo::Error::InvalidArgs(err.to_string()))
+}
+
 struct Service {
     engine: engine::Handle,
 }
 
 impl Service {
+    /// Runs `send`, which reads files and hands them to the engine, with the
+    /// service kept from leaving meanwhile. A receiver that cannot take files
+    /// is refused before, since reading can take long; the engine decides
+    /// again when they are ready. A Stop meanwhile is for these files too.
+    /// `controlled` says a player will control the playback.
+    async fn with_files<T>(
+        &self,
+        target: &str,
+        controlled: bool,
+        send: impl AsyncFnOnce(tokio::sync::watch::Receiver<()>) -> zbus::fdo::Result<T>,
+    ) -> zbus::fdo::Result<T> {
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        self.engine
+            .send(Command::StartReading(reply))
+            .await
+            .map_err(zbus::fdo::Error::Failed)?;
+        let mut stops = answer
+            .await
+            .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?;
+        let unstopped = stops.clone();
+        let refusal = self.engine.snapshot().file_refusal(target, controlled);
+        let sent = match refusal {
+            Some(why) => Err(zbus::fdo::Error::Failed(why.into())),
+            None => tokio::select! {
+                biased;
+                Ok(()) = stops.changed() => {
+                    Err(zbus::fdo::Error::Failed(crate::wire::refusal::STOPPED_READING.into()))
+                }
+                sent = send(unstopped) => sent,
+            },
+        };
+        self.engine
+            .send(Command::EndReading)
+            .await
+            .map_err(zbus::fdo::Error::Failed)?;
+        sent
+    }
+
     async fn start_items(
         &self,
         target: &str,
         files: Vec<MediaItem>,
-        start: (f64, bool, f64, bool, u32),
+        start: PlaybackStart,
+        stops: Option<tokio::sync::watch::Receiver<()>>,
         header: zbus::message::Header<'_>,
         connection: &zbus::Connection,
     ) -> zbus::fdo::Result<String> {
-        let start = PlaybackStart {
-            seconds: start.0,
-            paused: start.1,
-            volume: start.2,
-            muted: start.3,
-            height: start.4,
-        }
-        .validate()
-        .map_err(|err| zbus::fdo::Error::InvalidArgs(err.to_string()))?;
         let sender = header
             .sender()
             .ok_or_else(|| zbus::fdo::Error::AccessDenied("missing sender".into()))?
@@ -196,6 +245,7 @@ impl Service {
                 target: target.into(),
                 files,
                 start,
+                stops,
                 reply,
             })
             .await
@@ -310,12 +360,9 @@ impl Service {
 
     /// Re-reads the preferences file and applies what changed.
     async fn reload_settings(&self) -> zbus::fdo::Result<()> {
-        let settings = tokio::task::spawn_blocking(nd_core::settings::reload)
-            .await
-            .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?;
         let (reply, result) = tokio::sync::oneshot::channel();
         self.engine
-            .send(Command::ApplySettings(Box::new(settings), reply))
+            .send(Command::ReloadSettings(reply))
             .await
             .map_err(zbus::fdo::Error::Failed)?;
         result
@@ -327,11 +374,14 @@ impl Service {
     /// Sends files to a receiver. Paths are read here, so a caller does not
     /// have to know which of them this receiver can play.
     async fn send_media(&self, target: &str, paths: Vec<String>) -> zbus::fdo::Result<()> {
-        let files = inspect_media(paths).await?;
-        self.engine
-            .send_media(target.to_string(), files)
-            .await
-            .map_err(zbus::fdo::Error::Failed)
+        self.with_files(target, false, async |stops| {
+            let files = inspect_media(paths).await?;
+            self.engine
+                .send_media(target.to_string(), files, stops)
+                .await
+                .map_err(zbus::fdo::Error::Failed)
+        })
+        .await
     }
 
     /// `play`, `pause`, `toggle-pause`, `next`, `mute`, `unmute`, `seek` (with
@@ -344,9 +394,14 @@ impl Service {
         path: &str,
     ) -> zbus::fdo::Result<()> {
         let command = media_command(command, argument, path)?;
+        let (reply, answer) = tokio::sync::oneshot::channel();
         self.engine
-            .send(Command::ControlMedia(command))
+            .send(Command::ControlMedia(command, reply))
             .await
+            .map_err(zbus::fdo::Error::Failed)?;
+        answer
+            .await
+            .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?
             .map_err(zbus::fdo::Error::Failed)
     }
 
@@ -389,35 +444,42 @@ impl Service {
         #[zbus(header)] header: zbus::message::Header<'_>,
         #[zbus(connection)] connection: &zbus::Connection,
     ) -> zbus::fdo::Result<String> {
-        let tracks = track_choice(tracks, self::subtitle_style(&subtitle_style)?).await?;
-        let mut files = inspect_media(paths).await?;
-        if let Some(first) = files.first_mut() {
-            if let Some(Subtitle::Track(place)) = tracks.subtitle {
-                let source = nd_core::media::MediaSource::File(first.path.clone());
-                first.text_subtitle = tokio::task::spawn_blocking(move || {
-                    nd_core::media::subtitle_is_text(&source, place)
-                })
-                .await
-                .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?
-                .ok_or_else(|| {
-                    zbus::fdo::Error::InvalidArgs(format!("the file has no subtitle track {place}"))
-                })?;
+        let start = playback_start(start)?;
+        let subtitle_style = self::subtitle_style(&subtitle_style)?;
+        self.with_files(target, true, async |stops| {
+            let tracks = track_choice(tracks, subtitle_style).await?;
+            let mut files = inspect_media(paths).await?;
+            if let Some(first) = files.first_mut() {
+                if let Some(Subtitle::Track(place)) = tracks.subtitle {
+                    let source = nd_core::media::MediaSource::File(first.path.clone());
+                    first.text_subtitle = tokio::task::spawn_blocking(move || {
+                        nd_core::media::subtitle_is_text(&source, place)
+                    })
+                    .await
+                    .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?
+                    .ok_or_else(|| {
+                        zbus::fdo::Error::InvalidArgs(format!(
+                            "the file has no subtitle track {place}"
+                        ))
+                    })?;
+                }
+                let replan = tracks.audio != first.tracks.audio;
+                first.tracks = tracks;
+                if replan {
+                    let mut file = first.clone();
+                    *first = tokio::task::spawn_blocking(move || {
+                        file.plan_remux();
+                        file
+                    })
+                    .await
+                    .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?;
+                }
             }
-            let replan = tracks.audio != first.tracks.audio;
-            first.tracks = tracks;
-            if replan {
-                let mut file = first.clone();
-                *first = tokio::task::spawn_blocking(move || {
-                    file.plan_remux();
-                    file
-                })
+            let files = files.into_iter().map(MediaItem::File).collect();
+            self.start_items(target, files, start, Some(stops), header, connection)
                 .await
-                .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?;
-            }
-        }
-        let files = files.into_iter().map(MediaItem::File).collect();
-        self.start_items(target, files, start, header, connection)
-            .await
+        })
+        .await
     }
 
     #[expect(
@@ -437,8 +499,15 @@ impl Service {
     ) -> zbus::fdo::Result<String> {
         let item = MediaItem::url(uri, content_type, title, audio)
             .map_err(|err| zbus::fdo::Error::InvalidArgs(err.to_string()))?;
-        self.start_items(target, vec![item], start, header, connection)
-            .await
+        self.start_items(
+            target,
+            vec![item],
+            playback_start(start)?,
+            None,
+            header,
+            connection,
+        )
+        .await
     }
 
     /// A stale id or another application's D-Bus connection cannot stop or
@@ -716,7 +785,7 @@ pub async fn idle_after(
     grace: std::time::Duration,
 ) {
     fn idle(snapshot: &engine::Snapshot) -> bool {
-        snapshot.session.is_idle() && !snapshot.media.active
+        snapshot.session.is_idle() && !snapshot.media.active && snapshot.reading == 0
     }
 
     loop {
@@ -755,404 +824,4 @@ pub async fn idle_after(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::Duration;
-    use tokio::sync::{mpsc, watch};
-
-    use nd_core::settings::Settings;
-
-    #[test]
-    fn screen_named_by_window_only() {
-        assert!(check_screen_request(Requester::Window, Some("DP-1")).is_ok());
-        assert!(check_screen_request(Requester::Window, None).is_ok());
-        assert!(check_screen_request(Requester::Other, None).is_ok());
-        assert!(matches!(
-            check_screen_request(Requester::Other, Some("DP-1")),
-            Err(zbus::fdo::Error::NotSupported(reason))
-                if reason == crate::wire::refusal::SCREEN_NEEDS_WINDOW
-        ));
-    }
-
-    /// Bounds from the D-Bus contract: an absolute seek is a finite position
-    /// from the start, a volume a finite level from 0 to 1.
-    #[test]
-    fn media_arguments_bounded() {
-        let cases = [
-            ("seek-to", 0.0, Some(MediaCommand::SeekTo(0.0))),
-            ("seek-to", 90.5, Some(MediaCommand::SeekTo(90.5))),
-            ("seek-to", -1.0, None),
-            ("seek-to", f64::NAN, None),
-            ("seek-to", f64::INFINITY, None),
-            ("volume", 0.0, Some(MediaCommand::SetVolume(0.0))),
-            ("volume", 1.0, Some(MediaCommand::SetVolume(1.0))),
-            ("volume", 0.4, Some(MediaCommand::SetVolume(0.4))),
-            ("volume", -0.1, None),
-            ("volume", 1.1, None),
-            ("volume", f64::NAN, None),
-            ("volume", f64::NEG_INFINITY, None),
-            ("seek", -10.0, Some(MediaCommand::SeekRelative(-10.0))),
-            ("seek", f64::NAN, None),
-            ("seek", f64::INFINITY, None),
-            ("pause", f64::NAN, Some(MediaCommand::SetPaused(true))),
-            ("play", 0.0, Some(MediaCommand::SetPaused(false))),
-            ("mute", 0.0, Some(MediaCommand::SetMute(true))),
-            ("unmute", 0.0, Some(MediaCommand::SetMute(false))),
-            ("toggle-pause", 0.0, Some(MediaCommand::TogglePause)),
-            ("next", 0.0, Some(MediaCommand::Next)),
-            ("rewind", 0.0, None),
-        ];
-        for (command, argument, expected) in cases {
-            assert_eq!(
-                media_command(command, argument, "").ok(),
-                expected,
-                "{command} {argument}"
-            );
-        }
-        assert_eq!(
-            media_command("remove", 0.0, "/music/a.mp3").ok(),
-            Some(MediaCommand::Remove("/music/a.mp3".into()))
-        );
-    }
-
-    fn idle_snapshot() -> engine::Snapshot {
-        engine::Snapshot::initial(nd_core::settings::Settings::default())
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn idle_service_exits_despite_receivers() {
-        // Receivers appear and vanish the whole time a machine is idle; a
-        // deadline restarted by every change would never expire.
-        let (tx, rx) = watch::channel(idle_snapshot());
-        let churn = tokio::spawn(async move {
-            for n in 0..50u32 {
-                tokio::time::sleep(Duration::from_millis(400)).await;
-                let mut snapshot = idle_snapshot();
-                snapshot.status = crate::wire::Status::found(n % 3);
-                if tx.send(snapshot).is_err() {
-                    return;
-                }
-            }
-        });
-        tokio::time::timeout(
-            Duration::from_secs(30),
-            idle_after(rx, Duration::from_secs(10)),
-        )
-        .await
-        .expect("an idle service must leave while discovery churns");
-        churn.abort();
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn running_session_keeps_service_alive() {
-        let (tx, rx) = watch::channel(idle_snapshot());
-        let mut busy = idle_snapshot();
-        busy.session.id = "receiver".into();
-        tx.send(busy).unwrap();
-        let result = tokio::time::timeout(
-            Duration::from_secs(30),
-            idle_after(rx, Duration::from_secs(10)),
-        )
-        .await;
-        assert!(result.is_err(), "a live session must hold the service open");
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn open_client_keeps_discovery_alive() {
-        let (tx, rx) = watch::channel(idle_snapshot());
-        let waiting = tokio::spawn(idle_after(rx, Duration::from_secs(10)));
-        tokio::task::yield_now().await;
-        for _ in 0..3 {
-            tokio::time::advance(Duration::from_secs(8)).await;
-            tx.send_modify(|state| state.last_client_activity = Some(tokio::time::Instant::now()));
-            tokio::task::yield_now().await;
-            assert!(!waiting.is_finished());
-        }
-        tokio::time::advance(Duration::from_secs(11)).await;
-        waiting.await.unwrap();
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn restart_request_exits_idle_service() {
-        let (tx, rx) = watch::channel(idle_snapshot());
-        let waiting = tokio::spawn(idle_after(rx, Duration::from_secs(180)));
-        tokio::time::advance(Duration::from_secs(5)).await;
-        tx.send_modify(|state| state.restart_requested = true);
-        tokio::time::timeout(Duration::from_secs(1), waiting)
-            .await
-            .expect("an idle service asked to restart must exit without its grace")
-            .unwrap();
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn restart_request_waits_for_running_session() {
-        let mut busy = idle_snapshot();
-        busy.session.id = "receiver".into();
-        busy.restart_requested = true;
-        let (tx, rx) = watch::channel(busy);
-        let waiting = tokio::spawn(idle_after(rx, Duration::from_secs(180)));
-        tokio::time::advance(Duration::from_secs(600)).await;
-        assert!(
-            !waiting.is_finished(),
-            "a restart must never cut a running share"
-        );
-        tx.send_modify(|state| state.session = crate::wire::Session::idle());
-        tokio::time::timeout(Duration::from_secs(1), waiting)
-            .await
-            .expect("the service must restart as soon as the share ends")
-            .unwrap();
-    }
-
-    /// Stands in for the engine: checks the commands the interface forwards
-    /// for one start, one control, one URL start and the client leaving.
-    fn answer_player_calls(
-        mut incoming: mpsc::Receiver<Command>,
-        expected_sender: String,
-        expected_subtitle: std::path::PathBuf,
-    ) -> tokio::task::JoinHandle<()> {
-        tokio::spawn(async move {
-            match incoming.recv().await.unwrap() {
-                Command::StartPlayer {
-                    sender,
-                    target,
-                    files,
-                    start,
-                    reply,
-                } => {
-                    assert_eq!(sender, expected_sender);
-                    assert_eq!(target, "living-room");
-                    let [MediaItem::File(file)] = &files[..] else {
-                        panic!("expected one file, got {files:?}");
-                    };
-                    assert_eq!(
-                        file.tracks,
-                        TrackChoice {
-                            audio: Some(1),
-                            subtitle: Some(Subtitle::File(expected_subtitle)),
-                            subtitle_style: SubtitleStyle {
-                                size: 48,
-                                backdrop: nd_core::subtitles::Backdrop::Box,
-                                ..SubtitleStyle::default()
-                            },
-                        }
-                    );
-                    assert_eq!(
-                        start,
-                        nd_core::media::PlaybackStart {
-                            seconds: 1.0,
-                            paused: true,
-                            volume: 0.25,
-                            muted: true,
-                            height: 720,
-                        }
-                    );
-                    reply.send(Ok("session-a".into())).unwrap();
-                }
-                other => panic!("unexpected {other:?}"),
-            }
-            match incoming.recv().await.unwrap() {
-                Command::ControlPlayer {
-                    sender,
-                    id,
-                    command,
-                    reply,
-                } => {
-                    assert_eq!(sender, expected_sender);
-                    assert_eq!(id, "session-a");
-                    assert_eq!(command, Some(MediaCommand::SetVolume(0.37)));
-                    reply.send(Ok(())).unwrap();
-                }
-                other => panic!("unexpected {other:?}"),
-            }
-            match incoming.recv().await.unwrap() {
-                Command::StartPlayer {
-                    sender,
-                    target,
-                    files,
-                    start,
-                    reply,
-                } => {
-                    assert_eq!(sender, expected_sender);
-                    assert_eq!(target, "living-room");
-                    assert_eq!(start.seconds, 0.0);
-                    assert!(matches!(
-                        &files[..],
-                        [MediaItem::Url {
-                            kind: nd_core::media::MediaKind::Music,
-                            ..
-                        }]
-                    ));
-                    reply.send(Ok("session-url".into())).unwrap();
-                }
-                other => panic!("unexpected {other:?}"),
-            }
-            match incoming.recv().await.unwrap() {
-                Command::PlayerGone(sender) => assert_eq!(sender, expected_sender),
-                other => panic!("unexpected {other:?}"),
-            }
-        })
-    }
-
-    /// The test binary calls, and it is not the window.
-    #[tokio::test]
-    #[ignore = "requires BNS_TEST_PRIVATE_BUS=1 and a private dbus-run-session"]
-    async fn other_program_cast_asks_desktop() {
-        assert_eq!(std::env::var("BNS_TEST_PRIVATE_BUS").as_deref(), Ok("1"));
-        let (commands, mut incoming) = mpsc::channel(32);
-        let (_snapshots, receiver) = watch::channel(engine::Snapshot::initial(Settings::default()));
-        let service = serve(engine::Handle {
-            commands,
-            snapshots: receiver,
-        })
-        .await
-        .unwrap();
-        let client = zbus::Connection::session().await.unwrap();
-        let proxy = ServiceProxy::new(&client).await.unwrap();
-        let engine = tokio::spawn(async move {
-            match incoming.recv().await.unwrap() {
-                Command::Cast {
-                    id,
-                    source,
-                    screen,
-                    requester,
-                    reply,
-                    ..
-                } => {
-                    assert_eq!(id, "living-room");
-                    assert_eq!(source, nd_core::capture::SourceType::Monitor);
-                    assert_eq!(screen, None);
-                    assert_eq!(requester, Requester::Other);
-                    reply.send(Ok(())).unwrap();
-                }
-                other => panic!("unexpected {other:?}"),
-            }
-        });
-        tokio::time::timeout(Duration::from_secs(5), async {
-            let refused = proxy
-                .cast("living-room", "screen:DP-1", &[])
-                .await
-                .unwrap_err();
-            assert!(
-                matches!(&refused, zbus::Error::FDO(error) if matches!(**error, zbus::fdo::Error::NotSupported(_))),
-                "{refused:?}"
-            );
-            proxy.cast("living-room", "screen", &[]).await.unwrap();
-            engine.await.unwrap();
-        })
-        .await
-        .unwrap();
-        drop(service);
-    }
-
-    #[tokio::test]
-    #[ignore = "requires BNS_TEST_PRIVATE_BUS=1 and a private dbus-run-session"]
-    async fn player_calls_use_caller_connection() {
-        assert_eq!(std::env::var("BNS_TEST_PRIVATE_BUS").as_deref(), Ok("1"));
-        let path = std::env::temp_dir().join(format!("bns-player-api-{}.mp3", std::process::id()));
-        std::fs::write(&path, []).unwrap();
-        let subtitle =
-            std::env::temp_dir().join(format!("bns-player-api-{}.srt", std::process::id()));
-        std::fs::write(&subtitle, "1\n00:00:00,000 --> 00:00:01,000\nHello\n").unwrap();
-        let (commands, incoming) = mpsc::channel(32);
-        let (_snapshots, receiver) = watch::channel(engine::Snapshot::initial(Settings::default()));
-        let service = serve(engine::Handle {
-            commands,
-            snapshots: receiver,
-        })
-        .await
-        .unwrap();
-        let client = zbus::Connection::session().await.unwrap();
-        let proxy = ServiceProxy::new(&client).await.unwrap();
-        let expected_sender = client.unique_name().unwrap().to_string();
-        let engine = answer_player_calls(incoming, expected_sender, subtitle.clone());
-        tokio::time::timeout(Duration::from_secs(5), async {
-            assert_eq!(proxy.player_api().await.unwrap(), 4);
-            assert!(proxy.player_session().await.unwrap().id.is_empty());
-            let file = [path.display().to_string()];
-            let start = (1.0, true, 0.25, true, 720);
-            // Refused before the engine hears of them.
-            for tracks in [
-                (64, -1, ""),
-                (0, -2, ""),
-                (0, -1, "relative.srt"),
-                (0, -1, "/"),
-            ] {
-                assert!(
-                    proxy
-                        .start_player_with_tracks(
-                            "living-room",
-                            &file,
-                            start,
-                            tracks,
-                            HashMap::new()
-                        )
-                        .await
-                        .is_err(),
-                    "{tracks:?}"
-                );
-            }
-            for (key, value) in [
-                ("color", zbus::Variant::from("white")),
-                ("size", zbus::Variant::from(0)),
-                ("bold", zbus::Variant::from("yes")),
-            ] {
-                assert!(
-                    proxy
-                        .start_player_with_tracks(
-                            "living-room",
-                            &file,
-                            start,
-                            (0, -1, ""),
-                            HashMap::from([(key, value)])
-                        )
-                        .await
-                        .is_err(),
-                    "{key}"
-                );
-            }
-            let style = HashMap::from([
-                ("size", zbus::Variant::from(48)),
-                ("backdrop", zbus::Variant::from("box")),
-                ("added-later", zbus::Variant::from(true)),
-            ]);
-            let id = proxy
-                .start_player_with_tracks(
-                    "living-room",
-                    &file,
-                    start,
-                    (1, 0, &subtitle.display().to_string()),
-                    style,
-                )
-                .await
-                .unwrap();
-            assert_eq!(id, "session-a");
-            assert!(
-                proxy
-                    .control_player(&id, "volume", f64::NAN, "")
-                    .await
-                    .is_err()
-            );
-            proxy.control_player(&id, "volume", 0.37, "").await.unwrap();
-            let id = proxy
-                .start_player_url(
-                    "living-room",
-                    "https://example.invalid/radio",
-                    "audio/mpeg",
-                    "Test radio",
-                    true,
-                    (0.0, false, 1.0, false, 0),
-                )
-                .await
-                .unwrap();
-            assert_eq!(id, "session-url");
-            drop(proxy);
-            drop(client);
-            engine.await.unwrap();
-        })
-        .await
-        .unwrap();
-        drop(service);
-        std::fs::remove_file(path).unwrap();
-        std::fs::remove_file(subtitle).unwrap();
-    }
-}
+mod tests;

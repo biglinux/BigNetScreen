@@ -27,7 +27,7 @@ use nd_core::provider::DiscoveryEvent;
 use nd_core::settings::{self, Settings};
 use nd_core::sink::{Sink, SinkState};
 
-use crate::wire::{Issue, Status, StatusKind};
+use crate::wire::{Issue, Status, StatusKind, refusal};
 
 mod discovery;
 mod session;
@@ -37,6 +37,9 @@ pub use snapshot::{MediaOwner, Snapshot};
 
 /// After this long with no receiver, the service stops saying "searching".
 const EMPTY_HINT_AFTER: Duration = Duration::from_secs(12);
+/// How long a search lasts with automatic discovery off. Long enough to
+/// choose a receiver: the Wi-Fi Direct ones are forgotten soon after it.
+const SEARCH_ONCE_FOR: Duration = Duration::from_secs(120);
 /// The prefix of every failure to change the virtual sound card, so a later
 /// settings change knows to try again.
 const SOUND_CARD_FAILED: &str = "could not change the virtual sound card";
@@ -67,22 +70,32 @@ pub enum Command {
     Stop,
     Rescan,
     KeepAlive,
+    /// A call starts reading the files it was given: the service stays until
+    /// it ends. The answer changes at the next [`Self::Stop`], and goes with
+    /// the files for them to be refused after one.
+    StartReading(oneshot::Sender<watch::Receiver<()>>),
+    EndReading,
     /// Exit once nothing is being shared, so the next call starts a process
     /// that loads runtimes installed since this one started.
     RestartWhenIdle,
     SetAutoDiscovery(bool, oneshot::Sender<Result<(), String>>),
-    ApplySettings(Box<Settings>, oneshot::Sender<Result<(), String>>),
+    /// Re-reads the preferences file and applies what changed. Read here, in
+    /// turn with the changes the engine itself saves to it.
+    ReloadSettings(oneshot::Sender<Result<(), String>>),
     SendMedia {
         target: String,
         files: Vec<MediaFile>,
+        stops: watch::Receiver<()>,
         reply: oneshot::Sender<Result<(), String>>,
     },
-    ControlMedia(MediaCommand),
+    ControlMedia(MediaCommand, oneshot::Sender<Result<(), String>>),
     StartPlayer {
         sender: String,
         target: String,
         files: Vec<MediaItem>,
         start: nd_core::media::PlaybackStart,
+        /// None for addresses, which take no reading.
+        stops: Option<watch::Receiver<()>>,
         reply: oneshot::Sender<Result<String, String>>,
     },
     ControlPlayer {
@@ -101,6 +114,7 @@ pub enum Command {
 enum Event {
     Discovery(DiscoveryEvent, u64),
     SearchTimedOut(u64),
+    SearchEnded(u64),
     VirtualSupported(bool),
     LinkMeasured(u64, Option<Duration>),
     CastFinished {
@@ -166,11 +180,17 @@ impl Handle {
     /// # Errors
     ///
     /// The reason the engine refused the files, or that it has stopped.
-    pub async fn send_media(&self, target: String, files: Vec<MediaFile>) -> Result<(), String> {
+    pub(crate) async fn send_media(
+        &self,
+        target: String,
+        files: Vec<MediaFile>,
+        stops: watch::Receiver<()>,
+    ) -> Result<(), String> {
         let (reply, answer) = oneshot::channel();
         self.send(Command::SendMedia {
             target,
             files,
+            stops,
             reply,
         })
         .await?;
@@ -192,6 +212,19 @@ pub fn start() -> Handle {
     handle
 }
 
+/// The preferences as the file holds them, which the window writes.
+fn read_settings() -> Result<Settings, String> {
+    settings::reload().map_err(|err| format!("{err}: {}", refusal::SETTINGS_UNREADABLE))
+}
+
+/// Refuses files that were still being read when a Stop came.
+fn still_wanted(stops: Option<&watch::Receiver<()>>) -> Result<(), String> {
+    if stops.is_some_and(|stops| stops.has_changed().unwrap_or(true)) {
+        return Err(refusal::STOPPED_READING.into());
+    }
+    Ok(())
+}
+
 struct Engine {
     registry: HashMap<String, Arc<dyn Sink>>,
     order: Vec<String>,
@@ -211,7 +244,10 @@ struct Engine {
     media_session: Option<MediaSession>,
     media_owner: Option<MediaOwner>,
     /// The receiver files are being sent to.
-    media_target: Option<String>,
+    media_target: Option<Arc<dyn Sink>>,
+    reading: u32,
+    /// Told of each Stop a client asks for.
+    stops: watch::Sender<()>,
     /// A receiver refused for proving another identity while files were sent
     /// to it, and why. Its row says so, like a refused screen does, until the
     /// next attempt to it: that is where the person can trust it again.
@@ -247,6 +283,8 @@ impl Engine {
             generation: 0,
             media_session: None,
             media_target: None,
+            reading: 0,
+            stops: watch::Sender::new(()),
             refused: None,
             media_owner: None,
             measured: None,
@@ -287,6 +325,8 @@ impl Engine {
             tokio::select! {
                 command = commands.recv() => match command {
                     Some(Command::Shutdown) | None => break,
+                    // Every client that leaves the bus is reported.
+                    Some(Command::PlayerGone(sender)) if !self.owns_player(&sender) => continue,
                     Some(command) => self.command(command).await,
                 },
                 Some(event) = event_rx.recv() => self.event(event),
@@ -305,7 +345,20 @@ impl Engine {
             }
             self.publish();
         }
+        // Refuse what arrives from here on, instead of leaving it unanswered
+        // until the cleanup ends.
+        commands.close();
+        while commands.try_recv().is_ok() {}
         self.finish_shutdown(&mut event_rx).await;
+        // The card goes with the service: left behind, a sink that discards
+        // everything stays on the output list, and whoever picked it, or a
+        // session manager that fell back to it, has a computer with no sound.
+        // The next start puts it back (`reconcile_audio`, and every cast that
+        // needs it), and the session manager remembers by name what was routed
+        // to it, so the routing survives the gap.
+        if let Err(err) = nd_core::virtual_sink::remove().await {
+            tracing::warn!(%err, "could not remove the virtual sound card on the way out");
+        }
     }
 
     async fn finish_shutdown(&mut self, events: &mut mpsc::Receiver<Event>) {
@@ -329,18 +382,12 @@ impl Engine {
         {
             tracing::warn!("session cleanup did not finish before service shutdown");
         }
-        // The card goes with the service: left behind, a sink that discards
-        // everything stays on the output list, and whoever picked it, or a
-        // session manager that fell back to it, has a computer with no sound.
-        // The next start puts it back (`reconcile_audio`, and every cast that
-        // needs it), and the session manager remembers by name what was routed
-        // to it, so the routing survives the gap.
-        if let Err(err) = nd_core::virtual_sink::remove().await {
-            tracing::warn!(%err, "could not remove the virtual sound card on the way out");
-        }
     }
 
     async fn command(&mut self, command: Command) {
+        if !matches!(command, Command::PlayerGone(_)) {
+            self.last_client_activity = Some(tokio::time::Instant::now());
+        }
         match command {
             Command::Cast {
                 id,
@@ -352,42 +399,51 @@ impl Engine {
             } => {
                 let _ = reply.send(self.begin_cast(id, source, screen, requester, page_text));
             }
-            Command::Stop => self.stop_everything(),
+            Command::Stop => {
+                self.stops.send_replace(());
+                self.stop_everything();
+            }
             Command::Rescan => self.rescan(),
-            Command::KeepAlive => self.last_client_activity = Some(tokio::time::Instant::now()),
             Command::RestartWhenIdle => self.restart_requested = true,
             Command::SetAutoDiscovery(on, reply) => {
                 let _ = reply.send(self.set_auto_discovery(on).await);
             }
-            Command::ApplySettings(new, reply) => {
-                let _ = reply.send(self.apply_settings(*new).await);
+            Command::ReloadSettings(reply) => {
+                let reloaded = match read_settings() {
+                    Ok(new) => self.apply_settings(new).await,
+                    Err(err) => Err(err),
+                };
+                let _ = reply.send(reloaded);
             }
             Command::SendMedia {
                 target,
                 files,
+                stops,
                 reply,
             } => {
-                let _ = reply.send(self.send_media(
-                    target,
-                    files.into_iter().map(MediaItem::File).collect(),
-                    None,
-                ));
+                let files = files.into_iter().map(MediaItem::File).collect();
+                let sent =
+                    still_wanted(Some(&stops)).and_then(|()| self.send_media(target, files, None));
+                let _ = reply.send(sent);
             }
-            Command::ControlMedia(command) => {
-                if let Some(session) = &self.media_session
-                    && let Err(err) = session.command(command)
-                {
-                    self.status = Status::error(err.to_string());
-                }
+            Command::ControlMedia(command, reply) => {
+                let result = match &self.media_session {
+                    Some(session) => session.command(command).map_err(|err| err.to_string()),
+                    None => Ok(()),
+                };
+                let _ = reply.send(result);
             }
             Command::StartPlayer {
                 sender,
                 target,
                 files,
                 start,
+                stops,
                 reply,
             } => {
-                let _ = reply.send(self.start_player(sender, target, files, start));
+                let started = still_wanted(stops.as_ref())
+                    .and_then(|()| self.start_player(sender, target, files, start));
+                let _ = reply.send(started);
             }
             Command::ControlPlayer {
                 sender,
@@ -399,16 +455,33 @@ impl Engine {
                 let _ = reply.send(result);
             }
             Command::PlayerGone(sender) => {
-                if self
-                    .media_owner
-                    .as_ref()
-                    .is_some_and(|owner| owner.sender == sender)
-                {
+                if self.owns_player(&sender) {
                     self.stop_everything();
                 }
             }
-            Command::Shutdown => {}
+            Command::StartReading(reply) => {
+                self.reading += 1;
+                let _ = reply.send(self.stops.subscribe());
+            }
+            Command::EndReading => self.reading -= 1,
+            Command::KeepAlive | Command::Shutdown => {}
         }
+    }
+
+    /// The receiver `id` as the running session holds it, if it is in one.
+    fn running_sink(&self, id: &str) -> Option<&Arc<dyn Sink>> {
+        if self.active_cast.as_deref() == Some(id) {
+            return self.active_sink.as_ref();
+        }
+        self.media_target
+            .as_ref()
+            .filter(|sink| sink.info().id == id)
+    }
+
+    fn owns_player(&self, sender: &str) -> bool {
+        self.media_owner
+            .as_ref()
+            .is_some_and(|owner| owner.sender == sender)
     }
 
     async fn set_auto_discovery(&mut self, on: bool) -> Result<(), String> {
@@ -434,7 +507,7 @@ impl Engine {
         persisted
     }
 
-    /// Takes preferences a client has just saved, acting at once on the ones
+    /// Takes the preferences this process has just read or saved, acting at once on the ones
     /// that cannot wait for the next session.
     async fn apply_settings(&mut self, new: Settings) -> Result<(), String> {
         let protocol_changed = new.protocol != self.settings.protocol;
@@ -442,18 +515,13 @@ impl Engine {
         let card_changed = (new.virtual_audio && new.system_audio)
             != (self.settings.virtual_audio && self.settings.system_audio);
         self.settings = new;
-        settings::set_in_memory(&self.settings);
         let retry_audio =
             self.status.is(StatusKind::Error) && self.status.detail.starts_with(SOUND_CARD_FAILED);
         self.audio_pending |= card_changed || retry_audio;
         // The receiver list a client is showing is the result of the old
         // protocol choice, so discovery restarts now.
-        if discovery_changed {
+        if discovery_changed || protocol_changed {
             self.apply_discovery_preference();
-        } else if protocol_changed && self.settings.auto_discovery {
-            self.rescan();
-        } else if protocol_changed {
-            self.abort_discovery();
         }
         let result = self.reconcile_audio().await;
         if let Err(err) = &result {
@@ -508,6 +576,12 @@ impl Engine {
             Event::SearchTimedOut(generation) => {
                 if generation == self.generation && self.registry.is_empty() {
                     self.searching = false;
+                    self.refresh_status();
+                }
+            }
+            Event::SearchEnded(generation) => {
+                if generation == self.generation && !self.settings.auto_discovery {
+                    self.abort_discovery();
                     self.refresh_status();
                 }
             }
@@ -598,7 +672,11 @@ impl Engine {
             self.status = Status::of(StatusKind::Sending);
             return;
         }
-        if !self.settings.auto_discovery && self.registry.is_empty() {
+        if !self.settings.auto_discovery
+            && !self.searching
+            && self.discovery.is_none()
+            && self.registry.is_empty()
+        {
             self.status = Status::of(StatusKind::DiscoveryOff);
             return;
         }
@@ -664,149 +742,4 @@ impl Engine {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use nd_core::sink::{SinkInfo, SinkKind, SinkState};
-
-    /// The smallest thing that satisfies `Sink`. `nd_core::dummy` keeps its own
-    /// private, and the tests here ask it its name and what it is doing.
-    struct TestSink(String, SinkState);
-
-    #[async_trait::async_trait]
-    impl Sink for TestSink {
-        fn info(&self) -> SinkInfo {
-            SinkInfo {
-                id: self.0.clone(),
-                display_name: self.0.clone(),
-                kind: SinkKind::Dummy,
-                address: None,
-            }
-        }
-        fn state(&self) -> SinkState {
-            self.1
-        }
-        async fn start_stream(&self, _: nd_core::capture::CaptureSource) -> nd_core::Result<()> {
-            Ok(())
-        }
-        async fn stop_stream(&self) -> nd_core::Result<()> {
-            Ok(())
-        }
-    }
-
-    pub(super) fn sink(id: &str) -> Arc<dyn Sink> {
-        Arc::new(TestSink(id.to_string(), SinkState::Disconnected))
-    }
-
-    pub(super) fn streaming_sink(id: &str) -> Arc<dyn Sink> {
-        Arc::new(TestSink(id.to_string(), SinkState::Streaming))
-    }
-
-    pub(super) fn engine() -> Engine {
-        let (tx, _rx) = watch::channel(Snapshot::initial(Settings::default()));
-        Engine::new(tx)
-    }
-
-    #[test]
-    fn running_session_outranks_receiver_count() {
-        let mut engine = engine();
-        engine.settings.auto_discovery = true;
-        engine.searching = false;
-        engine.refresh_status();
-        assert!(engine.status.is(StatusKind::Empty));
-
-        engine.registry.insert("a".into(), sink("a"));
-        engine.refresh_status();
-        assert_eq!(engine.status, Status::found(1));
-
-        // Chosen but not yet on the wall. Saying "streaming" here would
-        // announce a picture no receiver has fetched a byte of.
-        engine.active_sink = Some(sink("a"));
-        engine.refresh_status();
-        assert!(engine.status.is(StatusKind::Connecting));
-
-        engine.active_sink = Some(streaming_sink("a"));
-        engine.refresh_status();
-        assert!(engine.status.is(StatusKind::Streaming));
-    }
-
-    #[test]
-    fn discovery_off_is_reported() {
-        let mut engine = engine();
-        engine.settings.auto_discovery = false;
-        engine.searching = false;
-        engine.refresh_status();
-        assert!(engine.status.is(StatusKind::DiscoveryOff));
-    }
-
-    #[test]
-    fn failure_persists_until_user_action() {
-        let mut engine = engine();
-        engine.active_cast = Some("a".into());
-        engine.active_sink = Some(sink("a"));
-        engine.event(Event::CastFinished {
-            id: "a".into(),
-            error: Some("audio unavailable".into()),
-            ndi_runtime_unavailable: false,
-        });
-        engine.refresh_status();
-        engine.discovery_event(DiscoveryEvent::Added(sink("b")));
-        engine.event(Event::SearchTimedOut(engine.generation));
-        assert_eq!(engine.status, Status::error("audio unavailable".into()));
-        engine.stop_everything();
-        assert_eq!(engine.status, Status::found(1));
-    }
-
-    #[test]
-    fn stopping_persists_until_cast_finishes() {
-        let mut engine = engine();
-        engine.active_cast = Some("a".into());
-        engine.active_sink = Some(streaming_sink("a"));
-        engine.stop_everything();
-        engine.refresh_status();
-        engine.discovery_event(DiscoveryEvent::Added(sink("b")));
-        assert!(engine.status.is(StatusKind::Stopping));
-        engine.event(Event::CastFinished {
-            id: "a".into(),
-            error: None,
-            ndi_runtime_unavailable: false,
-        });
-        assert_eq!(engine.status, Status::found(1));
-        assert!(engine.active_cast.is_none());
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn shutdown_waits_for_session_cleanup() {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        let mut engine = engine();
-        engine.active_cast = Some("test".into());
-        engine.active_sink = Some(streaming_sink("test"));
-        let (cancel, mut cancelled) = watch::channel(false);
-        engine.cast_cancel = Some(cancel);
-        let (events, mut incoming) = mpsc::channel(1);
-        let finished = AtomicBool::new(false);
-        tokio::join!(
-            async {
-                engine.finish_shutdown(&mut incoming).await;
-                assert!(
-                    finished.load(Ordering::SeqCst),
-                    "engine left before protocol cleanup"
-                );
-                assert!(engine.active_cast.is_none());
-            },
-            async {
-                cancelled.changed().await.unwrap();
-                assert!(*cancelled.borrow());
-                tokio::time::sleep(Duration::from_secs(2)).await;
-                finished.store(true, Ordering::SeqCst);
-                events
-                    .send(Event::CastFinished {
-                        id: "test".into(),
-                        error: None,
-                        ndi_runtime_unavailable: false,
-                    })
-                    .await
-                    .unwrap();
-            }
-        );
-    }
-}
+mod tests;

@@ -430,7 +430,8 @@ impl CastChannel {
     }
 
     /// Tears the app down in order (STOP of our session, its confirmation,
-    /// app CLOSE, platform CLOSE) and returns the session's outcome. The
+    /// app CLOSE, platform CLOSE) and returns the session's outcome. An app
+    /// that plays another sender's item is left running. The
     /// original failure wins and an unconfirmed STOP is not a success; the
     /// channel must stay alive until this returns.
     ///
@@ -438,14 +439,19 @@ impl CastChannel {
     ///
     /// The session's own failure, or the unconfirmed STOP when the session had
     /// none or failed only as [`NdError::Unsupported`].
-    pub async fn finish_app(&self, app: &LaunchedApp, result: Result<()>) -> Result<()> {
+    pub async fn finish_app(&self, app: &LaunchedApp, result: Result<Held>) -> Result<()> {
+        if matches!(result, Ok(Held::Another)) {
+            self.close_to(&app.transport_id).await;
+            self.close().await;
+            return Ok(());
+        }
         let stopped = self.stop_app(app).await;
         self.close().await;
         if let Err(err) = &stopped {
             tracing::warn!(%err, "Cast teardown was not confirmed");
         }
         match (result, stopped) {
-            (Ok(()), stopped) => stopped,
+            (Ok(_), stopped) => stopped,
             // HTTP fallback must not replace an app whose STOP failed.
             (Err(NdError::Unsupported(_)), Err(stop_error)) => Err(stop_error),
             (Err(original), _) => Err(original),
@@ -459,6 +465,13 @@ impl CastChannel {
     pub async fn next_event(&self) -> Option<CastEvent> {
         self.events.lock().await.recv().await
     }
+}
+
+/// Whose item the receiver holds once a session is over: ours is stopped.
+#[derive(Debug)]
+pub enum Held {
+    Ours,
+    Another,
 }
 
 impl LaunchedApp {
@@ -527,7 +540,7 @@ async fn open_tls(ip: IpAddr, port: u16) -> Result<TlsStream<TcpStream>> {
     // up directly in the time until the picture appears.
     let _ = tcp.set_nodelay(true);
 
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = tls_provider();
     let config = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(NdError::protocol)?
@@ -541,6 +554,15 @@ async fn open_tls(ip: IpAddr, port: u16) -> Result<TlsStream<TcpStream>> {
         .await
         .map_err(|_| NdError::Network("the TLS handshake timed out".into()))?
         .map_err(NdError::network)
+}
+
+/// The cryptography of every Cast TLS connection.
+#[expect(
+    deprecated,
+    reason = "kept: receivers offer no post-quantum key exchange, which is all aws-lc would add"
+)]
+fn tls_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
 }
 
 /// Our side of the heartbeat; the receiver's PINGs are answered by

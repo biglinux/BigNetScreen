@@ -14,7 +14,7 @@ mod recording_sink;
 #[cfg(test)]
 mod television;
 
-pub(crate) use cast_queue::active_status;
+pub(crate) use cast_queue::{active_status, idle_reason};
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
@@ -30,10 +30,9 @@ use nd_core::{NdError, Result};
 use nd_dlna::avtransport;
 use nd_dlna::renderer::{Accepted, Renderer, accepts, accepts_film};
 
-use crate::cast::{CastChannel, DEFAULT_MEDIA_RECEIVER};
+use crate::cast::{CastChannel, DEFAULT_MEDIA_RECEIVER, Held};
 use crate::file_server::{FileServer, MediaFile, MediaKind};
 use decoded_queue::DecodedQueue;
-use upnp_queue::Held;
 
 /// How long a photo stays on screen before the queue moves on.
 const PHOTO_SECONDS: u64 = 8;
@@ -230,6 +229,17 @@ impl Shared {
             start.muted = status.playback.muted.unwrap_or(start.muted);
         }
     }
+
+    /// The start of the item after one that failed. It keeps the pause that
+    /// item was to have: a receiver that fails says nothing of one.
+    fn start_after_failure(&self, start: &mut Option<PlaybackStart>) {
+        let paused = start.map(|start| start.paused);
+        self.next_start(start);
+        if let (Some(start), Some(paused)) = (start, paused) {
+            start.paused = paused;
+        }
+    }
+
     fn update(&self, update: impl FnOnce(&mut MediaStatus)) {
         update(&mut self.status.lock().unwrap_or_else(|e| e.into_inner()));
     }
@@ -348,14 +358,6 @@ impl Queue {
     }
 }
 
-/// The start of the item after one that failed: its beginning, with the pause
-/// and volume that item was to have.
-fn rewind(start: &mut Option<PlaybackStart>) {
-    if let Some(start) = start {
-        start.seconds = 0.0;
-    }
-}
-
 /// Dropping a session stops playback and closes its file server.
 pub struct MediaSession {
     shared: Arc<Shared>,
@@ -416,7 +418,7 @@ impl MediaSession {
                     }
                 };
                 let outcome = if shared.stopping.load(Ordering::SeqCst) {
-                    Ok(())
+                    Ok(Held::Ours)
                 } else {
                     let queue = cast_queue::play_queue(
                         &channel,
@@ -431,7 +433,7 @@ impl MediaSession {
                     );
                     tokio::select! {
                         result = queue => result,
-                        _ = cancelled.changed() => Ok(()),
+                        _ = cancelled.changed() => Ok(Held::Ours),
                     }
                 };
                 drop(server);
@@ -605,13 +607,18 @@ impl MediaSession {
 fn read_subtitles(file: &MediaFile) -> Option<cast_queue::PendingSubtitles> {
     let subtitle = file.tracks.subtitle.clone()?;
     let path = file.path.clone();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let cancelled = cancel.clone();
     let reading = tokio::task::spawn_blocking(move || match subtitle {
         nd_core::media::Subtitle::File(lines) => nd_core::subtitles::webvtt(&lines),
-        nd_core::media::Subtitle::Track(place) => nd_core::subtitles::embedded_webvtt(&path, place),
+        nd_core::media::Subtitle::Track(place) => {
+            nd_core::subtitles::embedded_webvtt(&path, place, &cancelled)
+        }
     });
     Some(cast_queue::PendingSubtitles {
         style: file.tracks.subtitle_style.clone(),
         reading,
+        cancel,
     })
 }
 

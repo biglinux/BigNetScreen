@@ -7,10 +7,9 @@ use tokio::sync::watch;
 use nd_capture::Requester;
 use nd_chromecast::media::{MediaItem, MediaSession};
 use nd_core::capture::SourceType;
-use nd_core::settings;
 use nd_core::sink::{Sink, SinkKind};
 
-use super::{Engine, Event, LINK_PROBE_INTERVAL};
+use super::{Engine, Event, LINK_PROBE_INTERVAL, read_settings};
 use crate::wire::{Status, StatusKind, refusal};
 
 impl Engine {
@@ -25,39 +24,14 @@ impl Engine {
         if self.active_cast.is_some() || self.media_session.is_some() {
             return Err(refusal::STREAM_RUNNING.into());
         }
+        // From the file, every time. The engine's own copy is left for
+        // `apply_settings`, which acts on what differs.
+        let settings = read_settings()?;
         self.refused.take_if(|(refused, _)| *refused == id);
-
         self.media_owner = None;
-        // From the file, every time: the window writes it, and the copy this
-        // process read at start-up holds whatever was configured when the
-        // service happened to be activated.
-        self.settings = settings::reload();
 
-        let sink: Arc<dyn Sink> = if id == nd_ndi::ID {
-            if !nd_ndi::available() {
-                return Err(refusal::NDI_UNAVAILABLE.into());
-            }
-            Arc::new(nd_ndi::NdiPublisher::new(self.settings.display_name()))
-        } else if id == nd_webrtc::ID {
-            if !nd_webrtc::available() {
-                return Err(refusal::WEBRTC_UNAVAILABLE.into());
-            }
-            let name = self.settings.display_name();
-            Arc::new(nd_webrtc::WebRtcPublisher::new(
-                name.clone(),
-                nd_core::pipeline::GpuDriver::detect(),
-                crate::web_page_text(name, &page_text),
-            ))
-        } else if let Some(sink) = self.registry.get(&id).cloned() {
-            sink
-        } else {
-            return Err(refusal::UNKNOWN_RECEIVER.into());
-        };
-
+        let sink = self.cast_target(&id, settings.display_name(), &page_text)?;
         let sink_info = sink.info();
-        if !sink_info.kind.is_castable() {
-            return Err(refusal::NOT_CASTABLE.into());
-        }
 
         tracing::info!(
             name = %sink_info.display_name,
@@ -76,10 +50,50 @@ impl Engine {
         let (cancel, cancelled) = watch::channel(false);
         self.cast_cancel = Some(cancel);
 
+        let cast = tokio::spawn(crate::cast::run(
+            sink,
+            id.clone(),
+            source,
+            screen,
+            requester,
+            cancelled,
+        ));
+        self.report_when_finished(id, cast);
+        Ok(())
+    }
+
+    /// What `id` names: this computer's own NDI source or web page, shown as
+    /// `name`, or a receiver.
+    fn cast_target(
+        &self,
+        id: &str,
+        name: String,
+        page_text: &[(String, String)],
+    ) -> Result<Arc<dyn Sink>, String> {
+        match id {
+            nd_ndi::ID if !nd_ndi::available() => Err(refusal::NDI_UNAVAILABLE.into()),
+            nd_ndi::ID => Ok(Arc::new(nd_ndi::NdiPublisher::new(name))),
+            nd_webrtc::ID if !nd_webrtc::available() => Err(refusal::WEBRTC_UNAVAILABLE.into()),
+            nd_webrtc::ID => Ok(Arc::new(nd_webrtc::WebRtcPublisher::new(
+                name.clone(),
+                nd_core::pipeline::GpuDriver::detect(),
+                crate::web_page_text(name, page_text),
+            ))),
+            _ => self.castable_receiver(id),
+        }
+    }
+
+    fn report_when_finished(
+        &self,
+        id: String,
+        cast: tokio::task::JoinHandle<crate::cast::Outcome>,
+    ) {
         let events = self.events.clone();
         tokio::spawn(async move {
-            let outcome =
-                crate::cast::run(sink, id.clone(), source, screen, requester, cancelled).await;
+            // Unreported, a panic would leave this cast running for good.
+            let outcome = cast
+                .await
+                .unwrap_or_else(|err| crate::cast::Outcome::failed(err.to_string()));
             let _ = events
                 .send(Event::CastFinished {
                     id,
@@ -88,7 +102,14 @@ impl Engine {
                 })
                 .await;
         });
-        Ok(())
+    }
+
+    fn castable_receiver(&self, id: &str) -> Result<Arc<dyn Sink>, String> {
+        let sink = self.registry.get(id).ok_or(refusal::UNKNOWN_RECEIVER)?;
+        if !sink.info().kind.is_castable() {
+            return Err(refusal::NOT_CASTABLE.into());
+        }
+        Ok(sink.clone())
     }
 
     /// Starts sending files to the receiver a client chose.
@@ -103,21 +124,18 @@ impl Engine {
         files: Vec<MediaItem>,
         start: Option<nd_core::media::PlaybackStart>,
     ) -> Result<(), String> {
-        self.settings = settings::reload();
-        let Some(sink) = self.registry.get(&target).cloned() else {
-            return Err(refusal::UNKNOWN_RECEIVER.into());
-        };
+        let sink = self.castable_receiver(&target)?;
         // Sending files and mirroring the screen are two things the receiver
         // cannot do at once.
         if self.active_cast.is_some() || self.media_session.is_some() {
             return Err(refusal::STREAM_RUNNING.into());
         }
-        self.refused.take_if(|(refused, _)| *refused == target);
-
         let sink_info = sink.info();
-        if start.is_some() && !matches!(sink_info.kind, SinkKind::Chromecast | SinkKind::Dlna) {
-            return Err("player controls require a Chromecast or DLNA receiver".into());
+        if start.is_some() && !sink_info.kind.takes_player_controls() {
+            return Err(refusal::NO_PLAYER_CONTROLS.into());
         }
+        let settings = read_settings()?;
+        self.refused.take_if(|(refused, _)| *refused == target);
         tracing::info!(name = %sink_info.display_name, count = files.len(), "sending files");
         self.media_owner = None;
 
@@ -133,15 +151,12 @@ impl Engine {
                 endpoint,
                 sink_info.id,
                 files,
-                self.settings.port,
-                self.settings.display_name(),
+                settings.port,
+                settings.display_name(),
                 start,
             )
             .map_err(|err| err.to_string())?;
-            self.media_session = Some(session);
-            self.media_target = Some(target);
-            self.status = Status::of(StatusKind::Sending);
-            self.refresh_status();
+            self.sending(session, sink);
             return Ok(());
         }
 
@@ -151,18 +166,22 @@ impl Engine {
         // A DLNA television is asked first whether it plays the files itself.
         let session = match sink.upnp_renderer() {
             Some(renderer) => {
-                MediaSession::start_upnp(sink.clone(), renderer, files, self.settings.port, start)
+                MediaSession::start_upnp(sink.clone(), renderer, files, settings.port, start)
             }
             None => MediaSession::start_mirroring(sink.clone(), files, start),
         }
         .map_err(|err| err.to_string())?;
-        self.media_target = Some(target.clone());
         self.active_cast = Some(target);
-        self.active_sink = Some(sink);
+        self.active_sink = Some(sink.clone());
+        self.sending(session, sink);
+        Ok(())
+    }
+
+    fn sending(&mut self, session: MediaSession, target: Arc<dyn Sink>) {
         self.media_session = Some(session);
+        self.media_target = Some(target);
         self.status = Status::of(StatusKind::Sending);
         self.refresh_status();
-        Ok(())
     }
 
     /// A finished queue clears itself: leaving "playing 3 of 3" published after
@@ -187,7 +206,7 @@ impl Engine {
                 if nd_chromecast::identity::refused_for_identity(&error)
                     && let Some(target) = target
                 {
-                    self.refused = Some((target, error.clone()));
+                    self.refused = Some((target.info().id, error.clone()));
                 }
                 self.status = Status::error(error);
             }
@@ -242,13 +261,12 @@ mod tests {
     use nd_core::media::MediaCommand;
 
     use crate::engine::MediaOwner;
-    use crate::engine::tests::engine;
+    use crate::engine::tests::{engine, sink_of};
+    use crate::wire::refusal;
 
-    #[tokio::test]
-    async fn cancelled_playback_waits_for_cleanup() {
-        let mut engine = engine();
-        let file = MediaFile {
-            path: "/nonexistent/cancellation-test.png".into(),
+    fn photo() -> MediaItem {
+        MediaItem::File(MediaFile {
+            path: "/nonexistent/photo.png".into(),
             kind: nd_core::media::MediaKind::Photo,
             content_type: "image/png",
             native: true,
@@ -256,12 +274,74 @@ mod tests {
             tracks: nd_core::media::TrackChoice::default(),
             text_subtitle: false,
             remux: None,
+        })
+    }
+
+    #[tokio::test]
+    async fn requests_refused_by_receiver_and_session() {
+        let file_refusal = |engine: &Engine, id: &str, controlled| {
+            engine.snapshots.borrow().file_refusal(id, controlled)
         };
+        let mut engine = engine();
+        for (id, kind) in [
+            ("tv", SinkKind::Chromecast),
+            ("airplay", SinkKind::AirPlay),
+            ("miracast", SinkKind::WfdP2p),
+        ] {
+            engine.registry.insert(id.into(), sink_of(id, kind));
+            engine.order.push(id.into());
+        }
+        let cast = |engine: &mut Engine, id: &str| {
+            let requester = Requester::Other;
+            engine.begin_cast(id.into(), SourceType::Monitor, None, requester, Vec::new())
+        };
+        for (id, why) in [
+            ("gone", refusal::UNKNOWN_RECEIVER),
+            ("airplay", refusal::NOT_CASTABLE),
+        ] {
+            assert_eq!(cast(&mut engine, id), Err(why.into()));
+            let files = engine.send_media(id.into(), vec![photo()], None);
+            assert_eq!(files, Err(why.into()));
+            engine.publish();
+            assert_eq!(file_refusal(&engine, id, false), Some(why));
+        }
+        assert_eq!(file_refusal(&engine, "tv", true), None);
+        assert_eq!(file_refusal(&engine, "miracast", false), None);
+        assert_eq!(
+            file_refusal(&engine, "miracast", true),
+            Some(refusal::NO_PLAYER_CONTROLS)
+        );
+        let start = nd_core::media::PlaybackStart {
+            seconds: 0.0,
+            paused: false,
+            volume: 1.0,
+            muted: false,
+            height: 0,
+        };
+        let player = engine.send_media("miracast".into(), vec![photo()], Some(start));
+        assert_eq!(player, Err(refusal::NO_PLAYER_CONTROLS.into()));
+        assert!(engine.active_cast.is_none() && engine.media_session.is_none());
+
+        engine.active_cast = Some("tv".into());
+        engine.active_sink = Some(sink_of("tv", SinkKind::Chromecast));
+        engine.publish();
+        let running = Err(refusal::STREAM_RUNNING.to_string());
+        assert_eq!(cast(&mut engine, "tv"), running);
+        assert_eq!(engine.send_media("tv".into(), vec![photo()], None), running);
+        assert_eq!(
+            file_refusal(&engine, "tv", false),
+            Some(refusal::STREAM_RUNNING)
+        );
+    }
+
+    #[tokio::test]
+    async fn cancelled_playback_waits_for_cleanup() {
+        let mut engine = engine();
         engine.media_session = Some(
             MediaSession::start(
                 "127.0.0.1:9".parse().unwrap(),
                 "test".into(),
-                vec![MediaItem::File(file)],
+                vec![photo()],
                 0,
                 "test".into(),
                 None,

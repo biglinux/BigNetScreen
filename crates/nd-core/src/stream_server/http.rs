@@ -394,6 +394,14 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn endless_header_is_left_unread() {
+        let endless = vec![b'x'; 4 * MAX_REQUEST_BYTES];
+        let mut unread = endless.as_slice();
+        assert!(read_request(&mut unread).await.is_err());
+        assert!(unread.len() > 2 * MAX_REQUEST_BYTES, "{}", unread.len());
+    }
+
     /// A television may send its name, in Latin-1 as in UTF-8.
     #[tokio::test]
     async fn header_value_takes_any_text() {

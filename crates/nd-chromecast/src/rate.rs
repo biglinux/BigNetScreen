@@ -191,7 +191,7 @@ mod tests {
     }
 
     #[test]
-    fn loss_on_a_still_screen_keeps_the_rate() {
+    fn still_screen_loss_keeps_rate() {
         let mut rate = RateControl::new(20_000);
         let still = Window {
             packets_sent: 15,

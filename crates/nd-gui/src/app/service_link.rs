@@ -22,8 +22,11 @@ use super::{AppCmd, AppModel};
 use crate::pages::{DeviceEntry, SessionInfo};
 use crate::tr;
 
+/// How soon a second press on Share is the same one.
+const DOUBLE_PRESS: Duration = Duration::from_secs(2);
+
 /// What the service last told us. Everything drawn comes from here.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct ServiceState {
     pub(super) receivers: Vec<wire::Receiver>,
     pub(super) session: wire::Session,
@@ -32,6 +35,15 @@ pub(crate) struct ServiceState {
     pub(super) issues: Vec<wire::Issue>,
     pub(super) media: wire::Media,
     pub(super) virtual_available: bool,
+}
+
+/// relm4 logs every command output, and a session holds a URL and its PIN.
+impl std::fmt::Debug for ServiceState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ServiceState")
+            .field("status", &self.status.kind)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for ServiceState {
@@ -224,6 +236,14 @@ impl ServiceState {
         })
     }
 
+    /// Whether the share asked of `id` some time ago is still opening, its
+    /// source being chosen in the portal's dialog for example. A receiver that
+    /// fetches files says nothing of its own, so a moment counts too.
+    pub(super) fn opening(&self, id: &str, asked: Duration) -> bool {
+        let connecting = self.status.is(StatusKind::Connecting) && self.session.id == id;
+        connecting || (asked < DOUBLE_PRESS && !self.status.is(StatusKind::Stopping))
+    }
+
     /// The status line under the window title.
     pub(super) fn describe(&self) -> String {
         // The service counts the receivers it can only list, too.
@@ -255,7 +275,8 @@ impl ServiceState {
 }
 
 /// Reads every published property at once. A missing property fails the
-/// connection instead of drawing its default as if the service had said so.
+/// connection instead of drawing its default as if the service had said so;
+/// `LinkProbe`, which older services lack, stays pending.
 async fn read_state(
     properties: &zbus::fdo::PropertiesProxy<'_>,
 ) -> Result<ServiceState, LinkFailure> {
@@ -320,6 +341,25 @@ mod tests {
         assert!(!playing.stopping);
         state.status = wire::Status::of(StatusKind::Stopping);
         assert!(state.session_info().is_some_and(|info| info.stopping));
+    }
+
+    #[test]
+    fn share_opens_until_it_connects() {
+        let (soon, later) = (Duration::from_millis(300), Duration::from_secs(30));
+        let mut state = ServiceState::default();
+        state.session.id = "tv".into();
+        for (kind, just_pressed, waited) in [
+            (StatusKind::Connecting, true, true),
+            (StatusKind::Sending, true, false),
+            (StatusKind::Streaming, true, false),
+            (StatusKind::Stopping, false, false),
+        ] {
+            state.status = wire::Status::of(kind);
+            assert_eq!(state.opening("tv", soon), just_pressed, "{kind:?}");
+            assert_eq!(state.opening("tv", later), waited, "{kind:?}");
+        }
+        state.status = wire::Status::of(StatusKind::Connecting);
+        assert!(!state.opening("other", later));
     }
 
     #[test]

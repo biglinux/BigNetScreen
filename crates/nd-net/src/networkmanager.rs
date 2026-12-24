@@ -136,11 +136,19 @@ pub struct LanAddresses {
     up: HashMap<OwnedObjectPath, Option<Network>>,
 }
 
+/// This computer's address on one network.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LanAddress {
+    pub ip: Ipv4Addr,
+    /// Whether the network leads anywhere: the bridge of a container or a
+    /// virtual machine has no gateway.
+    pub routed: bool,
+}
+
 struct Network {
     /// Its IPv4 configuration.
     config: OwnedObjectPath,
-    /// Whether it leads anywhere: the bridge of a container or a virtual
-    /// machine has no gateway.
+    /// See [`LanAddress::routed`].
     routed: bool,
 }
 
@@ -151,7 +159,7 @@ impl LanAddresses {
     ///
     /// NetworkManager is not on the system bus or does not list its
     /// connections.
-    pub async fn read(&mut self) -> zbus::Result<Vec<Ipv4Addr>> {
+    pub async fn read(&mut self) -> zbus::Result<Vec<LanAddress>> {
         let nm = match self
             .nm
             .as_ref()
@@ -168,7 +176,7 @@ impl LanAddresses {
         active.truncate(64);
         self.up.retain(|path, _| active.contains(path));
 
-        let mut addresses = Vec::new();
+        let mut addresses: Vec<LanAddress> = Vec::new();
         for path in active {
             // One disappearing connection must not hide the other active
             // networks: it is looked at again on the next sweep.
@@ -181,21 +189,20 @@ impl LanAddresses {
                 continue;
             };
             match lan_address(conn, &network.config).await {
-                Ok(Some(address)) => addresses.push((!network.routed, address)),
-                Ok(None) => {}
+                Ok(Some(ip)) if addresses.iter().all(|listed| listed.ip != ip) => {
+                    addresses.push(LanAddress {
+                        ip,
+                        routed: network.routed,
+                    });
+                }
+                Ok(_) => {}
                 Err(_) => {
                     self.up.remove(&path);
                 }
             }
         }
-        addresses.sort_by_key(|(unrouted, _)| *unrouted);
-        let mut listed = Vec::with_capacity(addresses.len());
-        for (_, address) in addresses {
-            if !listed.contains(&address) {
-                listed.push(address);
-            }
-        }
-        Ok(listed)
+        addresses.sort_by_key(|address| !address.routed);
+        Ok(addresses)
     }
 }
 
@@ -333,10 +340,14 @@ mod tests {
             nm: Some(network_manager(&client).await.unwrap()),
             ..Default::default()
         };
-        let bridge = Ipv4Addr::new(172, 17, 0, 1);
+        let bridge = LanAddress {
+            ip: Ipv4Addr::new(172, 17, 0, 1),
+            routed: false,
+        };
+        let routed = |ip| LanAddress { ip, routed: true };
         assert_eq!(
             lan.read().await.unwrap(),
-            [Ipv4Addr::new(192, 0, 2, 1), bridge],
+            [routed(Ipv4Addr::new(192, 0, 2, 1)), bridge],
             "the network a television is on comes first, once"
         );
 
@@ -345,8 +356,8 @@ mod tests {
         wifi.get_mut().await.state = CONNECTION_ACTIVATED;
         let renewed = objects.interface::<_, Config>("/ip/lan").await.unwrap();
         renewed.get_mut().await.0 = "192.0.2.77";
-        let lan_ip = Ipv4Addr::new(192, 0, 2, 77);
-        let wifi_ip = Ipv4Addr::new(203, 0, 113, 1);
+        let lan_ip = routed(Ipv4Addr::new(192, 0, 2, 77));
+        let wifi_ip = routed(Ipv4Addr::new(203, 0, 113, 1));
         assert_eq!(lan.read().await.unwrap(), [lan_ip, wifi_ip, bridge]);
 
         // A connection that left and one whose configuration was replaced are

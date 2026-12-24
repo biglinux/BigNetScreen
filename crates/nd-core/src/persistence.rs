@@ -33,7 +33,12 @@ pub fn app_dir(base: BaseDir) -> Option<PathBuf> {
 /// `InvalidInput` when `path` has no parent, otherwise the failure to create
 /// the directory, write the new file or rename it.
 pub fn write_private(path: &Path, contents: &[u8]) -> std::io::Result<()> {
-    let parent = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    create_private_dir(path.parent().ok_or(std::io::ErrorKind::InvalidInput)?)?;
+    big_os_kit::storage::atomic_write_private(path, contents)
+}
+
+/// Creates `path` and what is missing above it, for its owner only.
+pub(crate) fn create_private_dir(path: &Path) -> std::io::Result<()> {
     let mut dir = std::fs::DirBuilder::new();
     dir.recursive(true);
     #[cfg(unix)]
@@ -41,8 +46,7 @@ pub fn write_private(path: &Path, contents: &[u8]) -> std::io::Result<()> {
         use std::os::unix::fs::DirBuilderExt;
         dir.mode(0o700);
     }
-    dir.create(parent)?;
-    big_os_kit::storage::atomic_write_private(path, contents)
+    dir.create(path)
 }
 
 #[cfg(test)]

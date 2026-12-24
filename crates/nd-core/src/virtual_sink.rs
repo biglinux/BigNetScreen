@@ -22,7 +22,11 @@
 //!
 //! Nothing here changes a default device. Adding an output is not choosing one.
 
+use std::fs::{File, TryLockError};
+use std::path::Path;
 use std::time::Duration;
+
+use tokio::sync::{Mutex, MutexGuard};
 
 use crate::{NdError, Result};
 
@@ -37,7 +41,41 @@ const DESCRIPTION: &str = "BigNetScreen";
 
 /// `pactl` answers in milliseconds; this only bounds a server that is wedged.
 const PACTL_TIMEOUT: Duration = Duration::from_secs(3);
-static CARD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// How long to wait for a service on its way out to take its card with it.
+const HANDOVER_TIMEOUT: Duration = Duration::from_secs(5);
+/// The lock file, held from the first use to the end of the process: only the
+/// service that holds it creates or removes the card.
+static CARD: Mutex<Option<File>> = Mutex::const_new(None);
+
+/// Takes the lock file at `path`, or `None` while another process holds it.
+fn lock_file(path: &Path) -> std::io::Result<Option<File>> {
+    if let Some(dir) = path.parent() {
+        crate::persistence::create_private_dir(dir)?;
+    }
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(err)) => Err(err),
+    }
+}
+
+/// The right to change the card, or `None` while another service has it.
+async fn own_card() -> Result<Option<MutexGuard<'static, Option<File>>>> {
+    let mut card = CARD.lock().await;
+    if card.is_none() {
+        let path = crate::persistence::app_dir(crate::persistence::BaseDir::State)
+            .ok_or_else(|| NdError::Audio("no state directory for the sound card's lock".into()))?
+            .join("sound-card.lock");
+        *card = lock_file(&path)
+            .map_err(|err| NdError::Audio(format!("could not lock {}: {err}", path.display())))?;
+    }
+    Ok(card.is_some().then_some(card))
+}
 
 async fn pactl(args: &[&str]) -> Result<String> {
     let output = tokio::time::timeout(
@@ -97,9 +135,20 @@ pub async fn exists() -> Result<bool> {
 /// # Errors
 ///
 /// [`NdError::Audio`] when the sound server does not answer or refuses the
-/// card.
+/// card, or another service keeps it.
 pub async fn ensure() -> Result<()> {
-    let _card = CARD.lock().await;
+    let deadline = tokio::time::Instant::now() + HANDOVER_TIMEOUT;
+    let _card = loop {
+        if let Some(card) = own_card().await? {
+            break card;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(NdError::Audio(
+                "another BigNetScreen service has the sound card".into(),
+            ));
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
     if exists().await? {
         return Ok(());
     }
@@ -121,14 +170,17 @@ pub async fn ensure() -> Result<()> {
     Ok(())
 }
 
-/// Removes the card. Removing one that is not there is not an error.
+/// Removes the card. Removing one that is not there, or that another service
+/// has taken over, is not an error.
 ///
 /// # Errors
 ///
 /// [`NdError::Audio`] when the sound server does not answer or refuses the
 /// removal.
 pub async fn remove() -> Result<()> {
-    let _card = CARD.lock().await;
+    let Some(_card) = own_card().await? else {
+        return Ok(());
+    };
     let Some(index) = module_index().await? else {
         return Ok(());
     };
@@ -140,6 +192,19 @@ pub async fn remove() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn card_has_one_service() {
+        let path = std::env::temp_dir()
+            .join(format!("nd-card-{}", std::process::id()))
+            .join("sound-card.lock");
+        let leaving = lock_file(&path).unwrap();
+        assert!(leaving.is_some());
+        assert!(lock_file(&path).unwrap().is_none());
+        drop(leaving);
+        assert!(lock_file(&path).unwrap().is_some());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
 
     /// Only meaningful against a running sound server, so it is not part of the
     /// ordinary gate. `cargo test -p nd-core -- --ignored virtual_sound_card`

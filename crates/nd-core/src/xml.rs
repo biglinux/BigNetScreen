@@ -100,10 +100,16 @@ mod tests {
     /// Guards: hostile input: a device on the network sends this text.
     #[test]
     fn ampersands_cost_their_length() {
-        let text = "&".repeat(64 * 1024);
-        let started = std::time::Instant::now();
-        assert_eq!(unescape(&text), text);
-        let took = started.elapsed();
+        let text = "&".repeat(512 * 1024);
+        // The fastest of three: a busy computer slows any one of them.
+        let took = std::iter::repeat_with(|| {
+            let started = std::time::Instant::now();
+            assert_eq!(unescape(&text), text);
+            started.elapsed()
+        })
+        .take(3)
+        .min()
+        .unwrap();
         assert!(took < std::time::Duration::from_secs(2), "took {took:?}");
     }
 

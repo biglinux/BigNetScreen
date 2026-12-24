@@ -38,7 +38,7 @@ use nd_core::pipeline::{self, MIRROR_AUDIO_SINK, MIRROR_VIDEO_SINK, StreamConfig
 use nd_core::sink::{SinkState, SinkStatus};
 use nd_core::{NdError, Result};
 
-use crate::cast::{CastChannel, LaunchedApp};
+use crate::cast::{CastChannel, Held, LaunchedApp};
 use crate::mirror::{self, MIRRORING_APP_ID, MirrorConfig, Negotiated};
 use crate::playout::PlayoutControl;
 use feedback::FeedbackRoutes;
@@ -132,7 +132,7 @@ pub async fn run(
             .await
         }
     };
-    channel.finish_app(&app, result).await
+    channel.finish_app(&app, result.map(|()| Held::Ours)).await
 }
 
 /// Starts the capture, negotiates the mode with the receiver and streams it.
@@ -211,6 +211,7 @@ async fn mirror_capture(
         {
             return Ok(());
         }
+        controls.keep_timeline();
     }
     // A capture that fails here has no size, and must not reach the OFFER.
     tokio::select! {
@@ -232,6 +233,14 @@ async fn mirror_capture(
     else {
         return Ok(());
     };
+    // The file has played once the tracks the receiver takes have.
+    if let Some(controls) = media.and_then(|media| media.control.as_ref()) {
+        for (sink, accepted) in accepted_tracks(&session) {
+            if !accepted {
+                controls.ignore_end_of(sink);
+            }
+        }
+    }
     // What goes on the wall is what the receiver agreed to.
     status.set_link(nd_core::sink::StreamLink {
         width: cfg.width,
@@ -503,7 +512,7 @@ impl StreamWorkers {
 impl Drop for StreamWorkers {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
-        let _ = self.pipeline.set_state(gst::State::Null);
+        pipeline::stop(&self.pipeline);
         for thread in self.threads.drain(..) {
             if thread.join().is_err() {
                 tracing::error!("a Cast worker panicked during shutdown");
@@ -534,6 +543,14 @@ fn session_socket(target: SocketAddr) -> Result<UdpSocket> {
         .set_read_timeout(Some(Duration::from_millis(100)))
         .map_err(net)?;
     Ok(socket)
+}
+
+/// The sink of each track, and whether the receiver takes it.
+fn accepted_tracks(session: &Negotiated) -> [(&'static str, bool); 2] {
+    [
+        (MIRROR_VIDEO_SINK, session.video().is_some()),
+        (MIRROR_AUDIO_SINK, session.audio().is_some()),
+    ]
 }
 
 /// A sender for each accepted track. Video and its repairs share one pacer;
@@ -577,10 +594,7 @@ fn track_senders(
         }
     }
     // An appsink nobody drains must not stall the pipeline.
-    for (name, accepted) in [
-        (MIRROR_VIDEO_SINK, session.video().is_some()),
-        (MIRROR_AUDIO_SINK, session.audio().is_some()),
-    ] {
+    for (name, accepted) in accepted_tracks(session) {
         if !accepted && let Some(element) = gst_pipeline.by_name(name) {
             element.set_property("drop", true);
             element.set_property("max-buffers", 1u32);
@@ -854,6 +868,7 @@ mod lifecycle_tests {
             },
             offer,
         };
+        let _alone = receiver_tests::ONE_SESSION.lock().await;
         let before = rx_threads();
         // The session builds and starts the pipeline before negotiating, so
         // the test hands `stream` a running pipeline too.
@@ -886,7 +901,11 @@ mod lifecycle_tests {
         .unwrap();
         assert!(rx_threads() > before);
         drop(workers);
-        let after = rx_threads();
-        assert_eq!(after, before);
+        // The kernel lists a joined thread a moment longer.
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        while rx_threads() > before && std::time::Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        assert_eq!(rx_threads(), before);
     }
 }

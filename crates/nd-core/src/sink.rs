@@ -59,6 +59,11 @@ impl SinkKind {
         }
     }
 
+    /// Whether a player can seek, pause and set the volume on this receiver.
+    pub fn takes_player_controls(self) -> bool {
+        matches!(self, SinkKind::Chromecast | SinkKind::Dlna)
+    }
+
     /// The stable name of the kind, in logs and on the service's D-Bus
     /// interface.
     pub fn as_str(self) -> &'static str {

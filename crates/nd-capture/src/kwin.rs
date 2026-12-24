@@ -2,8 +2,9 @@
 //! protocol, which big-compositor serves too.
 //!
 //! An existing screen is streamed by its `wl_output`, chosen by connector
-//! name, with no portal dialog: the compositor grants the protocol to the
-//! installed service alone.
+//! name, with no portal dialog. KWin offers the protocol to every program
+//! outside a sandbox, so it is [`crate::Requester`] that keeps other programs'
+//! casts on the portal.
 //!
 //! The ScreenCast portal has no way to say how big a virtual screen should be,
 //! so `xdg-desktop-portal-kde` picks for everyone with a literal:
@@ -299,14 +300,14 @@ pub(crate) fn screens() -> Result<Vec<Screen>> {
 }
 
 /// The output to stream: the one named, or the only one there is.
-fn chosen_output(outputs: &[(WlOutput, Screen)], name: Option<&str>) -> Result<WlOutput> {
+fn chosen_output<'a, T>(outputs: &'a [(T, Screen)], name: Option<&str>) -> Result<&'a T> {
     let found = match name {
         Some(name) => outputs.iter().find(|(_, screen)| screen.name == name),
         None if outputs.len() == 1 => outputs.first(),
         None => None,
     };
     if let Some((output, _)) = found {
-        return Ok(output.clone());
+        return Ok(output);
     }
     let names: Vec<&str> = outputs
         .iter()
@@ -353,7 +354,7 @@ fn open_screen(name: Option<&str>) -> Result<(ActiveStream, u32, Option<u64>)> {
     let mut state = StreamState::default();
     read_outputs(&globals, &mut queue, &mut state)?;
     let output = chosen_output(&state.outputs, name)?;
-    let stream = screencast.stream_output(&output, POINTER_EMBEDDED, &queue.handle(), ());
+    let stream = screencast.stream_output(output, POINTER_EMBEDDED, &queue.handle(), ());
     let (node, serial) = wait_for_target(&mut queue, &mut state)?;
     Ok((ActiveStream { connection, stream }, node, serial))
 }
@@ -494,10 +495,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_virtual_screens_are_handled() {
+    async fn windows_are_refused() {
         let backend = KWinBackend::new();
-        assert!(backend.start(SourceType::Monitor).await.is_err());
         assert!(backend.start(SourceType::Window).await.is_err());
+    }
+
+    #[test]
+    fn unnamed_screen_is_never_guessed() {
+        let screen = |name: &str| Screen {
+            name: name.into(),
+            ..Screen::default()
+        };
+        let one = [(1, screen("DP-1"))];
+        let two = [(1, screen("DP-1")), (2, screen("DP-2"))];
+        assert_eq!(chosen_output(&one, None).ok(), Some(&1));
+        assert_eq!(chosen_output(&two, Some("DP-2")).ok(), Some(&2));
+        assert!(chosen_output(&two, None).is_err());
+        assert!(chosen_output(&two, Some("DP-3")).is_err());
+        assert!(chosen_output::<i32>(&[], None).is_err());
     }
 
     #[test]

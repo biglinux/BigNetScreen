@@ -41,7 +41,7 @@ use std::path::PathBuf;
 use ashpd::desktop::screencast::{
     CursorMode, Screencast, SelectSourcesOptions, SourceType as PortalSourceType,
 };
-use ashpd::desktop::{PersistMode, Session};
+use ashpd::desktop::{PersistMode, ResponseError, Session};
 use async_trait::async_trait;
 use tokio::sync::Mutex;
 
@@ -53,6 +53,14 @@ pub use mutter::MutterBackend;
 
 fn cap_err<E: std::fmt::Display>(e: E) -> NdError {
     NdError::Capture(e.to_string())
+}
+
+/// A dialog the person dismissed is no failure.
+fn portal_err(err: ashpd::Error) -> NdError {
+    match err {
+        ashpd::Error::Response(ResponseError::Cancelled) => NdError::Cancelled,
+        other => cap_err(other),
+    }
 }
 
 /// Who asked for a capture, which decides whether the desktop asks the person.
@@ -218,9 +226,9 @@ impl PortalBackend {
         proxy
             .select_sources(&session, options)
             .await
-            .map_err(cap_err)?
+            .map_err(portal_err)?
             .response()
-            .map_err(cap_err)?;
+            .map_err(portal_err)?;
 
         // Start is read as its documented dictionary, pipewire-serial included.
         let streams = portal_start::start(proxy, &session)
@@ -420,6 +428,38 @@ impl CaptureBackend for MutterWithPortalFallback {
     }
 }
 
+/// Which way a capture may go, before asking what the desktop offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CapturePath {
+    PortalAskingEveryTime,
+    Portal,
+    Mutter,
+    /// The compositor when it streams this source, otherwise the portal.
+    Desktop,
+}
+
+/// `forced` is the value of `BIGNETSCREEN_CAPTURE`. One nobody defined takes
+/// the portal, which asks: it is never a reason to capture without asking.
+fn capture_path(requester: Requester, forced: Option<&std::ffi::OsStr>) -> CapturePath {
+    if requester == Requester::Other {
+        return CapturePath::PortalAskingEveryTime;
+    }
+    let Some(forced) = forced else {
+        return CapturePath::Desktop;
+    };
+    match forced.to_str() {
+        Some("portal") => CapturePath::Portal,
+        Some("mutter") => CapturePath::Mutter,
+        _ => {
+            tracing::warn!(
+                ?forced,
+                "unknown BIGNETSCREEN_CAPTURE value; using the portal"
+            );
+            CapturePath::Portal
+        }
+    }
+}
+
 /// Selects the capture backend that suits the environment and source type.
 ///
 /// The portal is the default: it works on every desktop, it is mandatory under
@@ -439,16 +479,16 @@ pub async fn select_backend_for(
     screen: Option<String>,
     requester: Requester,
 ) -> Box<dyn CaptureBackend> {
-    if requester == Requester::Other {
-        tracing::info!(
-            "not asked by the window: capturing through the portal, which asks every time"
-        );
-        return Box::new(PortalBackend::asking_every_time());
-    }
-    let forced = std::env::var("BIGNETSCREEN_CAPTURE").ok();
-    match forced.as_deref() {
-        Some("portal") => return Box::new(PortalBackend::new()),
-        Some("mutter") => {
+    let forced = std::env::var_os("BIGNETSCREEN_CAPTURE");
+    match capture_path(requester, forced.as_deref()) {
+        CapturePath::PortalAskingEveryTime => {
+            tracing::info!(
+                "not asked by the window: capturing through the portal, which asks every time"
+            );
+            return Box::new(PortalBackend::asking_every_time());
+        }
+        CapturePath::Portal => return Box::new(PortalBackend::new()),
+        CapturePath::Mutter => {
             let backend = MutterWithPortalFallback::new();
             let size = virtual_size(virtual_limit);
             backend.mutter.set_virtual_size(size.0, size.1).await;
@@ -461,11 +501,9 @@ pub async fn select_backend_for(
                 "BIGNETSCREEN_CAPTURE=mutter, but org.gnome.Mutter.ScreenCast \
                  is not on the bus; using the portal"
             );
+            return Box::new(PortalBackend::new());
         }
-        Some(other) => {
-            tracing::warn!(%other, "unknown BIGNETSCREEN_CAPTURE value; using the portal");
-        }
-        None => {}
+        CapturePath::Desktop => {}
     }
 
     if source_type == SourceType::Virtual {
@@ -597,6 +635,33 @@ mod tests {
         assert!(!restores_selection(SourceType::Monitor, Some(3)));
     }
 
+    #[test]
+    fn capture_path_asks_unless_told() {
+        use std::os::unix::ffi::OsStrExt;
+        let path = |requester, value: Option<&[u8]>| {
+            capture_path(requester, value.map(std::ffi::OsStr::from_bytes))
+        };
+        let window = Requester::Window;
+        assert_eq!(path(window, None), CapturePath::Desktop);
+        assert_eq!(path(window, Some(b"portal")), CapturePath::Portal);
+        assert_eq!(path(window, Some(b"mutter")), CapturePath::Mutter);
+        for unknown in [&b""[..], b"Mutter", b"\xff"] {
+            assert_eq!(path(window, Some(unknown)), CapturePath::Portal);
+        }
+        for value in [None, Some(&b"mutter"[..])] {
+            let asked = path(Requester::Other, value);
+            assert_eq!(asked, CapturePath::PortalAskingEveryTime);
+        }
+    }
+
+    #[test]
+    fn dismissed_dialog_is_a_cancel() {
+        let dismissed = ashpd::Error::Response(ResponseError::Cancelled);
+        assert!(matches!(portal_err(dismissed), NdError::Cancelled));
+        let failed = ashpd::Error::Response(ResponseError::Other);
+        assert!(matches!(portal_err(failed), NdError::Capture(_)));
+    }
+
     #[tokio::test]
     async fn other_programs_get_tokenless_portal() {
         // On KWin the connector would pick that screen with no dialog.
@@ -618,6 +683,27 @@ mod tests {
             }
         }
         assert!(PortalBackend::new().restorable(SourceType::Monitor, Some(1)));
+    }
+
+    #[test]
+    fn unrestorable_selection_is_dropped() {
+        let asked = |restorable, token| {
+            let mode = CursorMode::EMBEDDED;
+            format!(
+                "{:?}",
+                selection_options(SourceType::Window, mode, restorable, token)
+            )
+        };
+        let once = asked(false, None);
+        assert!(once.contains("persist_mode: Some(DoNot)"), "{once}");
+        assert!(once.contains("restore_token: None"), "{once}");
+        assert!(once.contains("multiple: Some(false)"), "{once}");
+        let kept = asked(true, Some("token"));
+        assert!(
+            kept.contains("persist_mode: Some(ExplicitlyRevoked)"),
+            "{kept}"
+        );
+        assert!(kept.contains("restore_token: Some(\"token\")"), "{kept}");
     }
 
     #[test]

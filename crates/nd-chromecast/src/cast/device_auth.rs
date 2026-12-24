@@ -301,7 +301,7 @@ mod tests {
     #[test]
     fn malformed_certificate_is_rejected() {
         // This fixture tests malformed DER, not certificate expiry.
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = crate::cast::tls_provider();
         let verifier = CastCertVerifier(provider);
 
         // Invalid DER has to be rejected too (never blindly accepted).
@@ -318,7 +318,7 @@ mod tests {
 
     #[test]
     fn chain_and_validity_are_checked() {
-        let verifier = CastCertVerifier(Arc::new(rustls::crypto::ring::default_provider()));
+        let verifier = CastCertVerifier(crate::cast::tls_provider());
         let receiver =
             CertificateDer::from_slice(include_bytes!("../../tests/fixtures/test-receiver.der"));
         let issuer = CertificateDer::from_slice(include_bytes!("../../tests/fixtures/test-ca.der"));

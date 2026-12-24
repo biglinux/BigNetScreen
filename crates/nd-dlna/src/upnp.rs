@@ -188,7 +188,7 @@ async fn read_response<R: AsyncRead + Unpin>(stream: &mut R) -> Result<String> {
         }
         let read = stream.read(&mut chunk).await.map_err(NdError::network)?;
         if read == 0 {
-            return Err(NdError::Protocol(
+            return Err(NdError::Network(
                 "the device closed the connection mid-header".into(),
             ));
         }
@@ -228,7 +228,7 @@ async fn read_response<R: AsyncRead + Unpin>(stream: &mut R) -> Result<String> {
         let read = stream.read(&mut chunk).await.map_err(NdError::network)?;
         if read == 0 {
             if chunked || want.is_some() {
-                return Err(NdError::Protocol(
+                return Err(NdError::Network(
                     "the device closed the connection mid-reply".into(),
                 ));
             }
@@ -281,8 +281,8 @@ fn joined_chunks(mut chunks: &[u8]) -> Result<Option<Vec<u8>>> {
 ///
 /// # Errors
 ///
-/// [`NdError::Network`] when the device is not reached in time, and
-/// [`NdError::Protocol`] when its answer is not a complete HTTP success.
+/// [`NdError::Network`] when the device does not answer whole and in time, and
+/// [`NdError::Protocol`] when its answer is not an HTTP success.
 pub async fn describe(location: &Endpoint) -> Result<String> {
     request(location, "", "").await
 }
@@ -312,7 +312,7 @@ const CDATA_START: &str = "<![CDATA[";
 const CDATA_END: &str = "]]>";
 
 /// The text of the first `<tag>` in `xml`, trimmed, its entities decoded
-/// unless it is one CDATA section.
+/// outside of CDATA sections.
 ///
 /// Namespace prefixes are ignored on purpose: devices send `<friendlyName>`,
 /// `<dlna:friendlyName>` and worse, and matching the suffix is what makes the
@@ -341,14 +341,7 @@ pub fn tag_text<'a>(xml: &'a str, tag: &str) -> Option<Cow<'a, str>> {
             match (closing, body_start) {
                 (false, None) => body_start = Some(close + 1),
                 (true, Some(start)) => {
-                    let text = xml[start..open].trim();
-                    let section = text
-                        .strip_prefix(CDATA_START)
-                        .and_then(|text| text.strip_suffix(CDATA_END));
-                    return Some(match section {
-                        Some(section) => Cow::Borrowed(section.trim()),
-                        None => nd_core::xml::unescape(text),
-                    });
+                    return Some(character_data(xml[start..open].trim()));
                 }
                 _ => {}
             }
@@ -356,6 +349,24 @@ pub fn tag_text<'a>(xml: &'a str, tag: &str) -> Option<Cow<'a, str>> {
         cursor = close + 1;
     }
     None
+}
+
+/// The text `body` stands for: a CDATA section as it is, references decoded
+/// outside of one.
+fn character_data(body: &str) -> Cow<'_, str> {
+    if !body.contains(CDATA_START) {
+        return nd_core::xml::unescape(body);
+    }
+    let mut text = String::new();
+    let mut rest = body;
+    while let Some((before, after)) = rest.split_once(CDATA_START) {
+        let (section, tail) = after.split_once(CDATA_END).unwrap_or((after, ""));
+        text.push_str(&nd_core::xml::unescape(before));
+        text.push_str(section);
+        rest = tail;
+    }
+    text.push_str(&nd_core::xml::unescape(rest));
+    Cow::Owned(text.trim().to_owned())
 }
 
 /// The prefix of every service type the UPnP Forum standardised.
@@ -544,17 +555,25 @@ mod tests {
 
     #[tokio::test]
     async fn cut_reply_is_refused() {
-        for reply in [
-            "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n<ok/>",
-            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n<ok/>\r\n",
-            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nwat\r\n<ok/>",
-            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\n<",
-            "HTTP/1.1 200 OK\r\nContent-Length: 5",
+        // A lost connection is not the device refusing what it was asked.
+        for (reply, lost) in [
+            ("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n<ok/>", true),
+            (
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n<ok/>\r\n",
+                true,
+            ),
+            (
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nwat\r\n<ok/>",
+                false,
+            ),
+            (
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\n<",
+                false,
+            ),
+            ("HTTP/1.1 200 OK\r\nContent-Length: 5", true),
         ] {
-            assert!(
-                read_response(&mut reply.as_bytes()).await.is_err(),
-                "{reply:?}"
-            );
+            let err = read_response(&mut reply.as_bytes()).await.unwrap_err();
+            assert_eq!(matches!(err, NdError::Network(_)), lost, "{reply:?}: {err}");
         }
         let endless = "x".repeat(MAX_RESPONSE_BYTES + 1);
         assert!(read_response(&mut endless.as_bytes()).await.is_err());
@@ -769,6 +788,9 @@ mod tests {
             tag_text(section, "friendlyName").as_deref(),
             Some("Bed & <b>room</friendlyName> &amp;")
         );
+        // A `]]>` inside a section is written by splitting it in two.
+        let split = "<n>Sala &lt;<![CDATA[a]]]]><![CDATA[>&]]> TV</n>";
+        assert_eq!(tag_text(split, "n").as_deref(), Some("Sala <a]]>& TV"));
     }
 
     #[test]

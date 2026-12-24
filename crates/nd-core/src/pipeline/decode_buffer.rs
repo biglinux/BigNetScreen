@@ -45,12 +45,7 @@ pub(super) fn declare_decode_buffer(pipeline: &gst::Pipeline) {
         {
             return gst::PadProbeReturn::Ok;
         }
-        let byte_stream = pad.current_caps().is_some_and(|caps| {
-            caps.structure(0)
-                .and_then(|s| s.get::<&str>("stream-format").ok())
-                .is_none_or(|format| format == "byte-stream")
-        });
-        if !byte_stream {
+        if !gives_byte_stream(pad) {
             return gst::PadProbeReturn::Ok;
         }
         let Some(buffer) = info.buffer_mut() else {
@@ -114,6 +109,14 @@ fn rewrite_access_unit(
     out
 }
 
+fn gives_byte_stream(pad: &gst::Pad) -> bool {
+    pad.current_caps().is_some_and(|caps| {
+        caps.structure(0)
+            .and_then(|s| s.get::<&str>("stream-format").ok())
+            .is_none_or(|format| format == "byte-stream")
+    })
+}
+
 /// Each Annex B start code as (where the code begins, where its NAL begins),
 /// up to the first coded slice: parameter sets precede it, and the slice
 /// payload is most of the access unit.
@@ -145,6 +148,42 @@ fn with_decode_buffer(nal: &[u8]) -> Option<Vec<u8>> {
     let (&header, escaped) = nal.split_first()?;
     let rbsp = unescape(escaped);
     let mut bits = BitReader::new(&rbsp);
+    let max_num_ref_frames = skip_to_vui(&mut bits)?;
+
+    let vui_flag_at = bits.position();
+    let mut out = BitWriter::default();
+    if bits.flag()? {
+        skip_vui(&mut bits)?;
+        let restriction_at = bits.position();
+        if bits.flag()? {
+            return None; // already declared
+        }
+        out.copy(&rbsp, restriction_at);
+    } else {
+        out.copy(&rbsp, vui_flag_at);
+        out.put(1, 1); // vui_parameters_present_flag
+        // aspect ratio, overscan, video signal, chroma location, timing, NAL
+        // and VCL HRD, pic_struct: none of them present.
+        out.put(0, 8);
+    }
+    out.put(1, 1); // bitstream_restriction_flag
+    out.put(1, 1); // motion_vectors_over_pic_boundaries_flag
+    out.ue(2); // max_bytes_per_pic_denom: the value the spec infers
+    out.ue(1); // max_bits_per_mb_denom
+    out.ue(15); // log2_max_mv_length_horizontal
+    out.ue(15); // log2_max_mv_length_vertical
+    out.ue(0); // max_num_reorder_frames
+    out.ue(max_num_ref_frames.max(1)); // max_dec_frame_buffering
+    out.trailing_bits();
+
+    let mut nal = vec![header];
+    nal.extend(escape(&out.bytes));
+    Some(nal)
+}
+
+/// Reads an SPS up to its `vui_parameters_present_flag`, and gives its
+/// `max_num_ref_frames`.
+fn skip_to_vui(bits: &mut BitReader) -> Option<u32> {
     let profile_idc = bits.read(8)?;
     bits.skip(16)?; // constraint flags, reserved bits, level_idc
     bits.ue()?; // seq_parameter_set_id
@@ -190,66 +229,43 @@ fn with_decode_buffer(nal: &[u8]) -> Option<Vec<u8>> {
             bits.ue()?; // frame_crop_*_offset
         }
     }
+    Some(max_num_ref_frames)
+}
 
-    let vui_flag_at = bits.position();
-    let mut out = BitWriter::default();
-    if bits.flag()? {
-        if bits.flag()? && bits.read(8)? == 255 {
-            bits.skip(32)?; // sar_width, sar_height
-        }
-        if bits.flag()? {
-            bits.skip(1)?; // overscan_appropriate_flag
-        }
-        if bits.flag()? {
-            bits.skip(4)?; // video_format, video_full_range_flag
-            if bits.flag()? {
-                bits.skip(24)?; // colour primaries, transfer, matrix
-            }
-        }
-        if bits.flag()? {
-            bits.ue()?;
-            bits.ue()?;
-        }
-        if bits.flag()? {
-            bits.skip(65)?; // num_units_in_tick, time_scale, fixed_frame_rate_flag
-        }
-        let nal_hrd = bits.flag()?;
-        if nal_hrd {
-            skip_hrd(&mut bits)?;
-        }
-        let vcl_hrd = bits.flag()?;
-        if vcl_hrd {
-            skip_hrd(&mut bits)?;
-        }
-        if nal_hrd || vcl_hrd {
-            bits.skip(1)?; // low_delay_hrd_flag
-        }
-        bits.skip(1)?; // pic_struct_present_flag
-        let restriction_at = bits.position();
-        if bits.flag()? {
-            return None; // already declared
-        }
-        out.copy(&rbsp, restriction_at);
-    } else {
-        out.copy(&rbsp, vui_flag_at);
-        out.put(1, 1); // vui_parameters_present_flag
-        // aspect ratio, overscan, video signal, chroma location, timing, NAL
-        // and VCL HRD, pic_struct: none of them present.
-        out.put(0, 8);
+/// Reads VUI parameters up to their `bitstream_restriction_flag`.
+fn skip_vui(bits: &mut BitReader) -> Option<()> {
+    if bits.flag()? && bits.read(8)? == 255 {
+        bits.skip(32)?; // sar_width, sar_height
     }
-    out.put(1, 1); // bitstream_restriction_flag
-    out.put(1, 1); // motion_vectors_over_pic_boundaries_flag
-    out.ue(2); // max_bytes_per_pic_denom: the value the spec infers
-    out.ue(1); // max_bits_per_mb_denom
-    out.ue(15); // log2_max_mv_length_horizontal
-    out.ue(15); // log2_max_mv_length_vertical
-    out.ue(0); // max_num_reorder_frames
-    out.ue(max_num_ref_frames.max(1)); // max_dec_frame_buffering
-    out.trailing_bits();
-
-    let mut nal = vec![header];
-    nal.extend(escape(&out.bytes));
-    Some(nal)
+    if bits.flag()? {
+        bits.skip(1)?; // overscan_appropriate_flag
+    }
+    if bits.flag()? {
+        bits.skip(4)?; // video_format, video_full_range_flag
+        if bits.flag()? {
+            bits.skip(24)?; // colour primaries, transfer, matrix
+        }
+    }
+    if bits.flag()? {
+        bits.ue()?;
+        bits.ue()?;
+    }
+    if bits.flag()? {
+        bits.skip(65)?; // num_units_in_tick, time_scale, fixed_frame_rate_flag
+    }
+    let nal_hrd = bits.flag()?;
+    if nal_hrd {
+        skip_hrd(bits)?;
+    }
+    let vcl_hrd = bits.flag()?;
+    if vcl_hrd {
+        skip_hrd(bits)?;
+    }
+    if nal_hrd || vcl_hrd {
+        bits.skip(1)?; // low_delay_hrd_flag
+    }
+    bits.skip(1)?; // pic_struct_present_flag
+    Some(())
 }
 
 fn skip_hrd(bits: &mut BitReader) -> Option<()> {
@@ -411,28 +427,32 @@ mod tests {
             .unwrap()
     }
 
+    /// Reads past `count` Exp-Golomb codes.
+    fn ues(bits: &mut BitReader, count: usize) -> Option<()> {
+        for _ in 0..count {
+            bits.ue()?;
+        }
+        Some(())
+    }
+
     /// The VUI's restriction fields, read back, or `None` without them.
     fn declared(nal: &[u8]) -> Option<(u32, u32)> {
         let rbsp = unescape(&nal[1..]);
         let mut bits = BitReader::new(&rbsp);
         bits.skip(24)?;
-        bits.ue()?;
-        bits.ue()?;
+        ues(&mut bits, 2)?;
         if bits.ue()? == 0 {
             bits.ue()?;
         }
         bits.ue()?;
         bits.skip(1)?;
-        bits.ue()?;
-        bits.ue()?;
+        ues(&mut bits, 2)?;
         if !bits.flag()? {
             bits.skip(1)?;
         }
         bits.skip(1)?;
         if bits.flag()? {
-            for _ in 0..4 {
-                bits.ue()?;
-            }
+            ues(&mut bits, 4)?;
         }
         if !bits.flag()? {
             return None;
@@ -450,8 +470,7 @@ mod tests {
             }
         }
         if bits.flag()? {
-            bits.ue()?;
-            bits.ue()?;
+            ues(&mut bits, 2)?;
         }
         if bits.flag()? {
             bits.skip(65)?;
@@ -463,9 +482,7 @@ mod tests {
             return None;
         }
         bits.skip(1)?;
-        for _ in 0..4 {
-            bits.ue()?;
-        }
+        ues(&mut bits, 4)?;
         Some((bits.ue()?, bits.ue()?))
     }
 
@@ -496,13 +513,9 @@ mod tests {
         let rbsp = unescape(&original[1..]);
         let mut bits = BitReader::new(&rbsp);
         bits.skip(24).unwrap();
-        for _ in 0..3 {
-            bits.ue().unwrap();
-        }
-        bits.ue().unwrap();
+        ues(&mut bits, 4).unwrap();
         bits.skip(1).unwrap();
-        bits.ue().unwrap();
-        bits.ue().unwrap();
+        ues(&mut bits, 2).unwrap();
         bits.skip(3).unwrap();
         let mut bare = BitWriter::default();
         bare.copy(&rbsp, bits.position());

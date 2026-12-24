@@ -26,7 +26,7 @@ portal / Mutter / KWin ─► CaptureSource ─► GStreamer pipeline
                                             └─ WebRTC/WHEP browser publishing
 ```
 
-`nd-core` owns SourceType, CaptureSource, Provider/Sink traits, configuration and pipeline construction. `nd-capture` implements the ScreenCast portal and, for virtual screens on native GNOME and KDE, the Mutter and KWin screencast APIs. `nd-net` owns NetworkManager LAN addresses, Wi-Fi Direct and temporary firewalld leases; `nd-wfd` handles RTSP negotiation. `nd-chromecast` owns mDNS and both Cast transports; `nd-dlna` owns SSDP and UPnP playback. `nd-ndi` and `nd-webrtc` adapt their GStreamer plugins. `nd-service` owns session lifetime and exports state through D-Bus. `nd-gui` owns presentation, never codec policy copied into widgets.
+`nd-core` owns SourceType, CaptureSource, Provider/Sink traits, configuration and pipeline construction. `nd-capture` implements the ScreenCast portal and, for the window's own casts, the Mutter API (virtual screens on GNOME) and the KWin one (existing and virtual screens). `nd-net` owns NetworkManager LAN addresses, Wi-Fi Direct and temporary firewalld leases; `nd-wfd` handles RTSP negotiation. `nd-chromecast` owns mDNS and both Cast transports; `nd-dlna` owns SSDP and UPnP playback. `nd-ndi` and `nd-webrtc` adapt their GStreamer plugins. `nd-service` owns session lifetime and exports state through D-Bus. `nd-gui` owns presentation, never codec policy copied into widgets.
 
 The local `vendor/gst-plugin-ndi` is tracked, licensed source with local changes. An offline Cargo vendor directory used to build without network is a different thing and is not part of a source release.
 

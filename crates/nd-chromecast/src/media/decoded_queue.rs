@@ -15,7 +15,7 @@ use nd_core::capture::{CaptureSource, MediaPlayback};
 use nd_core::media::{
     FilePlaybackControl, MediaCommand, PlaybackStart, PlaybackState, seek_target,
 };
-use nd_core::sink::{Sink, SinkKind};
+use nd_core::sink::Sink;
 use nd_dlna::renderer::Renderer;
 
 use super::{MediaItem, PHOTO_SECONDS, Queue, Shared, next_command};
@@ -240,7 +240,11 @@ impl<'a> DecodedQueue<'a> {
                     }
                 }
                 _ = poll.tick() => {
-                    if item.poll(self.tv, self.shared).await {
+                    let shown = tokio::select! {
+                        shown = item.poll(self.tv, self.shared) => shown,
+                        _ = self.cancelled.changed() => break ItemEnd::Stop,
+                    };
+                    if shown {
                         queue.advance();
                         break ItemEnd::Next;
                     }
@@ -272,9 +276,8 @@ impl<'a> DecodedQueue<'a> {
         // A jump inside a stream that is already live sends the receiver
         // timestamps that run backwards or leap, and some receivers then
         // drop the stream. Starting the item again from there works as any
-        // start does. Cast mirroring keeps its own timeline across a jump,
-        // and starting again would close the receiver's app.
-        if self.sink.info().kind != SinkKind::Chromecast
+        // start does.
+        if !item.control.keeps_timeline()
             && let Some(restart) = seek_restart(command, &item.control.state(), self.start)
         {
             return Some(restart);
@@ -574,6 +577,49 @@ mod tests {
         assert!(asked[0].contains("<DesiredVolume>25<"), "{asked:?}");
         session.stop();
         finished(&session).await;
+    }
+
+    #[tokio::test]
+    async fn seek_restarts_unless_timeline_runs_on() {
+        use gstreamer::{self as gst, prelude::*};
+        nd_core::pipeline::init().unwrap();
+        let film = gst::parse::launch(&format!(
+            "videotestsrc name={} num-buffers=600 ! fakesink sync=true",
+            nd_core::pipeline::FILE_DECODER_NAME
+        ))
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let _guard = nd_core::pipeline::PipelineGuard::new(film.clone());
+        let control = FilePlaybackControl::default();
+        control.attach(&film);
+        film.set_state(gst::State::Playing).unwrap();
+        film.state(gst::ClockTime::from_seconds(5)).0.unwrap();
+        let mut item = ItemPlayback {
+            control: control.clone(),
+            photo: false,
+            photo_started: None,
+            tv_volume: None,
+            polls: 0,
+        };
+        let shared = Shared::default();
+        let (_commands, incoming) = mpsc::channel(1);
+        let (_cancel, cancelled) = watch::channel(false);
+        let queue = DecodedQueue::new(
+            RecordingSink::new(),
+            None,
+            &shared,
+            cancelled,
+            incoming,
+            None,
+        );
+        let seek = MediaCommand::SeekTo(12.0);
+        let restart = queue.command(&seek, &mut item).await;
+        assert_eq!(restart.map(|start| start.seconds), Some(12.0));
+        control.keep_timeline();
+        assert!(queue.command(&seek, &mut item).await.is_none());
+        assert_eq!(shared.status.lock().unwrap().control_error, None);
+        assert!(control.state().seconds >= 12.0, "sought where it plays");
     }
 
     #[tokio::test]

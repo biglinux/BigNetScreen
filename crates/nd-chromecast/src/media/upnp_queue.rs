@@ -14,7 +14,8 @@ use nd_core::{NdError, Result};
 use nd_dlna::avtransport::{self, TransportState};
 use nd_dlna::renderer::Renderer;
 
-use super::{MediaItem, Queue, Shared, next_command, rewind};
+use super::{MediaItem, Queue, Shared, next_command};
+use crate::cast::Held;
 use crate::file_server::{FileServer, MediaFile, MediaKind};
 
 /// How long a television gets to start playing an item it was handed.
@@ -40,12 +41,6 @@ enum ItemEnd {
     Replaced,
 }
 
-/// Whose item the television holds once the queue is over: ours is stopped.
-pub(super) enum Held {
-    Ours,
-    Another,
-}
-
 pub(super) async fn play_upnp_queue(
     tv: &Renderer,
     server: &FileServer,
@@ -64,12 +59,17 @@ pub(super) async fn play_upnp_queue(
             queue.advance();
             continue;
         };
-        let mut item = match hand_over(tv, server, index, file, start).await {
+        let mut handed = hand_over(tv, server, index, file, start).await;
+        // One answer lost to the network is no reason to end the queue.
+        if matches!(handed, Err(NdError::Network(_))) {
+            handed = hand_over(tv, server, index, file, start).await;
+        }
+        let mut item = match handed {
             Ok(item) => item,
             // Its answer is about this item; silence is about the television.
             Err(NdError::Protocol(reason)) => {
                 queue.fail(reason);
-                rewind(&mut start);
+                shared.start_after_failure(&mut start);
                 continue;
             }
             Err(err) => return Err(err),
@@ -108,7 +108,7 @@ pub(super) async fn play_upnp_queue(
             ItemEnd::Next => shared.next_start(&mut start),
             ItemEnd::Failed(reason) => {
                 queue.fail(reason);
-                rewind(&mut start);
+                shared.start_after_failure(&mut start);
             }
             ItemEnd::Stop => return Ok(Held::Ours),
             ItemEnd::Replaced => return Ok(Held::Another),
@@ -266,6 +266,11 @@ impl UpnpItem {
                     return Ok(Some(ItemEnd::Replaced));
                 }
             }
+            _ if !self.ever_played && self.handed_over.elapsed() > UPNP_START_TIMEOUT => {
+                return Ok(Some(ItemEnd::Failed(format!(
+                    "the TV did not start playing {title}"
+                ))));
+            }
             TransportState::Transitioning => self.idle_polls = 0,
             TransportState::Idle if self.ever_played => {
                 self.idle_polls += 1;
@@ -280,12 +285,7 @@ impl UpnpItem {
                     return Ok(Some(ItemEnd::Next));
                 }
             }
-            _ if self.handed_over.elapsed() > UPNP_START_TIMEOUT => {
-                return Ok(Some(ItemEnd::Failed(format!(
-                    "the TV did not start playing {title}"
-                ))));
-            }
-            _ => {}
+            TransportState::Idle => {}
         }
         Ok(None)
     }
@@ -400,7 +400,7 @@ mod tests {
     use super::super::MediaSession;
     use super::super::recording_sink::{RecordingSink, read_request};
     use super::super::television::{Answer, Television};
-    use super::super::tests::finished;
+    use super::super::tests::{finished, published};
     use super::*;
     use nd_core::sink::{UpnpRenderer, UpnpService};
 
@@ -493,6 +493,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn endless_loading_fails_the_item() {
+        let tv = Television::start(|_, _| {
+            Answer::Of("<CurrentTransportState>TRANSITIONING</CurrentTransportState>".into())
+        })
+        .await;
+        let renderer = Renderer::new(&tv.renderer).unwrap();
+        let mut item = UpnpItem::new(String::new(), PlaybackState::default(), None);
+        let mut queue = Queue::new(Vec::new());
+        let end = item.poll(&renderer, "song", &mut queue).await.unwrap();
+        assert!(end.is_none(), "it may still be loading");
+        item.handed_over = Instant::now()
+            .checked_sub(UPNP_START_TIMEOUT + Duration::from_secs(1))
+            .unwrap();
+        let end = item.poll(&renderer, "song", &mut queue).await.unwrap();
+        assert!(matches!(end, Some(ItemEnd::Failed(_))));
+        // A slow stretch later in the film is no failure.
+        item.ever_played = true;
+        let end = item.poll(&renderer, "song", &mut queue).await.unwrap();
+        assert!(end.is_none());
+    }
+
+    #[tokio::test]
     async fn refused_file_is_skipped() {
         let (folder, items) = songs("tv-refused-file", &["torn", "good"]);
         let mut offered = 0;
@@ -531,6 +553,39 @@ mod tests {
         let (_, items) = songs("tv-refused-file", &["torn", "good"]);
         let error = finished(&started(&tv, items)).await.error.unwrap();
         assert!(error.contains("good"), "the last one's reason: {error}");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[tokio::test]
+    async fn lost_hand_over_answer_is_repeated() {
+        for lost in ["SetAVTransportURI", "Play"] {
+            let (folder, items) = songs("tv-lost-hand-over", &["song"]);
+            let mut asked = 0;
+            let tv = Television::start(move |action, _| {
+                asked += i32::from(action == lost);
+                if action == lost && asked == 1 {
+                    return Answer::Silence;
+                }
+                playing(action, "", "0:00:09")
+            })
+            .await;
+            let session = started(&tv, items);
+            published(&session, |status| status.playback.seconds > 0.0).await;
+            assert_eq!(tv.asked("SetAVTransportURI").len(), 2, "{lost}");
+            session.stop();
+            assert_eq!(finished(&session).await.error, None);
+            std::fs::remove_dir_all(folder).unwrap();
+        }
+
+        let (folder, items) = songs("tv-gone", &["song", "next"]);
+        let tv = Television::start(|action, _| match action {
+            "SetAVTransportURI" => Answer::Silence,
+            _ => playing(action, "", ""),
+        })
+        .await;
+        let ended = finished(&started(&tv, items)).await;
+        assert!(ended.error.is_some());
+        assert_eq!(ended.title, "song", "the television is what fails");
         std::fs::remove_dir_all(folder).unwrap();
     }
 

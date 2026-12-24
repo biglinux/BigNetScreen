@@ -31,7 +31,7 @@ use nd_core::sink::{Sink, SinkAccess, SinkKind, SinkState, StreamLink};
 pub struct Receiver {
     pub id: String,
     pub display_name: String,
-    /// `chromecast`, `airplay`, `wfd-p2p`, `wfd-mice`, `ndi`, `webrtc`, `dummy`.
+    /// `chromecast`, `dlna`, `airplay`, `wfd-p2p`, `wfd-mice`, `ndi`, `webrtc`, `dummy`.
     pub kind: String,
     /// IP or MAC, empty when the protocol announces neither.
     pub address: String,
@@ -76,7 +76,7 @@ pub struct Session {
     pub kind: String,
     pub address: String,
     pub state: String,
-    /// What was captured: `monitor`, `window` or `virtual`.
+    /// What was captured: `monitor`, `window` or `virtual`; empty for files.
     pub source: String,
     pub width: u32,
     pub height: u32,
@@ -215,6 +215,12 @@ pub mod refusal {
     pub const NDI_UNAVAILABLE: &str = "ndi-unavailable";
     pub const NDI_CPU_UNSUPPORTED: &str = "ndi-cpu-unsupported";
     pub const WEBRTC_UNAVAILABLE: &str = "webrtc-unavailable";
+    /// The settings file was never read, so whether to send sound is unknown.
+    pub const SETTINGS_UNREADABLE: &str = "settings-unreadable";
+    /// A Stop came while the files were read: what the person asked for.
+    pub const STOPPED_READING: &str = "stopped before the files were ready";
+    /// For a player, which only these receivers let control the playback.
+    pub const NO_PLAYER_CONTROLS: &str = "player controls require a Chromecast or DLNA receiver";
     /// For a cast not started from the window, whose screen the desktop's
     /// dialog chooses.
     pub const SCREEN_NEEDS_WINDOW: &str = "a cast not started from the BigNetScreen window \

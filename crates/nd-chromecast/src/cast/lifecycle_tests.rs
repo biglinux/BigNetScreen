@@ -172,7 +172,10 @@ async fn heartbeat_lasts_until_scoped_close() {
                     .await
                     .unwrap();
             let application = channel.launch(DEFAULT_MEDIA_RECEIVER).await.unwrap();
-            channel.finish_app(&application, Ok(())).await.unwrap();
+            channel
+                .finish_app(&application, Ok(Held::Ours))
+                .await
+                .unwrap();
         }
         server.await.unwrap();
     };
@@ -227,7 +230,7 @@ async fn media_load_applies_settings_before_play() {
                 )
                 .await;
             assert_eq!(result.is_ok(), confirmed_volume, "{result:?}");
-            channel.finish_app(&app, Ok(())).await.unwrap();
+            channel.finish_app(&app, Ok(Held::Ours)).await.unwrap();
         }
         server.await.unwrap();
     })
@@ -315,7 +318,7 @@ async fn borrowed_tls_certificate_is_refused() {
     let key = rustls::crypto::ring::sign::any_supported_type(&key).unwrap();
     let certified = Arc::new(rustls::sign::CertifiedKey::new(test_chain(), key));
     for version in [&rustls::version::TLS13, &rustls::version::TLS12] {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = super::tls_provider();
         let config = rustls::ServerConfig::builder_with_provider(provider)
             .with_protocol_versions(&[version])
             .unwrap()

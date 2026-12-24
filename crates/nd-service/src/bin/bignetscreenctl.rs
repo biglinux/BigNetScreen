@@ -193,20 +193,21 @@ async fn run(args: &[String]) -> Result<(), Failure> {
         }
         "media" => {
             let (what, value, path) = media_arguments(&args[1..])?;
-            let service = connect().await?;
-            // The service only queues a control: with nothing playing, nobody
-            // would say that it did nothing.
-            if !service.media().await.map_err(bus)?.active {
-                return Err(Failure::Service("nothing is playing".into()));
-            }
-            service
-                .control_media(what, value, &path)
-                .await
-                .map_err(bus)?;
+            control_media(what, value, &path).await?;
         }
         other => return Err(format!("unknown command `{other}`\n\n{USAGE}").into()),
     }
     Ok(())
+}
+
+/// The service only queues a control: with nothing playing, nobody would say
+/// that it did nothing.
+async fn control_media(what: &str, value: f64, path: &str) -> Result<(), Failure> {
+    let service = connect().await?;
+    if !service.media().await.map_err(bus)?.active {
+        return Err(Failure::Service("nothing is playing".into()));
+    }
+    service.control_media(what, value, path).await.map_err(bus)
 }
 
 /// The receiver and the source `Cast` takes, from the words after `cast`.
@@ -351,6 +352,7 @@ fn describe(status: &Status, session: &Session) -> String {
                 Some(SourceType::Monitor) => "the screen",
                 Some(SourceType::Window) => "a window",
                 Some(SourceType::Virtual) => "a virtual screen",
+                None if session.source.is_empty() => "files",
                 None => &session.source,
             };
             let mut line = format!("sharing {source} with {}", status.display_name);
@@ -399,6 +401,7 @@ fn explain(reason: &str) -> &str {
         refusal::NDI_UNAVAILABLE => "NDI support could not be loaded",
         refusal::NDI_CPU_UNSUPPORTED => "the NDI runtime does not support this processor",
         refusal::WEBRTC_UNAVAILABLE => "GStreamer's WebRTC plugins are not installed",
+        refusal::SETTINGS_UNREADABLE => "the settings file could not be read",
         _ => reason,
     }
 }
@@ -449,6 +452,8 @@ mod tests {
             describe(&status, &session),
             "sharing the screen with TV at 1920x1080, 30 FPS"
         );
+        let files = describe(&status, &Session::idle());
+        assert_eq!(files, "sharing files with TV");
         let refused = Status::error(format!("protocol: {}", refusal::UNKNOWN_RECEIVER));
         assert_eq!(
             describe(&refused, &Session::idle()),

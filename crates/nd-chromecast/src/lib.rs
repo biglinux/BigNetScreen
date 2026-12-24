@@ -203,15 +203,16 @@ impl Provider for MdnsProvider {
 /// keeps its address from one announcement to the next.
 ///
 /// Unspecified, multicast and broadcast addresses name no one device, and
-/// `0.0.0.0` connects to this computer. Link-local addresses are excluded. An `fe80::…` is only usable together
-/// with the interface index, which does not survive the conversion to
-/// `IpAddr`, and connecting without it fails with `EINVAL`; IPv4's
-/// `169.254.0.0/16` likewise. A device announces itself several times with
-/// different address sets, so taking one would make a working receiver fail
-/// after its next announcement.
+/// `0.0.0.0` connects to this computer. Link-local addresses are excluded: an
+/// `fe80::…` is only usable together with the interface index, which does not
+/// survive the conversion to `IpAddr`, and connecting without it fails with
+/// `EINVAL`; IPv4's `169.254.0.0/16` likewise. A device announces itself
+/// several times with different address sets, so taking one would make a
+/// working receiver fail after its next announcement.
 fn best_address(addresses: impl Iterator<Item = IpAddr>) -> Option<IpAddr> {
     // `IpAddr` orders every IPv4 address before IPv6.
     addresses
+        .map(|ip| ip.to_canonical())
         .filter(|ip| {
             !ip.is_loopback()
                 && !ip.is_unspecified()
@@ -473,6 +474,10 @@ mod tests {
             "224.0.0.251",
             "ff02::fb",
             "255.255.255.255",
+            "127.0.0.1",
+            "::1",
+            "::ffff:127.0.0.1",
+            "::ffff:169.254.1.2",
         ] {
             assert_eq!(best_address([ip(nobody)].into_iter()), None, "{nobody}");
         }

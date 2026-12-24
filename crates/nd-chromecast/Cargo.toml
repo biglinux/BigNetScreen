@@ -18,7 +18,7 @@ tracing.workspace = true
 futures.workspace = true
 gstreamer.workspace = true
 gstreamer-app = "0.25"
-mdns-sd = "0.22"
+mdns-sd = "0.23"
 prost = "0.14"
 tokio = { workspace = true, features = ["fs"] }
 # O_NONBLOCK, so opening a media file swapped for a FIFO returns at once.

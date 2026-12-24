@@ -10,7 +10,9 @@ fi
 bns_install_dir=$(mktemp -d -t bignetscreen-ndi.XXXXXXXX)
 trap 'rm -rf -- "$bns_install_dir"' EXIT
 
-/usr/bin/pkexec /usr/bin/pacman -S --needed --noconfirm base-devel git
+if ! /usr/bin/pacman -T base-devel git >/dev/null; then
+	/usr/bin/pkexec /usr/bin/pacman -S --needed --noconfirm base-devel git
+fi
 /usr/bin/git -c core.hooksPath=/dev/null clone --depth 1 -- \
 	https://aur.archlinux.org/ndi-sdk.git "$bns_install_dir/source"
 

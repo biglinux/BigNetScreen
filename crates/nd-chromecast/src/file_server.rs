@@ -28,6 +28,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 
+use nd_core::remux::SoundPass;
 use nd_core::{NdError, Result};
 
 use nd_core::stream_server::{
@@ -287,6 +288,7 @@ impl FileServer {
             async move {
                 let mut clients = tokio::task::JoinSet::new();
                 let stalled = Arc::new(Notify::new());
+                let sound_pass = Arc::new(SoundPass::default());
                 let mut refused_any = false;
                 loop {
                     let accepted = tokio::select! {
@@ -323,8 +325,10 @@ impl FileServer {
                     let token = token.clone();
                     let subtitles = subtitles.clone();
                     let stalled = stalled.clone();
+                    let sound_pass = sound_pass.clone();
                     clients.spawn(async move {
-                        let served = serve_one(stream, &files, &token, &subtitles, &stalled);
+                        let served =
+                            serve_one(stream, &files, &token, &subtitles, &sound_pass, &stalled);
                         if let Err(err) = served.await {
                             tracing::debug!(%err, "a file request failed");
                         }
@@ -415,6 +419,7 @@ async fn serve_one(
     files: &[MediaFile],
     token: &str,
     subtitles: &Subtitles,
+    sound_pass: &Arc<SoundPass>,
     stalled: &Notify,
 ) -> Result<()> {
     let request = read_request(&mut stream).await?;
@@ -432,7 +437,7 @@ async fn serve_one(
         && let Some(file) = files.get(index)
         && let Some(plan) = &file.remux
     {
-        return serve_remuxed(&mut stream, method, file, plan, part, stalled).await;
+        return serve_remuxed(&mut stream, method, file, plan, part, sound_pass, stalled).await;
     }
 
     // A wrong token and an unknown index both get 404, so a protected file
@@ -607,6 +612,7 @@ async fn serve_remuxed(
     file: &MediaFile,
     plan: &Arc<nd_core::remux::RemuxPlan>,
     part: SegmentPart,
+    sound_pass: &Arc<SoundPass>,
     stalled: &Notify,
 ) -> Result<()> {
     if method != "GET" && method != "HEAD" {
@@ -616,6 +622,7 @@ async fn serve_remuxed(
         SegmentPart::Playlist => ("application/x-mpegURL", Ok(plan.playlist().into_bytes())),
         SegmentPart::Segment(index) => {
             let (plan, path) = (plan.clone(), file.path.clone());
+            let sound_pass = sound_pass.clone();
             // A receiver that seeks gives up the segment it asked for: the cut
             // stops when this request does.
             let cancel = Arc::new(AtomicBool::new(false));
@@ -627,7 +634,7 @@ async fn serve_remuxed(
                     .map_err(|err| NdError::Protocol(err.to_string()))?;
                 tokio::task::spawn_blocking(move || {
                     let _permit = permit;
-                    plan.segment(&path, index, &cancel)
+                    plan.segment(&path, index, &sound_pass, &cancel)
                 })
                 .await
                 .map_err(|err| NdError::Protocol(err.to_string()))?
