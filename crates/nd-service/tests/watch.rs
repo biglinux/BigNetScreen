@@ -3,6 +3,7 @@
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 
+use futures::StreamExt;
 use nd_service::wire::{Session, Status};
 use nd_service::{BUS_NAME, OBJECT_PATH};
 
@@ -54,6 +55,20 @@ async fn serving(kind: &str, session_id: &str) -> zbus::Connection {
         .expect("the bus is private")
 }
 
+/// Takes the service's name and leaves at the first call, unanswered.
+async fn leaving_when_asked() -> zbus::Result<()> {
+    let service = zbus::Connection::session().await?;
+    let mut messages = zbus::MessageStream::from(&service);
+    service.request_name(BUS_NAME).await?;
+    while let Some(message) = messages.next().await {
+        if message?.message_type() == zbus::message::Type::MethodCall {
+            break;
+        }
+    }
+    drop(messages);
+    service.close().await
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires BNS_TEST_PRIVATE_BUS=1 and a private dbus-run-session"]
 async fn restarted_service_is_read_again() {
@@ -69,6 +84,7 @@ async fn restarted_service_is_read_again() {
     assert!(next().contains("with TV"));
     sharing.close().await.unwrap();
     assert!(next().contains("not running"));
+    leaving_when_asked().await.unwrap();
     let restarted = serving("found", "").await;
     let after = next();
     // The service sends a new session before its status.

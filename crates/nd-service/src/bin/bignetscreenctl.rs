@@ -290,16 +290,31 @@ async fn watch(service: &ServiceProxy<'_>) -> Result<(), Failure> {
             }
             else => return Ok(()),
         }
-        let line = if running {
-            read_status(&current).await?
+        let status = if running {
+            match read_status(&current).await {
+                // It left before it answered.
+                Err(_) if !has_owner(service).await? => None,
+                status => Some(status?),
+            }
         } else {
-            "the session service is not running".to_owned()
+            None
         };
+        let line = status.unwrap_or_else(|| "the session service is not running".to_owned());
         if line != shown {
             say(&line)?;
             shown = line;
         }
     }
+}
+
+async fn has_owner(service: &ServiceProxy<'_>) -> Result<bool, Failure> {
+    let proxy = service.inner();
+    zbus::fdo::DBusProxy::new(proxy.connection())
+        .await
+        .map_err(bus)?
+        .name_has_owner(proxy.destination().clone())
+        .await
+        .map_err(|err| bus(err.into()))
 }
 
 /// The command, number and path `ControlMedia` takes, from the words after
