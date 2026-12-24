@@ -117,6 +117,17 @@ impl AppModel {
         }
     }
 
+    /// Takes a file removed from the queue out of the share that waits for the
+    /// one playing it to stop.
+    pub(super) fn leave_out_of_pending(&mut self, path: &std::path::Path) {
+        if let Some(Request::Files(files, _)) = &mut self.pending {
+            files.retain(|file| file.path != path);
+            if files.is_empty() {
+                self.pending = None;
+            }
+        }
+    }
+
     /// Starts the share that waited for another one to stop, if any.
     pub(super) fn begin_pending(&mut self, sender: &ComponentSender<Self>) {
         let Some(request) = self.pending.take() else {
