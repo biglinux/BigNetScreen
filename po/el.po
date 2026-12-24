@@ -744,8 +744,8 @@ msgstr[0] "Επιλέξτε έως {} αρχείο κάθε φορά."
 msgstr[1] "Επιλέξτε έως {} αρχεία κάθε φορά."
 
 #: crates/nd-gui/src/app/mod.rs
-msgid "Send the picture over Wi-Fi"
-msgstr ""
+msgid "Send the picture to your TV or projector"
+msgstr "Στείλτε την εικόνα στην τηλεόραση ή στον προβολέα σας"
 
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Sending files…"

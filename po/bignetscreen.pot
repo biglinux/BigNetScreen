@@ -635,7 +635,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: crates/nd-gui/src/app/mod.rs
-msgid "Send the picture over Wi-Fi"
+msgid "Send the picture to your TV or projector"
 msgstr ""
 
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs

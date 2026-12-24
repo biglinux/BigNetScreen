@@ -181,7 +181,7 @@ fn paint_sidebar(sidebar: &adw::ToolbarView, options: &gtk::ScrolledWindow) {
     column.append(&big_gtk_kit::painted_side::head(
         &big_gtk_kit::painted_side::picture(PICTURE),
         "BigNetScreen",
-        &tr!("Send the picture over Wi-Fi"),
+        &tr!("Send the picture to your TV or projector"),
     ));
     column.append(options);
     sidebar.set_content(Some(&column));

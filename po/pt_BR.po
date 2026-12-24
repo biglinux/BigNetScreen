@@ -730,8 +730,8 @@ msgstr[0] "Selecione até {} arquivo por vez."
 msgstr[1] "Selecione até {} arquivos por vez."
 
 #: crates/nd-gui/src/app/mod.rs
-msgid "Send the picture over Wi-Fi"
-msgstr "Envie a imagem pelo Wi-Fi"
+msgid "Send the picture to your TV or projector"
+msgstr "Envie a imagem para a TV ou o projetor"
 
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Sending files…"
@@ -1107,6 +1107,7 @@ msgstr ""
 #: crates/nd-gui/src/pages/media/library.rs
 msgid "{}: this is not a photo, video or music file that can be sent."
 msgstr "{}: não é uma foto, um vídeo ou uma música que possa ser enviada."
+
 
 #~ msgid "Local network only (Chromecast, DLNA, AirPlay)"
 #~ msgstr "Somente rede local (Chromecast, DLNA, AirPlay)"

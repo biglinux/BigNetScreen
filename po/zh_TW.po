@@ -691,8 +691,8 @@ msgid_plural "Select up to {} files at a time."
 msgstr[0] "一次最多選擇 {} 個檔案。"
 
 #: crates/nd-gui/src/app/mod.rs
-msgid "Send the picture over Wi-Fi"
-msgstr ""
+msgid "Send the picture to your TV or projector"
+msgstr "將畫面傳送到電視或投影機"
 
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Sending files…"

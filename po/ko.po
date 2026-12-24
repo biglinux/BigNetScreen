@@ -708,8 +708,8 @@ msgid_plural "Select up to {} files at a time."
 msgstr[0] "한 번에 최대 {}개 파일까지 선택할 수 있습니다."
 
 #: crates/nd-gui/src/app/mod.rs
-msgid "Send the picture over Wi-Fi"
-msgstr ""
+msgid "Send the picture to your TV or projector"
+msgstr "화면을 TV나 프로젝터로 보내세요"
 
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Sending files…"

@@ -739,8 +739,8 @@ msgstr[1] "Selectați cel mult {} fișiere odată."
 msgstr[2] "Selectați cel mult {} de fișiere odată."
 
 #: crates/nd-gui/src/app/mod.rs
-msgid "Send the picture over Wi-Fi"
-msgstr ""
+msgid "Send the picture to your TV or projector"
+msgstr "Trimiteți imaginea pe televizor sau proiector"
 
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Sending files…"

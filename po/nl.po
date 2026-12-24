@@ -738,8 +738,8 @@ msgstr[0] "Selecteer maximaal {} bestand tegelijk."
 msgstr[1] "Selecteer maximaal {} bestanden tegelijk."
 
 #: crates/nd-gui/src/app/mod.rs
-msgid "Send the picture over Wi-Fi"
-msgstr ""
+msgid "Send the picture to your TV or projector"
+msgstr "Stuur het beeld naar je tv of projector"
 
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Sending files…"
