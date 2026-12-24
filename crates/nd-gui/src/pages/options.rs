@@ -182,7 +182,7 @@ pub struct OptionsPanel {
     share: Share,
     virtual_available: bool,
     /// A share is running: it keeps the sound it started with.
-    sharing: bool,
+    pub(crate) sharing: bool,
     rows: [Row; 5],
     cards: HoverCards,
     share_card: ShareCard,
@@ -372,6 +372,9 @@ impl Component for OptionsPanel {
         let before = self.settings.clone();
         match message {
             OptionsMsg::Settings(settings) => {
+                if settings == self.settings {
+                    return;
+                }
                 self.settings = settings;
                 self.show();
                 return;
@@ -410,6 +413,9 @@ impl Component for OptionsPanel {
                 open_sound_settings(root);
                 return;
             }
+            // The tile `show` marked: `virtual_audio` keeps its value while
+            // the sound is off.
+            OptionsMsg::Sound(sound) if sound == Sound::of(&self.settings) => return,
             OptionsMsg::Sound(sound) => {
                 self.settings.system_audio = sound != Sound::Off;
                 self.settings.virtual_audio = sound == Sound::Routed;
@@ -788,6 +794,7 @@ fn row(icon: &str, title: &str, description: &str, choices: &impl IsA<gtk::Widge
         .css_classes(["option-row"])
         .build();
     row.update_property(&[gtk::accessible::Property::Label(title)]);
+    big_gtk_kit::list::offer_activation(&row);
 
     let about = gtk::Label::builder()
         .label(description)
@@ -908,7 +915,7 @@ fn open_sound_settings(root: &gtk::ScrolledWindow) {
         ("pavucontrol", "pavucontrol"),
     ]
     .into_iter()
-    .find(|(program, _)| gtk::glib::find_program_in_path(program).is_some());
+    .find(|(program, _)| big_os_kit::subprocess::program_on_path(program));
     let result = command
         .ok_or_else(|| tr!("Open your desktop's sound settings to choose the BigNetScreen output."))
         .and_then(|(_, command)| {
@@ -927,5 +934,35 @@ fn open_sound_settings(root: &gtk::ScrolledWindow) {
             big_gtk_kit::alert::Alert::new(Some(root), Some(&tr!("Sound settings")), Some(&reason));
         dialog.add_response("close", &tr!("Close"));
         dialog.present();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires a graphical GTK session"]
+    fn shown_settings_come_back_unchanged() {
+        adw::init().unwrap();
+        let changed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let seen = changed.clone();
+        let panel = OptionsPanel::builder()
+            .launch(gtk::Overlay::new())
+            .connect_receiver(move |_, _| seen.set(true));
+        let settings = Settings {
+            system_audio: false,
+            virtual_audio: true,
+            microphone: true,
+            quality: Quality::Low,
+            fps: 60,
+            latency: Profile::Film,
+            ..Settings::default()
+        };
+        panel.emit(OptionsMsg::Settings(settings.clone()));
+        let moment = gtk::glib::timeout_future(std::time::Duration::from_millis(100));
+        gtk::glib::MainContext::default().block_on(moment);
+        assert_eq!(panel.model().settings, settings);
+        assert!(!changed.get());
     }
 }

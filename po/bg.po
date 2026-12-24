@@ -731,6 +731,10 @@ msgid_plural "Select up to {} files at a time."
 msgstr[0] "Можете да изберете до {} файл наведнъж."
 msgstr[1] "Можете да изберете до {} файла наведнъж."
 
+#: crates/nd-gui/src/app/mod.rs
+msgid "Send the picture to your TV or projector"
+msgstr "Изпратете картината към телевизора или проектора"
+
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Sending files…"
 msgstr "Изпращане на файлове…"

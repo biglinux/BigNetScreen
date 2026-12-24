@@ -1,6 +1,6 @@
 //! Films sent as segments, cut from files encoded for the test.
 
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use gst::prelude::*;
 use gstreamer as gst;
@@ -452,7 +452,7 @@ fn uneven_sound_times_stay_smooth() {
             let sound = writer.by_name("sound").unwrap().static_pad("src").unwrap();
             let late = AtomicBool::new(false);
             sound.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
-                if late.fetch_not(std::sync::atomic::Ordering::Relaxed)
+                if late.fetch_not(Ordering::Relaxed)
                     && let Some(buffer) = info.buffer_mut()
                     && let Some(pts) = buffer.pts()
                 {
@@ -489,6 +489,47 @@ fn uneven_sound_times_stay_smooth() {
         .zip(&steady[PERIODS..])
         .position(|(now, later)| (now - later).abs() > 0.1);
     assert_eq!(jump, None, "the tone shifts at this sample");
+}
+
+/// EBU R37 lets sound be 40 ms early. The packets lost here last 12 ms each,
+/// which a resampler from 44.1 kHz takes for uneven times.
+#[test]
+fn lost_packets_keep_picture_time() {
+    pipeline::init().unwrap();
+    let film = std::env::temp_dir().join(format!("nd-remux-lossy-{}.mkv", std::process::id()));
+    write_fixture_with(
+        &format!(
+            "matroskamux name=mux ! filesink location=\"{}\" \
+             videotestsrc num-buffers=15 ! video/x-raw,width=64,height=64,framerate=10/1,format=I420 \
+             ! x264enc bframes=2 ! h264parse ! mux. \
+             filesrc location=\"{}/tests/fixtures/ticks-44100.dts\" ! dcaparse name=sound ! mux.",
+            film.display(),
+            env!("CARGO_MANIFEST_DIR"),
+        ),
+        |writer| {
+            let sound = writer.by_name("sound").unwrap().static_pad("src").unwrap();
+            let packets = AtomicU32::new(0);
+            sound.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+                match packets.fetch_add(1, Ordering::Relaxed) {
+                    10 | 20 | 30 | 40 | 50 => gst::PadProbeReturn::Drop,
+                    _ => gst::PadProbeReturn::Ok,
+                }
+            });
+        },
+    );
+    let plan = RemuxPlan::new(&film, Some(0)).expect("an H.264 film has a plan");
+    let segment = plan.segment(&film, 0, &SoundPass::default(), &AtomicBool::new(false));
+    std::fs::remove_file(&film).unwrap();
+    let cut = film.with_extension("ts");
+    std::fs::write(&cut, segment.expect("the segment is cut")).unwrap();
+    let heard = ticks_after_first_picture(&cut, "tsdemux", "aacparse ! avdec_aac !");
+    std::fs::remove_file(&cut).unwrap();
+    // The recording ticks each second, the first time before any loss.
+    let [first, last] = heard[..] else {
+        panic!("two ticks: {heard:?}");
+    };
+    let early = first + 1.0 - last;
+    assert!((-0.004..0.044).contains(&early), "{early} s early");
 }
 
 /// The AAC sound of `file` as a decoder plays it, in one channel.
@@ -552,10 +593,10 @@ fn frame_on_a_bound_plays_once() {
         film.display(),
     ));
     let plan = RemuxPlan::new(&film, Some(0)).expect("an H.264 film has a plan");
-    let sound_pass = SoundPass::default();
+    // Each from a run of its own, as after a seek.
     let [before, after] = [2, 3].map(|index| {
         let cut = plan
-            .segment(&film, index, &sound_pass, &AtomicBool::new(false))
+            .segment(&film, index, &SoundPass::default(), &AtomicBool::new(false))
             .unwrap();
         pes_times(&cut, 0xC0)
     });

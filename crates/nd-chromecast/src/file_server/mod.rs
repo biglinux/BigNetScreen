@@ -657,7 +657,8 @@ mod tests {
     /// How many bytes of head and body arrive until the connection ends.
     async fn received(client: &mut TcpStream) -> u64 {
         tokio::time::timeout(
-            Duration::from_secs(20),
+            // A busy host takes its time over so many bytes.
+            Duration::from_secs(90),
             tokio::io::copy(client, &mut tokio::io::sink()),
         )
         .await

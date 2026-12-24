@@ -2,7 +2,7 @@ use std::sync::{Arc, OnceLock};
 
 use super::*;
 use nd_core::capture::MediaPlayback;
-use nd_core::media::{FilePlaybackControl, MediaCommand, PlaybackStart};
+use nd_core::media::{MediaCommand, PlaybackStart};
 use nd_core::settings::Settings;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -134,6 +134,16 @@ impl Drop for Screening {
     fn drop(&mut self) {
         nd_core::settings::set_in_memory(&self.previous);
         let _ = std::fs::remove_file(&self.film);
+    }
+}
+
+fn playing_from(seconds: f64) -> PlaybackStart {
+    PlaybackStart {
+        seconds,
+        paused: false,
+        volume: 1.0,
+        muted: false,
+        height: 0,
     }
 }
 
@@ -339,6 +349,45 @@ async fn delayed_get_reports_actual_pixels() {
     assert_eq!(asked, expected.concat());
 }
 
+/// The person may pause a resumed film before the renderer fetches it.
+#[tokio::test]
+async fn early_pause_reaches_the_renderer() {
+    let screening = Screening::of("early", 8).await;
+    let playback = FilePlaybackControl::default();
+    let start = playing_from(1.0);
+    let (cancel, cancelled) = tokio::sync::watch::channel(false);
+    let renderer = async {
+        let mut asked = Vec::new();
+        while asked.len() < 2 || asked.last().is_some_and(|last| last != "Stop") {
+            let (mut socket, headers, body) = next_request(&screening.listener).await;
+            let action = action(&headers);
+            match action {
+                "SetAVTransportURI" => {
+                    playback.command(&MediaCommand::SetPaused(false)).unwrap();
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    assert_eq!(playback.state().seconds, 1.0, "nobody reads it yet");
+                    playback.command(&MediaCommand::SetPaused(true)).unwrap();
+                    watch(fetch(&body).await);
+                }
+                "Pause" => cancel.send(true).unwrap(),
+                _ => {}
+            }
+            answer(&mut socket, "200 OK", "").await;
+            if action != "GetTransportInfo" {
+                asked.push(action.to_string());
+            }
+        }
+        asked
+    };
+    let watched = Some((playback.clone(), start));
+    let status = SinkStatus::new();
+    let asked = screening.show(watched, &status, cancelled, renderer).await;
+    assert_eq!(
+        asked,
+        ["Stop", "SetAVTransportURI", "Play", "Pause", "Stop"]
+    );
+}
+
 /// Fetches inside `SetAVTransportURI`, more than two seconds in: the caps must
 /// still be measured once it starts.
 async fn fetch_late(set_uri: &str) -> BufReader<TcpStream> {
@@ -500,11 +549,80 @@ async fn play_whole_film(name: &str, held: Duration, unread_connection: bool) ->
     screening.show_alone(renderer).await
 }
 
+/// The set still shows the end of a film sent whole: a pause holds it for
+/// longer than a set that says nothing is waited for.
+#[tokio::test]
+async fn pause_holds_the_films_end() {
+    let asked = pause_at_the_end("end-paused", false).await;
+    assert_eq!(asked, ["Stop", "Play", "Pause", "Play", "Stop"]);
+}
+
+/// Switched off while paused, the set ends the session all the same.
+#[tokio::test]
+async fn silent_set_ends_a_paused_film() {
+    let asked = pause_at_the_end("end-silent", true).await;
+    assert_eq!(asked, ["Stop", "Play", "Pause", "Stop"]);
+}
+
+/// Pauses a film whose last byte was sent on a set that then holds it or,
+/// `silent`, answers nothing more, and returns what the set was asked.
+async fn pause_at_the_end(name: &str, silent: bool) -> Vec<String> {
+    let screening = Screening::of(name, 3).await;
+    let playback = FilePlaybackControl::default();
+    let start = playing_from(0.0);
+    let renderer = async {
+        let mut last_byte = None;
+        let mut asked = Vec::new();
+        let mut paused_at: Option<Instant> = None;
+        loop {
+            let (mut socket, headers, body) = next_request(&screening.listener).await;
+            let action = action(&headers);
+            let resumed = asked.ends_with(&["Pause".to_string(), "Play".to_string()]);
+            let held = asked.last().is_some_and(|last| last == "Pause");
+            let mut reply = String::new();
+            match action {
+                "SetAVTransportURI" => last_byte = Some(watch(fetch(&body).await)),
+                "GetTransportInfo" => {
+                    let sent = last_byte.as_ref().is_some_and(|at| at.get().is_some());
+                    if sent && paused_at.is_none() {
+                        playback.command(&MediaCommand::SetPaused(true)).unwrap();
+                        paused_at = Some(Instant::now());
+                    }
+                    if held
+                        && paused_at.unwrap().elapsed()
+                            > PLAY_OUT_LIMIT + PLAY_OUT_POLL_INTERVAL * 2
+                    {
+                        playback.command(&MediaCommand::SetPaused(false)).unwrap();
+                    }
+                    reply = transport_state(match (resumed, held) {
+                        (true, _) => "STOPPED",
+                        (_, true) => "PAUSED_PLAYBACK",
+                        _ => "PLAYING",
+                    });
+                }
+                _ => asked.push(action.to_string()),
+            }
+            if silent && held && action == "GetTransportInfo" {
+                continue;
+            }
+            answer(&mut socket, "200 OK", &reply).await;
+            if action == "Stop" && last_byte.is_some() {
+                break asked;
+            }
+        }
+    };
+    let (_cancel, cancelled) = tokio::sync::watch::channel(false);
+    let watched = Some((playback.clone(), start));
+    screening
+        .show(watched, &SinkStatus::new(), cancelled, renderer)
+        .await
+}
+
 /// A set that fetches a one second clip at once and answers the hand-over
 /// long after its end is still told to play it.
 #[tokio::test]
 async fn clip_shorter_than_the_handshake_plays() {
-    let actions = play_clip("200 OK").await;
+    let actions = play_clip("200 OK", None).await;
     assert!(actions.iter().any(|action| action == "Play"), "{actions:?}");
 }
 
@@ -512,15 +630,28 @@ async fn clip_shorter_than_the_handshake_plays() {
 /// hand-over: the queue goes on to the next item.
 #[tokio::test]
 async fn refused_ended_clip_is_passed_over() {
-    let actions = play_clip("500 Internal Server Error").await;
+    let actions = play_clip("500 Internal Server Error", None).await;
     assert!(actions.iter().all(|action| action != "Play"), "{actions:?}");
+}
+
+/// A set may say `STOPPED` while it loads the clip it holds whole.
+#[tokio::test]
+async fn clip_still_loading_is_shown() {
+    let loading = Duration::from_millis(1500);
+    let actions = play_clip("200 OK", Some(loading)).await;
+    let at = |wanted| actions.iter().rposition(|action| action == wanted);
+    assert!(at("PLAYING").is_some(), "{actions:?}");
+    assert!(at("PLAYING") < at("Stop"), "{actions:?}");
 }
 
 /// Plays a one second clip on a set that fetches it at once and answers
 /// `SetAVTransportURI` with `answer_to_uri` after its end, and returns what the set
-/// was asked.
-async fn play_clip(answer_to_uri: &'static str) -> Vec<String> {
-    let screening = Screening::of(&format!("clip-{}", &answer_to_uri[..3]), 1).await;
+/// was asked, with `PLAYING` where it said so: for a second, `loading` after
+/// it was told to play.
+async fn play_clip(answer_to_uri: &'static str, loading: Option<Duration>) -> Vec<String> {
+    let name = format!("clip-{}-{}", &answer_to_uri[..3], loading.is_some());
+    let screening = Screening::of(&name, 1).await;
+    let told = OnceLock::new();
     let respond = async |mut socket: BufReader<TcpStream>| {
         let (headers, body) = read_request(&mut socket).await;
         let (mut outcome, mut reply) = ("200 OK", String::new());
@@ -530,7 +661,20 @@ async fn play_clip(answer_to_uri: &'static str) -> Vec<String> {
                 tokio::time::sleep(Duration::from_secs(4)).await;
                 outcome = answer_to_uri;
             }
-            "GetTransportInfo" => reply = transport_state("STOPPED"),
+            "Play" => {
+                let _ = told.set(Instant::now());
+            }
+            "GetTransportInfo" => {
+                let shown = told
+                    .get()
+                    .zip(loading)
+                    .and_then(|(told, loading): (&Instant, _)| told.elapsed().checked_sub(loading));
+                if shown.is_some_and(|shown| shown < Duration::from_secs(1)) {
+                    answer(&mut socket, outcome, &transport_state("PLAYING")).await;
+                    return "PLAYING".to_string();
+                }
+                reply = transport_state("STOPPED");
+            }
             _ => {}
         }
         answer(&mut socket, outcome, &reply).await;

@@ -132,16 +132,18 @@ async fn idle_service_exits_despite_receivers() {
 
 #[tokio::test(start_paused = true)]
 async fn running_session_keeps_service_alive() {
-    let (tx, rx) = watch::channel(idle_snapshot());
-    let mut busy = idle_snapshot();
-    busy.session.id = "receiver".into();
-    tx.send(busy).unwrap();
-    let result = tokio::time::timeout(
-        Duration::from_secs(30),
-        idle_after(rx, Duration::from_secs(10)),
-    )
-    .await;
-    assert!(result.is_err(), "a live session must hold the service open");
+    let mut casting = idle_snapshot();
+    casting.session.id = "receiver".into();
+    // Files a receiver fetches itself have no stream of this computer.
+    let mut playing = idle_snapshot();
+    playing.media.active = true;
+    for busy in [casting, playing] {
+        let (tx, rx) = watch::channel(idle_snapshot());
+        tx.send(busy).unwrap();
+        let leaving = idle_after(rx, Duration::from_secs(10));
+        let result = tokio::time::timeout(Duration::from_secs(30), leaving).await;
+        assert!(result.is_err(), "a live session must hold the service open");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -403,6 +405,78 @@ async fn living_room() -> (
     };
     let service = serve(handle).await.expect("the bus is private");
     (service, incoming, publisher)
+}
+
+/// Whether the service, idle on the bus, leaves after `called`.
+async fn leaves(calls: &mut Calls, service: &zbus::Connection) -> bool {
+    let leaving = calls.release_name(service);
+    tokio::time::timeout(Duration::from_secs(5), leaving)
+        .await
+        .expect("the bus answers")
+        .unwrap()
+}
+
+/// The engine has not heard of the call when the service goes idle, and with a
+/// restart asked for it goes idle again at once.
+#[tokio::test]
+#[ignore = "requires BNS_TEST_PRIVATE_BUS=1 and a private dbus-run-session"]
+async fn late_call_keeps_the_service() {
+    let (service, _incoming, _snapshots) = living_room().await;
+    let bus = zbus::fdo::DBusProxy::new(&service).await.unwrap();
+    let owner = async || bus.get_name_owner(BUS_NAME.try_into().unwrap()).await.ok();
+    let mut calls = Calls::on(&service);
+    let client = zbus::Connection::session().await.unwrap();
+    let proxy = ServiceProxy::new(&client).await.unwrap();
+    proxy.keep_alive().await.unwrap();
+    proxy.restart_when_idle().await.unwrap();
+    let called = std::time::Instant::now();
+    assert!(!leaves(&mut calls, &service).await);
+    assert_eq!(owner().await.as_ref(), service.unique_name());
+    // By now the engine has the call, or it never will.
+    assert!(called.elapsed() >= Duration::from_millis(900));
+
+    proxy.restart_when_idle().await.unwrap();
+    proxy.player_api().await.unwrap();
+    assert!(leaves(&mut calls, &service).await);
+    assert_eq!(owner().await, None);
+}
+
+/// More calls than the queue of a connection holds, all through the release.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires BNS_TEST_PRIVATE_BUS=1 and a private dbus-run-session"]
+async fn flood_of_calls_holds_no_answer() {
+    let (service, mut incoming, _snapshots) = living_room().await;
+    let answering = tokio::spawn(async move { while incoming.recv().await.is_some() {} });
+    let mut calls = Calls::on(&service);
+    let to = service.unique_name().unwrap().clone();
+    let client = zbus::Connection::session().await.unwrap();
+    let flood = tokio::spawn(async move {
+        loop {
+            let call = zbus::Message::method_call(OBJECT_PATH, "KeepAlive")
+                .destination(&to)
+                .interface(INTERFACE);
+            client.send(&call.build(&()).unwrap()).await.unwrap();
+        }
+    });
+    for _ in 0..3 {
+        // Unread meanwhile, calls wait for the release.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        // As if the last call were long past, to reach the release.
+        calls.last = None;
+        assert!(!leaves(&mut calls, &service).await);
+    }
+    // A service started meanwhile keeps the name.
+    let released = calls.during(service.release_name(BUS_NAME)).await;
+    released.unwrap();
+    let other = zbus::Connection::session().await.unwrap();
+    calls.during(other.request_name(BUS_NAME)).await.unwrap();
+    calls.last = None;
+    assert!(leaves(&mut calls, &service).await);
+    let bus = zbus::fdo::DBusProxy::new(&other).await.unwrap();
+    let owner = bus.get_name_owner(BUS_NAME.try_into().unwrap()).await;
+    assert_eq!(owner.ok().as_ref(), other.unique_name());
+    flood.abort();
+    answering.abort();
 }
 
 const FILE_START: (f64, bool, f64, bool, u32) = (1.0, true, 0.25, true, 720);

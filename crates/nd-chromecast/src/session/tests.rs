@@ -171,6 +171,104 @@ async fn watch_film(
     (controls, stopped_early)
 }
 
+fn film_source(
+    film: &std::path::Path,
+    control: &FilePlaybackControl,
+    start: Option<nd_core::media::PlaybackStart>,
+) -> CaptureSource {
+    use nd_core::media::{MediaKind, MediaSource, TrackChoice};
+    let playback = MediaPlayback {
+        control: Some(control.clone()),
+        start,
+        source: MediaSource::File(film.to_path_buf()),
+        kind: MediaKind::Video,
+        title: "film".into(),
+        tracks: TrackChoice::default(),
+    };
+    CaptureSource::media_file(playback, (320, 240))
+}
+
+/// The person may pause a resumed film before the receiver fetches it.
+#[tokio::test(flavor = "multi_thread")]
+async fn early_pause_holds_the_stream() {
+    pause_before_the_fetch("http-early", false).await;
+}
+
+/// Some receivers may say that they play before they fetch anything.
+#[tokio::test(flavor = "multi_thread")]
+async fn early_playing_lets_the_pause_in() {
+    pause_before_the_fetch("http-eager", true).await;
+}
+
+fn from_its_first_second() -> nd_core::media::PlaybackStart {
+    nd_core::media::PlaybackStart {
+        seconds: 1.0,
+        paused: false,
+        volume: 1.0,
+        muted: false,
+        height: 0,
+    }
+}
+
+fn says_it_plays(receiver: &TestReceiver) {
+    receiver.say(
+        NS_MEDIA,
+        json!({"type": "MEDIA_STATUS", "status": [{"playerState": "PLAYING"}]}),
+    );
+}
+
+async fn pause_before_the_fetch(identity: &'static str, says_so_first: bool) {
+    use nd_core::media::MediaCommand;
+    let film = test_film(&format!("{identity}-film"), 6, 6);
+    let receiver = TestReceiver::start(identity, |_| Some(json!({"type": "MEDIA_STATUS"}))).await;
+    let control = FilePlaybackControl::default();
+    let source = film_source(&film, &control, Some(from_its_first_second()));
+    let status = SinkStatus::new();
+    let (handle, cancelled) = cancellation();
+    let (ip, port) = (receiver.address.ip(), receiver.address.port());
+    let session = run(ip, port, identity, source, &status, cancelled);
+    let person = async {
+        receiver.asked("LOAD", 1).await;
+        // Playing it now would play its opening to nobody.
+        control.command(&MediaCommand::SetPaused(false)).unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let waiting = control.state();
+        assert_eq!((waiting.seconds, waiting.paused), (1.0, false));
+        control.command(&MediaCommand::TogglePause).unwrap();
+        if says_so_first {
+            says_it_plays(&receiver);
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        let mut stream = open_stream(&receiver).await;
+        let mut shown = tokio::io::sink();
+        let watching = tokio::io::copy(&mut stream, &mut shown);
+        let holding = async {
+            while status.state() != SinkState::Streaming {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            if !says_so_first {
+                says_it_plays(&receiver);
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let held = control.state();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let later = control.state();
+            handle.stop();
+            (held, later)
+        };
+        tokio::join!(watching, holding).1
+    };
+    let (outcome, (held, later)) = tokio::time::timeout(Duration::from_secs(40), async {
+        tokio::join!(session, person)
+    })
+    .await
+    .unwrap();
+    std::fs::remove_dir_all(film.parent().unwrap()).unwrap();
+    outcome.unwrap();
+    assert!(later.paused);
+    assert_eq!(held.seconds, later.seconds, "the film went on");
+}
+
 /// The whole fallback with a file, up to what the receiver says while it
 /// plays out the end: the control, its state along the way, whether the
 /// receiver was stopped before that, and how many times in all.
@@ -183,7 +281,6 @@ async fn film_over_http(
     bool,
     usize,
 ) {
-    use nd_core::media::{MediaKind, MediaSource, TrackChoice};
     let film = test_film(&format!("{identity}-film"), 3, 3);
     let receiver = TestReceiver::start(identity, |_| {
         Some(json!({"type": "MEDIA_STATUS", "status": [{
@@ -192,17 +289,7 @@ async fn film_over_http(
     })
     .await;
     let control = FilePlaybackControl::default();
-    let source = CaptureSource::media_file(
-        MediaPlayback {
-            control: Some(control.clone()),
-            start: None,
-            source: MediaSource::File(film.clone()),
-            kind: MediaKind::Video,
-            title: "film".into(),
-            tracks: TrackChoice::default(),
-        },
-        (320, 240),
-    );
+    let source = film_source(&film, &control, None);
     let status = SinkStatus::new();
     let (_handle, cancelled) = cancellation();
     let session = run(
@@ -292,8 +379,18 @@ fn load_failure_is_an_error() {
         namespace: NS_MEDIA.to_string(),
         payload: json!({"type": "LOAD_FAILED", "reason": "MEDIA_UNSUPPORTED"}),
     };
-    let err = media_error(&event).expect("it should become an error");
-    assert!(err.contains("MEDIA_UNSUPPORTED"), "{err}");
+    let app = LaunchedApp {
+        transport_id: "transport-test".into(),
+        session_id: "session".into(),
+    };
+    let mut media = LoadedStream {
+        url: "http://192.0.2.1/stream".into(),
+        session_id: None,
+        plays: false,
+    };
+    let outcome = receiver_event(Some(event), &app, &mut media, None);
+    let err = outcome.expect("it ends the session").unwrap_err();
+    assert!(err.to_string().contains("MEDIA_UNSUPPORTED"), "{err}");
 }
 
 #[test]
@@ -312,6 +409,7 @@ fn only_our_app_ends_the_session() {
     let mut media = LoadedStream {
         url: "http://192.0.2.1/stream".into(),
         session_id: Some(7),
+        plays: false,
     };
     let outcome = receiver_event(Some(failed("ours", NS_MEDIA)), &app, &mut media, None);
     assert!(matches!(outcome, Some(Err(_))), "{outcome:?}");
@@ -340,6 +438,7 @@ fn dropped_stream_ends_the_session() {
     let media = |session_id| LoadedStream {
         url: "http://192.0.2.1/stream".into(),
         session_id,
+        plays: false,
     };
     let idle = |reason: &str| {
         json!({"type": "MEDIA_STATUS", "status": [{
@@ -387,13 +486,19 @@ fn dropped_stream_ends_the_session() {
 }
 
 #[test]
-fn ordinary_media_status_passes() {
-    let event = CastEvent {
-        source_id: "transport-test".into(),
-        namespace: NS_MEDIA.to_string(),
-        payload: json!({"type": "MEDIA_STATUS", "status": [{"playerState": "PLAYING"}]}),
-    };
-    assert!(media_error(&event).is_none());
+fn ordinary_media_messages_pass() {
+    for payload in [
+        json!({"type": "MEDIA_STATUS", "status": [{"playerState": "PLAYING"}]}),
+        // To a change of rate whose answer nobody awaits any more.
+        json!({"type": "INVALID_REQUEST", "requestId": 9, "reason": "INVALID_COMMAND"}),
+    ] {
+        let event = CastEvent {
+            source_id: "transport-test".into(),
+            namespace: NS_MEDIA.to_string(),
+            payload,
+        };
+        assert!(media_error(&event).is_none(), "{:?}", event.payload);
+    }
 }
 
 #[test]

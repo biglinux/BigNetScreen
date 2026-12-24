@@ -24,6 +24,7 @@ use gst::prelude::*;
 use gstreamer as gst;
 
 use nd_core::capture::CaptureSource;
+use nd_core::media::FilePlaybackControl;
 use nd_core::pipeline::{self, PipelineGuard, StreamConfig, TS_HTTP_SINK_NAME};
 use nd_core::sink::{SinkState, SinkStatus, StreamLink};
 use nd_core::stream_server::{DLNA_FILE_MEDIA, DLNA_MEDIA, MediaType, StreamServer};
@@ -144,6 +145,10 @@ async fn stream(
         &mut events,
         &mut cancel,
         control,
+        source
+            .media
+            .as_ref()
+            .and_then(|media| media.control.as_ref()),
         status,
         cfg,
     ))
@@ -205,12 +210,17 @@ fn stream_description(source: &CaptureSource, cfg: &StreamConfig) -> String {
 /// `errorCode 716, Resource not found`). Handshaking first and serving
 /// afterwards leaves that connection unaccepted: the SOAP call times out and
 /// the session fails with a network error.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the session's own inputs, passed through once"
+)]
 async fn serve_until_over(
     server: &StreamServer,
     gst_pipeline: &gst::Pipeline,
     events: &mut pipeline::PipelineEvents,
     cancel: &mut tokio::sync::watch::Receiver<bool>,
     control: &Service,
+    mut playback: Option<&FilePlaybackControl>,
     status: &SinkStatus,
     mut cfg: StreamConfig,
 ) -> Result<()> {
@@ -327,6 +337,9 @@ async fn serve_until_over(
                 {
                     continue;
                 }
+                if let Some(playback) = playback.take() {
+                    playback.release_hold().await?;
+                }
                 let paused = heading_for_pause(gst_pipeline);
                 if paused == paused_here.load(Ordering::SeqCst) {
                     continue;
@@ -351,8 +364,12 @@ async fn serve_until_over(
                     let told_to_play = async {
                         if handed_over { Ok(()) } else { (&mut handshake).await }
                     };
+                    // A file can end before the hand-over that lets its pause in.
+                    if let Some(playback) = playback {
+                        playback.release_hold().await?;
+                    }
                     tokio::select! {
-                        () = play_out(server, &sink, control, told_to_play) => {}
+                        () = play_out(server, &sink, control, gst_pipeline, &paused_here, told_to_play) => {}
                         _ = cancel.changed() => {}
                     }
                     return Ok(());
@@ -420,14 +437,15 @@ impl Start {
 }
 
 /// Waits until the renderer has shown what it still held when the file ended:
-/// a `Stop` sent at once would cut it. A short clip can end before the
-/// renderer was `told_to_play`; one that refuses it then asks for a stream
-/// that is over, and the clip is passed over. One that answers too late may be
-/// playing it all the same.
+/// a `Stop` sent at once would cut it. A clip can end before the renderer was
+/// `told_to_play`; one that refuses it then is passed over. A pause, the app's
+/// or the renderer's own, does not count towards [`PLAY_OUT_LIMIT`].
 async fn play_out(
     server: &StreamServer,
     sink: &gst::Element,
     control: &Service,
+    file_pipeline: &gst::Pipeline,
+    paused_here: &AtomicBool,
     told_to_play: impl Future<Output = Result<()>>,
 ) {
     let flushed = AtomicBool::new(false);
@@ -436,7 +454,8 @@ async fn play_out(
         flushed.store(true, Ordering::SeqCst);
         std::future::pending().await
     };
-    let stopped = async {
+    let held = AtomicBool::new(false);
+    let shown = async {
         match told_to_play.await {
             Ok(()) => {}
             Err(NdError::Network(err)) => {
@@ -447,35 +466,71 @@ async fn play_out(
                 return;
             }
         }
-        let mut idle_since = None;
-        loop {
+        until_shown(control, file_pipeline, paused_here, &flushed, &held).await;
+    };
+    let limit = async {
+        let mut left = PLAY_OUT_LIMIT;
+        while !left.is_zero() {
             tokio::time::sleep(PLAY_OUT_POLL_INTERVAL).await;
-            // A connection the renderer keeps and never reads is never
-            // flushed; its state then has to say the end for longer than it
-            // may between loading and playing.
-            let whole = flushed.load(Ordering::SeqCst);
-            if !matches!(
-                avtransport::transport_state(control).await,
-                Ok(TransportState::Idle)
-            ) {
-                idle_since = None;
-                continue;
-            }
-            let idle = idle_since.get_or_insert_with(tokio::time::Instant::now);
-            if whole || idle.elapsed() >= STATE_POLL_INTERVAL {
-                return;
+            if !held.load(Ordering::SeqCst) {
+                left = left.saturating_sub(PLAY_OUT_POLL_INTERVAL);
             }
         }
     };
     // Together: a renderer may answer only once it has the whole clip.
-    let ended = async {
-        tokio::select! {
-            () = stopped => {}
-            () = flush => {}
+    tokio::select! {
+        () = shown => {}
+        () = flush => {}
+        () = limit => tracing::debug!("the renderer did not say it had finished the file"),
+    }
+}
+
+/// Waits until the renderer says it has nothing left to show, and passes the
+/// app's pauses on meanwhile. `held` says that it holds the picture.
+async fn until_shown(
+    control: &Service,
+    file_pipeline: &gst::Pipeline,
+    paused_here: &AtomicBool,
+    flushed: &AtomicBool,
+    held: &AtomicBool,
+) {
+    let mut played = false;
+    let mut idle_since = None;
+    loop {
+        tokio::time::sleep(PLAY_OUT_POLL_INTERVAL).await;
+        // Before it plays, or while a connection it never reads is not
+        // flushed, idle has to last longer than it may between loading
+        // and playing.
+        let whole = flushed.load(Ordering::SeqCst);
+        let paused = heading_for_pause(file_pipeline);
+        if paused != paused_here.swap(paused, Ordering::SeqCst) {
+            let told = if paused {
+                avtransport::pause(control).await
+            } else {
+                avtransport::play(control).await
+            };
+            if let Err(err) = told {
+                tracing::warn!(%err, "the renderer did not follow the pause");
+            }
         }
-    };
-    if tokio::time::timeout(PLAY_OUT_LIMIT, ended).await.is_err() {
-        tracing::debug!("the renderer did not say it had finished the file");
+        let state = avtransport::transport_state(control).await;
+        // A set that does not answer may have been switched off.
+        held.store(
+            matches!(state, Ok(state) if paused || state == TransportState::Paused),
+            Ordering::SeqCst,
+        );
+        match state {
+            Ok(TransportState::Idle) => {}
+            state => {
+                played |= matches!(state, Ok(TransportState::Playing));
+                idle_since = None;
+                continue;
+            }
+        }
+        let idle = idle_since.get_or_insert_with(tokio::time::Instant::now);
+        if (whole && played) || idle.elapsed() >= STATE_POLL_INTERVAL {
+            return;
+        }
     }
 }
 

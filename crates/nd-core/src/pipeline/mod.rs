@@ -14,6 +14,7 @@
 //! - `stream_config`: one session's parameters and the stages derived from them.
 //! - `wfd`, `mirror`, `ts_http`: the complete descriptions for Miracast RTP,
 //!   Cast mirroring access units, and MPEG-TS over HTTP for Cast and DLNA.
+//! - `running`: starting and stopping a pipeline that several threads hold.
 //! - `diagnostics`: probes that count and time buffers in a running pipeline.
 
 mod decode_buffer;
@@ -21,6 +22,7 @@ mod diagnostics;
 mod encoder;
 mod encoder_selection;
 mod mirror;
+mod running;
 mod scale;
 mod source;
 mod stream_config;
@@ -46,6 +48,8 @@ pub use encoder_selection::{
     probe_encoders, working_encoder,
 };
 pub use mirror::{MIRROR_AUDIO_SINK, MIRROR_VIDEO_SINK, mirror_pipeline_description};
+pub(crate) use running::change_state;
+pub use running::{PipelineGuard, play, stop};
 pub use scale::{
     SCALE_CAPS, VideoTarget, delivered_capture_size, gpu_path_requested, measured_video_size,
     negotiated_video_size, pin_video_size,
@@ -97,47 +101,8 @@ pub enum PipelineEvent {
     Eos,
 }
 
-/// Takes `pipeline` to `Playing` on a blocking thread: `pipewiresrc` can hold
-/// the state change while it connects to its stream.
-///
-/// # Errors
-///
-/// [`NdError::Gst`] when an element refuses to start.
-pub async fn play(pipeline: &gst::Pipeline) -> Result<()> {
-    let starting = pipeline.clone();
-    tokio::task::spawn_blocking(move || starting.set_state(gst::State::Playing))
-        .await
-        .map_err(|err| NdError::Gst(err.to_string()))?
-        .map_err(|err| NdError::Gst(err.to_string()))?;
-    Ok(())
-}
-
 /// How long the picture of a share waits for its sound to begin.
 const SOUND_LIMIT_SECONDS: u32 = 10;
-
-/// How long [`stop`] waits for the elements to let go.
-const STOP_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
-
-/// Takes `pipeline` to `Null`. `pipewiresrc` holds that for half a minute
-/// when its node was gone at the start: past `STOP_LIMIT` the rest happens
-/// on a thread of its own.
-pub fn stop(pipeline: &gst::Pipeline) {
-    let owned = pipeline.clone();
-    let (stopped, done) = std::sync::mpsc::channel();
-    let stopping = std::thread::Builder::new()
-        .name("pipeline-stop".into())
-        .spawn(move || {
-            if let Err(err) = owned.set_state(gst::State::Null) {
-                tracing::debug!(%err, "failed to take the pipeline to NULL");
-            }
-            let _ = stopped.send(());
-        });
-    if stopping.is_err() {
-        let _ = pipeline.set_state(gst::State::Null);
-    } else if done.recv_timeout(STOP_LIMIT).is_err() {
-        tracing::info!("the pipeline is still stopping");
-    }
-}
 
 /// The next error on `bus`, as one of reading `path`, and the element it
 /// came from.
@@ -214,7 +179,8 @@ fn finish_file_sources(pipeline: &gst::Pipeline) {
                 && queue.static_pad("sink").is_some_and(|pad| !pad.is_linked())
                 && let Some(pipeline) = decoder.parent().and_downcast::<gst::Pipeline>()
             {
-                pipeline.call_async(move |pipeline| drop_unfed_sound(pipeline, &queue));
+                // Before the decoder is ready, so that a seek finds it gone.
+                drop_unfed_sound(&pipeline, &queue);
             }
         });
     }
@@ -494,10 +460,7 @@ fn forward_bus_message(
 /// Spreads a changed latency over the pipeline, which a bin does not do by
 /// itself. Hardware encoders often learn their delay from the first caps,
 /// after PLAYING, and the synchronised sinks would drop every frame as late.
-///
-/// The query walks the whole graph, so it leaves the caller's streaming
-/// thread; a burst of messages shares one thread, and one arriving mid-query
-/// runs it again.
+/// It runs off the streaming thread, one thread for a burst of messages.
 fn recalculate_latency(pipeline: gst::Pipeline, recalculating: &Arc<AtomicBool>) {
     if recalculating.swap(true, Ordering::AcqRel) {
         return;
@@ -510,43 +473,6 @@ fn recalculate_latency(pipeline: gst::Pipeline, recalculating: &Arc<AtomicBool>)
             Err(err) => tracing::debug!(%err, "latency could not be recalculated"),
         }
     });
-}
-
-/// Takes the pipeline to `Null` when it goes out of scope.
-///
-/// A pipeline dropped while `Playing` logs a GStreamer critical warning and
-/// leaves its elements running. Tied to a scope, the teardown also runs on an early `?`
-/// return and when a cancelled future is dropped mid-await.
-#[derive(Debug)]
-pub struct PipelineGuard {
-    pipeline: gst::Pipeline,
-    armed: bool,
-}
-
-impl PipelineGuard {
-    pub fn new(pipeline: gst::Pipeline) -> Self {
-        Self {
-            pipeline,
-            armed: true,
-        }
-    }
-
-    /// Transfer teardown to an owner that already retains the pipeline.
-    pub fn disarm(mut self) {
-        self.armed = false;
-    }
-
-    pub fn pipeline(&self) -> &gst::Pipeline {
-        &self.pipeline
-    }
-}
-
-impl Drop for PipelineGuard {
-    fn drop(&mut self) {
-        if self.armed {
-            stop(&self.pipeline);
-        }
-    }
 }
 
 /// Runs a description that writes a test file, until it ends.
@@ -576,22 +502,6 @@ mod tests {
     use super::source::quoted;
     use super::*;
     use std::net::{IpAddr, Ipv4Addr};
-
-    #[test]
-    fn stuck_pipeline_stops_in_bounded_time() {
-        init().unwrap();
-        let (pipeline, _events) = build_pipeline("fakesrc ! fakesink", 0).unwrap();
-        let guard = PipelineGuard::new(pipeline.clone());
-        let bus = pipeline.bus().unwrap();
-        bus.unset_sync_handler();
-        bus.set_sync_handler(|_, _| {
-            std::thread::sleep(STOP_LIMIT * 2);
-            gst::BusSyncReply::Drop
-        });
-        let start = std::time::Instant::now();
-        drop(guard);
-        assert!(start.elapsed() < STOP_LIMIT * 3 / 2);
-    }
 
     #[test]
     fn silent_sound_source_is_reported() {
@@ -664,6 +574,40 @@ mod tests {
         stop(&pipeline);
         assert_eq!(state, gst::State::Null);
         assert!(queue.parent().is_none());
+    }
+
+    /// Guards: concurrency: a mixer with an input nothing feeds refuses a seek.
+    #[test]
+    fn unfed_sound_leaves_before_preroll() {
+        init().unwrap();
+        let path = std::env::temp_dir().join(format!("nd-unfed-{}.mkv", std::process::id()));
+        crate::pipeline::write_test_media(&format!(
+            "videotestsrc num-buffers=10 ! video/x-raw,width=64,height=48 ! matroskamux \
+             ! filesink location={}",
+            quoted(&path)
+        ));
+        let pipeline = gst::parse::launch(&format!(
+            "filesrc location={} ! decodebin name={FILE_DECODER_NAME} \
+             {FILE_DECODER_NAME}. ! queue ! fakesink \
+             audiotestsrc is-live=true ! audiomixer name={FILE_MIXER_NAME} ! fakesink \
+             queue name={FILE_AUDIO_QUEUE_NAME} ! audioconvert ! {FILE_MIXER_NAME}.",
+            quoted(&path)
+        ))
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let _guard = PipelineGuard::new(pipeline.clone());
+        finish_file_sources(&pipeline);
+        let queue = pipeline.by_name(FILE_AUDIO_QUEUE_NAME).unwrap();
+        let (ready, known) = std::sync::mpsc::channel();
+        pipeline
+            .by_name(FILE_DECODER_NAME)
+            .unwrap()
+            .connect_no_more_pads(move |_| ready.send(queue.parent().is_none()).unwrap());
+        pipeline.set_state(gst::State::Paused).unwrap();
+        let gone = known.recv_timeout(std::time::Duration::from_secs(20));
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(gone, Ok(true));
     }
 
     #[tokio::test]

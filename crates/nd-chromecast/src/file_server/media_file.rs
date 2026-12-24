@@ -77,12 +77,11 @@ impl MediaFile {
     /// the picture copied: a Chromecast decodes its H.264 but cannot open
     /// the container. Blocking: it reads the file's index.
     pub fn plan_remux(&mut self) {
-        self.remux = (!self.native
-            && self.kind == MediaKind::Video
-            && matches!(extension(&self.path).as_str(), "mkv" | "mk3d"))
-        .then(|| nd_core::remux::RemuxPlan::new(&self.path, self.tracks.audio))
-        .flatten()
-        .map(Arc::new);
+        self.remux =
+            (!self.native && self.kind == MediaKind::Video && extension(&self.path) == "mkv")
+                .then(|| nd_core::remux::RemuxPlan::new(&self.path, self.tracks.audio))
+                .flatten()
+                .map(Arc::new);
     }
 
     fn describe(

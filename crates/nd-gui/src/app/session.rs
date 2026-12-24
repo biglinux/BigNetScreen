@@ -242,9 +242,10 @@ impl AppModel {
         self.starting = false;
         self.state = ServiceState::default();
         self.options.emit(OptionsMsg::VirtualAvailable(false));
+        self.options.emit(OptionsMsg::Sharing(false));
         self.push_devices();
         self.push_session();
-        self.push_media_status();
+        self.media.emit(MediaMsg::Interrupted);
         if *failure == LinkFailure::NotInstalled {
             self.push_discovery(Discovery::NotInstalled);
             self.status = tr!("Sharing service not installed");
@@ -305,7 +306,12 @@ impl AppModel {
 
     pub(super) fn push_media_status(&mut self) {
         if !self.state.media.active {
-            self.media.emit(MediaMsg::Status(None));
+            // The service gives the reason before it clears the playback.
+            self.media.emit(if self.state.status.is(StatusKind::Error) {
+                MediaMsg::Interrupted
+            } else {
+                MediaMsg::Status(None)
+            });
             return;
         }
         self.media
@@ -313,7 +319,7 @@ impl AppModel {
     }
 
     /// The failure to save the preferences is what the banner says.
-    fn settings_unsaved(&self) -> bool {
+    pub(super) fn settings_unsaved(&self) -> bool {
         self.failure
             .as_deref()
             .is_some_and(|failure| failure.starts_with(SAVE_FAILED))

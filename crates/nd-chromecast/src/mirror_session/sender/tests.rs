@@ -64,7 +64,7 @@ fn pump_frame(sender: &mut StreamSender) {
     panic!("the pushed frame never reached the sender");
 }
 
-fn push(frames: &gst_app::AppSrc, index: u64, key: bool) {
+pub(in crate::mirror_session) fn push(frames: &gst_app::AppSrc, index: u64, key: bool) {
     push_at(frames, 33 * index, key);
 }
 
@@ -242,6 +242,24 @@ fn dropped_video_resumes_at_key_frame() {
         "key frame, no reference"
     );
     assert_eq!(rtp[13], window as u8);
+    pipeline.set_state(gst::State::Null).unwrap();
+}
+
+/// The flush of a seek takes the frame that waited for the sender with it.
+#[test]
+fn seek_resumes_at_key_frame() {
+    let (mut sender, frames, _peer, pipeline) = video_sender();
+    for (ms, key) in [(0, true), (33, false)] {
+        push_at(&frames, ms, key);
+        pump_frame(&mut sender);
+    }
+    push_at(&frames, 0, false);
+    pump_frame(&mut sender);
+    assert_eq!((sender.frame_id, sender.frames_dropped), (2, 1));
+    assert!(sender.take_key_frame_request());
+    push_at(&frames, 33, true);
+    pump_frame(&mut sender);
+    assert_eq!(sender.frame_id, 3);
     pipeline.set_state(gst::State::Null).unwrap();
 }
 

@@ -199,16 +199,8 @@ impl Provider for MdnsProvider {
 /// IPv4 first, since most receivers announce nothing else, then routable
 /// IPv6, so a receiver on an IPv6-only network still appears.
 ///
-/// The lowest address of a family is taken, so that a receiver with several
-/// keeps its address from one announcement to the next.
-///
-/// Unspecified, multicast and broadcast addresses name no one device, and
-/// `0.0.0.0` connects to this computer. Link-local addresses are excluded: an
-/// `fe80::…` is only usable together with the interface index, which does not
-/// survive the conversion to `IpAddr`, and connecting without it fails with
-/// `EINVAL`; IPv4's `169.254.0.0/16` likewise. A device announces itself
-/// several times with different address sets, so taking one would make a
-/// working receiver fail after its next announcement.
+/// The lowest of a family, so a receiver keeps its address between
+/// announcements. Never a link-local one: `IpAddr` has no interface index.
 fn best_address(addresses: impl Iterator<Item = IpAddr>) -> Option<IpAddr> {
     // `IpAddr` orders every IPv4 address before IPv6.
     addresses
@@ -271,11 +263,9 @@ impl Drop for SessionReservation<'_> {
 }
 
 impl MdnsSink {
-    /// `None` for an announcement to ignore: one with no usable address, which
-    /// must not replace a working one of the same device in the list, or one
-    /// whose name holds a control character. The name is the receiver's id, and
-    /// an id D-Bus cannot carry would take the whole receiver list with it; any
-    /// other character is kept, as remembered identities are keyed by the id.
+    /// `None` for an announcement without a usable address, or whose name holds
+    /// a control character: the name is the receiver's id, and one D-Bus cannot
+    /// carry would take the whole receiver list with it.
     fn from_service(service: &ResolvedService, kind: SinkKind) -> Option<Self> {
         let fullname = service.get_fullname().to_string();
         if fullname.chars().any(char::is_control) {

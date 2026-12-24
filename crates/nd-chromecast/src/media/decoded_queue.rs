@@ -39,6 +39,9 @@ pub(super) struct DecodedQueue<'a> {
     /// A DLNA television: its own volume is the one the player's volume
     /// control moves and shows, not the level of our stream.
     tv: Option<&'a Renderer>,
+    /// The level and mute the television last told. `None` for one without a
+    /// usable volume: the stream's own level is then moved instead.
+    tv_volume: Option<(f64, bool)>,
     shared: &'a Shared,
     cancelled: watch::Receiver<bool>,
     commands: mpsc::Receiver<MediaCommand>,
@@ -61,11 +64,39 @@ impl<'a> DecodedQueue<'a> {
         Self {
             sink,
             tv,
+            tv_volume: None,
             shared,
             cancelled,
             commands,
             start,
             sought: None,
+        }
+    }
+
+    /// Reads the television's volume before an item, keeping the last one
+    /// known when the answer is lost. `false` once cancelled.
+    async fn read_tv_volume(&mut self) -> bool {
+        let Some(tv) = self.tv else {
+            return true;
+        };
+        tokio::select! {
+            volume = tv.volume() => {
+                self.tv_volume = volume.or(self.tv_volume);
+                true
+            }
+            () = stopped(&mut self.cancelled) => false,
+        }
+    }
+
+    /// Has the television carry out a volume command. `None` when the command
+    /// is another one, or the television has no volume of its own.
+    async fn command_tv(&mut self, command: &MediaCommand) -> Option<Result<()>> {
+        let (tv, known) = (self.tv?, self.tv_volume?);
+        tokio::select! {
+            changed = set_tv_volume(tv, known, command) => Some(changed?.map(|volume| {
+                self.tv_volume = Some(volume);
+            })),
+            () = stopped(&mut self.cancelled) => Some(Ok(())),
         }
     }
 
@@ -107,12 +138,11 @@ impl<'a> DecodedQueue<'a> {
         if !self.start.is_some_and(|initial| initial.paused) {
             return None;
         }
-        let mut tv_volume = match self.tv {
-            Some(tv) => tv.volume().await,
-            None => None,
-        };
+        if !self.read_tv_volume().await {
+            return Some(ItemEnd::Stop);
+        }
         while let Some(mut initial) = self.start.filter(|initial| initial.paused) {
-            let (volume, muted) = tv_volume.unwrap_or((initial.volume, initial.muted));
+            let (volume, muted) = self.tv_volume.unwrap_or((initial.volume, initial.muted));
             let held = PlaybackState {
                 paused: true,
                 seconds: initial.seconds,
@@ -124,7 +154,7 @@ impl<'a> DecodedQueue<'a> {
             };
             self.shared.update(|status| status.playback = held.clone());
             let command = tokio::select! {
-                _ = self.cancelled.changed() => return Some(ItemEnd::Stop),
+                () = stopped(&mut self.cancelled) => return Some(ItemEnd::Stop),
                 command = next_command(&mut self.commands, self.shared) => command,
             };
             let Some(command) = command else {
@@ -133,10 +163,7 @@ impl<'a> DecodedQueue<'a> {
             if queue.edit(&command, self.shared) {
                 return Some(ItemEnd::Next);
             }
-            if let Some(tv) = self.tv
-                && tv_volume.is_some()
-                && let Some(changed) = set_tv_volume(tv, &mut tv_volume, &command).await
-            {
+            if let Some(changed) = self.command_tv(&command).await {
                 self.shared.update(|status| {
                     status.control_error = changed.err().map(|err| err.to_string());
                 });
@@ -153,44 +180,43 @@ impl<'a> DecodedQueue<'a> {
     }
 
     /// The item as the sink captures it, at the frame the television shows it
-    /// in.
+    /// in. `None` once stopped.
     async fn source(
-        &self,
+        &mut self,
         file: &MediaItem,
         control: &FilePlaybackControl,
-        tv_volume: bool,
-    ) -> CaptureSource {
-        let frame = {
-            let source = file.source();
-            let height = self.start.map_or(0, |start| start.height);
-            tokio::task::spawn_blocking(move || nd_core::media::tv_frame(&source, height))
-                .await
-                .ok()
-                .flatten()
-                .unwrap_or((1920, 1080))
+    ) -> Option<CaptureSource> {
+        let source = file.source();
+        let height = self.start.map_or(0, |start| start.height);
+        let reading =
+            tokio::task::spawn_blocking(move || nd_core::media::tv_frame(&source, height));
+        let frame = tokio::select! {
+            frame = reading => frame.ok().flatten().unwrap_or((1920, 1080)),
+            () = stopped(&mut self.cancelled) => return None,
         };
-        CaptureSource::media_file(
+        Some(CaptureSource::media_file(
             MediaPlayback {
                 source: file.source(),
                 kind: file.kind(),
                 title: file.title(),
                 control: Some(control.clone()),
-                start: stream_start(self.start, tv_volume),
+                start: stream_start(self.start, self.tv_volume.is_some()),
                 tracks: file.tracks(),
             },
             frame,
-        )
+        ))
     }
 
     /// Streams one item until it ends, is skipped, sought or cancelled. The
     /// sink's session is always waited for, so its cleanup completes.
     async fn play_item(&mut self, file: &MediaItem, queue: &mut Queue) -> Result<ItemEnd> {
         let control = FilePlaybackControl::with_subtitle_style(file.tracks().subtitle_style);
-        let tv_volume = match self.tv {
-            Some(tv) => tv.volume().await,
-            None => None,
+        if !self.read_tv_volume().await {
+            return Ok(ItemEnd::Stop);
+        }
+        let Some(source) = self.source(file, &control).await else {
+            return Ok(ItemEnd::Stop);
         };
-        let source = self.source(file, &control, tv_volume.is_some()).await;
         let sink = self.sink.clone();
         let playing = sink.start_stream(source);
         tokio::pin!(playing);
@@ -198,7 +224,6 @@ impl<'a> DecodedQueue<'a> {
             control,
             photo: file.kind() == MediaKind::Photo,
             photo_started: None,
-            tv_volume,
             polls: 0,
             started_at: self.start.map_or(0.0, |start| start.seconds),
             shown: false,
@@ -211,13 +236,13 @@ impl<'a> DecodedQueue<'a> {
                 result = &mut playing => {
                     return item.finished(result, file, queue);
                 }
-                _ = self.cancelled.changed() => break ItemEnd::Stop,
+                () = stopped(&mut self.cancelled) => break ItemEnd::Stop,
                 command = next_command(&mut self.commands, self.shared) => {
                     let Some(command) = command else { break ItemEnd::Stop };
                     if queue.edit(&command, self.shared) {
                         break ItemEnd::Next;
                     }
-                    if let Some(restart) = self.command(&command, &mut item).await {
+                    if let Some(restart) = self.command(&command, &item).await {
                         self.start = Some(restart);
                         self.sought = Some(item.control.state().duration);
                         break ItemEnd::Restart;
@@ -225,8 +250,8 @@ impl<'a> DecodedQueue<'a> {
                 }
                 _ = poll.tick() => {
                     let shown = tokio::select! {
-                        shown = item.poll(self.tv, self.shared) => shown,
-                        _ = self.cancelled.changed() => break ItemEnd::Stop,
+                        shown = item.poll(self.tv, &mut self.tv_volume, self.shared) => shown,
+                        () = stopped(&mut self.cancelled) => break ItemEnd::Stop,
                     };
                     if shown {
                         queue.advance();
@@ -243,16 +268,14 @@ impl<'a> DecodedQueue<'a> {
     /// Carries out a player command on a playing item. `Some` is the start
     /// to restart the item from, for a seek.
     async fn command(
-        &self,
+        &mut self,
         command: &MediaCommand,
-        item: &mut ItemPlayback,
+        item: &ItemPlayback,
     ) -> Option<PlaybackStart> {
         if matches!(command, MediaCommand::Remove(_)) {
             return None;
         }
-        if let Some(tv) = self.tv
-            && let Some(changed) = set_tv_volume(tv, &mut item.tv_volume, command).await
-        {
+        if let Some(changed) = self.command_tv(command).await {
             self.shared
                 .update(|status| status.control_error = changed.err().map(|err| err.to_string()));
             return None;
@@ -286,8 +309,6 @@ struct ItemPlayback {
     photo: bool,
     /// When a photo first showed; it stays [`PHOTO_SECONDS`].
     photo_started: Option<tokio::time::Instant>,
-    /// The television's own volume and mute, when there is one.
-    tv_volume: Option<(f64, bool)>,
     polls: u32,
     /// Where in the file it started, in seconds.
     started_at: f64,
@@ -318,15 +339,23 @@ impl ItemPlayback {
 
     /// Publishes the playback state. True when a photo has been shown long
     /// enough to move on.
-    async fn poll(&mut self, tv: Option<&Renderer>, shared: &Shared) -> bool {
+    async fn poll(
+        &mut self,
+        tv: Option<&Renderer>,
+        tv_volume: &mut Option<(f64, bool)>,
+        shared: &Shared,
+    ) -> bool {
         let mut playback = self.control.state();
         self.shown |= playback.seconds > self.started_at;
-        // Read back every few seconds: the remote moves it too.
+        // Read back every few seconds: the remote moves it too. One that gave
+        // none before the item has the stream's level moved until the next.
         self.polls += 1;
-        if let Some(tv) = tv.filter(|_| self.polls.is_multiple_of(12)) {
-            self.tv_volume = tv.volume().await.or(self.tv_volume);
+        if let (Some(tv), Some(known)) = (tv, tv_volume.as_mut())
+            && self.polls.is_multiple_of(12)
+        {
+            *known = tv.volume().await.unwrap_or(*known);
         }
-        if let Some((volume, muted)) = self.tv_volume {
+        if let Some((volume, muted)) = *tv_volume {
             playback.volume = Some(volume);
             playback.muted = Some(muted);
         }
@@ -381,14 +410,18 @@ fn command_held(command: &MediaCommand, held: &PlaybackState, initial: &mut Play
     }
 }
 
-/// Sets the television's volume or mute, keeping what it took in `known`.
-/// `None` when the command is not one of those.
+/// Waits until the session is cancelled, or nobody can cancel it any more.
+async fn stopped(cancelled: &mut watch::Receiver<bool>) {
+    let _ = cancelled.wait_for(|cancelled| *cancelled).await;
+}
+
+/// Sets the television's volume or mute, `known` until now, and gives what it
+/// took. `None` when the command is not one of those.
 async fn set_tv_volume(
     tv: &Renderer,
-    known: &mut Option<(f64, bool)>,
+    (level, muted): (f64, bool),
     command: &MediaCommand,
-) -> Option<Result<()>> {
-    let (level, muted) = known.unwrap_or((1.0, false));
+) -> Option<Result<(f64, bool)>> {
     let changed = match *command {
         MediaCommand::SetVolume(level) if level.is_finite() && (0.0..=1.0).contains(&level) => {
             tv.set_volume(level).await.map(|()| (level, muted))
@@ -396,7 +429,7 @@ async fn set_tv_volume(
         MediaCommand::SetMute(muted) => tv.set_mute(muted).await.map(|()| (level, muted)),
         _ => return None,
     };
-    Some(changed.map(|volume| *known = Some(volume)))
+    Some(changed)
 }
 
 /// The start the stream itself plays from. A television with a volume of
@@ -625,6 +658,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stop_leaves_a_silent_address() {
+        nd_core::pipeline::init().unwrap();
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/film.mp4", silent.local_addr().unwrap());
+        let film = MediaItem::url(address, "video/mp4".into(), "film".into(), false).unwrap();
+        let sink = RecordingSink::new();
+        let session = MediaSession::start_mirroring(sink.clone(), vec![film], None).unwrap();
+        let reading = tokio::time::timeout(Duration::from_secs(10), silent.accept()).await;
+        let _unanswered = reading.expect("the film is looked at").unwrap();
+        session.stop();
+        tokio::time::timeout(Duration::from_secs(2), finished(&session))
+            .await
+            .expect("Stop does not wait for the address");
+        assert!(sink.started.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn held_item_moves_the_sets_volume() {
         nd_core::pipeline::init().unwrap();
         let tv = Television::start(|action, _| {
@@ -662,16 +712,122 @@ mod tests {
         finished(&session).await;
     }
 
+    fn playing(volume: f64, muted: bool) -> PlaybackStart {
+        PlaybackStart {
+            seconds: 0.0,
+            paused: false,
+            volume,
+            muted,
+            height: 0,
+        }
+    }
+
+    /// The first volume read of an item is lost; the set answers after it.
+    #[tokio::test]
+    async fn lost_volume_answer_keeps_the_level() {
+        nd_core::pipeline::init().unwrap();
+        let mut reads = 0;
+        let tv = Television::start(move |action, _| {
+            reads += u32::from(action == "GetVolume");
+            match action {
+                "GetVolume" if reads == 2 => Answer::Silence,
+                "GetVolume" => Answer::Of("<CurrentVolume>40</CurrentVolume>".into()),
+                "GetMute" => Answer::Of("<CurrentMute>1</CurrentMute>".into()),
+                _ => Answer::Of(String::new()),
+            }
+        })
+        .await;
+        let sink = RecordingSink::new();
+        let files = vec![fixture("a.mkv"), fixture("b.mkv")];
+        let start = Some(playing(1.0, false));
+        let session =
+            MediaSession::start_upnp(sink.clone(), tv.renderer.clone(), files, 0, start).unwrap();
+        published(&session, |status| status.playback.volume == Some(0.4)).await;
+        session.command(MediaCommand::Next).unwrap();
+        published(&session, |_| sink.initial.lock().unwrap().len() == 2).await;
+        session.stop();
+        finished(&session).await;
+        let full = Some(playing(1.0, false));
+        assert_eq!(*sink.initial.lock().unwrap(), [full, full]);
+    }
+
+    #[tokio::test]
+    async fn volume_moves_the_stream_instead() {
+        nd_core::pipeline::init().unwrap();
+        let tv = Television::start(|_, _| Answer::Refusal).await;
+        let renderer = Renderer::new(&tv.renderer).unwrap();
+        let shared = Shared::default();
+        let (_commands, incoming) = mpsc::channel(1);
+        let (_cancel, cancelled) = watch::channel(false);
+        let sink = RecordingSink::new();
+        let mut queue =
+            DecodedQueue::new(sink, Some(&renderer), &shared, cancelled, incoming, None);
+        assert!(queue.read_tv_volume().await);
+        assert!(
+            queue
+                .command_tv(&MediaCommand::SetVolume(0.3))
+                .await
+                .is_none()
+        );
+        assert!(tv.asked("SetVolume").is_empty());
+    }
+
+    /// A television that takes a request and never answers it.
+    #[tokio::test]
+    async fn stop_interrupts_a_volume_request() {
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = silent.local_addr().unwrap();
+        let service = |name: &str| nd_core::sink::UpnpService {
+            control_url: format!("http://{address}/{name}"),
+            service_type: format!("urn:schemas-upnp-org:service:{name}:1"),
+            description_url: None,
+        };
+        let renderer = Renderer::new(&nd_core::sink::UpnpRenderer {
+            address: address.ip(),
+            av_transport: service("AVTransport"),
+            rendering_control: Some(service("RenderingControl")),
+            connection_manager: None,
+        })
+        .unwrap();
+        let shared = Shared::default();
+        for paused in [false, true] {
+            let (_commands, incoming) = mpsc::channel(1);
+            let (cancel, cancelled) = watch::channel(false);
+            let start = PlaybackStart {
+                paused,
+                ..playing(1.0, false)
+            };
+            let sink = RecordingSink::new();
+            let queue = DecodedQueue::new(
+                sink.clone(),
+                Some(&renderer),
+                &shared,
+                cancelled,
+                incoming,
+                Some(start),
+            );
+            let stopping = async {
+                let request = silent.accept().await.unwrap();
+                cancel.send(true).unwrap();
+                request
+            };
+            let ended = tokio::time::timeout(Duration::from_secs(2), async {
+                tokio::join!(queue.play(vec![fixture("a.mkv")]), stopping).0
+            });
+            assert!(matches!(ended.await, Ok(Ok(()))), "held paused: {paused}");
+            assert!(sink.started.lock().unwrap().is_empty());
+        }
+    }
+
     #[tokio::test]
     async fn seek_restarts_unless_timeline_runs_on() {
         nd_core::pipeline::init().unwrap();
         let control = FilePlaybackControl::default();
         let _film = playing_film(&control);
-        let mut item = ItemPlayback {
+        let item = ItemPlayback {
             control: control.clone(),
             photo: false,
             photo_started: None,
-            tv_volume: None,
             polls: 0,
             started_at: 0.0,
             shown: false,
@@ -679,7 +835,7 @@ mod tests {
         let shared = Shared::default();
         let (_commands, incoming) = mpsc::channel(1);
         let (_cancel, cancelled) = watch::channel(false);
-        let queue = DecodedQueue::new(
+        let mut queue = DecodedQueue::new(
             RecordingSink::new(),
             None,
             &shared,
@@ -688,10 +844,10 @@ mod tests {
             None,
         );
         let seek = MediaCommand::SeekTo(12.0);
-        let restart = queue.command(&seek, &mut item).await;
+        let restart = queue.command(&seek, &item).await;
         assert_eq!(restart.map(|start| start.seconds), Some(12.0));
         control.keep_timeline();
-        assert!(queue.command(&seek, &mut item).await.is_none());
+        assert!(queue.command(&seek, &item).await.is_none());
         assert_eq!(shared.status.lock().unwrap().control_error, None);
         assert!(control.state().seconds >= 12.0, "sought where it plays");
     }

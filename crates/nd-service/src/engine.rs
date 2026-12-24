@@ -203,12 +203,13 @@ impl Handle {
 /// Starts the engine and returns a handle on it.
 pub fn start() -> Handle {
     let (commands, command_rx) = mpsc::channel(32);
-    let (snapshots_tx, snapshots) = watch::channel(Snapshot::initial(settings::current()));
+    let settings = settings::current();
+    let (snapshots_tx, snapshots) = watch::channel(Snapshot::initial(settings.clone()));
     let handle = Handle {
         commands,
         snapshots,
     };
-    tokio::spawn(Engine::new(snapshots_tx).run(command_rx));
+    tokio::spawn(Engine::new(snapshots_tx, settings).run(command_rx));
     handle
 }
 
@@ -263,11 +264,10 @@ struct Engine {
 }
 
 impl Engine {
-    fn new(snapshots: watch::Sender<Snapshot>) -> Self {
+    fn new(snapshots: watch::Sender<Snapshot>, settings: Settings) -> Self {
         // Placeholder: `run` replaces it with the live sender before anything
         // can emit. Kept non-optional so no call site has to unwrap it.
         let (events, _) = mpsc::channel(1);
-        let settings = settings::current();
         let audio_pending = settings.virtual_audio && settings.system_audio;
         Self {
             registry: HashMap::new(),
@@ -410,7 +410,10 @@ impl Engine {
             }
             Command::ReloadSettings(reply) => {
                 let reloaded = match read_settings() {
-                    Ok(new) => self.apply_settings(new).await,
+                    Ok(new) => {
+                        self.apply_settings(new).await;
+                        Ok(())
+                    }
                     Err(err) => Err(err),
                 };
                 let _ = reply.send(reloaded);
@@ -502,14 +505,14 @@ impl Engine {
         if self.settings.auto_discovery == on && self.settings.protocol == new.protocol {
             self.apply_discovery_preference();
         }
-        // A sound card that fails shows in the status; the preference is saved.
-        let _ = self.apply_settings(new).await;
+        self.apply_settings(new).await;
         persisted
     }
 
     /// Takes the preferences this process has just read or saved, acting at once on the ones
-    /// that cannot wait for the next session.
-    async fn apply_settings(&mut self, new: Settings) -> Result<(), String> {
+    /// that cannot wait for the next session. A sound card that fails shows in
+    /// the status: files are sent without it, and a cast that needs it refuses.
+    async fn apply_settings(&mut self, new: Settings) {
         let protocol_changed = new.protocol != self.settings.protocol;
         let discovery_changed = new.auto_discovery != self.settings.auto_discovery;
         let card_changed = (new.virtual_audio && new.system_audio)
@@ -521,11 +524,9 @@ impl Engine {
         if discovery_changed || protocol_changed {
             self.apply_discovery_preference();
         }
-        let result = self.reconcile_audio().await;
-        if let Err(err) = &result {
-            self.status = Status::error(err.clone());
+        if let Err(err) = self.reconcile_audio().await {
+            self.status = Status::error(err);
         }
-        result
     }
 
     fn sound_card_failed(&self) -> bool {

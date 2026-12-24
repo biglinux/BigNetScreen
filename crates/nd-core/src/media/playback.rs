@@ -60,6 +60,12 @@ pub struct FilePlaybackControl {
     /// Whether the end of stream reached each of the pipeline's sinks, by name.
     ended: Arc<Mutex<BTreeMap<String, bool>>>,
     keeps_timeline: Arc<AtomicBool>,
+    /// The pause or resume last asked for, kept when another pipeline takes
+    /// the file over.
+    pause_asked: Arc<AtomicBool>,
+    /// The receiver does not show the file yet, so a pause or resume is only
+    /// noted.
+    awaits_receiver: Arc<AtomicBool>,
     subtitle_style: Arc<crate::subtitles::SubtitleStyle>,
 }
 
@@ -80,6 +86,13 @@ impl FilePlaybackControl {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .set(Some(pipeline));
+    }
+
+    /// Attaches to a `pipeline` the session starts itself: a pause or resume
+    /// waits for [`Self::release_hold`].
+    pub fn attach_held(&self, pipeline: &gst::Pipeline) {
+        self.awaits_receiver.store(true, Ordering::SeqCst);
+        self.attach(pipeline);
     }
 
     /// Whether the file played out, as opposed to a session ended by its
@@ -152,9 +165,9 @@ impl FilePlaybackControl {
         }
     }
 
-    /// Attaches to `pipeline` and, given a start, applies it on a worker
-    /// before a receiver can consume any buffers. `Ok(false)` when `cancel`
-    /// fired first; the pipeline is then stopped.
+    /// [`Self::attach_held`], and, given a start, applies it on a worker before
+    /// a receiver can consume any buffers. `Ok(false)` when `cancel` fired
+    /// first; the pipeline is then stopped.
     ///
     /// # Errors
     ///
@@ -165,7 +178,7 @@ impl FilePlaybackControl {
         start: Option<PlaybackStart>,
         cancel: &mut tokio::sync::watch::Receiver<bool>,
     ) -> crate::Result<bool> {
-        self.attach(pipeline);
+        self.attach_held(pipeline);
         let Some(start) = start else {
             return Ok(true);
         };
@@ -177,7 +190,8 @@ impl FilePlaybackControl {
                 Ok(true)
             }
             _ = cancel.changed() => {
-                let _ = pipeline.set_state(gst::State::Null);
+                // Marked as stopped, or the worker could set it going again.
+                crate::pipeline::stop(pipeline);
                 let _ = prepare.await;
                 Ok(false)
             }
@@ -205,9 +219,7 @@ impl FilePlaybackControl {
             self.command(&MediaCommand::SetMute(start.muted))?;
         }
         if start.seconds > 0.0 {
-            pipeline
-                .set_state(gst::State::Paused)
-                .map_err(|e| crate::NdError::Gst(e.to_string()))?;
+            set_paused(&pipeline, true)?;
             let decoder = pipeline
                 .by_name(crate::pipeline::FILE_DECODER_NAME)
                 .ok_or_else(|| crate::NdError::Gst("media decoder is missing".into()))?;
@@ -245,7 +257,11 @@ impl FilePlaybackControl {
             return PlaybackState::default();
         }
         PlaybackState {
-            paused: pipeline.current_state() == gst::State::Paused,
+            paused: if self.awaits_receiver.load(Ordering::SeqCst) {
+                self.pause_asked.load(Ordering::SeqCst)
+            } else {
+                pipeline.current_state() == gst::State::Paused
+            },
             seconds: played_position(&pipeline)
                 .or_else(|| decoder.query_position::<gst::ClockTime>())
                 .map(|v| v.seconds_f64())
@@ -279,8 +295,12 @@ impl FilePlaybackControl {
             .ok_or_else(|| crate::NdError::Gst("media pipeline is not ready".into()))?;
         let state = self.state();
         match command {
-            MediaCommand::TogglePause if state.can_pause => set_paused(&pipeline, !state.paused),
-            MediaCommand::SetPaused(paused) if state.can_pause => set_paused(&pipeline, *paused),
+            MediaCommand::TogglePause if state.can_pause => {
+                self.ask_paused(&pipeline, !state.paused)
+            }
+            MediaCommand::SetPaused(paused) if state.can_pause => {
+                self.ask_paused(&pipeline, *paused)
+            }
             MediaCommand::SeekRelative(offset) if state.can_seek => seek(
                 &pipeline,
                 seek_target(state.seconds, *offset, state.duration),
@@ -314,6 +334,35 @@ impl FilePlaybackControl {
             )),
         }
     }
+
+    fn ask_paused(&self, pipeline: &gst::Pipeline, paused: bool) -> crate::Result<()> {
+        // Asked first, held next, and the other way round in `release_hold`:
+        // one of the two applies it.
+        self.pause_asked.store(paused, Ordering::SeqCst);
+        if self.awaits_receiver.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        set_paused(pipeline, paused)
+    }
+
+    /// Says that the receiver shows the file, and pauses it if that was asked
+    /// for meanwhile.
+    ///
+    /// # Errors
+    ///
+    /// The pipeline is gone or refuses to pause.
+    pub async fn release_hold(&self) -> crate::Result<()> {
+        self.awaits_receiver.store(false, Ordering::SeqCst);
+        if !self.pause_asked.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let pipeline = self
+            .pipeline()
+            .ok_or_else(|| crate::NdError::Gst("media pipeline is not ready".into()))?;
+        tokio::task::spawn_blocking(move || set_paused(&pipeline, true))
+            .await
+            .map_err(|err| crate::NdError::Gst(err.to_string()))?
+    }
 }
 
 fn can_seek(decoder: &gst::Element) -> bool {
@@ -327,10 +376,7 @@ fn set_paused(pipeline: &gst::Pipeline, paused: bool) -> crate::Result<()> {
     } else {
         gst::State::Playing
     };
-    pipeline
-        .set_state(state)
-        .map(|_| ())
-        .map_err(|err| crate::NdError::Gst(err.to_string()))
+    crate::pipeline::change_state(pipeline, state)
 }
 
 /// Draws the subtitle text of `pipeline` in `style`. The subtitle overlay
@@ -448,6 +494,14 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
     use std::time::{Duration, Instant};
 
+    const LATE_START: PlaybackStart = PlaybackStart {
+        seconds: 7.0,
+        paused: false,
+        volume: 1.0,
+        muted: false,
+        height: 0,
+    };
+
     /// Waits up to four seconds for both counters to advance by `frames`,
     /// failing on a pipeline error or a stall.
     fn wait_for_both_tracks(
@@ -505,6 +559,92 @@ mod tests {
             .collect()
     }
 
+    /// Guards: concurrency: freed while it runs, a pipeline takes the process
+    /// with it.
+    #[test]
+    fn late_pause_leaves_the_film_stopped() {
+        pipeline::init().unwrap();
+        let film = gst::parse::launch(&format!(
+            "videotestsrc is-live=true name={} ! fakesink",
+            pipeline::FILE_DECODER_NAME
+        ))
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let control = FilePlaybackControl::default();
+        control.attach(&film);
+        film.set_state(gst::State::Playing).unwrap();
+        film.state(gst::ClockTime::from_seconds(5)).0.unwrap();
+        let (stops, stopping) = std::sync::mpsc::channel();
+        film.bus().unwrap().set_sync_handler(move |_, message| {
+            // The pipeline holds its state lock here, so the pause waits for it.
+            if let gst::MessageView::StateChanged(change) = message.view()
+                && change.old() == gst::State::Playing
+                && stops.send(()).is_ok()
+            {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            gst::BusSyncReply::Drop
+        });
+        let paused = std::thread::scope(|scope| {
+            scope.spawn(|| pipeline::stop(&film));
+            stopping.recv().unwrap();
+            control.command(&MediaCommand::SetPaused(true))
+        });
+        let (_, state, _) = film.state(gst::ClockTime::ZERO);
+        // Before the check: a pipeline freed running ends the test run.
+        let _ = film.set_state(gst::State::Null);
+        assert_eq!(state, gst::State::Null);
+        assert!(paused.is_err());
+    }
+
+    /// Stop pressed before the film is prepared, its address silent.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn early_stop_ends_the_preparation() {
+        pipeline::init().unwrap();
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let film = VideoSource::Media {
+            source: MediaSource::Url(format!("http://{}/film", silent.local_addr().unwrap())),
+            kind: MediaKind::Video,
+            title: "film".into(),
+            subtitle: None,
+        };
+        let description = format!("{} ! fakesink", film.description());
+        let guard = PipelineGuard::new(pipeline::build_pipeline(&description, 0).unwrap().0);
+        let (stop, mut cancelled) = tokio::sync::watch::channel(false);
+        stop.send(true).unwrap();
+        let control = FilePlaybackControl::default();
+        let preparing =
+            control.attach_and_prepare(guard.pipeline(), Some(LATE_START), &mut cancelled);
+        let ended = tokio::time::timeout(Duration::from_secs(5), preparing).await;
+        assert!(matches!(ended, Ok(Ok(false))), "{ended:?}");
+    }
+
+    /// Mirroring falls back to HTTP, and Miracast tries the next encoder.
+    #[tokio::test]
+    async fn early_pause_follows_the_file() {
+        pipeline::init().unwrap();
+        let film = || {
+            let film = gst::parse::launch(&format!(
+                "videotestsrc is-live=true name={} ! fakesink",
+                pipeline::FILE_DECODER_NAME
+            ));
+            let film = film.unwrap().downcast::<gst::Pipeline>().unwrap();
+            film.set_state(gst::State::Playing).unwrap();
+            film.state(gst::ClockTime::from_seconds(5)).0.unwrap();
+            PipelineGuard::new(film)
+        };
+        let (first, second) = (film(), film());
+        let control = FilePlaybackControl::default();
+        control.attach_held(first.pipeline());
+        control.command(&MediaCommand::SetPaused(true)).unwrap();
+        control.attach_held(second.pipeline());
+        assert_eq!(second.pipeline().current_state(), gst::State::Playing);
+        control.release_hold().await.unwrap();
+        settled(second.pipeline());
+        assert_eq!(second.pipeline().current_state(), gst::State::Paused);
+    }
+
     #[test]
     fn unseekable_stream_ignores_the_start() {
         pipeline::init().unwrap();
@@ -522,15 +662,7 @@ mod tests {
             control.command(&MediaCommand::TogglePause).is_err(),
             "nothing plays yet"
         );
-        control
-            .prepare(PlaybackStart {
-                seconds: 7.0,
-                paused: false,
-                volume: 1.0,
-                muted: false,
-                height: 0,
-            })
-            .unwrap();
+        control.prepare(LATE_START).unwrap();
         settled(&pipeline);
         assert!(control.state().can_pause);
         assert!(control.command(&MediaCommand::SeekTo(1.0)).is_err());

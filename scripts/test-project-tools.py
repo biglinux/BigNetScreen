@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Fast, isolated regression tests for the translation/release helpers."""
+
 import contextlib
 import importlib.util
 import io
@@ -21,11 +22,20 @@ class TranslationExtraction(unittest.TestCase):
         self.root = Path(self.temp.name)
         (self.root / "po").mkdir()
         (self.root / "src").mkdir()
-        (self.root / "Cargo.toml").write_text('[workspace.package]\nversion = "0.1.4"\n')
+        (self.root / "Cargo.toml").write_text(
+            '[workspace.package]\nversion = "0.1.4"\n'
+        )
         (self.root / "po/POTFILES.in").write_text("src/main.rs\n")
-        (self.root / "src/main.rs").write_text('tr!("Open"); tr!("Open"); tr_n!("{} file", "{} files", count);\n')
+        (self.root / "src/main.rs").write_text(
+            'tr!("Open"); tr!("Open"); tr_n!("{} file", "{} files", count);\n'
+        )
         self.output = self.root / "po/bignetscreen.pot"
-        self.patchers = [patch.object(extract, "ROOT", self.root), patch.object(extract, "POTFILES", self.root / "po/POTFILES.in"), patch.object(extract, "OUTPUT", self.output), patch.dict(os.environ, {}, clear=True)]
+        self.patchers = [
+            patch.object(extract, "ROOT", self.root),
+            patch.object(extract, "POTFILES", self.root / "po/POTFILES.in"),
+            patch.object(extract, "OUTPUT", self.output),
+            patch.dict(os.environ, {}, clear=True),
+        ]
         for patcher in self.patchers:
             patcher.start()
         self.addCleanup(self.temp.cleanup)
@@ -39,7 +49,7 @@ class TranslationExtraction(unittest.TestCase):
             self.assertEqual(extract.main(), 0)
         self.assertEqual(first, self.output.read_bytes())
         self.assertEqual(first.count(b'msgid "Open"'), 1)
-        self.assertIn(b'Project-Id-Version: bignetscreen 0.1.4', first)
+        self.assertIn(b"Project-Id-Version: bignetscreen 0.1.4", first)
         self.assertIn(b'msgid_plural "{} files"', first)
 
     def test_explicit_epoch_is_utc_and_reproducible(self):
@@ -48,7 +58,10 @@ class TranslationExtraction(unittest.TestCase):
 
     def test_invalid_epoch_is_rejected(self):
         for epoch in ("-1", "not-a-timestamp", "9" * 60):
-            with patch.dict(os.environ, {"SOURCE_DATE_EPOCH": epoch}), self.assertRaises(ValueError):
+            with (
+                patch.dict(os.environ, {"SOURCE_DATE_EPOCH": epoch}),
+                self.assertRaises(ValueError),
+            ):
                 extract._timestamp()
 
     def test_missing_source_keeps_template(self):

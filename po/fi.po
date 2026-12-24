@@ -724,6 +724,10 @@ msgid_plural "Select up to {} files at a time."
 msgstr[0] "Valitse enintään {} tiedosto kerrallaan."
 msgstr[1] "Valitse enintään {} tiedostoa kerrallaan."
 
+#: crates/nd-gui/src/app/mod.rs
+msgid "Send the picture to your TV or projector"
+msgstr "Lähetä kuva televisioon tai projektoriin"
+
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Sending files…"
 msgstr "Lähetetään tiedostoja…"

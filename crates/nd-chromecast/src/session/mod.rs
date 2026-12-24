@@ -318,7 +318,7 @@ async fn serve_receiver(
 
     let followed = tokio::select! {
         result = serve => result.map(|()| Some(Held::Ours)),
-        followed = follow_stream(channel, app, &mut stream.events, &mut media, drain, &started_at) => {
+        followed = follow_stream(channel, app, &mut stream.events, stream.control.as_ref(), &mut media, drain, &started_at) => {
             followed
         }
         () = first_client_missing(&started_at) => Err(NdError::Protocol(format!(
@@ -352,12 +352,16 @@ async fn first_client_missing(started: &OnceLock<Instant>) {
     }
 }
 
+/// How often a stream said to play is checked for having been fetched.
+const FETCH_POLL_INTERVAL: Duration = Duration::from_millis(50);
+
 /// Follows the receiver and the pipeline until one of them ends the session.
 /// `None` when a file was sent to its end, which the receiver still plays out.
 async fn follow_stream(
     channel: &CastChannel,
     app: &LaunchedApp,
     events: &mut pipeline::PipelineEvents,
+    mut control: Option<&FilePlaybackControl>,
     media: &mut LoadedStream,
     mut drain: Option<&mut BufferDrain>,
     started: &OnceLock<Instant>,
@@ -374,8 +378,14 @@ async fn follow_stream(
                 return ended.map(|()| drain.is_some().then_some(Held::Ours));
             }
             event = channel.next_event() => {
+                media.plays |= event.as_ref().and_then(player_state) == Some("PLAYING");
                 if let Some(outcome) = receiver_event(event, app, media, drain.as_deref_mut()) {
                     return outcome.map(Some);
+                }
+            }
+            () = tokio::time::sleep(FETCH_POLL_INTERVAL), if media.plays && control.is_some() => {
+                if started.get().is_some() && let Some(control) = control.take() {
+                    control.release_hold().await?;
                 }
             }
             _ = probe.tick(), if drain.is_some() => {
@@ -410,6 +420,8 @@ struct LoadedStream {
     /// Not every receiver names it in its answer to a live LOAD: it is then
     /// taken from the first status that names the URL.
     session_id: Option<i64>,
+    /// It has said that it plays, even before it fetched the stream.
+    plays: bool,
 }
 
 impl LoadedStream {
@@ -423,6 +435,7 @@ impl LoadedStream {
             session_id: loaded
                 .pointer("/status/0/mediaSessionId")
                 .and_then(Value::as_i64),
+            plays: loaded.pointer("/status/0/playerState") == Some(&"PLAYING".into()),
         }))
     }
 
@@ -486,13 +499,7 @@ async fn play_out(
             if event.closes(app) {
                 return Some(Held::Ours);
             }
-            let idle = event.namespace == NS_MEDIA
-                && event
-                    .payload
-                    .pointer("/status/0/playerState")
-                    .and_then(Value::as_str)
-                    == Some("IDLE");
-            if idle {
+            if player_state(&event) == Some("IDLE") {
                 break;
             }
         }
@@ -504,6 +511,12 @@ async fn play_out(
             tracing::debug!("the receiver did not say it had finished the file");
             None
         })
+}
+
+/// What the receiver says its player is doing.
+fn player_state(event: &CastEvent) -> Option<&str> {
+    let state = event.payload.pointer("/status/0/playerState")?;
+    (event.namespace == NS_MEDIA).then(|| state.as_str())?
 }
 
 /// What a message from the receiver means for the session: `Some` ends it.
@@ -541,12 +554,13 @@ fn receiver_event(
 ///
 /// The Default Media Receiver does not close the connection when it cannot
 /// play something: it answers `LOAD_FAILED`, or reports the stream it dropped
-/// ([`LoadedStream::dropped`]). Without interpreting that, the app would say
+/// ([`LoadedStream::dropped`]). An `INVALID_REQUEST` here is a late answer to
+/// another command: the LOAD waits for its own. Without interpreting that, the app would say
 /// "streaming" to a TV sitting on its home screen.
 fn media_error(event: &CastEvent) -> Option<String> {
     let kind = event.payload.get("type").and_then(Value::as_str)?;
     match kind {
-        "LOAD_FAILED" | "LOAD_CANCELLED" | "INVALID_REQUEST" | "ERROR" => {
+        "LOAD_FAILED" | "LOAD_CANCELLED" | "ERROR" => {
             let detail = event
                 .payload
                 .get("reason")

@@ -33,6 +33,9 @@ const STATS_INTERVAL: Duration = Duration::from_secs(5);
 /// How often a track at its end looks for a seek back, and serves repairs of
 /// its last frames, while another track plays on.
 const ENDED_INTERVAL: Duration = Duration::from_millis(100);
+/// How much longer than its playout delay a receiver is given to acknowledge
+/// the last frames of a track.
+const LAST_ACK_TIMEOUT: Duration = Duration::from_secs(1);
 /// NACK entries taken from the inbox per turn.
 const MAX_NACKS_PER_TURN: usize = 256;
 
@@ -50,7 +53,7 @@ pub(super) struct SessionSignals {
     pub(super) picture_shown: watch::Sender<bool>,
     /// The session's outcome; the first thread to finish or fail sets it.
     outcome: Arc<Mutex<Option<oneshot::Sender<Result<()>>>>>,
-    /// Tracks not at their end; the last to reach it reports success.
+    /// Tracks not played out; the last to be reports success.
     running: Arc<AtomicUsize>,
 }
 
@@ -75,7 +78,7 @@ impl SessionSignals {
         self.finish(Err(err));
     }
 
-    fn track_ended(&self) {
+    fn track_played_out(&self) {
         if self.running.fetch_sub(1, Ordering::AcqRel) == 1 {
             self.finish(Ok(()));
         }
@@ -271,8 +274,9 @@ pub(super) struct Worker {
     nacks: Receiver<NackBatch>,
     signals: SessionSignals,
     video: Option<VideoControl>,
-    /// The stream is at its end, which a seek back undoes.
-    ended: bool,
+    /// When the stream reached its end, which a seek back undoes.
+    ended: Option<Instant>,
+    played_out: bool,
     nacks_seen: u64,
     packets_resent: u64,
     /// Requested packets not resent: sent too recently for the request.
@@ -297,7 +301,8 @@ impl Worker {
             nacks,
             signals,
             video,
-            ended: false,
+            ended: None,
+            played_out: false,
             nacks_seen: 0,
             packets_resent: 0,
             nacks_stale: 0,
@@ -308,15 +313,15 @@ impl Worker {
     }
 
     /// Streams until the session stops or something fails; a failure becomes
-    /// the session's outcome, and so does the end of the last track. A track
-    /// that ends before another waits for a seek back.
+    /// the session's outcome, and so does the last track once played out. One
+    /// that is before another waits for a seek back.
     pub(super) fn run(mut self) {
         while !self.signals.stop.load(Ordering::Acquire) {
             // Also while waiting for samples or ACKs, and before the first RTP
             // packet, as Open Screen's sender does.
             self.sender.send_report_if_due();
             self.sender.probe_stalled_receiver();
-            if !self.ended
+            if self.ended.is_none()
                 && self.sender.frame_id == 0
                 && self.started.elapsed() > FIRST_FRAME_TIMEOUT
             {
@@ -343,7 +348,7 @@ impl Worker {
                     return;
                 }
             }
-            if self.ended {
+            if self.ended.is_some() {
                 std::thread::sleep(ENDED_INTERVAL);
                 continue;
             }
@@ -355,15 +360,27 @@ impl Worker {
     }
 
     fn set_ended(&mut self, ended: bool) {
-        match (self.ended, ended) {
-            (false, true) => self.signals.track_ended(),
-            (true, false) => {
-                self.signals.track_resumed();
+        if !ended {
+            if self.ended.take().is_some() {
                 self.started = Instant::now();
             }
-            _ => {}
+            if std::mem::take(&mut self.played_out) {
+                self.signals.track_resumed();
+            }
+            return;
         }
-        self.ended = ended;
+        let since = self.ended.get_or_insert_with(Instant::now).elapsed();
+        if !self.played_out && self.receiver_played_out(since) {
+            self.played_out = true;
+            self.signals.track_played_out();
+        }
+    }
+
+    /// Whether the receiver has shown the last frame, `since` the end of the
+    /// stream: it holds each one for the playout delay.
+    fn receiver_played_out(&self, since: Duration) -> bool {
+        let delay = self.sender.playout_delay();
+        since >= delay && (self.sender.unacked_frames() == 0 || since >= delay + LAST_ACK_TIMEOUT)
     }
 
     /// Takes the NACKs that arrived and resends one burst of repairs, queued
@@ -441,7 +458,7 @@ impl Worker {
 
 #[cfg(test)]
 mod tests {
-    use super::super::sender::tests::track_sender;
+    use super::super::sender::tests::{push, track_sender};
     use super::*;
 
     /// A film may bring one track to its end with nothing in it.
@@ -460,11 +477,56 @@ mod tests {
         let thread = std::thread::spawn(move || worker.run());
         std::thread::sleep(known * 2);
         assert!(finished.try_recv().is_err(), "the other track plays on");
-        signals.track_ended();
+        signals.track_played_out();
         assert!(matches!(finished.try_recv(), Ok(Ok(()))));
         signals.stop.store(true, Ordering::Release);
         thread.join().unwrap();
         pipeline.set_state(gst::State::Null).unwrap();
+    }
+
+    /// The receiver holds the last picture for its delay, and may lack a part.
+    #[test]
+    fn last_picture_is_played_out() {
+        let (sender, _frames, _peer, pipeline) = track_sender(true);
+        let delay = sender.playout_delay();
+        let checkpoint = sender.checkpoint.clone();
+        checkpoint.lock().unwrap().sent(0);
+        let (signals, _finished) = SessionSignals::new(Arc::default(), 1);
+        let (_nacks, inbox) = std::sync::mpsc::sync_channel(1);
+        let worker = Worker::new(sender, inbox, signals, None);
+        assert!(!worker.receiver_played_out(delay), "it lacks the picture");
+        assert!(worker.receiver_played_out(delay + LAST_ACK_TIMEOUT));
+        checkpoint.lock().unwrap().acknowledge(0, None);
+        assert!(!worker.receiver_played_out(delay / 2), "it holds it");
+        assert!(worker.receiver_played_out(delay));
+        pipeline.set_state(gst::State::Null).unwrap();
+    }
+
+    /// The next film would cut the picture the receiver still holds.
+    #[test]
+    fn stream_ends_once_shown() {
+        let (sender, frames, _peer, pipeline) = track_sender(true);
+        let delay = sender.playout_delay();
+        push(&frames, 0, true);
+        frames.end_of_stream().unwrap();
+        let (signals, mut finished) = SessionSignals::new(Arc::default(), 1);
+        let (_nacks, inbox) = std::sync::mpsc::sync_channel(1);
+        let begun = Instant::now();
+        let worker = Worker::new(sender, inbox, signals.clone(), None);
+        let thread = std::thread::spawn(move || worker.run());
+        while finished.try_recv().is_err() && begun.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let ended = begun.elapsed();
+        signals.stop.store(true, Ordering::Release);
+        thread.join().unwrap();
+        pipeline.set_state(gst::State::Null).unwrap();
+        // Nobody acknowledged the picture.
+        let shown = delay + LAST_ACK_TIMEOUT;
+        assert!(
+            ended >= shown && ended < Duration::from_secs(5),
+            "{ended:?}"
+        );
     }
 
     fn long_ago(limit: Duration) -> Instant {

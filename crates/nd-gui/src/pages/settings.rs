@@ -49,8 +49,8 @@ pub enum SettingsMsg {
 pub enum SettingsOutput {
     /// The settings were changed; the root component may need to act on it.
     Changed(Settings),
-    /// Another program changed the file.
-    Refreshed(Settings),
+    /// The file was read again, and whether every change made here is in it.
+    Refreshed(Settings, bool),
     Saved(Result<(), String>),
 }
 
@@ -60,7 +60,7 @@ impl Component for SettingsPage {
     type Input = SettingsMsg;
     type Output = SettingsOutput;
     /// The settings as another program may have left them on disk.
-    type CommandOutput = Settings;
+    type CommandOutput = (Settings, bool);
 
     view! {
         gtk::ScrolledWindow {
@@ -217,7 +217,7 @@ impl Component for SettingsPage {
             SettingsMsg::SetDeviceName(name) => self.settings.device_name = name,
             SettingsMsg::SetPort(port) => self.settings.port = port,
             SettingsMsg::Refresh => {
-                sender.spawn_oneshot_command(settings::refresh);
+                sender.spawn_oneshot_command(|| (settings::refresh(), settings::persist().is_ok()));
                 return;
             }
             SettingsMsg::Reset => {
@@ -254,16 +254,19 @@ impl Component for SettingsPage {
     fn update_cmd_with_view(
         &mut self,
         widgets: &mut Self::Widgets,
-        settings: Settings,
+        (settings, saved): Self::CommandOutput,
         sender: ComponentSender<Self>,
         _root: &Self::Root,
     ) {
         // A change made while the file was being read is newer than it.
-        if settings != self.settings && settings == settings::current() {
+        if settings != settings::current() {
+            return;
+        }
+        if settings != self.settings {
             self.settings = settings.clone();
             self.show(widgets);
-            let _ = sender.output(SettingsOutput::Refreshed(settings));
         }
+        let _ = sender.output(SettingsOutput::Refreshed(settings, saved));
     }
 
     fn shutdown(&mut self, _widgets: &mut Self::Widgets, _output: relm4::Sender<Self::Output>) {

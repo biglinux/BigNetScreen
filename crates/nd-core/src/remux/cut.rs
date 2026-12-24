@@ -21,12 +21,14 @@ const MAX_SEGMENT_BYTES: usize = 256 << 20;
 const QUEUE: &str = "max-size-buffers=0 max-size-time=0 max-size-bytes=268435456";
 /// Silence where a track starts late, pauses or ends early: a receiver waits
 /// for sound it does not get. Until [`settle_gap_filler`], only Matroska's
-/// rounding of times to the millisecond is tolerated.
-pub(super) const FILL_GAPS: &str = "audiorate name=gaps tolerance=2000000";
+/// rounding of times to the millisecond is tolerated. Before `audioresample`,
+/// which hides holes of up to 31 ms.
+pub(super) const FILL_GAPS: &str = "audiorate name=gaps tolerance=2000000 ! audioresample";
 /// From an audio track of any format to raw sound.
-pub(super) const DECODE_SOUND: &str = "decodebin name=decoder ! audioconvert ! audioresample";
+pub(super) const DECODE_SOUND: &str = "decodebin name=decoder ! audioconvert";
 /// How far a track's times may stray before samples are added or dropped:
 /// recorders stamp sound some milliseconds off, and each correction clicks.
+/// EBU R37 lets sound be 40 ms early, and ITU-R BT.1359 finds 45 ms noticeable.
 const SOUND_JITTER: u64 = 40_000_000;
 /// How much of the film past a cut's end is read, in nanoseconds: the encoder
 /// gives a frame only once it has the next.
@@ -405,18 +407,9 @@ pub(super) fn settle_gap_filler(gaps: &gst::Element) -> Arc<AtomicBool> {
     started
 }
 
-/// Drops what a track sends before the cut's flushing seek. `opening` gets the
-/// film's first timestamp, known once the demuxer has read the header and sent
-/// a track's first buffer.
-///
-/// The demuxer is let read the header first because a seek it gets before
-/// lands wrong in films whose clusters have size fields of different lengths.
-/// What it sends meanwhile must not reach the AAC encoder, which cannot be
-/// flushed.
-///
-/// `drop_gaps` keeps the demuxer's gap events from a decoder: `vorbisdec`
-/// fails on one that comes before its first sound, and [`FILL_GAPS`] puts
-/// silence there anyway.
+/// Drops what a track sends before the cut's seek, which must wait for the
+/// header; `opening` gets the film's first timestamp. `drop_gaps` is for
+/// `vorbisdec`, which fails on a gap before its first sound.
 pub(super) fn drop_until_flushed(
     pad: &gst::Pad,
     opening: &mpsc::SyncSender<gst::ClockTime>,
@@ -520,10 +513,8 @@ pub(super) fn align_sound_frames(converter: &gst::Element, format: SoundFormat) 
 }
 
 /// Makes the demuxer's segments count from the film's start, so the muxer
-/// stamps the film's timestamps and not ones counted from the seek. They stop
-/// at `to` and start no later than `from`, in nanoseconds: the demuxer holds
-/// them to the film's first timestamp and the length the file states, and the
-/// gap filler puts silence only inside them.
+/// stamps the film's timestamps. They start no later than `from` and stop at
+/// `to`, in nanoseconds: the gap filler puts silence only inside them.
 pub(super) fn keep_film_time(pad: &gst::Pad, from: u64, to: u64) {
     pad.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, move |_, info| {
         let Some(gst::PadProbeData::Event(event)) = &mut info.data else {

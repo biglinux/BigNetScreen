@@ -232,6 +232,7 @@ async fn mirror_capture(
         events,
         &session,
         playback,
+        controls,
         status,
         &mut stopped,
     );

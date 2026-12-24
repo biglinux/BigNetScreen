@@ -140,12 +140,13 @@ fn child<'a>(data: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
 }
 
 /// Whether a track's handler is one of subtitles: `sbtl` (3GPP timed text),
-/// `text` (QuickTime) or `subt` (MPEG-4 Part 30).
+/// `text` (QuickTime), `subt` (MPEG-4 Part 30), `subp` (DVD pictures) or
+/// `clcp` (closed captions), all of which the demuxer counts.
 fn is_subtitle(trak: &[u8]) -> bool {
     child(trak, b"mdia")
         .and_then(|media| child(media, b"hdlr"))
         .and_then(|handler| handler.get(8..12))
-        .is_some_and(|kind| matches!(kind, b"sbtl" | b"text" | b"subt"))
+        .is_some_and(|kind| matches!(kind, b"sbtl" | b"text" | b"subt" | b"subp" | b"clcp"))
 }
 
 /// The ids of the tracks that others name as their chapter list
@@ -454,7 +455,11 @@ mod tests {
             let film = [head, self.moov(sample_at), sample].concat();
             let path = std::env::temp_dir().join(format!("nd-mp4-{}", std::process::id()));
             std::fs::write(&path, film).expect("the film is written");
-            let lines = mp4_cues(&File::open(&path).expect("it opens"), 0);
+            let file = File::options().read(true).write(true).open(&path);
+            let file = file.expect("it opens");
+            file.set_len(MAX_SAMPLE_BYTES.checked_mul(2).expect("a size").into())
+                .expect("it grows");
+            let lines = mp4_cues(&file, 0);
             std::fs::remove_file(&path).expect("it goes");
             lines
         }
@@ -482,7 +487,7 @@ mod tests {
             ("chapter titles", |film| film.chapters = true),
             ("a line without a time", |film| film.durations = vec![]),
             ("a line without a place", |film| film.chunks = 0),
-            ("a line past the file", |film| {
+            ("a line too long", |film| {
                 film.sizes = vec![MAX_SAMPLE_BYTES + 1]
             }),
         ];
@@ -491,6 +496,22 @@ mod tests {
             change(&mut film);
             assert_eq!(film.lines(), None, "{why}");
         }
+    }
+
+    /// Read whole, it would fill the memory.
+    #[test]
+    fn oversized_header_is_refused() {
+        let path = std::env::temp_dir().join(format!("nd-moov-{}", std::process::id()));
+        for (length, taken) in [(MAX_MOOV_BYTES, true), (MAX_MOOV_BYTES + 1, false)] {
+            let size = u32::try_from(length + 8).unwrap().to_be_bytes();
+            let ftyp = a_box(b"ftyp", b"isom");
+            std::fs::write(&path, [&ftyp[..], &size, b"moov"].concat()).unwrap();
+            let file = File::options().read(true).write(true).open(&path).unwrap();
+            let start = u64::try_from(ftyp.len()).unwrap();
+            file.set_len(start + 8 + length).unwrap();
+            assert_eq!(moov(&file).is_some(), taken, "{length}");
+        }
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

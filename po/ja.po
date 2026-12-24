@@ -730,6 +730,10 @@ msgid "Select up to {} file at a time."
 msgid_plural "Select up to {} files at a time."
 msgstr[0] "一度に選択できるファイルは{}個までです。"
 
+#: crates/nd-gui/src/app/mod.rs
+msgid "Send the picture to your TV or projector"
+msgstr "映像をテレビやプロジェクターに送信します"
+
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Sending files…"
 msgstr "ファイルを送信中…"

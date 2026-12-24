@@ -6,7 +6,7 @@ use std::time::Duration;
 use gst::prelude::*;
 use gstreamer as gst;
 
-use nd_core::pipeline::{self, StreamConfig, WfdTransport};
+use nd_core::pipeline::{self, AudioSource, StreamConfig, WfdTransport};
 use nd_core::sink::{SinkStatus, StreamLink};
 use nd_core::{NdError, Result};
 
@@ -60,7 +60,11 @@ pub(super) async fn start_pipeline(
         // healthy session.
         endpoint: None,
         receivers: None,
-        without_sound: false,
+        without_sound: !sound
+            && !matches!(
+                cfg.audio,
+                AudioSource::Silence | AudioSource::MediaFile { track: None }
+            ),
     });
 
     let mut failure = None;
@@ -134,7 +138,7 @@ async fn probe_encoder(
     if let Some(media) = media
         && let Some(control) = media.control.clone()
     {
-        control.attach(&monitored.pipeline);
+        control.attach_held(&monitored.pipeline);
         if let Some(start) = media.start {
             tokio::task::spawn_blocking(move || control.prepare(start))
                 .await
@@ -159,6 +163,9 @@ async fn probe_encoder(
     }
     tracing::info!(?encoder, frames, "encoder in use");
     pipeline::log_min_latency(&monitored.pipeline);
+    if let Some(control) = media.and_then(|media| media.control.as_ref()) {
+        control.release_hold().await?;
+    }
     startup_guard.disarm();
     Ok(monitored)
 }
@@ -169,15 +176,17 @@ mod tests {
     use std::time::Instant;
 
     use nd_core::capture::MediaPlayback;
-    use nd_core::media::{FilePlaybackControl, MediaKind, MediaSource, PlaybackStart, TrackChoice};
+    use nd_core::media::{
+        FilePlaybackControl, MediaCommand, MediaKind, MediaSource, PlaybackStart, TrackChoice,
+    };
     use nd_core::pipeline::VideoSource;
 
     use crate::rtsp::negotiation::tests::MODE;
 
     /// A 30 s film with sound, written for a test.
-    fn test_film() -> std::path::PathBuf {
+    fn test_film(name: &str) -> std::path::PathBuf {
         pipeline::init().unwrap();
-        let path = std::env::temp_dir().join(format!("nd-wfd-start-{}.webm", std::process::id()));
+        let path = std::env::temp_dir().join(format!("nd-wfd-{name}-{}.webm", std::process::id()));
         let film = gst::parse::launch(&format!(
             "webmmux name=mux ! filesink location=\"{}\" \
              videotestsrc num-buffers=900 ! video/x-raw,width=160,height=90,framerate=30/1 \
@@ -198,47 +207,85 @@ mod tests {
         path
     }
 
+    fn film_from_the_middle(source: &MediaSource, control: &FilePlaybackControl) -> WfdCastConfig {
+        let video = VideoSource::Media {
+            source: source.clone(),
+            kind: MediaKind::Video,
+            title: "test".into(),
+            subtitle: None,
+        };
+        let here = [127, 0, 0, 1].into();
+        let mut cfg = WfdCastConfig::new(here, here, video)
+            .with_audio(pipeline::AudioSource::MediaFile { track: Some(0) });
+        cfg.media = Some(MediaPlayback {
+            control: Some(control.clone()),
+            start: Some(PlaybackStart {
+                seconds: 15.0,
+                paused: false,
+                volume: 0.5,
+                muted: false,
+                height: 0,
+            }),
+            source: source.clone(),
+            kind: MediaKind::Video,
+            title: "test".into(),
+            tracks: TrackChoice::default(),
+        });
+        cfg
+    }
+
+    /// A pause takes no picture from the encoder on trial.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn early_pause_outlives_the_trial() {
+        let path = test_film("paused");
+        let rtp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let control = FilePlaybackControl::default();
+        let cfg = film_from_the_middle(&MediaSource::File(path.clone()), &control);
+        let format = Format {
+            mode: MODE,
+            sound: true,
+        };
+        let port = rtp.local_addr().unwrap().port();
+        let status = SinkStatus::new();
+        let person = async {
+            loop {
+                let _ = control.command(&MediaCommand::SetPaused(true));
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let playing = tokio::select! {
+            playing = start_pipeline(&cfg, format, port, &status) => playing.unwrap(),
+            () = person => unreachable!(),
+        };
+        let _playing = pipeline::PipelineGuard::new(playing.pipeline);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let held = control.state();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let later = control.state();
+        std::fs::remove_file(path).unwrap();
+        assert!(held.paused && later.paused);
+        assert_eq!(held.seconds, later.seconds, "the film went on");
+    }
+
     /// A seek on a receiver that only shows frames starts the film again from
     /// there, with the volume the person had set.
     #[tokio::test]
     async fn film_starts_where_asked() {
-        let path = test_film();
+        let path = test_film("start");
         let source = MediaSource::File(path.clone());
         let rtp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         for sound in [true, false] {
             let control = FilePlaybackControl::default();
-            let video = VideoSource::Media {
-                source: source.clone(),
-                kind: MediaKind::Video,
-                title: "test".into(),
-                subtitle: None,
-            };
-            let here = [127, 0, 0, 1].into();
-            let mut cfg = WfdCastConfig::new(here, here, video)
-                .with_audio(pipeline::AudioSource::MediaFile { track: Some(0) });
-            cfg.media = Some(MediaPlayback {
-                control: Some(control.clone()),
-                start: Some(PlaybackStart {
-                    seconds: 15.0,
-                    paused: false,
-                    volume: 0.5,
-                    muted: false,
-                    height: 0,
-                }),
-                source: source.clone(),
-                kind: MediaKind::Video,
-                title: "test".into(),
-                tracks: TrackChoice::default(),
-            });
+            let cfg = film_from_the_middle(&source, &control);
             let format = Format { mode: MODE, sound };
             let port = rtp.local_addr().unwrap().port();
-            let playing = start_pipeline(&cfg, format, port, &SinkStatus::new())
-                .await
-                .unwrap();
+            let status = SinkStatus::new();
+            let playing = start_pipeline(&cfg, format, port, &status).await.unwrap();
             let _playing = pipeline::PipelineGuard::new(playing.pipeline);
             let state = control.state();
             assert!(state.seconds >= 15.0, "sound {sound}: {state:?}");
             assert_eq!(state.volume, sound.then_some(0.5));
+            assert_eq!(status.link().unwrap().without_sound, !sound);
         }
         std::fs::remove_file(path).unwrap();
     }

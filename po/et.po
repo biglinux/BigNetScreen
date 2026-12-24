@@ -722,6 +722,10 @@ msgid_plural "Select up to {} files at a time."
 msgstr[0] "Vali korraga kuni {} fail."
 msgstr[1] "Vali korraga kuni {} faili."
 
+#: crates/nd-gui/src/app/mod.rs
+msgid "Send the picture to your TV or projector"
+msgstr "Saada pilt telerisse või projektorisse"
+
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Sending files…"
 msgstr "Failide saatmine…"

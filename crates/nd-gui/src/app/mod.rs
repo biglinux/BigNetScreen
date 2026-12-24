@@ -134,7 +134,7 @@ pub enum AppMsg {
     ShowIssues,
     ShowFailure,
     SettingsChanged(Settings),
-    SettingsRefreshed(Settings),
+    SettingsRefreshed(Settings, bool),
     SettingsSaved(Result<(), String>),
     /// Send these files to the receiver with this id.
     SendMedia(Vec<MediaFile>, String),
@@ -170,6 +170,23 @@ pub enum AppCmd {
     PreferencesFlushed(Result<(), String>),
 }
 
+/// `sidebar` as the BigLinux desktop's settings draw theirs: the picture, the name
+/// and the color of the card "Screen, TV and projector" over `options`.
+fn paint_sidebar(sidebar: &adw::ToolbarView, options: &gtk::ScrolledWindow) {
+    const HUE: u16 = 262;
+    const PICTURE: &str = "aparencia";
+    big_gtk_kit::painted_side::paint(sidebar, HUE);
+    sidebar.set_content(gtk::Widget::NONE);
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    column.append(&big_gtk_kit::painted_side::head(
+        &big_gtk_kit::painted_side::picture(PICTURE),
+        "BigNetScreen",
+        &tr!("Send the picture to your TV or projector"),
+    ));
+    column.append(options);
+    sidebar.set_content(Some(&column));
+}
+
 #[relm4::component(pub)]
 impl Component for AppModel {
     type Init = ();
@@ -197,8 +214,10 @@ impl Component for AppModel {
                 set_sidebar_width_fraction: 0.32,
 
                 #[wrap(Some)]
+                #[name = "sidebar"]
                 set_sidebar = &adw::ToolbarView {
                     add_css_class: "bns-sidebar",
+                    #[name = "sidebar_header"]
                     add_top_bar = &adw::HeaderBar {
                         #[wrap(Some)]
                         set_title_widget = &adw::WindowTitle {
@@ -317,7 +336,9 @@ impl Component for AppModel {
             sender.input_sender(),
             |output| match output {
                 SettingsOutput::Changed(settings) => AppMsg::SettingsChanged(settings),
-                SettingsOutput::Refreshed(settings) => AppMsg::SettingsRefreshed(settings),
+                SettingsOutput::Refreshed(settings, saved) => {
+                    AppMsg::SettingsRefreshed(settings, saved)
+                }
                 SettingsOutput::Saved(result) => AppMsg::SettingsSaved(result),
             },
         );
@@ -363,6 +384,10 @@ impl Component for AppModel {
             .widgets()
             .files_slot
             .append(model.media.widget());
+        if big_os_kit::compositor_session::painted_side() {
+            widgets.sidebar_header.set_show_title(false);
+            paint_sidebar(&widgets.sidebar, model.options.widget());
+        }
         window::hide_sidebar_when_narrow(&root, &widgets.split, &widgets.sidebar_button);
         window::add_actions(&root, &sender);
         window::add_shortcuts(&root, &sender);
@@ -482,7 +507,13 @@ impl Component for AppModel {
                 self.failure = None;
                 self.options.emit(OptionsMsg::Settings(new));
             }
-            AppMsg::SettingsRefreshed(new) => self.options.emit(OptionsMsg::Settings(new)),
+            AppMsg::SettingsRefreshed(new, saved) => {
+                self.options.emit(OptionsMsg::Settings(new));
+                if saved && self.settings_unsaved() {
+                    self.failure = None;
+                    sender.input(AppMsg::SettingsSaved(Ok(())));
+                }
+            }
             AppMsg::SettingsSaved(result) => match result {
                 Ok(()) => self.call(
                     &sender,
@@ -602,6 +633,9 @@ mod tests {
         let controller = AppModel::builder().launch(());
         controller.widget().present();
         assert_eq!(controller.model().discovery, Discovery::Connecting);
+        // What a share leaves behind when the service dies during it.
+        let options = controller.model().options.sender().clone();
+        options.emit(OptionsMsg::Sharing(true));
         assert!(!controller.widgets().search_button.is_sensitive());
         let context = gtk::glib::MainContext::default();
         for _ in 0..50 {
@@ -611,6 +645,8 @@ mod tests {
             context.block_on(gtk::glib::timeout_future(Duration::from_millis(100)));
         }
         assert_eq!(controller.model().discovery, Discovery::NotInstalled);
+        context.block_on(gtk::glib::timeout_future(Duration::from_millis(100)));
+        assert!(!controller.model().options.model().sharing);
         assert!(!controller.widgets().search_button.is_sensitive());
         // The empty list says it; the header does not repeat it.
         assert_eq!(controller.model().header_title(), "BigNetScreen");
@@ -642,6 +678,9 @@ mod tests {
                     .set_data("bns-save-finalization", Finalized(finalized.clone()));
             }
             controller.widget().present();
+            let mut changed = settings::current();
+            changed.system_audio = !changed.system_audio;
+            settings::set_in_memory(&changed);
             controller.state().get_mut().model.settings_changed = true;
             controller.emit(AppMsg::CloseRequested);
             for _ in 0..20 {

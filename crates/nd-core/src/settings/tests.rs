@@ -72,7 +72,7 @@ fn file_edited_after_failed_save_wins() {
 #[test]
 fn newer_versions_keys_survive_a_save() {
     let path = std::env::temp_dir().join(format!("nd-settings-newer-{}", std::process::id()));
-    let newer = "# Mine\nfps = 60\nfilm_mode = true\nfuture_option = 7\nquality = 8k\n";
+    let newer = "# Mine\nfps = 60\nfilm_mode = true\nfuture_option = 7\nquality = 8k\nsystem_audio = hdmi\n";
     std::fs::write(&path, newer).unwrap();
     let mut loaded = load(&path);
     let chosen = Settings {
@@ -88,6 +88,7 @@ fn newer_versions_keys_survive_a_save() {
         "# Mine\n",
         "future_option = 7\n",
         "quality = 8k\n",
+        "system_audio = hdmi\n",
         FILE_HEADER,
     ] {
         assert_eq!(text.matches(kept).count(), 1, "{kept}");
