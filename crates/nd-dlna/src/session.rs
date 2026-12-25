@@ -258,6 +258,9 @@ async fn serve_until_over(
     let pausable = server.media() == DLNA_FILE_MEDIA;
     let paused_here = AtomicBool::new(false);
     let resumed = AtomicBool::new(false);
+    // Whether the renderer is being handed the stream, or told to pause or
+    // play; the first hand-over starts below.
+    let commanding = AtomicBool::new(true);
     let mut pause_watch = tokio::time::interval(PAUSE_POLL_INTERVAL);
     pause_watch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // Run beside the server, like the handshake: a resume may hand the URL
@@ -270,6 +273,7 @@ async fn serve_until_over(
         control,
         &paused_here,
         &resumed,
+        &commanding,
         gst_pipeline,
         pausable,
         STATE_POLL_INTERVAL,
@@ -293,6 +297,7 @@ async fn serve_until_over(
             result = &mut handshake, if !handed_over => {
                 let renderer_plays = result?;
                 handed_over = true;
+                commanding.store(false, Ordering::SeqCst);
                 start.handed_at = tokio::time::Instant::now();
                 if !renderer_plays {
                     continue;
@@ -305,14 +310,10 @@ async fn serve_until_over(
             }
 
             // The viewer pressed stop on the remote, or switched the set off.
-            // A normal end, not an error. Not watched before the handshake
-            // finishes, nor while a resume may be handing the stream over
-            // again: until then the renderer has nothing of ours to play.
-            () = &mut renderer_done, if handed_over
-                && futures::future::FusedFuture::is_terminated(&*telling) =>
-            {
-                return Ok(());
-            }
+            // A normal end, not an error. Always polled: a request left halfway
+            // would keep a set that serves one connection at a time from the
+            // next command.
+            () = &mut renderer_done => return Ok(()),
 
             // The same stream, handed over again, usually survives. Not while
             // the renderer is being told to pause or play: that may hand the
@@ -330,6 +331,7 @@ async fn serve_until_over(
                     "the renderer left the stream before the picture started"
                 );
                 handed_over = false;
+                commanding.store(true, Ordering::SeqCst);
                 handshake.set(hand_over(control, url, server.media(), start.attempts));
             }
 
@@ -346,6 +348,7 @@ async fn serve_until_over(
             }
 
             result = &mut telling => {
+                commanding.store(false, Ordering::SeqCst);
                 start.handed_at = tokio::time::Instant::now();
                 if let Err(err) = result {
                     tracing::warn!(%err, "the renderer did not follow the pause");
@@ -370,7 +373,10 @@ async fn serve_until_over(
                     continue;
                 }
                 paused_here.store(paused, Ordering::SeqCst);
-                resumed.store(!paused, Ordering::SeqCst);
+                if !paused {
+                    resumed.store(true, Ordering::SeqCst);
+                }
+                commanding.store(true, Ordering::SeqCst);
                 telling.set(futures::FutureExt::fuse(follow_pause(control, url, paused, server.media())));
             }
 
@@ -709,11 +715,14 @@ fn set_file_state(file_pipeline: &gst::Pipeline, state: gst::State) {
 /// the renderer stopped reading until the queue limit ended the session.
 ///
 /// `resumed` says that the app resumed the file since the last poll. That poll
-/// and one in flight meanwhile may still tell of the pause.
+/// and one in flight meanwhile may still tell of the pause. While
+/// `commanding`, the renderer has yet to take a command: no poll starts, and
+/// the answer to one in flight is passed over.
 async fn until_renderer_stops(
     control: &Service,
     paused_here: &AtomicBool,
     resumed: &AtomicBool,
+    commanding: &AtomicBool,
     file_pipeline: &gst::Pipeline,
     follows_pause: bool,
     every: Duration,
@@ -727,11 +736,19 @@ async fn until_renderer_stops(
     let mut paused_by_renderer = false;
     loop {
         ticker.tick().await;
+        if commanding.load(Ordering::SeqCst) {
+            continue;
+        }
         let just_resumed = resumed.swap(false, Ordering::SeqCst);
         if just_resumed {
             idle_polls = 0;
+            paused_by_renderer = false;
         }
-        match avtransport::transport_state(control).await {
+        let state = avtransport::transport_state(control).await;
+        if commanding.load(Ordering::SeqCst) {
+            continue;
+        }
+        match state {
             Ok(TransportState::Playing) => {
                 ever_played = true;
                 idle_polls = 0;
