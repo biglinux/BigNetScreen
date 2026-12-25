@@ -89,15 +89,15 @@ impl Screening {
         }
     }
 
-    /// Transmits the film until the session ends without an error, beside
-    /// `renderer`, and returns what that one saw.
-    async fn show<T>(
+    /// Transmits the film until the session ends, beside `renderer`, and
+    /// returns how it ended and what that one saw.
+    async fn transmit<T>(
         &self,
         watched: Option<(FilePlaybackControl, PlaybackStart)>,
         status: &SinkStatus,
         cancelled: tokio::sync::watch::Receiver<bool>,
         renderer: impl Future<Output = T>,
-    ) -> T {
+    ) -> (Result<()>, T) {
         let (control, start) = watched.unzip();
         let media = MediaPlayback {
             control,
@@ -111,11 +111,22 @@ impl Screening {
         let source = CaptureSource::media_file(media, (426, 240));
         let receiver = self.control.endpoint.addr.ip();
         let session = Box::pin(stream(receiver, &self.control, &source, status, cancelled));
-        let (outcome, seen) = tokio::time::timeout(Duration::from_secs(40), async {
+        tokio::time::timeout(Duration::from_secs(40), async {
             tokio::join!(session, renderer)
         })
         .await
-        .expect("the session must end");
+        .expect("the session must end")
+    }
+
+    /// [`Self::transmit`] for a session that ends without an error.
+    async fn show<T>(
+        &self,
+        watched: Option<(FilePlaybackControl, PlaybackStart)>,
+        status: &SinkStatus,
+        cancelled: tokio::sync::watch::Receiver<bool>,
+        renderer: impl Future<Output = T>,
+    ) -> T {
+        let (outcome, seen) = self.transmit(watched, status, cancelled, renderer).await;
         outcome.unwrap();
         seen
     }
@@ -245,6 +256,81 @@ async fn abandoned_start_is_handed_over_again() {
     );
 }
 
+#[tokio::test]
+async fn repeated_abandoned_starts_end_the_session() {
+    let screening = Screening::of("abandoned", 25).await;
+    let (_cancel, cancelled) = tokio::sync::watch::channel(false);
+    let renderer = async {
+        let mut hand_overs = Vec::new();
+        loop {
+            let (mut socket, headers, body) = next_request(&screening.listener).await;
+            let action = action(&headers);
+            if action == "SetAVTransportURI" {
+                hand_overs.push(Instant::now());
+                drop(fetch(&body).await);
+            }
+            answer(&mut socket, "200 OK", &transport_state("STOPPED")).await;
+            // Each hand-over starts with a Stop; one more ends the session.
+            let given_up = hand_overs
+                .last()
+                .is_some_and(|last| last.elapsed() >= START_GRACE);
+            if action == "Stop" && given_up && hand_overs.len() == 3 {
+                break hand_overs[0].elapsed();
+            }
+        }
+    };
+    let status = SinkStatus::new();
+    let (outcome, lasted) = screening.transmit(None, &status, cancelled, renderer).await;
+    assert!(matches!(outcome, Err(NdError::Protocol(_))), "{outcome:?}");
+    assert!(lasted < Duration::from_secs(25), "ended after {lasted:?}");
+}
+
+/// A set may close its connection to a film paused in its first seconds.
+#[tokio::test]
+async fn paused_start_is_left_alone() {
+    let screening = Screening::of("start-paused", 8).await;
+    let playback = FilePlaybackControl::default();
+    let (cancel, cancelled) = tokio::sync::watch::channel(false);
+    let renderer = async {
+        let mut asked = Vec::new();
+        let mut client = None;
+        let mut paused_at: Option<Instant> = None;
+        loop {
+            let (mut socket, headers, body) = next_request(&screening.listener).await;
+            let action = action(&headers);
+            match action {
+                "SetAVTransportURI" => {
+                    client = Some(fetch(&body).await);
+                }
+                "Play" => playback.command(&MediaCommand::SetPaused(true)).unwrap(),
+                "Pause" => {
+                    client = None;
+                    paused_at = Some(Instant::now());
+                }
+                _ => {}
+            }
+            answer(&mut socket, "200 OK", &transport_state("PAUSED_PLAYBACK")).await;
+            if action != "GetTransportInfo" {
+                asked.push(action.to_string());
+            }
+            if paused_at.is_some_and(|at| at.elapsed() > START_GRACE + ABANDONED_START) {
+                cancel.send_replace(true);
+            }
+            if paused_at.is_some() && action == "Stop" {
+                drop(client);
+                break asked;
+            }
+        }
+    };
+    let watched = Some((playback.clone(), playing_from(0.0)));
+    let status = SinkStatus::new();
+    let asked = screening.show(watched, &status, cancelled, renderer).await;
+    assert_eq!(
+        asked,
+        ["Stop", "SetAVTransportURI", "Play", "Pause", "Stop"]
+    );
+}
+
 /// What the renderer answers each poll, and whether the previous answer must
 /// have left the file paused.
 #[tokio::test]
@@ -264,6 +350,7 @@ async fn remote_pause_holds_the_file() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let control = av_transport(&listener);
     let paused_here = AtomicBool::new(false);
+    let resume = Resume::default();
     let renderer = async {
         for (state, held) in POLLS {
             let (mut socket, ..) = next_request(&listener).await;
@@ -275,6 +362,7 @@ async fn remote_pause_holds_the_file() {
     let polling = until_renderer_stops(
         &control,
         &paused_here,
+        &resume,
         &file,
         true,
         Duration::from_millis(50),
@@ -284,6 +372,64 @@ async fn remote_pause_holds_the_file() {
     })
     .await
     .expect("two idle answers after playing must end the session");
+}
+
+/// A set slow to take a resume says it is paused until it answers `Play` and
+/// once more, then loads without saying that it plays.
+#[tokio::test]
+async fn lagging_resume_keeps_the_film_playing() {
+    /// What the set answers each poll after the resume.
+    const LAGGING: [&str; 4] = [
+        "PAUSED_PLAYBACK",
+        "PAUSED_PLAYBACK",
+        "TRANSITIONING",
+        "TRANSITIONING",
+    ];
+    let screening = Screening::of("lagging", 30).await;
+    let playback = FilePlaybackControl::default();
+    let (_cancel, cancelled) = tokio::sync::watch::channel(false);
+    let renderer = async {
+        // The film is paused once the set has said that it plays.
+        answer_until(&screening.listener, "GetTransportInfo", "PLAYING").await;
+        playback.command(&MediaCommand::SetPaused(true)).unwrap();
+        answer_until(&screening.listener, "Pause", "").await;
+        playback.command(&MediaCommand::SetPaused(false)).unwrap();
+        let (mut play, headers, _) = next_request(&screening.listener).await;
+        assert_eq!(action(&headers), "Play");
+        for (poll, state) in LAGGING.into_iter().enumerate() {
+            answer_until(&screening.listener, "GetTransportInfo", state).await;
+            // Long enough for the session to act on the answer.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert!(!playback.state().paused, "after poll {poll}, {state}");
+            if poll == 0 {
+                answer(&mut play, "200 OK", "").await;
+            }
+        }
+    };
+    let watched = Some((playback.clone(), playing_from(0.0)));
+    let status = SinkStatus::new();
+    let session = screening.transmit(watched, &status, cancelled, std::future::pending::<()>());
+    tokio::select! {
+        _ = session => unreachable!("the set never ends it"),
+        () = renderer => {}
+    }
+}
+
+/// Answers what the set is asked, fetching a film it is handed, up to and
+/// including the next `wanted` action, whose answer says `state`.
+async fn answer_until(listener: &TcpListener, wanted: &str, state: &str) {
+    loop {
+        let (mut socket, headers, body) = next_request(listener).await;
+        let action = action(&headers);
+        if action == "SetAVTransportURI" {
+            watch(fetch(&body).await);
+        }
+        let reported = if action == wanted { state } else { "PLAYING" };
+        answer(&mut socket, "200 OK", &transport_state(reported)).await;
+        if action == wanted {
+            return;
+        }
+    }
 }
 
 #[tokio::test]
