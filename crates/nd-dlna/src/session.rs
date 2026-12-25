@@ -63,7 +63,7 @@ const ABANDONED_START: Duration = Duration::from_secs(2);
 /// that is judged.
 const START_GRACE: Duration = Duration::from_secs(5);
 /// How many times a renderer that gives up during its start is handed the
-/// stream, the first included.
+/// stream, the first included. Giving up on the last one ends the session.
 const START_ATTEMPTS: u32 = 3;
 const SIZE_POLL_INTERVAL: Duration = Duration::from_millis(100);
 /// How long a screen may take to deliver its first frame before the
@@ -86,8 +86,8 @@ const ITEM_TITLE: &str = "BigNetScreen";
 /// # Errors
 ///
 /// The stream server cannot be bound, no encoder works, the renderer refuses
-/// the stream or never fetches it, or the pipeline fails. Ending through
-/// `cancel` is not an error.
+/// the stream, never fetches it or gives up on every start, or the pipeline
+/// fails. Ending through `cancel` is not an error.
 pub async fn run(
     receiver: IpAddr,
     control: &Service,
@@ -304,9 +304,14 @@ async fn serve_until_over(
             () = &mut renderer_done, if handed_over => return Ok(()),
 
             // The same stream, handed over again, usually survives.
-            _ = start_watch.tick(), if handed_over && start.may_be_retried() => {
-                if !start.was_given_up(server) {
+            _ = start_watch.tick(), if handed_over && !start.settled => {
+                if !start.was_given_up(server, paused_here.load(Ordering::SeqCst)) {
                     continue;
+                }
+                if start.attempts == START_ATTEMPTS {
+                    return Err(NdError::Protocol(format!(
+                        "the renderer gave up on the stream {START_ATTEMPTS} times before the picture started"
+                    )));
                 }
                 start.attempts += 1;
                 tracing::warn!(
@@ -432,13 +437,13 @@ impl Start {
         }
     }
 
-    fn may_be_retried(&self) -> bool {
-        self.attempts < START_ATTEMPTS && !self.settled
-    }
-
     /// Whether the renderer gave up before the picture started. Once a
-    /// connection has settled the picture has started.
-    fn was_given_up(&mut self, server: &StreamServer) -> bool {
+    /// connection has settled the picture has started. A renderer may close
+    /// its connection to a `paused` file, so its grace runs from the resume.
+    fn was_given_up(&mut self, server: &StreamServer, paused: bool) -> bool {
+        if paused {
+            self.handed_at = tokio::time::Instant::now();
+        }
         self.settled = server.longest_receiver() >= SETTLED_CONNECTION;
         !self.settled
             && self.handed_at.elapsed() >= START_GRACE
