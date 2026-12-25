@@ -350,6 +350,7 @@ async fn remote_pause_holds_the_file() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let control = av_transport(&listener);
     let paused_here = AtomicBool::new(false);
+    let resume = Resume::default();
     let renderer = async {
         for (state, held) in POLLS {
             let (mut socket, ..) = next_request(&listener).await;
@@ -361,6 +362,7 @@ async fn remote_pause_holds_the_file() {
     let polling = until_renderer_stops(
         &control,
         &paused_here,
+        &resume,
         &file,
         true,
         Duration::from_millis(50),
@@ -370,6 +372,64 @@ async fn remote_pause_holds_the_file() {
     })
     .await
     .expect("two idle answers after playing must end the session");
+}
+
+/// A set slow to take a resume says it is paused until it answers `Play` and
+/// once more, then loads without saying that it plays.
+#[tokio::test]
+async fn lagging_resume_keeps_the_film_playing() {
+    /// What the set answers each poll after the resume.
+    const LAGGING: [&str; 4] = [
+        "PAUSED_PLAYBACK",
+        "PAUSED_PLAYBACK",
+        "TRANSITIONING",
+        "TRANSITIONING",
+    ];
+    let screening = Screening::of("lagging", 30).await;
+    let playback = FilePlaybackControl::default();
+    let (_cancel, cancelled) = tokio::sync::watch::channel(false);
+    let renderer = async {
+        // The film is paused once the set has said that it plays.
+        answer_until(&screening.listener, "GetTransportInfo", "PLAYING").await;
+        playback.command(&MediaCommand::SetPaused(true)).unwrap();
+        answer_until(&screening.listener, "Pause", "").await;
+        playback.command(&MediaCommand::SetPaused(false)).unwrap();
+        let (mut play, headers, _) = next_request(&screening.listener).await;
+        assert_eq!(action(&headers), "Play");
+        for (poll, state) in LAGGING.into_iter().enumerate() {
+            answer_until(&screening.listener, "GetTransportInfo", state).await;
+            // Long enough for the session to act on the answer.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert!(!playback.state().paused, "after poll {poll}, {state}");
+            if poll == 0 {
+                answer(&mut play, "200 OK", "").await;
+            }
+        }
+    };
+    let watched = Some((playback.clone(), playing_from(0.0)));
+    let status = SinkStatus::new();
+    let session = screening.transmit(watched, &status, cancelled, std::future::pending::<()>());
+    tokio::select! {
+        _ = session => unreachable!("the set never ends it"),
+        () = renderer => {}
+    }
+}
+
+/// Answers what the set is asked, fetching a film it is handed, up to and
+/// including the next `wanted` action, whose answer says `state`.
+async fn answer_until(listener: &TcpListener, wanted: &str, state: &str) {
+    loop {
+        let (mut socket, headers, body) = next_request(listener).await;
+        let action = action(&headers);
+        if action == "SetAVTransportURI" {
+            watch(fetch(&body).await);
+        }
+        let reported = if action == wanted { state } else { "PLAYING" };
+        answer(&mut socket, "200 OK", &transport_state(reported)).await;
+        if action == wanted {
+            return;
+        }
+    }
 }
 
 #[tokio::test]

@@ -257,6 +257,7 @@ async fn serve_until_over(
     // A screen is never paused.
     let pausable = server.media() == DLNA_FILE_MEDIA;
     let paused_here = AtomicBool::new(false);
+    let resume = Resume::default();
     let mut pause_watch = tokio::time::interval(PAUSE_POLL_INTERVAL);
     pause_watch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // Run beside the server, like the handshake: a resume may hand the URL
@@ -268,6 +269,7 @@ async fn serve_until_over(
     let renderer_done = until_renderer_stops(
         control,
         &paused_here,
+        &resume,
         gst_pipeline,
         pausable,
         STATE_POLL_INTERVAL,
@@ -335,6 +337,7 @@ async fn serve_until_over(
             }
 
             result = &mut telling => {
+                resume.unanswered.store(false, Ordering::SeqCst);
                 if let Err(err) = result {
                     tracing::warn!(%err, "the renderer did not follow the pause");
                 }
@@ -354,6 +357,8 @@ async fn serve_until_over(
                     continue;
                 }
                 paused_here.store(paused, Ordering::SeqCst);
+                resume.unanswered.store(!paused, Ordering::SeqCst);
+                resume.unseen.store(!paused, Ordering::SeqCst);
                 telling.set(futures::FutureExt::fuse(follow_pause(control, url, paused, server.media())));
             }
 
@@ -643,6 +648,23 @@ fn adopt_negotiated_size(
     true
 }
 
+/// The app's resume, on its way to the renderer.
+#[derive(Default)]
+struct Resume {
+    /// The renderer has not answered the `Play` yet.
+    unanswered: AtomicBool,
+    /// No poll since has said that the renderer plays, or was excused.
+    unseen: AtomicBool,
+}
+
+impl Resume {
+    /// Whether a poll that says paused may be older than the resume: any
+    /// before `Play` is answered, and one after.
+    fn excuses_pause(&self) -> bool {
+        self.unanswered.load(Ordering::SeqCst) || self.unseen.swap(false, Ordering::SeqCst)
+    }
+}
+
 /// Passes the file pipeline's pause or resume on to the renderer.
 async fn follow_pause(control: &Service, url: &str, paused: bool, media: MediaType) -> Result<()> {
     if paused {
@@ -676,9 +698,11 @@ fn set_file_state(file_pipeline: &gst::Pipeline, state: gst::State) {
 /// (`follows_pause`) also follows a pause from the remote: the pipeline holds
 /// until the renderer plays again. Left producing, it would fill a connection
 /// the renderer stopped reading until the queue limit ended the session.
+/// A pause that `resume` excuses is not the remote's.
 async fn until_renderer_stops(
     control: &Service,
     paused_here: &AtomicBool,
+    resume: &Resume,
     file_pipeline: &gst::Pipeline,
     follows_pause: bool,
     every: Duration,
@@ -696,6 +720,7 @@ async fn until_renderer_stops(
             Ok(TransportState::Playing) => {
                 ever_played = true;
                 idle_polls = 0;
+                resume.unseen.store(false, Ordering::SeqCst);
                 // Flag first, with no await between: the pause watcher must
                 // not read the resumed pipeline as a pause to pass back.
                 if std::mem::take(&mut paused_by_renderer) {
@@ -705,7 +730,11 @@ async fn until_renderer_stops(
                 }
             }
             Ok(TransportState::Transitioning) => idle_polls = 0,
-            Ok(TransportState::Paused) if paused_here.load(Ordering::SeqCst) => idle_polls = 0,
+            Ok(TransportState::Paused)
+                if paused_here.load(Ordering::SeqCst) || resume.excuses_pause() =>
+            {
+                idle_polls = 0;
+            }
             Ok(TransportState::Paused) if follows_pause && ever_played => {
                 idle_polls = 0;
                 paused_by_renderer = true;
