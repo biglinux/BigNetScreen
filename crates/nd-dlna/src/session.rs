@@ -305,9 +305,14 @@ async fn serve_until_over(
             // finishes: until then the renderer has nothing of ours to play.
             () = &mut renderer_done, if handed_over => return Ok(()),
 
-            // The same stream, handed over again, usually survives.
-            _ = start_watch.tick(), if handed_over && !start.settled => {
-                if !start.was_given_up(server, paused_here.load(Ordering::SeqCst)) {
+            // The same stream, handed over again, usually survives. Not while
+            // the renderer is being told to pause or play: that may hand the
+            // stream over itself.
+            _ = start_watch.tick(), if handed_over
+                && start.is_watched()
+                && futures::future::FusedFuture::is_terminated(&*telling) =>
+            {
+                if !start.was_given_up(server) {
                     continue;
                 }
                 if start.attempts == START_ATTEMPTS {
@@ -338,6 +343,7 @@ async fn serve_until_over(
 
             result = &mut telling => {
                 resume.unanswered.store(false, Ordering::SeqCst);
+                start.handed_at = tokio::time::Instant::now();
                 if let Err(err) = result {
                     tracing::warn!(%err, "the renderer did not follow the pause");
                 }
@@ -353,6 +359,7 @@ async fn serve_until_over(
                     playback.release_hold().await?;
                 }
                 let paused = heading_for_pause(gst_pipeline);
+                start.follow_pause(paused);
                 if paused == paused_here.load(Ordering::SeqCst) {
                     continue;
                 }
@@ -427,10 +434,12 @@ async fn serve_stream(
 
 /// How the renderer is getting on with starting the stream.
 struct Start {
+    /// When it was last handed the stream or resumed it.
     handed_at: tokio::time::Instant,
     /// How many times it was handed the stream.
     attempts: u32,
     settled: bool,
+    paused: bool,
 }
 
 impl Start {
@@ -439,16 +448,27 @@ impl Start {
             handed_at: tokio::time::Instant::now(),
             attempts: 1,
             settled: false,
+            paused: false,
         }
     }
 
-    /// Whether the renderer gave up before the picture started. Once a
-    /// connection has settled the picture has started. A renderer may close
-    /// its connection to a `paused` file, so its grace runs from the resume.
-    fn was_given_up(&mut self, server: &StreamServer, paused: bool) -> bool {
-        if paused {
+    /// Whether the renderer can still give up on its start. It may close its
+    /// connection to a paused file without that.
+    fn is_watched(&self) -> bool {
+        !self.settled && !self.paused
+    }
+
+    /// Notes whether the file is paused, by the app or the renderer.
+    fn follow_pause(&mut self, paused: bool) {
+        if self.paused && !paused {
             self.handed_at = tokio::time::Instant::now();
         }
+        self.paused = paused;
+    }
+
+    /// Whether the renderer gave up before the picture started. Once a
+    /// connection has settled the picture has started.
+    fn was_given_up(&mut self, server: &StreamServer) -> bool {
         self.settled = server.longest_receiver() >= SETTLED_CONNECTION;
         !self.settled
             && self.handed_at.elapsed() >= START_GRACE
