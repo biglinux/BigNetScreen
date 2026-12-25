@@ -257,7 +257,7 @@ async fn serve_until_over(
     // A screen is never paused.
     let pausable = server.media() == DLNA_FILE_MEDIA;
     let paused_here = AtomicBool::new(false);
-    let resume = Resume::default();
+    let resumed = AtomicBool::new(false);
     let mut pause_watch = tokio::time::interval(PAUSE_POLL_INTERVAL);
     pause_watch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // Run beside the server, like the handshake: a resume may hand the URL
@@ -269,14 +269,14 @@ async fn serve_until_over(
     let renderer_done = until_renderer_stops(
         control,
         &paused_here,
-        &resume,
+        &resumed,
         gst_pipeline,
         pausable,
         STATE_POLL_INTERVAL,
     );
     tokio::pin!(renderer_done);
 
-    let handshake = hand_over(control, url, server.media());
+    let handshake = hand_over(control, url, server.media(), 0);
     tokio::pin!(handshake);
     let mut handed_over = false;
     let mut start = Start::new();
@@ -291,9 +291,13 @@ async fn serve_until_over(
             // re-evaluated on every loop iteration, which is what makes this
             // the right place for the check.
             result = &mut handshake, if !handed_over => {
-                result?;
+                let renderer_plays = result?;
                 handed_over = true;
                 start.handed_at = tokio::time::Instant::now();
+                if !renderer_plays {
+                    continue;
+                }
+                start.attempts += 1;
                 if !started.load(Ordering::SeqCst) {
                     status.set(SinkState::WaitStreaming);
                 }
@@ -302,31 +306,31 @@ async fn serve_until_over(
 
             // The viewer pressed stop on the remote, or switched the set off.
             // A normal end, not an error. Not watched before the handshake
-            // finishes: until then the renderer has nothing of ours to play.
-            () = &mut renderer_done, if handed_over => return Ok(()),
+            // finishes, nor while a resume may be handing the stream over
+            // again: until then the renderer has nothing of ours to play.
+            () = &mut renderer_done, if handed_over
+                && futures::future::FusedFuture::is_terminated(&*telling) =>
+            {
+                return Ok(());
+            }
 
             // The same stream, handed over again, usually survives. Not while
             // the renderer is being told to pause or play: that may hand the
             // stream over itself.
             _ = start_watch.tick(), if handed_over
-                && start.is_watched()
+                && !start.settled
+                && !paused_here.load(Ordering::SeqCst)
                 && futures::future::FusedFuture::is_terminated(&*telling) =>
             {
                 if !start.was_given_up(server) {
                     continue;
                 }
-                if start.attempts == START_ATTEMPTS {
-                    return Err(NdError::Protocol(format!(
-                        "the renderer gave up on the stream {START_ATTEMPTS} times before the picture started"
-                    )));
-                }
-                start.attempts += 1;
                 tracing::warn!(
-                    attempt = start.attempts,
-                    "the renderer gave up before the picture started; handing the stream over again"
+                    attempts = start.attempts,
+                    "the renderer left the stream before the picture started"
                 );
                 handed_over = false;
-                handshake.set(hand_over(control, url, server.media()));
+                handshake.set(hand_over(control, url, server.media(), start.attempts));
             }
 
             // Not `is_elapsed`: that holds as soon as the timer fires, even when
@@ -342,7 +346,6 @@ async fn serve_until_over(
             }
 
             result = &mut telling => {
-                resume.unanswered.store(false, Ordering::SeqCst);
                 start.handed_at = tokio::time::Instant::now();
                 if let Err(err) = result {
                     tracing::warn!(%err, "the renderer did not follow the pause");
@@ -359,13 +362,15 @@ async fn serve_until_over(
                     playback.release_hold().await?;
                 }
                 let paused = heading_for_pause(gst_pipeline);
-                start.follow_pause(paused);
+                // The renderer may close its connection to a paused file.
+                if paused {
+                    start.handed_at = tokio::time::Instant::now();
+                }
                 if paused == paused_here.load(Ordering::SeqCst) {
                     continue;
                 }
                 paused_here.store(paused, Ordering::SeqCst);
-                resume.unanswered.store(!paused, Ordering::SeqCst);
-                resume.unseen.store(!paused, Ordering::SeqCst);
+                resumed.store(!paused, Ordering::SeqCst);
                 telling.set(futures::FutureExt::fuse(follow_pause(control, url, paused, server.media())));
             }
 
@@ -434,36 +439,20 @@ async fn serve_stream(
 
 /// How the renderer is getting on with starting the stream.
 struct Start {
-    /// When it was last handed the stream or resumed it.
+    /// When it was last handed the stream, or left to hold or resume it.
     handed_at: tokio::time::Instant,
     /// How many times it was handed the stream.
     attempts: u32,
     settled: bool,
-    paused: bool,
 }
 
 impl Start {
     fn new() -> Self {
         Self {
             handed_at: tokio::time::Instant::now(),
-            attempts: 1,
+            attempts: 0,
             settled: false,
-            paused: false,
         }
-    }
-
-    /// Whether the renderer can still give up on its start. It may close its
-    /// connection to a paused file without that.
-    fn is_watched(&self) -> bool {
-        !self.settled && !self.paused
-    }
-
-    /// Notes whether the file is paused, by the app or the renderer.
-    fn follow_pause(&mut self, paused: bool) {
-        if self.paused && !paused {
-            self.handed_at = tokio::time::Instant::now();
-        }
-        self.paused = paused;
     }
 
     /// Whether the renderer gave up before the picture started. Once a
@@ -604,8 +593,23 @@ async fn start_picture(
     Ok(true)
 }
 
-/// Tells the renderer to play `url`.
-async fn hand_over(control: &Service, url: &str, media: MediaType) -> Result<()> {
+/// Tells the renderer to play `url`, which it gave up on `attempts` times; an
+/// error once those are [`START_ATTEMPTS`]. `false` if it did not give up but
+/// was paused from its remote, which only its state tells apart.
+async fn hand_over(control: &Service, url: &str, media: MediaType, attempts: u32) -> Result<bool> {
+    if attempts > 0
+        && matches!(
+            avtransport::transport_state(control).await,
+            Ok(TransportState::Paused)
+        )
+    {
+        return Ok(false);
+    }
+    if attempts == START_ATTEMPTS {
+        return Err(NdError::Protocol(format!(
+            "the renderer gave up on the stream {START_ATTEMPTS} times before the picture started"
+        )));
+    }
     // A renderer already showing something may refuse a new URI, and one
     // request settles it. Failing here is not fatal: most often there was
     // simply nothing to stop.
@@ -613,7 +617,8 @@ async fn hand_over(control: &Service, url: &str, media: MediaType) -> Result<()>
         tracing::debug!(%err, "the renderer had nothing to stop, or would not");
     }
     avtransport::set_uri(control, url, ITEM_TITLE, media).await?;
-    avtransport::play(control).await
+    avtransport::play(control).await?;
+    Ok(true)
 }
 
 /// Whether the pipeline is paused or on its way there: the renderer should
@@ -668,30 +673,14 @@ fn adopt_negotiated_size(
     true
 }
 
-/// The app's resume, on its way to the renderer.
-#[derive(Default)]
-struct Resume {
-    /// The renderer has not answered the `Play` yet.
-    unanswered: AtomicBool,
-    /// No poll since has said that the renderer plays, or was excused.
-    unseen: AtomicBool,
-}
-
-impl Resume {
-    /// Whether a poll that says paused may be older than the resume: any
-    /// before `Play` is answered, and one after.
-    fn excuses_pause(&self) -> bool {
-        self.unanswered.load(Ordering::SeqCst) || self.unseen.swap(false, Ordering::SeqCst)
-    }
-}
-
 /// Passes the file pipeline's pause or resume on to the renderer.
 async fn follow_pause(control: &Service, url: &str, paused: bool, media: MediaType) -> Result<()> {
     if paused {
         return avtransport::pause(control).await;
     }
-    if avtransport::play(control).await.is_ok() {
-        return Ok(());
+    match avtransport::play(control).await {
+        Err(NdError::Protocol(_)) => {}
+        answered_or_unreached => return answered_or_unreached,
     }
     // A renderer can give up on a stream that stayed silent through a long
     // pause: gmediarender's HTTP source times out after 15 s, retries with a
@@ -718,11 +707,13 @@ fn set_file_state(file_pipeline: &gst::Pipeline, state: gst::State) {
 /// (`follows_pause`) also follows a pause from the remote: the pipeline holds
 /// until the renderer plays again. Left producing, it would fill a connection
 /// the renderer stopped reading until the queue limit ended the session.
-/// A pause that `resume` excuses is not the remote's.
+///
+/// `resumed` says that the app resumed the file since the last poll. That poll
+/// and one in flight meanwhile may still tell of the pause.
 async fn until_renderer_stops(
     control: &Service,
     paused_here: &AtomicBool,
-    resume: &Resume,
+    resumed: &AtomicBool,
     file_pipeline: &gst::Pipeline,
     follows_pause: bool,
     every: Duration,
@@ -736,11 +727,14 @@ async fn until_renderer_stops(
     let mut paused_by_renderer = false;
     loop {
         ticker.tick().await;
+        let just_resumed = resumed.swap(false, Ordering::SeqCst);
+        if just_resumed {
+            idle_polls = 0;
+        }
         match avtransport::transport_state(control).await {
             Ok(TransportState::Playing) => {
                 ever_played = true;
                 idle_polls = 0;
-                resume.unseen.store(false, Ordering::SeqCst);
                 // Flag first, with no await between: the pause watcher must
                 // not read the resumed pipeline as a pause to pass back.
                 if std::mem::take(&mut paused_by_renderer) {
@@ -751,7 +745,9 @@ async fn until_renderer_stops(
             }
             Ok(TransportState::Transitioning) => idle_polls = 0,
             Ok(TransportState::Paused)
-                if paused_here.load(Ordering::SeqCst) || resume.excuses_pause() =>
+                if paused_here.load(Ordering::SeqCst)
+                    || just_resumed
+                    || resumed.load(Ordering::SeqCst) =>
             {
                 idle_polls = 0;
             }
