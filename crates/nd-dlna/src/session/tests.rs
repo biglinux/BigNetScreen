@@ -350,6 +350,45 @@ async fn remote_pause_during_start_is_kept() {
     assert!(matches!(outcome, Err(NdError::Protocol(_))), "{outcome:?}");
 }
 
+/// A set that fetches the stream again while it is asked whether it gave up
+/// keeps that connection.
+#[tokio::test]
+async fn returning_renderer_is_left_alone() {
+    let screening = Screening::of("returning", 30).await;
+    let set = &screening.listener;
+    let playback = FilePlaybackControl::default();
+    let renderer = async {
+        let mut set_uri = String::new();
+        for wanted in ["Stop", "SetAVTransportURI", "Play"] {
+            let (mut socket, headers, body) = next_command(set, "TRANSITIONING").await;
+            assert_eq!(action(&headers), wanted);
+            if wanted == "SetAVTransportURI" {
+                drop(fetch(&body).await);
+                set_uri = body;
+            }
+            answer(&mut socket, "200 OK", "").await;
+        }
+        let handed_over = Instant::now();
+        // With a poll held back, the next request asks about the start.
+        let mut poll = loop {
+            let (mut socket, headers, _) = next_request(set).await;
+            assert_eq!(action(&headers), "GetTransportInfo");
+            if handed_over.elapsed() >= ABANDONED_START {
+                break socket;
+            }
+            answer(&mut socket, "200 OK", &transport_state("TRANSITIONING")).await;
+        };
+        let (mut judged, headers, _) = next_request(set).await;
+        assert_eq!(action(&headers), "GetTransportInfo");
+        assert!(handed_over.elapsed() >= START_GRACE);
+        watch(fetch(&set_uri).await);
+        answer(&mut poll, "200 OK", &transport_state("PLAYING")).await;
+        answer(&mut judged, "200 OK", &transport_state("PLAYING")).await;
+        only_polled(set, REMOTE_PAUSE, "PLAYING").await;
+    };
+    screening.show_during(&playback, renderer).await;
+}
+
 /// The set may be paused between the poll that saw it play and the next.
 #[tokio::test]
 async fn remote_pause_between_polls_is_kept() {

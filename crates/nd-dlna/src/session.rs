@@ -280,7 +280,7 @@ async fn serve_until_over(
     );
     tokio::pin!(renderer_done);
 
-    let handshake = hand_over(control, url, server.media(), 0);
+    let handshake = hand_over(control, server, 0);
     tokio::pin!(handshake);
     let mut handed_over = false;
     let mut start = Start::new();
@@ -332,7 +332,7 @@ async fn serve_until_over(
                 );
                 handed_over = false;
                 commanding.store(true, Ordering::SeqCst);
-                handshake.set(hand_over(control, url, server.media(), start.attempts));
+                handshake.set(hand_over(control, server, start.attempts));
             }
 
             // Not `is_elapsed`: that holds as soon as the timer fires, even when
@@ -599,17 +599,16 @@ async fn start_picture(
     Ok(true)
 }
 
-/// Tells the renderer to play `url`, which it gave up on `attempts` times; an
-/// error once those are [`START_ATTEMPTS`]. `false` if it did not give up but
-/// was paused from its remote, which only its state tells apart.
-async fn hand_over(control: &Service, url: &str, media: MediaType, attempts: u32) -> Result<bool> {
-    if attempts > 0
-        && matches!(
-            avtransport::transport_state(control).await,
-            Ok(TransportState::Paused)
-        )
-    {
-        return Ok(false);
+/// Tells the renderer to play the stream, which it gave up on `attempts` times;
+/// an error once those are [`START_ATTEMPTS`]. `false` if it did not give up:
+/// it was paused from its remote, which only its state tells apart, or is
+/// back by the time it says its state.
+async fn hand_over(control: &Service, server: &StreamServer, attempts: u32) -> Result<bool> {
+    if attempts > 0 {
+        let state = avtransport::transport_state(control).await;
+        if matches!(state, Ok(TransportState::Paused)) || server.abandoned_for().is_none() {
+            return Ok(false);
+        }
     }
     if attempts == START_ATTEMPTS {
         return Err(NdError::Protocol(format!(
@@ -622,7 +621,7 @@ async fn hand_over(control: &Service, url: &str, media: MediaType, attempts: u32
     if let Err(err) = avtransport::stop(control).await {
         tracing::debug!(%err, "the renderer had nothing to stop, or would not");
     }
-    avtransport::set_uri(control, url, ITEM_TITLE, media).await?;
+    avtransport::set_uri(control, &server.url(), ITEM_TITLE, server.media()).await?;
     avtransport::play(control).await?;
     Ok(true)
 }
