@@ -1,16 +1,22 @@
 //! The HTTP half of the renderers the tests of this crate stand in for.
 
+use std::time::Duration;
+
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
+/// How long a connection may stay open before its request arrives.
+const SILENT_CONNECTION: Duration = Duration::from_secs(2);
+
 /// The next request a control point makes to `listener`: the connection it is
 /// answered on, its request line and headers, and its body. A connection the
-/// control point gave up before it asked anything is passed over.
+/// control point opened without asking anything is passed over.
 pub(crate) async fn next_request(listener: &TcpListener) -> (BufReader<TcpStream>, String, String) {
     loop {
         let (socket, _) = listener.accept().await.unwrap();
         let mut socket = BufReader::new(socket);
-        if socket.fill_buf().await.is_ok_and(|sent| !sent.is_empty()) {
+        let asked = tokio::time::timeout(SILENT_CONNECTION, socket.fill_buf()).await;
+        if asked.is_ok_and(|sent| sent.is_ok_and(|sent| !sent.is_empty())) {
             let (headers, body) = read_request(&mut socket).await;
             return (socket, headers, body);
         }

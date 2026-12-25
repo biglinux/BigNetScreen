@@ -302,7 +302,7 @@ async fn repeated_abandoned_starts_end_the_session() {
 }
 
 /// A set may close its connection to a film paused in its first seconds, and
-/// be slow to answer the resume and to fetch the film again.
+/// take longer to resume it than a request is waited for.
 #[tokio::test]
 async fn paused_start_is_left_alone() {
     let screening = Screening::of("start-paused", 25).await;
@@ -310,15 +310,7 @@ async fn paused_start_is_left_alone() {
     let playback = FilePlaybackControl::default();
     let judged = START_GRACE + ABANDONED_START;
     let renderer = async {
-        let mut client = None;
-        for wanted in ["Stop", "SetAVTransportURI", "Play"] {
-            let (mut socket, headers, body) = next_command(set, "TRANSITIONING").await;
-            assert_eq!(action(&headers), wanted);
-            if wanted == "SetAVTransportURI" {
-                client = Some(fetch(&body).await);
-            }
-            answer(&mut socket, "200 OK", "").await;
-        }
+        let client = take_hand_over(set, "TRANSITIONING").await;
         playback.command(&MediaCommand::SetPaused(true)).unwrap();
         let (mut pause, headers, _) = next_command(set, "TRANSITIONING").await;
         assert_eq!(action(&headers), "Pause");
@@ -327,13 +319,67 @@ async fn paused_start_is_left_alone() {
         only_polled(set, judged, "PAUSED_PLAYBACK").await;
 
         playback.command(&MediaCommand::SetPaused(false)).unwrap();
-        let (mut play, headers, _) = next_command(set, "PAUSED_PLAYBACK").await;
+        let (_unanswered, headers, _) = next_command(set, "PAUSED_PLAYBACK").await;
         assert_eq!(action(&headers), "Play");
-        only_polled(set, Duration::from_millis(6500), "TRANSITIONING").await;
-        answer(&mut play, "200 OK", "").await;
-        only_polled(set, ABANDONED_START * 2, "TRANSITIONING").await;
+        // The request is given up after 8 s, and the grace starts over.
+        only_polled(set, Duration::from_secs(12), "TRANSITIONING").await;
     };
     screening.show_during(&playback, renderer).await;
+}
+
+/// A film paused from the remote during its start is not handed over again,
+/// and the pause takes none of its attempts.
+#[tokio::test]
+async fn remote_pause_during_start_is_kept() {
+    let screening = Screening::of("remote-paused", 30).await;
+    let set = &screening.listener;
+    let (_cancel, cancelled) = tokio::sync::watch::channel(false);
+    let renderer = async {
+        drop(take_hand_over(set, "TRANSITIONING").await);
+        only_polled(set, REMOTE_PAUSE, "PAUSED_PLAYBACK").await;
+        // Not paused any more, it is one that gave up.
+        for _ in 1..START_ATTEMPTS {
+            drop(take_hand_over(set, "PLAYING").await);
+        }
+        let (mut stop, headers, _) = next_command(set, "PLAYING").await;
+        assert_eq!(action(&headers), "Stop");
+        answer(&mut stop, "200 OK", "").await;
+    };
+    let status = SinkStatus::new();
+    let (outcome, ()) = screening.transmit(None, &status, cancelled, renderer).await;
+    assert!(matches!(outcome, Err(NdError::Protocol(_))), "{outcome:?}");
+}
+
+/// The set may be paused between the poll that saw it play and the next.
+#[tokio::test]
+async fn remote_pause_between_polls_is_kept() {
+    let screening = Screening::of("between-polls", 15).await;
+    let set = &screening.listener;
+    let playback = FilePlaybackControl::default();
+    let renderer = async {
+        drop(take_hand_over(set, "TRANSITIONING").await);
+        answer_until(set, "GetTransportInfo", "PLAYING").await;
+        only_polled(set, REMOTE_PAUSE, "PAUSED_PLAYBACK").await;
+        assert!(playback.state().paused);
+    };
+    screening.show_during(&playback, renderer).await;
+}
+
+/// Long enough for an abandoned start to be handed over again.
+const REMOTE_PAUSE: Duration = Duration::from_secs(8);
+
+/// Takes a whole hand-over, and returns the stream it was given.
+async fn take_hand_over(listener: &TcpListener, state: &str) -> BufReader<TcpStream> {
+    let mut client = None;
+    for wanted in ["Stop", "SetAVTransportURI", "Play"] {
+        let (mut socket, headers, body) = next_command(listener, state).await;
+        assert_eq!(action(&headers), wanted);
+        if wanted == "SetAVTransportURI" {
+            client = Some(fetch(&body).await);
+        }
+        answer(&mut socket, "200 OK", "").await;
+    }
+    client.unwrap()
 }
 
 /// What the renderer answers each poll, and whether the previous answer must
@@ -355,7 +401,7 @@ async fn remote_pause_holds_the_file() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let control = av_transport(&listener);
     let paused_here = AtomicBool::new(false);
-    let resume = Resume::default();
+    let resumed = AtomicBool::new(false);
     let renderer = async {
         for (state, held) in POLLS {
             let (mut socket, ..) = next_request(&listener).await;
@@ -367,7 +413,7 @@ async fn remote_pause_holds_the_file() {
     let polling = until_renderer_stops(
         &control,
         &paused_here,
-        &resume,
+        &resumed,
         &file,
         true,
         Duration::from_millis(50),
@@ -379,42 +425,82 @@ async fn remote_pause_holds_the_file() {
     .expect("two idle answers after playing must end the session");
 }
 
-/// A set slow to take a resume says it is paused until it answers `Play` and
-/// once more, then loads without saying that it plays. Paused from its remote
-/// after that, it holds the film.
+/// A poll sent before the resume and the next one may say that the film is
+/// still paused. Paused from its remote after that, the set holds the film.
 #[tokio::test]
 async fn lagging_resume_keeps_the_film_playing() {
-    /// What the set answers each poll after the resume, and whether that
-    /// pauses the film.
-    const LAGGING: [(&str, bool); 5] = [
-        ("PAUSED_PLAYBACK", false),
-        ("PAUSED_PLAYBACK", false),
-        ("TRANSITIONING", false),
-        ("TRANSITIONING", false),
-        ("PAUSED_PLAYBACK", true),
+    /// What the set answers the polls sent after the resume.
+    const LAGGING: [&str; 4] = [
+        "PAUSED_PLAYBACK",
+        "TRANSITIONING",
+        "TRANSITIONING",
+        "PAUSED_PLAYBACK",
     ];
     let screening = Screening::of("lagging", 30).await;
+    let set = &screening.listener;
     let playback = FilePlaybackControl::default();
     let renderer = async {
         // The film is paused once the set has said that it plays.
-        answer_until(&screening.listener, "GetTransportInfo", "PLAYING").await;
+        answer_until(set, "GetTransportInfo", "PLAYING").await;
         playback.command(&MediaCommand::SetPaused(true)).unwrap();
-        answer_until(&screening.listener, "Pause", "").await;
+        answer_until(set, "Pause", "").await;
+        let (mut in_flight, headers, _) = next_request(set).await;
+        assert_eq!(action(&headers), "GetTransportInfo");
         playback.command(&MediaCommand::SetPaused(false)).unwrap();
-        let (mut play, headers, _) = next_command(&screening.listener, "PAUSED_PLAYBACK").await;
-        assert_eq!(action(&headers), "Play");
-        for (poll, (state, paused)) in LAGGING.into_iter().enumerate() {
-            answer_until(&screening.listener, "GetTransportInfo", state).await;
-            // Long enough for the session to act on the answer.
-            tokio::time::sleep(Duration::from_millis(500)).await;
-            assert_eq!(
-                playback.state().paused,
-                paused,
-                "after poll {poll}, {state}"
-            );
-            if poll == 0 {
-                answer(&mut play, "200 OK", "").await;
+        answer_until(set, "Play", "").await;
+        // Late enough for the session to have read the answer to `Play`.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        answer(
+            &mut in_flight,
+            "200 OK",
+            &transport_state("PAUSED_PLAYBACK"),
+        )
+        .await;
+        for (poll, state) in LAGGING.into_iter().enumerate() {
+            let (mut socket, headers, _) = next_request(set).await;
+            assert_eq!(action(&headers), "GetTransportInfo");
+            assert!(!playback.state().paused, "before poll {poll}, {state}");
+            answer(&mut socket, "200 OK", &transport_state(state)).await;
+        }
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !playback.state().paused {
+                tokio::time::sleep(Duration::from_millis(25)).await;
             }
+        })
+        .await
+        .expect("a pause from the remote must hold the film");
+    };
+    screening.show_during(&playback, renderer).await;
+}
+
+/// A set that gave up on the paused film says it is stopped until it has
+/// loaded the film it is handed again.
+#[tokio::test]
+async fn session_survives_a_reloading_resume() {
+    let screening = Screening::of("reloading", 25).await;
+    let set = &screening.listener;
+    let playback = FilePlaybackControl::default();
+    let renderer = async {
+        answer_until(set, "GetTransportInfo", "PLAYING").await;
+        playback.command(&MediaCommand::SetPaused(true)).unwrap();
+        answer_until(set, "Pause", "").await;
+        answer_until(set, "GetTransportInfo", "STOPPED").await;
+        playback.command(&MediaCommand::SetPaused(false)).unwrap();
+        let (mut play, headers, _) = next_command(set, "STOPPED").await;
+        assert_eq!(action(&headers), "Play");
+        answer(&mut play, "500 Internal Server Error", "").await;
+        let (mut set_uri, headers, body) = next_command(set, "STOPPED").await;
+        assert_eq!(action(&headers), "SetAVTransportURI");
+        watch(fetch(&body).await);
+        only_polled(set, STATE_POLL_INTERVAL + Duration::from_secs(1), "STOPPED").await;
+        answer(&mut set_uri, "200 OK", "").await;
+        let (mut play, headers, _) = next_command(set, "STOPPED").await;
+        assert_eq!(action(&headers), "Play");
+        answer(&mut play, "200 OK", "").await;
+        for state in ["STOPPED", "PLAYING", "PLAYING"] {
+            let (mut socket, headers, _) = next_request(set).await;
+            assert_eq!(action(&headers), "GetTransportInfo", "before {state}");
+            answer(&mut socket, "200 OK", &transport_state(state)).await;
         }
     };
     screening.show_during(&playback, renderer).await;
