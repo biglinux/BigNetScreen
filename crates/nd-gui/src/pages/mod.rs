@@ -143,7 +143,10 @@ pub fn protocol_label(kind: SinkKind) -> String {
         SinkKind::Ndi => "NDI".into(),
         SinkKind::WebRtc => tr!("Web browser"),
         SinkKind::AirPlay => tr!("AirPlay"),
-        SinkKind::WfdP2p | SinkKind::WfdMice => tr!("Miracast"),
+        SinkKind::WfdP2p => tr!("Miracast"),
+        // One television may be listed under both, and only this one is
+        // reached over the network the computer is already on.
+        SinkKind::WfdMice => tr!("Miracast (LAN)"),
         SinkKind::Dummy => tr!("Test"),
     }
 }

@@ -460,35 +460,39 @@ msgstr "Miracast"
 
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
-"Miracast does not work in the Flatpak build (it needs the system "
-"NetworkManager)"
+"Miracast (Wi-Fi Direct) does not work in the Flatpak build (it needs the "
+"system NetworkManager)"
 msgstr ""
-"Miracast não funciona na versão Flatpak (precisa do NetworkManager do "
-"sistema)"
+"Miracast (Wi-Fi Direct) não funciona na versão Flatpak (precisa do "
+"NetworkManager do sistema)"
 
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
-"Miracast is unavailable. Check that Wi-Fi is enabled, or share with a web "
-"browser."
+"Miracast (Wi-Fi Direct) is unavailable. Check that Wi-Fi is enabled, or "
+"share with a web browser."
 msgstr ""
-"O Miracast está indisponível. Confira se o Wi-Fi está ligado ou compartilhe "
-"com um navegador."
+"O Miracast (Wi-Fi Direct) está indisponível. Confira se o Wi-Fi está ligado "
+"ou compartilhe com um navegador."
 
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
-"Miracast needs a Wi-Fi adapter, and this computer has none. Casting over the "
-"network still works."
+"Miracast (Wi-Fi Direct) needs a Wi-Fi adapter, and this computer has none. "
+"Casting over the network still works."
 msgstr ""
-"O Miracast precisa de um adaptador Wi-Fi, e este computador não tem nenhum. "
-"A transmissão pela rede ainda funciona."
+"O Miracast (Wi-Fi Direct) precisa de um adaptador Wi-Fi, e este computador "
+"não tem nenhum. A transmissão pela rede ainda funciona."
 
 #: crates/nd-gui/src/pages/settings.rs
 msgid "Miracast only"
 msgstr "Somente Miracast"
 
 #: crates/nd-gui/src/app/wording.rs
-msgid "Miracast unavailable: this Wi-Fi card does not support Wi-Fi Direct"
-msgstr "Miracast indisponível: esta placa Wi-Fi não suporta Wi-Fi Direct"
+msgid ""
+"Miracast (Wi-Fi Direct) unavailable: this Wi-Fi card does not support Wi-Fi "
+"Direct"
+msgstr ""
+"Miracast (Wi-Fi Direct) indisponível: esta placa Wi-Fi não suporta Wi-Fi "
+"Direct"
 
 #: crates/nd-gui/src/pages/options.rs
 msgid "Mix your voice into what is sent"
@@ -1107,6 +1111,10 @@ msgstr ""
 #: crates/nd-gui/src/pages/media/library.rs
 msgid "{}: this is not a photo, video or music file that can be sent."
 msgstr "{}: não é uma foto, um vídeo ou uma música que possa ser enviada."
+
+#: crates/nd-gui/src/pages/mod.rs
+msgid "Miracast (LAN)"
+msgstr "Miracast (LAN)"
 
 #~ msgid "Local network only (Chromecast, DLNA, AirPlay)"
 #~ msgstr "Somente rede local (Chromecast, DLNA, AirPlay)"

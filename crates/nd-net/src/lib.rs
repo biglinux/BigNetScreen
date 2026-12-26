@@ -2,13 +2,13 @@
 //!
 //! - NetworkManager: Wi-Fi Direct discovery and groups for Miracast
 //!   ([`p2p`]), and the LAN addresses DLNA discovery binds to.
-//! - firewalld: the WFD ports, opened on the P2P interface's zone for the
-//!   length of a session ([`firewall`]).
+//! - firewalld: the WFD ports, opened on the zone of the interface that
+//!   reaches the sink for the length of a session ([`firewall`]).
 //! - The receiver round trip shown while streaming ([`probe`]).
 //! - NetworkManager's D-Bus interfaces and LAN addresses, shared by the
 //!   above (`networkmanager`).
 //! - The LAN behind the default route, where NetworkManager does not manage
-//!   it ([`default_route`]).
+//!   it, and the interface an address is used on ([`default_route`]).
 //!
 //! The system bus is unavailable under Flatpak, so the D-Bus parts degrade to
 //! errors or no-ops there.

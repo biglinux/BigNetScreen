@@ -36,6 +36,7 @@ Para um primeiro teste, use uma rede doméstica ou de escritório privada e um r
 | --- | --- | --- |
 | Chromecast / Google Cast | Computador e receptor na mesma rede confiável | Espelhamento com pouco atraso quando o receptor permite; senão, uma transmissão HTTP com buffer. Também arquivos e músicas. |
 | Miracast / Wi-Fi Display | Instalação nativa, placa Wi-Fi e receptor com Wi-Fi Direct | Um enlace sem fio direto pelo NetworkManager. Também arquivos e músicas. |
+| Miracast pela rede local | Computador e receptor na mesma rede confiável, com ou sem fio | A mesma imagem sem o enlace Wi-Fi Direct, nos receptores que oferecem esse modo (MS-MICE, da Microsoft). Também arquivos e músicas. |
 | Televisão DLNA | Computador e televisão na mesma rede confiável | O reprodutor da televisão mostra uma transmissão ao vivo com alguns segundos de buffer. Também arquivos e músicas. |
 | Navegador | Os plugins WebRTC e libnice do GStreamer neste computador | Uma página local e um PIN; nada a instalar em quem assiste. |
 | Receptor NDI | O runtime do NDI | Publicação para programas de produção; nada mais depende do NDI. |
@@ -44,9 +45,9 @@ A codificação H.264 por hardware é usada quando o driver consegue produzir qu
 
 ### Limites
 
-- No Flatpak, a captura passa pelo portal da área de trabalho e o Miracast não está disponível, porque precisa do NetworkManager no barramento do sistema.
+- No Flatpak, a captura passa pelo portal da área de trabalho e o Miracast por Wi-Fi Direct não está disponível, porque precisa do NetworkManager no barramento do sistema. O Miracast pela rede local ainda não foi testado nele.
 - Um Chromecast é lembrado pela chave de dispositivo que prova na primeira vez; essa primeira conexão não é conferida com a autoridade certificadora do Google.
-- A página do navegador, o PIN e as transmissões HTTP não são criptografados. Compartilhe só em redes confiáveis e nunca exponha essas portas à Internet; o [modelo de segurança](SECURITY.md) traz os detalhes.
+- A página do navegador, o PIN, as transmissões HTTP e o Miracast pela rede local não são criptografados. Compartilhe só em redes confiáveis e nunca exponha essas portas à Internet; o [modelo de segurança](SECURITY.md) traz os detalhes.
 
 ## Ajuda
 

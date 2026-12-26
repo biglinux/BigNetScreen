@@ -5,7 +5,8 @@
 //!
 //! - The rules are runtime only: a reboot or `firewall-cmd --reload` discards
 //!   them, and nothing is written to the permanent configuration.
-//! - They go in the P2P interface's zone, not the whole machine.
+//! - They go in the zone of the interface that reaches the receiver, not the
+//!   whole machine.
 //! - Without firewalld (ufw, raw nftables, no firewall) everything is a no-op.
 //! - The open rules are recorded on disk until released, so a run that dies
 //!   without releasing them (crash, `SIGKILL`) does not leave the ports open
@@ -250,8 +251,8 @@ async fn connect() -> Option<Connection> {
     }
 }
 
-/// Opens the WFD ports in the zone of `interface`, the P2P link's name (e.g.
-/// `p2p-wlan0-0`). Returns the "lease" to hand to [`release`].
+/// Opens the WFD ports in the zone of `interface`, the P2P link's or the LAN's
+/// (e.g. `p2p-wlan0-0`, `eth0`). Returns the "lease" to hand to [`release`].
 ///
 /// # Errors
 ///

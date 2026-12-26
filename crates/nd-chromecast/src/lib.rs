@@ -4,7 +4,8 @@
 //! `ServiceDaemon`: one socket on 5353 and one copy of the multicast traffic,
 //! however many protocols are listed. [`MdnsSink`] streams to a Chromecast,
 //! by mirroring ([`mirror_session`]) or, when the receiver has no mirroring
-//! app, by the HTTP path ([`session`]). AirPlay receivers are listed only.
+//! app, by the HTTP path ([`session`]). AirPlay receivers are listed only; the
+//! crate of another protocol makes its own sinks ([`ServiceKind::sink`]).
 //!
 //! - [`cast`]: the CASTV2 control channel over TLS.
 //! - [`file_server`]: files from disk to one receiver over HTTP.
@@ -34,7 +35,7 @@ pub mod rtcp;
 pub mod rtp;
 pub mod session;
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
@@ -56,24 +57,27 @@ const IP_CHECK_SECS: u32 = 30;
 pub struct ServiceKind {
     pub service_type: &'static str,
     pub kind: SinkKind,
+    /// Makes the receiver of an announcement, from who it is and where it
+    /// listens. `None` for one the protocol cannot use.
+    pub sink: fn(SinkInfo, SocketAddr) -> Option<Arc<dyn Sink>>,
 }
 
 impl ServiceKind {
     pub const CHROMECAST: Self = Self {
         service_type: CHROMECAST_SERVICE,
         kind: SinkKind::Chromecast,
+        sink: MdnsSink::announced,
     };
     pub const AIRPLAY: Self = Self {
         service_type: AIRPLAY_SERVICE,
         kind: SinkKind::AirPlay,
+        sink: MdnsSink::announced,
     };
 }
 
 /// An mDNS discovery provider able to browse several services at once.
 pub struct MdnsProvider {
     daemon: ServiceDaemon,
-    id: &'static str,
-    display_name: &'static str,
     services: Vec<ServiceKind>,
 }
 
@@ -84,11 +88,7 @@ impl MdnsProvider {
     ///
     /// [`NdError::Network`] when the mDNS daemon cannot start or refuses its
     /// settings.
-    pub fn new(
-        id: &'static str,
-        display_name: &'static str,
-        services: Vec<ServiceKind>,
-    ) -> Result<Self> {
+    pub fn new(services: Vec<ServiceKind>) -> Result<Self> {
         let daemon = ServiceDaemon::new().map_err(NdError::network)?;
         // The daemon re-lists every interface over netlink on this interval
         // (5 s by default) to follow network changes; a rescan builds a new
@@ -96,25 +96,7 @@ impl MdnsProvider {
         daemon
             .set_ip_check_interval(IP_CHECK_SECS)
             .map_err(NdError::network)?;
-        Ok(Self {
-            daemon,
-            id,
-            display_name,
-            services,
-        })
-    }
-
-    /// Browses Chromecast and AirPlay on a single daemon.
-    ///
-    /// # Errors
-    ///
-    /// Those of [`Self::new`].
-    pub fn all_media_receivers() -> Result<Self> {
-        Self::new(
-            nd_core::provider::id::MDNS,
-            "Chromecast/AirPlay",
-            vec![ServiceKind::CHROMECAST, ServiceKind::AIRPLAY],
-        )
+        Ok(Self { daemon, services })
     }
 }
 
@@ -126,8 +108,8 @@ impl Drop for MdnsProvider {
             let _ = self.daemon.stop_browse(service.service_type);
         }
         match self.daemon.shutdown() {
-            Ok(_) => tracing::debug!(provider = self.id, "mDNS daemon stopped"),
-            Err(err) => tracing::debug!(provider = self.id, %err, "mDNS daemon already shut down"),
+            Ok(_) => tracing::debug!("mDNS daemon stopped"),
+            Err(err) => tracing::debug!(%err, "mDNS daemon already shut down"),
         }
     }
 }
@@ -135,11 +117,7 @@ impl Drop for MdnsProvider {
 #[async_trait]
 impl Provider for MdnsProvider {
     fn id(&self) -> &'static str {
-        self.id
-    }
-
-    fn display_name(&self) -> &'static str {
-        self.display_name
+        nd_core::provider::id::MDNS
     }
 
     async fn discover(&self) -> Result<BoxStream<'static, DiscoveryEvent>> {
@@ -153,25 +131,23 @@ impl Provider for MdnsProvider {
                 .daemon
                 .browse(service.service_type)
                 .map_err(NdError::network)?;
-            let kind = service.kind;
+            let ServiceKind { kind, sink, .. } = *service;
             let mut tx = tx.clone();
 
             std::thread::Builder::new()
-                .name(format!("mdns-{}", service.kind.as_str()))
+                .name(format!("mdns-{}", kind.as_str()))
                 .spawn(move || {
                     while let Ok(event) = events.recv() {
                         let msg = match event {
                             ServiceEvent::ServiceResolved(info) => {
-                                let Some(sink) = MdnsSink::from_service(&info, kind) else {
+                                let Some((info, endpoint)) = receiver(&info, kind) else {
                                     continue;
                                 };
                                 tracing::debug!(
-                                    name = %sink.info.display_name,
-                                    address = ?sink.info.address,
-                                    ?kind,
+                                    name = %info.display_name, %endpoint, ?kind,
                                     "receiver found"
                                 );
-                                Some(DiscoveryEvent::Added(Arc::new(sink) as Arc<dyn Sink>))
+                                sink(info, endpoint).map(DiscoveryEvent::Added)
                             }
                             ServiceEvent::ServiceRemoved(_ty, fullname) => {
                                 tracing::info!(?fullname, "receiver removed");
@@ -223,12 +199,46 @@ fn is_link_local(ip: &IpAddr) -> bool {
     }
 }
 
-/// A receiver discovered over mDNS.
+/// Who `service` announces and where it listens.
+///
+/// `None` for an announcement without a usable address, or whose name holds
+/// a control character: the name is the receiver's id, and one D-Bus cannot
+/// carry would take the whole receiver list with it.
+fn receiver(service: &ResolvedService, kind: SinkKind) -> Option<(SinkInfo, SocketAddr)> {
+    let fullname = service.get_fullname().to_string();
+    if fullname.chars().any(char::is_control) {
+        tracing::debug!(name = ?fullname, "announcement under an unusable name; ignored");
+        return None;
+    }
+
+    // The friendly name from the `fn` TXT record (Chromecast); failing
+    // that, the instance part of the fullname (AirPlay and Miracast).
+    // Sanitised: it comes off the network and ends up in UI labels and,
+    // further along, in other processes' arguments.
+    let raw_name = service
+        .get_property_val_str("fn")
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| mdns_sd::instance_name_unescaped(&fullname));
+    let display_name = sanitize_name(&raw_name);
+
+    let Some(address) = best_address(service.get_addresses().iter().map(|s| s.to_ip_addr())) else {
+        tracing::debug!(name = %display_name, "announcement with no usable address; ignored");
+        return None;
+    };
+    let info = SinkInfo {
+        id: fullname,
+        display_name,
+        kind,
+        address: Some(address.to_string()),
+    };
+    Some((info, SocketAddr::new(address, service.get_port())))
+}
+
+/// A Chromecast or AirPlay receiver discovered over mDNS.
 pub struct MdnsSink {
     info: SinkInfo,
-    /// The already resolved address, ready for the Cast channel.
-    address: Option<IpAddr>,
-    port: u16,
+    /// Where the Cast channel is.
+    endpoint: SocketAddr,
     status: SinkStatus,
     /// Handle to the running session, so `stop_stream` can end it.
     session: Mutex<Option<session::SessionHandle>>,
@@ -263,53 +273,26 @@ impl Drop for SessionReservation<'_> {
 }
 
 impl MdnsSink {
-    /// `None` for an announcement without a usable address, or whose name holds
-    /// a control character: the name is the receiver's id, and one D-Bus cannot
-    /// carry would take the whole receiver list with it.
-    fn from_service(service: &ResolvedService, kind: SinkKind) -> Option<Self> {
-        let fullname = service.get_fullname().to_string();
-        if fullname.chars().any(char::is_control) {
-            tracing::debug!(name = ?fullname, "announcement under an unusable name; ignored");
-            return None;
-        }
-
-        // The friendly name from the `fn` TXT record (Chromecast); failing
-        // that, the instance part of the fullname (the AirPlay case).
-        // Sanitised: it comes off the network and ends up in UI labels and,
-        // further along, in other processes' arguments.
-        let raw_name = service
-            .get_property_val_str("fn")
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| mdns_sd::instance_name_unescaped(&fullname));
-        let display_name = sanitize_name(&raw_name);
-
-        let address = best_address(service.get_addresses().iter().map(|s| s.to_ip_addr()));
-        if address.is_none() {
-            tracing::debug!(name = %display_name, "announcement with no usable address; ignored");
-            return None;
-        }
-
-        Some(Self {
-            info: SinkInfo {
-                id: fullname,
-                display_name,
-                kind,
-                address: address.map(|ip| ip.to_string()),
-            },
-            address,
-            port: service.get_port(),
+    fn new(info: SinkInfo, endpoint: SocketAddr) -> Self {
+        Self {
+            info,
+            endpoint,
             status: SinkStatus::new(),
             session: Mutex::new(None),
-        })
+        }
+    }
+
+    fn announced(info: SinkInfo, endpoint: SocketAddr) -> Option<Arc<dyn Sink>> {
+        Some(Arc::new(Self::new(info, endpoint)))
     }
 }
 
 #[async_trait]
 impl Sink for MdnsSink {
-    fn control_endpoint(&self) -> Option<std::net::SocketAddr> {
-        self.address
-            .map(|ip| std::net::SocketAddr::new(ip, self.port))
+    fn control_endpoint(&self) -> Option<SocketAddr> {
+        Some(self.endpoint)
     }
+
     fn info(&self) -> SinkInfo {
         self.info.clone()
     }
@@ -334,12 +317,6 @@ impl Sink for MdnsSink {
             return Err(NdError::Unsupported(msg.into()));
         }
 
-        let ip = self.address.ok_or_else(|| {
-            let msg = "the receiver was announced with no usable IP address";
-            self.status.fail(msg);
-            NdError::Network(msg.into())
-        })?;
-
         let (handle, cancel) = session::cancellation();
         let _reservation = SessionReservation::acquire(&self.session, handle)?;
         self.status.reset();
@@ -350,10 +327,11 @@ impl Sink for MdnsSink {
         // the negotiation fails, never in the middle of a stream that started.
         let video = source.video_source();
         let size = source.size_or((1920, 1080));
+        let (ip, port) = (self.endpoint.ip(), self.endpoint.port());
 
         let result = match mirror_session::run(
             ip,
-            self.port,
+            port,
             &self.info.id,
             video,
             source.media.as_ref(),
@@ -370,7 +348,7 @@ impl Sink for MdnsSink {
                     "this receiver does not accept mirroring; using the HTTP path"
                 );
                 self.status.reset();
-                session::run(ip, self.port, &self.info.id, source, &self.status, cancel).await
+                session::run(ip, port, &self.info.id, source, &self.status, cancel).await
             }
             other => {
                 drop(source);
@@ -488,7 +466,7 @@ mod tests {
         )
         .unwrap()
         .as_resolved_service();
-        MdnsSink::from_service(&service, kind)
+        receiver(&service, kind).map(|(info, endpoint)| MdnsSink::new(info, endpoint))
     }
 
     #[test]
@@ -527,14 +505,4 @@ mod tests {
     }
 
     use super::*;
-
-    #[test]
-    fn one_daemon_serves_both_protocols() {
-        // One daemon per protocol would duplicate the 5353 socket and the
-        // multicast traffic.
-        let Ok(provider) = MdnsProvider::all_media_receivers() else {
-            return; // no network in the test environment
-        };
-        assert_eq!(provider.services.len(), 2);
-    }
 }

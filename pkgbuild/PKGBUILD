@@ -31,7 +31,7 @@ depends=(
 optdepends=(
   'libndi: optional proprietary NDI runtime (ndi-sdk in the AUR)'
   'networkmanager: Miracast discovery and connection (Wi-Fi Direct)'
-  'firewalld: automatically opens RTSP port 7236 on the P2P link'
+  'firewalld: automatically opens RTSP port 7236 for a Miracast receiver'
   'intel-media-driver: VA-API hardware encoding on Intel GPUs'
   'libva-mesa-driver: VA-API hardware encoding on AMD GPUs'
   'xdg-desktop-portal-gnome: screen capture on GNOME'

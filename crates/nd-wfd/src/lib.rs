@@ -11,7 +11,10 @@
 //!
 //! Unavailable under Flatpak (it depends on NetworkManager on the system bus);
 //! failures are reported in the discovery stream and retried with backoff.
+//!
+//! A receiver on the local network needs no group: [`mice`].
 
+pub mod mice;
 pub mod rtsp;
 
 use std::collections::HashSet;
@@ -341,7 +344,7 @@ pub mod cast {
     /// A receiver that works opens RTSP within seconds of the group forming.
     /// One that does not is cured by forming the group again, not by waiting
     /// longer.
-    const ACCEPT_TIMEOUT: Duration = Duration::from_secs(20);
+    pub(crate) const ACCEPT_TIMEOUT: Duration = Duration::from_secs(20);
 
     /// How long to leave the radio alone between session attempts.
     const RETRY_SETTLE: Duration = Duration::from_secs(3);
@@ -495,12 +498,18 @@ pub mod cast {
                 .any(|neighbour| neighbour.parse::<IpAddr>() == Ok(peer))
     }
 
-    /// The first connection to come over the Wi-Fi Direct link. It becomes the
-    /// RTP target, so one from elsewhere must not take the sink's place.
-    async fn accept_link_peer(
+    /// Opens the RTSP server the sink connects to.
+    pub(crate) async fn listen(our_ip: IpAddr) -> Result<TcpListener> {
+        TcpListener::bind((our_ip, RTSP_PORT))
+            .await
+            .map_err(|e| NdError::Network(format!("could not listen on {our_ip}:{RTSP_PORT}: {e}")))
+    }
+
+    /// The first connection from an address that `is_sink`. It becomes the RTP
+    /// target, so one from elsewhere must not take the sink's place.
+    pub(crate) async fn accept(
         listener: &TcpListener,
-        link: LinkAddress,
-        interface: &str,
+        is_sink: impl Fn(IpAddr) -> bool,
     ) -> Result<(TcpStream, SocketAddr)> {
         let mut refusal_logged = false;
         loop {
@@ -508,15 +517,40 @@ pub mod cast {
                 .accept()
                 .await
                 .map_err(|e| NdError::Network(e.to_string()))?;
-            if is_link_peer(addr.ip(), link, &nd_net::p2p::peers_on_link(interface)) {
+            if is_sink(addr.ip()) {
                 return Ok((stream, addr));
             }
             // Logged once: anyone on the LAN can repeat the connection.
             if !refusal_logged {
-                tracing::warn!(%addr, "refused an RTSP connection from outside the Wi-Fi Direct link");
+                tracing::warn!(%addr, "refused an RTSP connection that is not the sink's");
                 refusal_logged = true;
             }
         }
+    }
+
+    /// Streams `source` over the RTSP connection the sink opened, until the
+    /// session ends.
+    pub(crate) async fn stream(
+        connection: TcpStream,
+        our_ip: IpAddr,
+        sink_ip: IpAddr,
+        shared_radio: bool,
+        source: CaptureSource,
+        status: &SinkStatus,
+    ) -> Result<()> {
+        status.set(SinkState::WaitStreaming);
+        // The captured screen's aspect ratio guides the WFD mode choice when
+        // the sink declares no native mode.
+        let mut cfg = WfdCastConfig::new(our_ip, sink_ip, source.video_source())
+            .with_audio(source.audio_source())
+            .with_source_size(source.size_or((1920, 1080)));
+        cfg.media = source.media.clone();
+        cfg.shared_radio = shared_radio;
+        let result = cast_to_sink(connection, cfg, status).await;
+        // `source` has to live this long: the PipeWire fd is used by the
+        // pipeline for the whole session.
+        drop(source);
+        result
     }
 
     async fn serve(
@@ -534,15 +568,14 @@ pub mod cast {
         let our_ip = IpAddr::V4(link.ip);
         // Bound to the link's address, but under Linux's weak host model a
         // host on the LAN can reach it too, so each peer is checked below.
-        let listener = TcpListener::bind((our_ip, RTSP_PORT)).await.map_err(|e| {
-            NdError::Network(format!("could not listen on {our_ip}:{RTSP_PORT}: {e}"))
-        })?;
+        let listener = listen(our_ip).await?;
         tracing::info!(%our_ip, "RTSP/WFD server listening; waiting for the sink");
 
+        let over_the_link = |ip| is_link_peer(ip, link, &nd_net::p2p::peers_on_link(interface));
         let accepted = tokio::select! {
             accepted = tokio::time::timeout(
                 ACCEPT_TIMEOUT,
-                accept_link_peer(&listener, link, interface),
+                accept(&listener, over_the_link),
             ) => accepted,
             _ = cancel.changed() => return Ok(()),
         };
@@ -552,30 +585,17 @@ pub mod cast {
                 reason: never_connected_reason(interface),
             });
         };
-        let (stream, addr) = accepted?;
+        let (connection, addr) = accepted?;
         tracing::info!(%addr, "the sink connected");
 
-        status.set(SinkState::WaitStreaming);
-        // The captured screen's aspect ratio guides the WFD mode choice when
-        // the sink declares no native mode.
-        let mut cfg = WfdCastConfig::new(our_ip, addr.ip(), source.video_source())
-            .with_audio(source.audio_source())
-            .with_source_size(source.size_or((1920, 1080)));
-        cfg.media = source.media.clone();
-        cfg.shared_radio = shared_radio;
-
         // The RTSP session runs until TEARDOWN, an error, or the user stopping it.
-        let result = tokio::select! {
-            result = cast_to_sink(stream, cfg, status) => result,
+        tokio::select! {
+            result = stream(connection, our_ip, addr.ip(), shared_radio, source, status) => result,
             _ = cancel.changed() => {
                 tracing::info!("Miracast session ended at the user's request");
                 Ok(())
             }
-        };
-        // `source` has to live this long: the PipeWire fd is used by the
-        // pipeline for the whole session.
-        drop(source);
-        result
+        }
     }
 
     /// Why the receiver never opened RTSP. Which step failed changes the

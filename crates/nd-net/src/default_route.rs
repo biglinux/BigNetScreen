@@ -1,6 +1,8 @@
-//! The LAN this computer's default route leaves through, from the kernel: the
-//! one to search where NetworkManager does not manage it.
+//! This computer's place on its networks, from the kernel's IPv4 routes: the
+//! LAN the default route leaves through, the one to search where
+//! NetworkManager does not manage it, and the interface an address is used on.
 
+use std::cmp::Reverse;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::Path;
 
@@ -13,15 +15,34 @@ const ETHERNET: &str = "1";
 /// This computer's address on the LAN its default route leaves through.
 /// `None` without one: a VPN's default route is passed over.
 pub fn lan_address() -> Option<Ipv4Addr> {
-    let table = std::fs::read_to_string("/proc/net/route")
-        .inspect_err(|err| tracing::debug!(%err, "could not read the route table"))
-        .ok()?;
-    let routes: Vec<Route> = table.lines().skip(1).filter_map(Route::parse).collect();
+    let table = route_table()?;
+    let routes = parse_routes(&table);
     let default = default_route(&routes, is_lan)?;
     match nd_core::stream_server::local_ip_towards(IpAddr::V4(default.gateway)) {
         Ok(IpAddr::V4(ip)) if is_on_link(&routes, default.interface, ip) => Some(ip),
         _ => None,
     }
+}
+
+/// The interface the kernel reaches the network of `ip` through, one of this
+/// computer's addresses. `None` for an IPv6 one, or one with no network of its
+/// own.
+pub fn interface_of(ip: IpAddr) -> Option<String> {
+    let IpAddr::V4(ip) = ip else {
+        return None;
+    };
+    let table = route_table()?;
+    on_link_interface(&parse_routes(&table), ip).map(str::to_string)
+}
+
+fn route_table() -> Option<String> {
+    std::fs::read_to_string("/proc/net/route")
+        .inspect_err(|err| tracing::debug!(%err, "could not read the route table"))
+        .ok()
+}
+
+fn parse_routes(table: &str) -> Vec<Route<'_>> {
+    table.lines().skip(1).filter_map(Route::parse).collect()
 }
 
 /// One line of `/proc/net/route`.
@@ -85,9 +106,21 @@ fn default_route<'a>(
 /// routes by policy, outside this table, can claim even the LAN's gateway and
 /// answer with an address of its own.
 fn is_on_link(routes: &[Route], interface: &str, ip: Ipv4Addr) -> bool {
-    routes.iter().any(|route| {
-        route.interface == interface
-            && route.gateway.is_unspecified()
+    on_link(routes, ip).any(|route| route.interface == interface)
+}
+
+/// The interface the kernel reaches `ip`'s network through: the narrowest
+/// route's, then the lowest metric's.
+fn on_link_interface<'a>(routes: &[Route<'a>], ip: Ipv4Addr) -> Option<&'a str> {
+    on_link(routes, ip)
+        .min_by_key(|route| (Reverse(route.mask), route.metric))
+        .map(|route| route.interface)
+}
+
+/// The routes to networks that hold `ip` with no gateway in between.
+fn on_link<'r, 'a>(routes: &'r [Route<'a>], ip: Ipv4Addr) -> impl Iterator<Item = &'r Route<'a>> {
+    routes.iter().filter(move |route| {
+        route.gateway.is_unspecified()
             && !route.mask.is_unspecified()
             && ip & route.mask == route.destination
     })
@@ -143,6 +176,23 @@ mod tests {
         assert!(on_link("bnep0", [192, 168, 44, 5]));
         assert!(!on_link("bnep0", [10, 8, 0, 2]), "the VPN's address");
         assert!(!on_link("docker0", [192, 168, 44, 5]));
+    }
+
+    #[test]
+    fn address_belongs_to_the_interface_in_use() {
+        let lan = [192, 168, 1, 0];
+        let lines = [
+            ("tun0", [192, 168, 0, 0], ANY, 50, [255, 255, 0, 0]),
+            ("wlan0", lan, ANY, 600, [255, 255, 255, 0]),
+            ("eth0", lan, ANY, 100, [255, 255, 255, 0]),
+            ("eth0", ANY, [192, 168, 1, 254], 100, ANY),
+        ]
+        .map(line);
+        let routes: Vec<Route> = lines.iter().filter_map(|line| Route::parse(line)).collect();
+        let interface = |ip: [u8; 4]| on_link_interface(&routes, ip.into());
+        assert_eq!(interface([192, 168, 1, 41]), Some("eth0"));
+        assert_eq!(interface([192, 168, 7, 2]), Some("tun0"));
+        assert_eq!(interface([10, 0, 0, 2]), None, "only through a gateway");
     }
 
     #[test]

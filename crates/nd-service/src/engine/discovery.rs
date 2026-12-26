@@ -6,13 +6,14 @@ use std::sync::Arc;
 use futures::StreamExt;
 use tokio::sync::mpsc;
 
-use nd_chromecast::MdnsProvider;
+use nd_chromecast::{MdnsProvider, ServiceKind};
 use nd_core::capture::SourceType;
 use nd_core::meta::MetaProvider;
 use nd_core::provider::{DiscoveryEvent, Provider};
 use nd_core::settings::Protocol;
-use nd_core::sink::Sink;
+use nd_core::sink::{Sink, SinkKind};
 use nd_wfd::WfdP2pProvider;
+use nd_wfd::mice::{self, MiceSink};
 
 use super::{EMPTY_HINT_AFTER, Engine, Event, SEARCH_ONCE_FOR};
 use crate::wire::{Issue, Status, StatusKind};
@@ -166,6 +167,21 @@ impl Engine {
     }
 }
 
+/// What to browse for over mDNS under the chosen protocol, all on one daemon:
+/// each would open its own socket on 5353 and copy the multicast traffic.
+fn mdns_services(protocol: Protocol) -> Vec<ServiceKind> {
+    // Both Miracast and on the local network, so no choice leaves it out.
+    let mut services = vec![ServiceKind {
+        service_type: mice::SERVICE_TYPE,
+        kind: SinkKind::WfdMice,
+        sink: MiceSink::announced,
+    }];
+    if matches!(protocol, Protocol::Auto | Protocol::Cast) {
+        services.extend([ServiceKind::CHROMECAST, ServiceKind::AIRPLAY]);
+    }
+    services
+}
+
 /// Runs discovery across the chosen providers and reports to the engine.
 async fn run_discovery(events: mpsc::Sender<Event>, generation: u64, protocol: Protocol) {
     let mut providers: Vec<Arc<dyn Provider>> = Vec::new();
@@ -174,21 +190,18 @@ async fn run_discovery(events: mpsc::Sender<Event>, generation: u64, protocol: P
     // Filtering the list afterwards would leave the radio scanning for Wi-Fi
     // Direct peers during a Cast session, which is the contention the
     // preference exists to avoid.
-    if matches!(protocol, Protocol::Auto | Protocol::Cast) {
-        // A single mDNS daemon serves both Chromecast and AirPlay.
-        match MdnsProvider::all_media_receivers() {
-            Ok(provider) => providers.push(Arc::new(provider)),
-            Err(err) => {
-                let _ = events
-                    .send(Event::Discovery(
-                        DiscoveryEvent::ProviderUnavailable {
-                            provider: nd_core::provider::id::MDNS,
-                            reason: err.to_string(),
-                        },
-                        generation,
-                    ))
-                    .await;
-            }
+    match MdnsProvider::new(mdns_services(protocol)) {
+        Ok(provider) => providers.push(Arc::new(provider)),
+        Err(err) => {
+            let _ = events
+                .send(Event::Discovery(
+                    DiscoveryEvent::ProviderUnavailable {
+                        provider: nd_core::provider::id::MDNS,
+                        reason: err.to_string(),
+                    },
+                    generation,
+                ))
+                .await;
         }
     }
     if matches!(protocol, Protocol::Auto | Protocol::Cast) {
@@ -327,6 +340,20 @@ mod tests {
         engine.discovery_event(DiscoveryEvent::Updated(moved.clone()));
         assert!(Arc::ptr_eq(&engine.registry["a"], &moved));
         assert!(Arc::ptr_eq(engine.active_sink.as_ref().unwrap(), &playing));
+    }
+
+    #[test]
+    fn preferred_protocol_decides_what_is_browsed() {
+        let kinds = |protocol| {
+            mdns_services(protocol)
+                .iter()
+                .map(|s| s.kind)
+                .collect::<Vec<_>>()
+        };
+        let network = [SinkKind::WfdMice, SinkKind::Chromecast, SinkKind::AirPlay];
+        assert_eq!(kinds(Protocol::Auto), network);
+        assert_eq!(kinds(Protocol::Cast), network);
+        assert_eq!(kinds(Protocol::Miracast), [SinkKind::WfdMice]);
     }
 
     #[test]

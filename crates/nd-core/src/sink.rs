@@ -32,8 +32,8 @@ pub enum SinkKind {
 }
 
 impl SinkKind {
-    /// Cast and DLNA fetch from this computer, so they need an IP; Miracast
-    /// creates its link on demand.
+    /// Cast and DLNA fetch from this computer, so they need an IP; Miracast is
+    /// sent over the link its session opens.
     pub fn can_receive_files(self, address: &str) -> bool {
         match self {
             Self::Chromecast | Self::Dlna => address.parse::<std::net::IpAddr>().is_ok(),
@@ -88,9 +88,9 @@ impl SinkKind {
 pub enum SinkState {
     /// Idle, available to connect.
     Disconnected,
-    /// Forming the Wi-Fi Direct group (WFD/P2P only).
+    /// Reaching the receiver, which over Wi-Fi Direct forms the group.
     Connecting,
-    /// Making sure of the firewall zone (WFD/P2P on the native build only).
+    /// Making sure of the firewall zone (Miracast on the native build only).
     EnsuringFirewall,
     /// Waiting for the receiver's transport socket.
     WaitSocket,
@@ -274,7 +274,8 @@ impl SinkStatus {
 }
 
 /// The publication of a sink that streams until told to stop (NDI, the web
-/// page): [`Self::run`] reports its end on the status, [`Self::stop`] ends it.
+/// page, Miracast over the local network): [`Self::run`] reports its end on the
+/// status, [`Self::stop`] ends it.
 #[derive(Default)]
 pub struct Publication {
     cancel: Mutex<Option<tokio::sync::watch::Sender<bool>>>,

@@ -131,9 +131,8 @@ fn missing_p2p_device(has_wifi: bool) -> NdError {
     // actions, so all three are named.
     if !has_wifi {
         return NdError::Unsupported(format!(
-            "{NO_WIFI_ADAPTER}. Miracast is a direct radio link between the two \
-             devices, so it needs one; casting over the network (Chromecast) works \
-             without it"
+            "{NO_WIFI_ADAPTER}. Wi-Fi Direct is a direct radio link between the two \
+             devices, so it needs one; casting over the network works without it"
         ));
     }
 

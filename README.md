@@ -36,6 +36,7 @@ For a first test, use a private home or office network and a receiver close to t
 | --- | --- | --- |
 | Chromecast / Google Cast | Computer and receiver on the same trusted network | Low-delay mirroring where the receiver supports it, a buffered HTTP stream otherwise. Files and music too. |
 | Miracast / Wi-Fi Display | Native installation, a Wi-Fi card and receiver with Wi-Fi Direct | A direct wireless link through NetworkManager. Files and music too. |
+| Miracast over the local network | Computer and receiver on the same trusted network, wired or not | The same picture with no Wi-Fi Direct link, for the receivers that offer it (Microsoft's MS-MICE). Files and music too. |
 | DLNA television | Computer and television on the same trusted network | The television's player shows a live stream with a few seconds of buffer. Files and music too. |
 | Web browser | The GStreamer WebRTC and libnice plugins on this computer | A local page and a PIN; nothing to install on the viewer. |
 | NDI receiver | The NDI runtime | Publishing for production tools; nothing else needs NDI. |
@@ -44,9 +45,9 @@ Hardware H.264 encoding is used when the driver can produce frames; software enc
 
 ### Limits
 
-- Under Flatpak, capture goes through the desktop portal and Miracast is unavailable, because it needs NetworkManager on the system bus.
+- Under Flatpak, capture goes through the desktop portal and Miracast over Wi-Fi Direct is unavailable, because it needs NetworkManager on the system bus. Miracast over the local network has not been tested there.
 - A Chromecast is remembered by the device key it proves the first time; that first connection is not checked against Google's certificate authority.
-- The browser page, its PIN and the HTTP streams are not encrypted. Share on trusted networks only and never expose these ports to the Internet; the [security model](SECURITY.md) has the details.
+- The browser page, its PIN, the HTTP streams and Miracast over the local network are not encrypted. Share on trusted networks only and never expose these ports to the Internet; the [security model](SECURITY.md) has the details.
 
 ## Help
 
