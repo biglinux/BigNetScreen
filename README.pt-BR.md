@@ -8,7 +8,7 @@ Leve a tela do Linux para uma TV, um projetor ou um navegador na mesma rede.
 
 - Espelhe a tela inteira, uma janela ou uma tela virtual num Chromecast, numa televisão Miracast ou DLNA, ou em qualquer navegador.
 - Envie vídeos, músicas e fotos para um Chromecast ou uma televisão Miracast ou DLNA e controle a reprodução pela janela.
-- Continue compartilhando depois de fechar a janela: um serviço em segundo plano mantém a transmissão até você parar.
+- Continue compartilhando depois de fechar a janela: um serviço em segundo plano mantém a transmissão até você parar, e o computador não suspende sozinho enquanto isso, se a área de trabalho permitir.
 - Publique a tela por NDI para o OBS e outros programas de produção.
 
 ## Instalar

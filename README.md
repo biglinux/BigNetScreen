@@ -8,7 +8,7 @@ Put your Linux screen on a TV, a projector or a web browser on the same network.
 
 - Mirror the whole screen, one window or a virtual screen to a Chromecast, a Miracast or DLNA television, or any browser.
 - Send videos, music and photos to a Chromecast, or a Miracast or DLNA television, and control playback from the window.
-- Keep sharing after the window closes: a background service holds the stream until you stop it.
+- Keep sharing after the window closes: a background service holds the stream until you stop it, and the computer does not suspend on its own meanwhile, where the desktop allows it.
 - Publish the screen over NDI for OBS and other production tools.
 
 ## Install

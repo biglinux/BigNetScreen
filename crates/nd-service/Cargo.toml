@@ -31,6 +31,7 @@ tracing-subscriber.workspace = true
 futures.workspace = true
 tokio = { workspace = true, features = ["signal"] }
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service", "tracing"] }
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "inhibit"] }
 # Already in the tree through `zbus`; named here because the wire types derive
 # from it directly.
 serde = { version = "1", features = ["derive"] }
