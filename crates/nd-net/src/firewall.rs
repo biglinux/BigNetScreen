@@ -237,6 +237,12 @@ pub async fn release_stale() {
     close_stale(&conn, lease).await;
 }
 
+/// Waits for the ports being opened or closed, also for the password dialog
+/// of a stopped share, whose ports are closed after a late answer.
+pub async fn wait_until_idle() {
+    drop(OPERATION.lock().await);
+}
+
 async fn close_stale(conn: &Connection, lease: FirewallLease) -> FirewallLease {
     tracing::info!("closing firewall ports left open by a previous run");
     close(conn, lease).await
@@ -355,6 +361,9 @@ async fn open(
         // firewalld asks for a password, leaves no port open unrecorded.
         let record = lease.clone();
         on_record(move || remember(&record)).await;
+        if *cancelled.borrow() {
+            break;
+        }
         if let Err(err) = zone_proxy.add_port(&zone, &port, &proto, 0).await {
             close(conn, lease).await;
             return Err(NdError::Network(format!(
@@ -525,7 +534,7 @@ mod tests {
     /// `stuck` port is refused; while `sealed`, so is every query. Opening a
     /// port asks for a password and waits for its answer in `passwords`.
     struct Zones {
-        asked: usize,
+        asked: watch::Sender<usize>,
         passwords: Arc<Semaphore>,
         sealed: bool,
         open: Vec<(String, String)>,
@@ -570,7 +579,7 @@ mod tests {
             _protocol: &str,
             _timeout: i32,
         ) -> std::result::Result<String, Refusal> {
-            self.asked += 1;
+            self.asked.send_modify(|asked| *asked += 1);
             self.passwords.acquire().await.unwrap().forget();
             let known = |rule: &Rule| (&rule.zone, &rule.port) == (&zone, &port);
             if zone == "locked" || !recorded().is_some_and(|lease| lease.rules.iter().any(known)) {
@@ -600,20 +609,17 @@ mod tests {
     async fn share_after_a_stopped_one(
         client: &Connection,
         passwords: &Semaphore,
+        asked: &watch::Sender<usize>,
         next_stops_too: bool,
     ) -> FirewallLease {
         let answers = passwords.available_permits();
         passwords.forget_permits(answers);
         let share = |cancelled| open_unless_cancelled(client.clone(), "eth0".into(), cancelled);
-        let dialog_shown = async || {
-            while recorded().is_none() {
-                tokio::task::yield_now().await;
-            }
-        };
+        let mut dialogs = asked.subscribe();
 
         let (stop, cancelled) = watch::channel(false);
         let (stopped, ()) = tokio::join!(share(cancelled), async {
-            dialog_shown().await;
+            dialogs.wait_for(|asked| *asked > 0).await.unwrap();
             stop.send_replace(true);
         });
         assert!(stopped.unwrap().is_noop());
@@ -627,8 +633,7 @@ mod tests {
             }
             passwords.add_permits(answers);
         });
-        // Whoever still closes ports is in this line before us.
-        drop(OPERATION.lock().await);
+        wait_until_idle().await;
         next.unwrap()
     }
 
@@ -638,9 +643,10 @@ mod tests {
         let [rtsp, rtp] = wfd_ports().map(|(port, _)| port);
         let own = ("trusted".to_string(), rtsp.clone());
         let passwords = Arc::new(Semaphore::new(100));
+        let asked = watch::Sender::new(0);
         let (client, service) = crate::tests::stand_in_bus(|bus| {
             let zones = Zones {
-                asked: 0,
+                asked: asked.clone(),
                 passwords: passwords.clone(),
                 sealed: false,
                 open: vec![own.clone()],
@@ -697,12 +703,16 @@ mod tests {
         assert_eq!(recorded(), None);
 
         for stops in [false, true] {
-            zones.get_mut().await.asked = 0;
+            asked.send_replace(0);
             let open_before = zones.get().await.open.clone();
-            let next = share_after_a_stopped_one(&client, &passwords, stops).await;
+            let next = share_after_a_stopped_one(&client, &passwords, &asked, stops).await;
             let zones = zones.get().await;
             if stops {
-                assert_eq!((next.is_noop(), zones.asked), (true, 1), "asked for nobody");
+                assert_eq!(
+                    (next.is_noop(), *asked.borrow()),
+                    (true, 1),
+                    "asked for nobody"
+                );
             } else {
                 assert_eq!(next.rules, wfd_rules("public"));
                 assert_eq!(zones.open.len(), open_before.len() + 2, "closed under it");
