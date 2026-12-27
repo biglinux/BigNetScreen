@@ -1,6 +1,7 @@
 //! This computer's place on its networks, from the kernel's IPv4 routes: the
 //! LAN the default route leaves through, the one to search where
-//! NetworkManager does not manage it, and the interface an address is used on.
+//! NetworkManager does not manage it, and the interface that leads to an
+//! address.
 
 use std::cmp::Reverse;
 use std::net::{IpAddr, Ipv4Addr};
@@ -24,15 +25,14 @@ pub fn lan_address() -> Option<Ipv4Addr> {
     }
 }
 
-/// The interface the kernel reaches the network of `ip` through, one of this
-/// computer's addresses. `None` for an IPv6 one, or one with no network of its
-/// own.
-pub fn interface_of(ip: IpAddr) -> Option<String> {
-    let IpAddr::V4(ip) = ip else {
+/// The interface the kernel reaches `peer` through. `None` for an IPv6 one, or
+/// one no route leads to.
+pub fn interface_towards(peer: IpAddr) -> Option<String> {
+    let IpAddr::V4(peer) = peer else {
         return None;
     };
     let table = route_table()?;
-    on_link_interface(&parse_routes(&table), ip).map(str::to_string)
+    chosen_interface(&parse_routes(&table), peer).map(str::to_string)
 }
 
 fn route_table() -> Option<String> {
@@ -102,25 +102,23 @@ fn default_route<'a>(
         .min_by_key(|route| route.metric)
 }
 
-/// Whether `ip` belongs to a network directly on `interface`. A VPN that
-/// routes by policy, outside this table, can claim even the LAN's gateway and
-/// answer with an address of its own.
-fn is_on_link(routes: &[Route], interface: &str, ip: Ipv4Addr) -> bool {
-    on_link(routes, ip).any(|route| route.interface == interface)
-}
-
-/// The interface the kernel reaches `ip`'s network through: the narrowest
-/// route's, then the lowest metric's.
-fn on_link_interface<'a>(routes: &[Route<'a>], ip: Ipv4Addr) -> Option<&'a str> {
-    on_link(routes, ip)
+/// The interface of the route the kernel picks for `peer`: the narrowest, then
+/// the one of lowest metric.
+fn chosen_interface<'a>(routes: &[Route<'a>], peer: Ipv4Addr) -> Option<&'a str> {
+    routes
+        .iter()
+        .filter(|route| peer & route.mask == route.destination)
         .min_by_key(|route| (Reverse(route.mask), route.metric))
         .map(|route| route.interface)
 }
 
-/// The routes to networks that hold `ip` with no gateway in between.
-fn on_link<'r, 'a>(routes: &'r [Route<'a>], ip: Ipv4Addr) -> impl Iterator<Item = &'r Route<'a>> {
-    routes.iter().filter(move |route| {
-        route.gateway.is_unspecified()
+/// Whether `ip` belongs to a network directly on `interface`. A VPN that
+/// routes by policy, outside this table, can claim even the LAN's gateway and
+/// answer with an address of its own.
+fn is_on_link(routes: &[Route], interface: &str, ip: Ipv4Addr) -> bool {
+    routes.iter().any(|route| {
+        route.interface == interface
+            && route.gateway.is_unspecified()
             && !route.mask.is_unspecified()
             && ip & route.mask == route.destination
     })
@@ -179,20 +177,21 @@ mod tests {
     }
 
     #[test]
-    fn address_belongs_to_the_interface_in_use() {
+    fn interface_is_the_one_that_leads_to_the_peer() {
         let lan = [192, 168, 1, 0];
         let lines = [
-            ("tun0", [192, 168, 0, 0], ANY, 50, [255, 255, 0, 0]),
+            ("eth0", ANY, [192, 168, 1, 254], 100, ANY),
             ("wlan0", lan, ANY, 600, [255, 255, 255, 0]),
             ("eth0", lan, ANY, 100, [255, 255, 255, 0]),
-            ("eth0", ANY, [192, 168, 1, 254], 100, ANY),
+            ("tun0", lan, ANY, 50, [255, 255, 255, 128]),
         ]
         .map(line);
         let routes: Vec<Route> = lines.iter().filter_map(|line| Route::parse(line)).collect();
-        let interface = |ip: [u8; 4]| on_link_interface(&routes, ip.into());
-        assert_eq!(interface([192, 168, 1, 41]), Some("eth0"));
-        assert_eq!(interface([192, 168, 7, 2]), Some("tun0"));
-        assert_eq!(interface([10, 0, 0, 2]), None, "only through a gateway");
+        let interface = |peer: [u8; 4]| chosen_interface(&routes, peer.into());
+        assert_eq!(interface([192, 168, 1, 200]), Some("eth0"));
+        assert_eq!(interface([192, 168, 1, 41]), Some("tun0"));
+        assert_eq!(interface([10, 0, 0, 2]), Some("eth0"), "by the gateway");
+        assert_eq!(chosen_interface(&routes[1..], [10, 0, 0, 2].into()), None);
     }
 
     #[test]

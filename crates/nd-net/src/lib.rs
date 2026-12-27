@@ -8,7 +8,7 @@
 //! - NetworkManager's D-Bus interfaces and LAN addresses, shared by the
 //!   above (`networkmanager`).
 //! - The LAN behind the default route, where NetworkManager does not manage
-//!   it, and the interface an address is used on ([`default_route`]).
+//!   it, and the interface that leads to an address ([`default_route`]).
 //!
 //! The system bus is unavailable under Flatpak, so the D-Bus parts degrade to
 //! errors or no-ops there.

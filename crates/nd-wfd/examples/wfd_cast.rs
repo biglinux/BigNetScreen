@@ -166,7 +166,8 @@ async fn main() -> Outcome {
         .interface(&active)
         .await?
         .ok_or("the Wi-Fi Direct group has no network interface")?;
-    let lease = match firewall::ensure_ports_open(&interface).await {
+    let (_running, cancelled) = tokio::sync::watch::channel(false);
+    let lease = match firewall::ensure_ports_open(&interface, cancelled).await {
         Ok(lease) => lease,
         Err(err) => {
             let _ = device.disconnect(&active).await;

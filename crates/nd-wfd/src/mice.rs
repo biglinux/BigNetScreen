@@ -21,7 +21,7 @@ use nd_core::sink::{
 };
 use nd_core::stream_server::local_ip_towards;
 use nd_core::{NdError, Result};
-use nd_net::default_route::interface_of;
+use nd_net::default_route::interface_towards;
 use nd_net::firewall;
 
 use crate::cast;
@@ -120,12 +120,9 @@ async fn run(
     // Before the receiver is called: firewalld may ask for a password, and a
     // call waits [`ANSWER_TIMEOUT`] only.
     status.set(SinkState::EnsuringFirewall);
-    let interface = interface_of(our_ip).ok_or_else(|| {
-        NdError::Network(format!(
-            "no network interface is on the network of {our_ip}"
-        ))
-    })?;
-    let lease = firewall::ensure_ports_open(&interface).await?;
+    let interface = interface_towards(endpoint.ip())
+        .ok_or_else(|| NdError::Network(format!("no route leads to {endpoint}")))?;
+    let lease = firewall::ensure_ports_open(&interface, cancelled.clone()).await?;
     let outcome = project(endpoint, listener, source, status, cancelled).await;
     firewall::release(lease).await;
     outcome
@@ -167,6 +164,12 @@ async fn project(
     status.set(SinkState::WaitSocket);
     control.write_all(&ready).await.map_err(NdError::network)?;
 
+    let not_connected = |how: &str| {
+        NdError::Protocol(format!(
+            "the receiver {how}, or a firewall on this computer may be blocking TCP port \
+             {RTSP_PORT}"
+        ))
+    };
     let (mut from_sink, mut to_sink) = control.split();
     let mut session = pin!(async {
         let mut asked_to_stop = pin!(stop_request(&mut from_sink));
@@ -175,15 +178,14 @@ async fn project(
         let (connection, _) = tokio::select! {
             biased;
             answered = answer => answered.map_err(|_| {
-                NdError::Protocol(format!(
-                    "the receiver was called and never connected back; it may be waiting for \
-                     someone to accept there, or a firewall on this computer may be blocking \
-                     TCP port {RTSP_PORT}"
-                ))
+                not_connected(
+                    "was called and never connected back; it may be waiting for someone to \
+                     accept there",
+                )
             })??,
             asked = &mut asked_to_stop => {
                 return asked.map_err(|_| {
-                    NdError::Protocol("the receiver hung up without connecting back".into())
+                    not_connected("hung up without connecting back; it may have refused")
                 });
             }
         };

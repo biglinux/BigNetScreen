@@ -475,7 +475,7 @@ pub mod cast {
         })?;
         // Without this, where firewalld runs, the sink cannot reach TCP 7236
         // and the cast fails with no message at all.
-        *lease = firewall::ensure_ports_open(&interface).await?;
+        *lease = firewall::ensure_ports_open(&interface, cancel.clone()).await?;
 
         // Unknown counts as shared: the cap costs some sharpness, a shared
         // radio without it freezes the picture.
