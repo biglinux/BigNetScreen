@@ -211,7 +211,7 @@ impl Component for SharePage {
                             set_label: &tr!("Stop sharing"),
                             #[watch]
                             set_sensitive: model.session.as_ref().is_some_and(|s| !s.stopping),
-                            add_css_class: "hero-stop",
+                            set_css_classes: &["opaque", "hero-stop"],
                             set_halign: gtk::Align::Center,
                             set_margin_top: 10,
                             connect_clicked => ShareMsg::Stop,
