@@ -26,9 +26,9 @@ pub enum Protocol {
     /// Whatever gives the best result for each receiver.
     #[default]
     Auto,
-    /// Wi-Fi Direct only (Miracast).
+    /// Miracast only, over Wi-Fi Direct and the local network.
     Miracast,
-    /// Network receivers only (Chromecast, DLNA and AirPlay discovery).
+    /// The local network only: every receiver but those of Wi-Fi Direct.
     Cast,
 }
 

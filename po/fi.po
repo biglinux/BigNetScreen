@@ -455,34 +455,39 @@ msgstr "Miracast"
 
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
-"Miracast does not work in the Flatpak build (it needs the system "
-"NetworkManager)"
+"Miracast (Wi-Fi Direct) does not work in the Flatpak build (it needs the "
+"system NetworkManager)"
 msgstr ""
-"Miracast ei toimi Flatpak-versiossa (se vaatii järjestelmän NetworkManagerin)"
+"Miracast (Wi-Fi Direct) ei toimi Flatpak-versiossa (se vaatii järjestelmän "
+"NetworkManagerin)"
 
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
-"Miracast is unavailable. Check that Wi-Fi is enabled, or share with a web "
-"browser."
+"Miracast (Wi-Fi Direct) is unavailable. Check that Wi-Fi is enabled, or "
+"share with a web browser."
 msgstr ""
-"Miracast ei ole käytettävissä. Tarkista, että Wi-Fi on päällä, tai jaa "
-"verkkoselaimeen."
+"Miracast (Wi-Fi Direct) ei ole käytettävissä. Tarkista, että Wi-Fi on "
+"päällä, tai jaa verkkoselaimeen."
 
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
-"Miracast needs a Wi-Fi adapter, and this computer has none. Casting over the "
-"network still works."
+"Miracast (Wi-Fi Direct) needs a Wi-Fi adapter, and this computer has none. "
+"Casting over the network still works."
 msgstr ""
-"Miracast tarvitsee Wi-Fi-sovittimen, mutta tässä tietokoneessa ei ole "
-"sellaista. Verkon yli lähettäminen toimii silti."
+"Miracast (Wi-Fi Direct) tarvitsee Wi-Fi-sovittimen, mutta tässä "
+"tietokoneessa ei ole sellaista. Verkon yli lähettäminen toimii silti."
 
 #: crates/nd-gui/src/pages/settings.rs
 msgid "Miracast only"
 msgstr "Vain Miracast"
 
 #: crates/nd-gui/src/app/wording.rs
-msgid "Miracast unavailable: this Wi-Fi card does not support Wi-Fi Direct"
-msgstr "Miracast ei ole käytettävissä: tämä Wi-Fi-kortti ei tue Wi-Fi Directiä"
+msgid ""
+"Miracast (Wi-Fi Direct) unavailable: this Wi-Fi card does not support Wi-Fi "
+"Direct"
+msgstr ""
+"Miracast (Wi-Fi Direct) ei ole käytettävissä: tämä Wi-Fi-kortti ei tue Wi-Fi "
+"Directiä"
 
 #: crates/nd-gui/src/pages/options.rs
 msgid "Mix your voice into what is sent"
@@ -1095,6 +1100,10 @@ msgstr ""
 #: crates/nd-gui/src/pages/media/library.rs
 msgid "{}: this is not a photo, video or music file that can be sent."
 msgstr "{}: tämä ei ole kuva, video tai musiikkitiedosto, jonka voi lähettää."
+
+#: crates/nd-gui/src/pages/mod.rs
+msgid "Miracast (LAN)"
+msgstr "Miracast (LAN)"
 
 #~ msgid "Local network only (Chromecast, DLNA, AirPlay)"
 #~ msgstr "Vain lähiverkko (Chromecast, DLNA, AirPlay)"

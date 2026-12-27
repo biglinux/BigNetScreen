@@ -132,22 +132,26 @@ pub(super) fn friendly_reason(provider: &str, reason: &str) -> String {
     if provider == nd_core::provider::id::WFD_P2P {
         if nd_capture::is_sandboxed() {
             return tr!(
-                "Miracast does not work in the Flatpak build (it needs the system NetworkManager)"
+                "Miracast (Wi-Fi Direct) does not work in the Flatpak build (it needs the system \
+                 NetworkManager)"
             );
         }
         // Checked before the Wi-Fi Direct case: a computer with no Wi-Fi
         // adapter has no card to blame.
         if reason.contains(nd_net::p2p::NO_WIFI_ADAPTER) {
             return tr!(
-                "Miracast needs a Wi-Fi adapter, and this computer has none. Casting over \
-                 the network still works."
+                "Miracast (Wi-Fi Direct) needs a Wi-Fi adapter, and this computer has none. \
+                 Casting over the network still works."
             );
         }
         if reason.contains(nd_net::p2p::NO_P2P_DEVICE) {
-            return tr!("Miracast unavailable: this Wi-Fi card does not support Wi-Fi Direct");
+            return tr!(
+                "Miracast (Wi-Fi Direct) unavailable: this Wi-Fi card does not support Wi-Fi Direct"
+            );
         }
         return tr!(
-            "Miracast is unavailable. Check that Wi-Fi is enabled, or share with a web browser."
+            "Miracast (Wi-Fi Direct) is unavailable. Check that Wi-Fi is enabled, or share with a \
+             web browser."
         );
     }
     if provider == nd_core::provider::id::MDNS || provider == nd_core::provider::id::DLNA {

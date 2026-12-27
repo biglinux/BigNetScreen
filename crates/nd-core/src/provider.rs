@@ -23,7 +23,8 @@ pub mod id {
     pub const WFD_P2P: &str = "wfd-p2p";
     /// DLNA renderers found over SSDP.
     pub const DLNA: &str = "dlna";
-    /// Chromecast and AirPlay receivers found over mDNS.
+    /// Receivers found over mDNS: Chromecast, AirPlay and Miracast over the
+    /// local network.
     pub const MDNS: &str = "mdns";
 }
 

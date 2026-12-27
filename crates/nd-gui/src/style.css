@@ -22,8 +22,10 @@
 .hero-card .access-url { font-size: 1.2rem; font-weight: 700; color: @accent_fg_color; }
 .hero-card .access-pin { font-size: 2.6rem; font-weight: 800; letter-spacing: 0.25em; color: @accent_fg_color; }
 .hero-card .qr-frame { background-color: white; border-radius: 10px; padding: 6px; }
-/* Not `.destructive-action`: a desktop stylesheet tints that class, and it
-   outranks the application's, so on the accent card it lost its contrast. */
+/* A desktop stylesheet outranks the application's. It tints
+   `.destructive-action` and paints plain buttons, and either way the text loses
+   its contrast on the accent card: `.opaque`, for a color of one's own, is left
+   alone. */
 .hero-card button.hero-stop { background-color: @destructive_bg_color; color: @destructive_fg_color; box-shadow: inset 0 0 0 1px alpha(@accent_fg_color, 0.5); }
 .hero-card button.hero-stop:hover { background-color: color-mix(in srgb, @destructive_bg_color 90%, black); }
 .hero-card button.hero-stop:active { background-color: color-mix(in srgb, @destructive_bg_color 80%, black); }

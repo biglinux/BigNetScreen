@@ -1,7 +1,7 @@
 //! A hand-written RTSP/WFD (Miracast) source.
 //!
-//! Once the Wi-Fi Direct group forms, the sink (TV/projector) connects to
-//! our RTSP server (port 7236). We, in the source role, drive the WFD
+//! Once the Wi-Fi Direct group forms, or the sink (TV/projector) is called over
+//! the local network, it connects to our RTSP server (port 7236). We, in the source role, drive the WFD
 //! negotiation over a single TCP connection where both sides exchange
 //! requests and responses:
 //!
@@ -96,7 +96,7 @@ pub async fn negotiate_caps(stream: TcpStream) -> Result<SinkCaps> {
 pub struct WfdCastConfig {
     /// The file being played, whose control and start the pipeline takes.
     pub media: Option<nd_core::capture::MediaPlayback>,
-    /// Our IP on the P2P link (goes into `wfd_presentation_URL`).
+    /// Our IP towards the sink (goes into `wfd_presentation_URL`).
     pub our_ip: IpAddr,
     /// The sink's IP (RTP destination).
     pub sink_ip: IpAddr,

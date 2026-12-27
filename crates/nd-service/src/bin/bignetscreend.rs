@@ -104,6 +104,7 @@ async fn serve(foreground: bool) -> Result<(), Box<dyn std::error::Error>> {
 
     let engine = nd_service::engine::start();
     let connection = nd_service::dbus::serve(engine.clone()).await?;
+    tokio::spawn(nd_service::awake::keep_awake(engine.subscribe()));
     tracing::info!(name = nd_service::BUS_NAME, "session service ready");
 
     serve_until_over(&engine, &connection, foreground).await?;

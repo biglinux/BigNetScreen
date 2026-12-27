@@ -1,8 +1,8 @@
 # BigNetScreen Flatpak manifest.
 #
 # NetworkManager and firewalld live on the system bus, which the sandbox does
-# not reach, so Miracast is unavailable here and the app says so. Screen
-# capture goes through the ScreenCast portal only, never Mutter or KWin.
+# not reach, so Miracast over Wi-Fi Direct is unavailable here and the app says
+# so. Screen capture goes through the ScreenCast portal only, never Mutter or KWin.
 #
 # Generate the Cargo sources before building, from this directory
 # (https://github.com/flatpak/flatpak-builder-tools/tree/master/cargo):

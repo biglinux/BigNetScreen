@@ -26,7 +26,7 @@ until the file can be read: the defaults may send sound you turned off.
 
 | Key | Values | Default | Meaning |
 | --- | --- | --- | --- |
-| `protocol` | `auto`, `miracast`, `cast` | `auto` | Which receivers to look for: all, only Miracast, or only those on the local network (Chromecast, DLNA, AirPlay). |
+| `protocol` | `auto`, `miracast`, `cast` | `auto` | Which receivers to look for: all, only Miracast (Wi-Fi Direct and the local network), or only the local network (Chromecast, DLNA, AirPlay and Miracast without Wi-Fi Direct). |
 | `quality` | `max` (2160p), `ultra` (1440p), `high` (1080p), `medium` (720p), `low` (480p), `900p`, `800p`, `1200p`, `1600p`, `ultrawide` (3440x1440), `custom` | `high` | The largest picture sent. The receiver and encoder may lower it. |
 | `custom_width`, `custom_height` | 160 to 7680, rounded down to even | 1920, 1080 | The size used by `quality = custom`. |
 | `fps` | 1 to 60 | 30 | Frames per second asked of the encoder. |

@@ -5,7 +5,8 @@
 //!
 //! - The rules are runtime only: a reboot or `firewall-cmd --reload` discards
 //!   them, and nothing is written to the permanent configuration.
-//! - They go in the P2P interface's zone, not the whole machine.
+//! - They go in the zone of the interface that reaches the receiver, not the
+//!   whole machine.
 //! - Without firewalld (ufw, raw nftables, no firewall) everything is a no-op.
 //! - The open rules are recorded on disk until released, so a run that dies
 //!   without releasing them (crash, `SIGKILL`) does not leave the ports open
@@ -13,6 +14,7 @@
 
 use std::path::PathBuf;
 
+use tokio::sync::watch;
 use zbus::Connection;
 
 use nd_core::{NdError, Result};
@@ -235,6 +237,12 @@ pub async fn release_stale() {
     close_stale(&conn, lease).await;
 }
 
+/// Waits for the ports being opened or closed, also for the password dialog
+/// of a stopped share, whose ports are closed after a late answer.
+pub async fn wait_until_idle() {
+    drop(OPERATION.lock().await);
+}
+
 async fn close_stale(conn: &Connection, lease: FirewallLease) -> FirewallLease {
     tracing::info!("closing firewall ports left open by a previous run");
     close(conn, lease).await
@@ -250,32 +258,67 @@ async fn connect() -> Option<Connection> {
     }
 }
 
-/// Opens the WFD ports in the zone of `interface`, the P2P link's name (e.g.
-/// `p2p-wlan0-0`). Returns the "lease" to hand to [`release`].
+/// Opens the WFD ports in the zone of `interface`, the P2P link's or the LAN's
+/// (e.g. `p2p-wlan0-0`, `eth0`). Returns the "lease" to hand to [`release`].
+///
+/// firewalld may ask for a password, a dialog nothing here can withdraw: once
+/// `cancelled` changes the lease is empty at once, and what a late answer opens
+/// is closed again.
 ///
 /// # Errors
 ///
 /// A missing firewalld is not an error. It fails when firewalld cannot say
 /// which zone the interface is in, or on an error while applying a rule, after
 /// undoing the rules this call had applied.
-pub async fn ensure_ports_open(interface: &str) -> Result<FirewallLease> {
-    let _operation = OPERATION.lock().await;
-    let Some(conn) = connect().await else {
-        return Ok(FirewallLease::noop());
-    };
-    let left = match on_record(recorded).await.flatten() {
-        Some(stale) => close_stale(&conn, stale).await,
-        None => FirewallLease::noop(),
-    };
-    open(&conn, interface, left).await
+pub async fn ensure_ports_open(
+    interface: &str,
+    cancelled: watch::Receiver<bool>,
+) -> Result<FirewallLease> {
+    match connect().await {
+        Some(conn) => open_unless_cancelled(conn, interface.to_string(), cancelled).await,
+        None => Ok(FirewallLease::noop()),
+    }
+}
+
+async fn open_unless_cancelled(
+    conn: Connection,
+    interface: String,
+    mut cancelled: watch::Receiver<bool>,
+) -> Result<FirewallLease> {
+    let mut opening = tokio::spawn({
+        let (conn, cancelled) = (conn.clone(), cancelled.clone());
+        async move {
+            let operation = OPERATION.lock().await;
+            let left = match on_record(recorded).await.flatten() {
+                Some(stale) if !*cancelled.borrow() => close_stale(&conn, stale).await,
+                _ => FirewallLease::noop(),
+            };
+            (operation, open(&conn, &interface, left, &cancelled).await)
+        }
+    });
+    tokio::select! {
+        opened = &mut opening => opened.map_err(NdError::network)?.1,
+        _ = cancelled.changed() => {
+            // Still under the lock of the opening: after it, the same ports
+            // may be the next share's.
+            tokio::spawn(async move {
+                if let Ok((_operation, Ok(lease))) = opening.await {
+                    close(&conn, lease).await;
+                }
+            });
+            Ok(FirewallLease::noop())
+        }
+    }
 }
 
 /// `lease` is what a previous run opened and could not be closed, for the new
-/// lease to take over.
+/// lease to take over. Once `cancelled` no other port is opened: each may put
+/// a password dialog up.
 async fn open(
     conn: &Connection,
     interface: &str,
     mut lease: FirewallLease,
+    cancelled: &watch::Receiver<bool>,
 ) -> Result<FirewallLease> {
     let zone_proxy = match FirewallZoneProxy::new(conn).await {
         Ok(p) => p,
@@ -303,6 +346,9 @@ async fn open(
                 )));
             }
         }
+        if *cancelled.borrow() {
+            break;
+        }
         let rule = Rule {
             zone: zone.clone(),
             port: port.clone(),
@@ -315,6 +361,9 @@ async fn open(
         // firewalld asks for a password, leaves no port open unrecorded.
         let record = lease.clone();
         on_record(move || remember(&record)).await;
+        if *cancelled.borrow() {
+            break;
+        }
         if let Err(err) = zone_proxy.add_port(&zone, &port, &proto, 0).await {
             close(conn, lease).await;
             return Err(NdError::Network(format!(
@@ -438,6 +487,8 @@ async fn close(conn: &Connection, lease: FirewallLease) -> FirewallLease {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use tokio::sync::Semaphore;
 
     /// A record of the tests' own, in place of the person's.
     pub(super) fn lease_path() -> Option<PathBuf> {
@@ -480,8 +531,11 @@ mod tests {
     }
 
     /// `gone` was deleted, `locked` refuses to open a port, and closing a
-    /// `stuck` port is refused; while `sealed`, so is every query.
+    /// `stuck` port is refused; while `sealed`, so is every query. Opening a
+    /// port asks for a password and waits for its answer in `passwords`.
     struct Zones {
+        asked: watch::Sender<usize>,
+        passwords: Arc<Semaphore>,
         sealed: bool,
         open: Vec<(String, String)>,
         interface_zone: &'static str,
@@ -518,13 +572,15 @@ mod tests {
             Ok(self.open.contains(&(zone, port)))
         }
         #[zbus(name = "addPort")]
-        fn add(
+        async fn add(
             &mut self,
             zone: String,
             port: String,
             _protocol: &str,
             _timeout: i32,
         ) -> std::result::Result<String, Refusal> {
+            self.asked.send_modify(|asked| *asked += 1);
+            self.passwords.acquire().await.unwrap().forget();
             let known = |rule: &Rule| (&rule.zone, &rule.port) == (&zone, &port);
             if zone == "locked" || !recorded().is_some_and(|lease| lease.rules.iter().any(known)) {
                 return Err(Refusal::Exception("NOT_AUTHORIZED: refused".into()));
@@ -548,13 +604,50 @@ mod tests {
         }
     }
 
+    /// Stops a share while firewalld asks for its password, starts the next one
+    /// with the dialog still there, and answers. Returns the next one's lease.
+    async fn share_after_a_stopped_one(
+        client: &Connection,
+        passwords: &Semaphore,
+        asked: &watch::Sender<usize>,
+        next_stops_too: bool,
+    ) -> FirewallLease {
+        let answers = passwords.available_permits();
+        passwords.forget_permits(answers);
+        let share = |cancelled| open_unless_cancelled(client.clone(), "eth0".into(), cancelled);
+        let mut dialogs = asked.subscribe();
+
+        let (stop, cancelled) = watch::channel(false);
+        let (stopped, ()) = tokio::join!(share(cancelled), async {
+            dialogs.wait_for(|asked| *asked > 0).await.unwrap();
+            stop.send_replace(true);
+        });
+        assert!(stopped.unwrap().is_noop());
+
+        let (stop, cancelled) = watch::channel(false);
+        let (next, ()) = tokio::join!(share(cancelled), async {
+            // Until it waits for the first one's turn to end.
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            if next_stops_too {
+                stop.send_replace(true);
+            }
+            passwords.add_permits(answers);
+        });
+        wait_until_idle().await;
+        next.unwrap()
+    }
+
     #[tokio::test]
     async fn only_opened_ports_are_closed() {
         const PATH: &str = "/org/fedoraproject/FirewallD1";
         let [rtsp, rtp] = wfd_ports().map(|(port, _)| port);
         let own = ("trusted".to_string(), rtsp.clone());
+        let passwords = Arc::new(Semaphore::new(100));
+        let asked = watch::Sender::new(0);
         let (client, service) = crate::tests::stand_in_bus(|bus| {
             let zones = Zones {
+                asked: asked.clone(),
+                passwords: passwords.clone(),
                 sealed: false,
                 open: vec![own.clone()],
                 interface_zone: "trusted",
@@ -565,7 +658,8 @@ mod tests {
         .await;
         let zones = service.object_server().interface::<_, Zones>(PATH);
         let zones = zones.await.unwrap();
-        let cast = |left| open(&client, "p2p-wlan0-0", left);
+        let (_running, cancelled) = watch::channel(false);
+        let cast = |left| open(&client, "p2p-wlan0-0", left, &cancelled);
 
         let first = cast(FirewallLease::noop()).await.unwrap();
         assert_eq!(first.rules, wfd_rules("trusted")[1..]);
@@ -608,6 +702,31 @@ mod tests {
         assert_eq!(zones.get().await.open, [own], "the person's own rule");
         assert_eq!(recorded(), None);
 
+        for stops in [false, true] {
+            asked.send_replace(0);
+            let open_before = zones.get().await.open.clone();
+            let next = share_after_a_stopped_one(&client, &passwords, &asked, stops).await;
+            let zones = zones.get().await;
+            if stops {
+                assert_eq!(
+                    (next.is_noop(), *asked.borrow()),
+                    (true, 1),
+                    "asked for nobody"
+                );
+            } else {
+                assert_eq!(next.rules, wfd_rules("public"));
+                assert_eq!(zones.open.len(), open_before.len() + 2, "closed under it");
+            }
+            drop(zones);
+            close(&client, next).await;
+            assert_eq!(recorded(), None);
+        }
+        assert_eq!(
+            zones.get().await.open.len(),
+            1,
+            "a late answer left a port open"
+        );
+
         zones.get_mut().await.interface_zone = "locked";
         assert!(cast(FirewallLease::noop()).await.is_err());
         assert_eq!(recorded(), None, "nothing was opened");
@@ -633,7 +752,8 @@ mod tests {
     #[ignore = "requires explicit host firewall access"]
     async fn absent_firewalld_is_a_no_op() {
         // Most desktop users do not run firewalld.
-        let result = ensure_ports_open("p2p-wlan0-0").await;
+        let (_running, cancelled) = watch::channel(false);
+        let result = ensure_ports_open("p2p-wlan0-0", cancelled).await;
         let lease = result.expect("firewall integration");
         release(lease).await;
     }

@@ -8,6 +8,7 @@
 //!
 //! - [`engine`] is the state and the work: discovery, the running cast, the
 //!   files being sent.
+//! - [`awake`] keeps the computer from sleeping meanwhile.
 //! - [`wire`] is what crosses D-Bus.
 //! - [`dbus`] is the interface and its client proxy.
 //! - `caller` tells the window's calls from every other program's.
@@ -22,6 +23,7 @@
 //! translated. Without it the page stays in the source language
 //! ([`web_page_text`]).
 
+pub mod awake;
 mod caller;
 mod cast;
 pub mod dbus;

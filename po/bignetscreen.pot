@@ -400,24 +400,28 @@ msgstr ""
 msgid "Miracast"
 msgstr ""
 
-#: crates/nd-gui/src/app/wording.rs
-msgid "Miracast does not work in the Flatpak build (it needs the system NetworkManager)"
+#: crates/nd-gui/src/pages/mod.rs
+msgid "Miracast (LAN)"
 msgstr ""
 
 #: crates/nd-gui/src/app/wording.rs
-msgid "Miracast is unavailable. Check that Wi-Fi is enabled, or share with a web browser."
+msgid "Miracast (Wi-Fi Direct) does not work in the Flatpak build (it needs the system NetworkManager)"
 msgstr ""
 
 #: crates/nd-gui/src/app/wording.rs
-msgid "Miracast needs a Wi-Fi adapter, and this computer has none. Casting over the network still works."
+msgid "Miracast (Wi-Fi Direct) is unavailable. Check that Wi-Fi is enabled, or share with a web browser."
+msgstr ""
+
+#: crates/nd-gui/src/app/wording.rs
+msgid "Miracast (Wi-Fi Direct) needs a Wi-Fi adapter, and this computer has none. Casting over the network still works."
+msgstr ""
+
+#: crates/nd-gui/src/app/wording.rs
+msgid "Miracast (Wi-Fi Direct) unavailable: this Wi-Fi card does not support Wi-Fi Direct"
 msgstr ""
 
 #: crates/nd-gui/src/pages/settings.rs
 msgid "Miracast only"
-msgstr ""
-
-#: crates/nd-gui/src/app/wording.rs
-msgid "Miracast unavailable: this Wi-Fi card does not support Wi-Fi Direct"
 msgstr ""
 
 #: crates/nd-gui/src/pages/options.rs

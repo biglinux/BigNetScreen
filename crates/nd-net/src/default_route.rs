@@ -1,6 +1,9 @@
-//! The LAN this computer's default route leaves through, from the kernel: the
-//! one to search where NetworkManager does not manage it.
+//! This computer's place on its networks, from the kernel's IPv4 routes: the
+//! LAN the default route leaves through, the one to search where
+//! NetworkManager does not manage it, and the interface that leads to an
+//! address.
 
+use std::cmp::Reverse;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::Path;
 
@@ -13,15 +16,33 @@ const ETHERNET: &str = "1";
 /// This computer's address on the LAN its default route leaves through.
 /// `None` without one: a VPN's default route is passed over.
 pub fn lan_address() -> Option<Ipv4Addr> {
-    let table = std::fs::read_to_string("/proc/net/route")
-        .inspect_err(|err| tracing::debug!(%err, "could not read the route table"))
-        .ok()?;
-    let routes: Vec<Route> = table.lines().skip(1).filter_map(Route::parse).collect();
+    let table = route_table()?;
+    let routes = parse_routes(&table);
     let default = default_route(&routes, is_lan)?;
     match nd_core::stream_server::local_ip_towards(IpAddr::V4(default.gateway)) {
         Ok(IpAddr::V4(ip)) if is_on_link(&routes, default.interface, ip) => Some(ip),
         _ => None,
     }
+}
+
+/// The interface the kernel reaches `peer` through. `None` for an IPv6 one, or
+/// one no route leads to.
+pub fn interface_towards(peer: IpAddr) -> Option<String> {
+    let IpAddr::V4(peer) = peer else {
+        return None;
+    };
+    let table = route_table()?;
+    chosen_interface(&parse_routes(&table), peer).map(str::to_string)
+}
+
+fn route_table() -> Option<String> {
+    std::fs::read_to_string("/proc/net/route")
+        .inspect_err(|err| tracing::debug!(%err, "could not read the route table"))
+        .ok()
+}
+
+fn parse_routes(table: &str) -> Vec<Route<'_>> {
+    table.lines().skip(1).filter_map(Route::parse).collect()
 }
 
 /// One line of `/proc/net/route`.
@@ -79,6 +100,16 @@ fn default_route<'a>(
         .filter(|route| route.flags & UP_THROUGH_GATEWAY == UP_THROUGH_GATEWAY)
         .filter(|route| is_lan(route.interface))
         .min_by_key(|route| route.metric)
+}
+
+/// The interface of the route the kernel picks for `peer`: the narrowest, then
+/// the one of lowest metric.
+fn chosen_interface<'a>(routes: &[Route<'a>], peer: Ipv4Addr) -> Option<&'a str> {
+    routes
+        .iter()
+        .filter(|route| peer & route.mask == route.destination)
+        .min_by_key(|route| (Reverse(route.mask), route.metric))
+        .map(|route| route.interface)
 }
 
 /// Whether `ip` belongs to a network directly on `interface`. A VPN that
@@ -143,6 +174,24 @@ mod tests {
         assert!(on_link("bnep0", [192, 168, 44, 5]));
         assert!(!on_link("bnep0", [10, 8, 0, 2]), "the VPN's address");
         assert!(!on_link("docker0", [192, 168, 44, 5]));
+    }
+
+    #[test]
+    fn interface_is_the_one_that_leads_to_the_peer() {
+        let lan = [192, 168, 1, 0];
+        let lines = [
+            ("eth0", ANY, [192, 168, 1, 254], 100, ANY),
+            ("wlan0", lan, ANY, 600, [255, 255, 255, 0]),
+            ("eth0", lan, ANY, 100, [255, 255, 255, 0]),
+            ("tun0", lan, ANY, 50, [255, 255, 255, 128]),
+        ]
+        .map(line);
+        let routes: Vec<Route> = lines.iter().filter_map(|line| Route::parse(line)).collect();
+        let interface = |peer: [u8; 4]| chosen_interface(&routes, peer.into());
+        assert_eq!(interface([192, 168, 1, 200]), Some("eth0"));
+        assert_eq!(interface([192, 168, 1, 41]), Some("tun0"));
+        assert_eq!(interface([10, 0, 0, 2]), Some("eth0"), "by the gateway");
+        assert_eq!(chosen_interface(&routes[1..], [10, 0, 0, 2].into()), None);
     }
 
     #[test]

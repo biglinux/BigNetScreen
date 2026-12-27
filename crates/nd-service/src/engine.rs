@@ -50,6 +50,9 @@ const STATE_POLL: Duration = Duration::from_millis(400);
 /// Long enough to be unnoticeable to the receiver, short enough that the
 /// reading reflects a Wi-Fi that has just got worse.
 const LINK_PROBE_INTERVAL: Duration = Duration::from_secs(3);
+/// How long the service, on its way out, waits for firewalld, which gives up
+/// on its password dialog after 60 seconds.
+const FIREWALL_WAIT: Duration = Duration::from_secs(65);
 
 /// What a client asks the service to do.
 #[derive(Debug)]
@@ -358,6 +361,10 @@ impl Engine {
         // to it, so the routing survives the gap.
         if let Err(err) = nd_core::virtual_sink::remove().await {
             tracing::warn!(%err, "could not remove the virtual sound card on the way out");
+        }
+        let firewall = nd_net::firewall::wait_until_idle();
+        if tokio::time::timeout(FIREWALL_WAIT, firewall).await.is_err() {
+            tracing::warn!("firewalld did not answer; its ports are left for the next start");
         }
     }
 

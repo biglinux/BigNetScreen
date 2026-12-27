@@ -302,7 +302,7 @@ impl ServiceState {
             playback: PlaybackState {
                 paused: media.paused,
                 seconds: media.position_ms as f64 / 1000.0,
-                duration: (media.duration_ms > 0).then(|| media.duration_ms as f64 / 1000.0),
+                duration: (media.duration_ms > 0).then_some(media.duration_ms as f64 / 1000.0),
                 can_pause: media.can_pause,
                 can_seek: media.can_seek,
                 ..Default::default()
