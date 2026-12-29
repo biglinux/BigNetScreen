@@ -14,9 +14,9 @@ use tokio::time::Instant;
 use nd_core::media::{MediaCommand, PlaybackStart, PlaybackState};
 use nd_core::{NdError, Result};
 
-use super::playing_item::{PlayingItem, idle_reason, update_playback};
+use super::playing_item::{PlayingItem, update_playback};
 use super::{MediaItem, PHOTO_SECONDS, Queue, Shared, next_command};
-use crate::cast::{CastChannel, Held, LaunchedApp, NS_MEDIA, TextTrack};
+use crate::cast::{CastChannel, Held, LaunchedApp, MediaEntry, NS_MEDIA, TextTrack};
 use crate::file_server::{FileServer, MediaKind};
 
 /// How long the receiver may go without reporting on an item it plays. A
@@ -103,7 +103,7 @@ impl<'a> CastQueue<'a> {
                 continue;
             };
             playing.last_status = Instant::now();
-            match idle_reason(entry) {
+            match entry.idle_reason() {
                 // A photo has its own time to end.
                 Some("FINISHED" | "CANCELLED") if playing.item.photo => {}
                 Some("FINISHED") => {
@@ -123,7 +123,7 @@ impl<'a> CastQueue<'a> {
                 }
                 _ => {
                     if let Some((_, resume)) = &mut playing.refused_reload
-                        && entry["playerState"] != "IDLE"
+                        && entry.player_state() != Some("IDLE")
                     {
                         *resume = resume_point(self.shared, self.start);
                     }
@@ -188,9 +188,8 @@ impl<'a> CastQueue<'a> {
         let item = PlayingItem {
             channel: self.channel,
             app: self.app,
-            session_id: loaded
-                .pointer("/status/0/mediaSessionId")
-                .and_then(Value::as_i64)
+            session_id: MediaEntry::first(&loaded)
+                .and_then(MediaEntry::session_id)
                 .ok_or_else(|| NdError::Protocol("LOAD returned no media session".into()))?,
             url: url.to_owned(),
             photo: file.kind() == MediaKind::Photo,
@@ -339,7 +338,7 @@ impl<'a> ItemPlayback<'a> {
     }
 
     /// Publishes what a `MEDIA_STATUS` says of this item, and returns it.
-    fn report<'v>(&mut self, payload: &'v Value, shared: &Shared) -> Option<&'v Value> {
+    fn report<'v>(&mut self, payload: &'v Value, shared: &Shared) -> Option<MediaEntry<'v>> {
         let entry = self.item.entry(payload)?;
         self.position.report(entry);
         shared.update(|status| update_playback(&mut status.playback, entry, self.item.photo));
@@ -375,8 +374,8 @@ struct Position {
 }
 
 impl Position {
-    fn report(&mut self, entry: &Value) {
-        let state = entry.get("playerState").and_then(Value::as_str);
+    fn report(&mut self, entry: MediaEntry<'_>) {
+        let state = entry.player_state();
         self.paused = match state {
             Some(state) => state == "PAUSED",
             None => self.paused,
@@ -386,8 +385,7 @@ impl Position {
             None => self.playing.is_some(),
         };
         self.playing = entry
-            .get("currentTime")
-            .and_then(Value::as_f64)
+            .current_time()
             .filter(|seconds| playing && seconds.is_finite())
             .map(|seconds| (Instant::now(), seconds));
     }

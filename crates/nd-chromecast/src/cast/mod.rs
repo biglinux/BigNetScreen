@@ -20,6 +20,7 @@ mod wire;
 mod writer;
 
 pub use media_receiver::TextTrack;
+pub(crate) use media_receiver::{MediaEntry, is_media_status, message_type};
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};

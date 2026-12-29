@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::cast::{CastChannel, LaunchedApp, NS_MEDIA};
+use crate::cast::{CastChannel, LaunchedApp, MediaEntry, NS_MEDIA, is_media_status, message_type};
 
 /// How often we ask the receiver where it is playing.
 pub(super) const LAG_PROBE_INTERVAL: Duration = Duration::from_secs(2);
@@ -207,7 +207,7 @@ impl BufferDrain {
 
     /// A message the receiver sent on its own.
     pub(super) fn observe(&mut self, payload: &Value) {
-        if payload.get("type").and_then(Value::as_str) == Some("MEDIA_STATUS") {
+        if is_media_status(payload) {
             self.lag.observe(payload);
         }
     }
@@ -233,7 +233,8 @@ impl BufferDrain {
             }
         };
         self.lag.observe(&status);
-        if paused(&status) {
+        let entry = MediaEntry::first(&status);
+        if entry.and_then(MediaEntry::player_state) == Some("PAUSED") {
             return;
         }
         if self.lag.stalled {
@@ -241,7 +242,8 @@ impl BufferDrain {
         } else {
             self.controller.on_stable();
         }
-        let (Some(current), Some(session_id)) = (self.lag.last(), media_session_id(&status)) else {
+        let session_id = entry.and_then(MediaEntry::session_id);
+        let (Some(current), Some(session_id)) = (self.lag.last(), session_id) else {
             return;
         };
         let wanted = if self.controller.enabled {
@@ -274,7 +276,7 @@ impl BufferDrain {
                 }),
             )
             .await;
-        if reply.as_ref().is_ok_and(rate_change_confirmed) {
+        if reply.as_ref().is_ok_and(is_media_status) {
             self.rate = Some(rate);
             tracing::info!(
                 rate,
@@ -284,11 +286,7 @@ impl BufferDrain {
         } else {
             // Only the reply's type: a media status carries the stream URL.
             let refusal = match &reply {
-                Ok(reply) => reply
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
+                Ok(reply) => message_type(reply).unwrap_or("").to_string(),
                 Err(err) => {
                     self.rate = None;
                     err.to_string()
@@ -352,17 +350,12 @@ impl LagMeter {
     /// Records a sample from a `MEDIA_STATUS`, if it carries a playback
     /// position.
     fn observe(&mut self, payload: &Value) {
-        let Some(current) = payload
-            .get("status")
-            .and_then(Value::as_array)
-            .and_then(|list| list.first())
-            .and_then(|st| st.get("currentTime"))
-            .and_then(Value::as_f64)
-        else {
+        let entry = MediaEntry::first(payload);
+        let Some(current) = entry.and_then(MediaEntry::current_time) else {
             return;
         };
         // Paused on the television's remote: standing still is no stall.
-        if paused(payload) {
+        if entry.and_then(MediaEntry::player_state) == Some("PAUSED") {
             self.previous = None;
             self.stalled = false;
             return;
@@ -411,29 +404,6 @@ impl LagMeter {
         sorted.sort_by(f64::total_cmp);
         Some(sorted[sorted.len() / 2])
     }
-}
-
-fn paused(payload: &Value) -> bool {
-    payload
-        .pointer("/status/0/playerState")
-        .and_then(Value::as_str)
-        == Some("PAUSED")
-}
-
-/// Extracts the `mediaSessionId` from a `MEDIA_STATUS` (required to command media).
-fn media_session_id(payload: &Value) -> Option<i64> {
-    payload
-        .get("status")
-        .and_then(Value::as_array)
-        .and_then(|list| list.first())
-        .and_then(|st| st.get("mediaSessionId"))
-        .and_then(Value::as_i64)
-}
-
-/// A media command is applied only when the receiver answers with its media
-/// status; a refusal (`INVALID_REQUEST`, `INVALID_PLAYER_STATE`) is a reply too.
-fn rate_change_confirmed(reply: &Value) -> bool {
-    reply.get("type").and_then(Value::as_str) == Some("MEDIA_STATUS")
 }
 
 #[cfg(test)]
@@ -731,20 +701,5 @@ mod tests {
         )
         .await;
         assert_eq!(rates, [1.2, 1.0]);
-    }
-
-    #[test]
-    fn refused_rate_change_is_unapplied() {
-        let refused = json!({"type": "INVALID_REQUEST", "reason": "INVALID_COMMAND"});
-        assert!(!rate_change_confirmed(&refused));
-        let applied = json!({"type": "MEDIA_STATUS", "status": [{"playbackRate": 1.2}]});
-        assert!(rate_change_confirmed(&applied));
-    }
-
-    #[test]
-    fn media_session_id_is_extracted() {
-        let payload = json!({"status": [{"mediaSessionId": 7, "currentTime": 1.0}]});
-        assert_eq!(media_session_id(&payload), Some(7));
-        assert_eq!(media_session_id(&json!({"status": []})), None);
     }
 }

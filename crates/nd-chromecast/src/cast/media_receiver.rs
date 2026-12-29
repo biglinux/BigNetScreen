@@ -1,12 +1,104 @@
-//! Commands for the Default Media Receiver: the live MPEG-TS stream of the
-//! HTTP path ([`crate::session`]) and files from this computer
-//! ([`crate::media`]).
+//! Commands for the Default Media Receiver, and what its `MEDIA_STATUS` says
+//! of them: the live MPEG-TS stream of the HTTP path ([`crate::session`]) and
+//! files from this computer ([`crate::media`]).
 
 use serde_json::{Value, json};
 
 use nd_core::{NdError, Result};
 
 use super::{CastChannel, LaunchedApp, NS_MEDIA};
+
+/// The receiver's report on its media sessions, sent on a change and in answer
+/// to a command it applied.
+const MEDIA_STATUS: &str = "MEDIA_STATUS";
+
+/// The type of a message in the media namespace.
+pub(crate) fn message_type(payload: &Value) -> Option<&str> {
+    payload.get("type")?.as_str()
+}
+
+/// Whether `payload` is a `MEDIA_STATUS`. A media command was applied only when
+/// one answers it: a refusal is a reply too.
+pub(crate) fn is_media_status(payload: &Value) -> bool {
+    message_type(payload) == Some(MEDIA_STATUS)
+}
+
+/// One entry of a `MEDIA_STATUS`: what the receiver says of one media session.
+/// A field it left out, or sent as another type, reads as `None`.
+#[derive(Clone, Copy)]
+pub(crate) struct MediaEntry<'a>(&'a Value);
+
+impl<'a> MediaEntry<'a> {
+    pub(crate) fn all(payload: &'a Value) -> impl Iterator<Item = Self> {
+        let entries = payload.get("status").and_then(Value::as_array);
+        entries.into_iter().flatten().map(Self)
+    }
+
+    /// The first entry, whichever media session it is about.
+    pub(crate) fn first(payload: &'a Value) -> Option<Self> {
+        Self::all(payload).next()
+    }
+
+    /// The entry of media session `session_id`, unless it names another URL
+    /// than `url`.
+    pub(crate) fn of_session(payload: &'a Value, session_id: i64, url: &str) -> Option<Self> {
+        if !is_media_status(payload) {
+            return None;
+        }
+        Self::all(payload).find(|entry| {
+            entry.session_id() == Some(session_id) && entry.content_id().is_none_or(|id| id == url)
+        })
+    }
+
+    pub(crate) fn session_id(self) -> Option<i64> {
+        self.0.get("mediaSessionId")?.as_i64()
+    }
+
+    /// Whether it says which media session it is about, readable or not.
+    pub(crate) fn names_session(self) -> bool {
+        self.0.get("mediaSessionId").is_some()
+    }
+
+    pub(crate) fn content_id(self) -> Option<&'a str> {
+        self.0.pointer("/media/contentId")?.as_str()
+    }
+
+    pub(crate) fn player_state(self) -> Option<&'a str> {
+        self.0.get("playerState")?.as_str()
+    }
+
+    /// Why the item ended. The receiver is `IDLE` without a reason before its
+    /// first item, and may repeat the last reason while it plays the next.
+    pub(crate) fn idle_reason(self) -> Option<&'a str> {
+        if self.player_state() != Some("IDLE") {
+            return None;
+        }
+        self.0.get("idleReason")?.as_str()
+    }
+
+    /// The position in seconds.
+    pub(crate) fn current_time(self) -> Option<f64> {
+        self.0.get("currentTime")?.as_f64()
+    }
+
+    /// In seconds.
+    pub(crate) fn duration(self) -> Option<f64> {
+        self.0.pointer("/media/duration")?.as_f64()
+    }
+
+    /// The bits of Cast's `supportedMediaCommands`.
+    pub(crate) fn supported_commands(self) -> Option<u64> {
+        self.0.get("supportedMediaCommands")?.as_u64()
+    }
+
+    pub(crate) fn volume_level(self) -> Option<f64> {
+        self.0.pointer("/volume/level")?.as_f64()
+    }
+
+    pub(crate) fn muted(self) -> Option<bool> {
+        self.0.pointer("/volume/muted")?.as_bool()
+    }
+}
 
 impl CastChannel {
     /// Tells the receiver app to load a media URL (our HTTP stream). `None`
@@ -41,8 +133,8 @@ impl CastChannel {
                 }),
             )
             .await?;
-        match response.get("type").and_then(Value::as_str) {
-            Some("MEDIA_STATUS") => Ok(Some(response)),
+        match message_type(&response) {
+            Some(MEDIA_STATUS) => Ok(Some(response)),
             Some(LOAD_CANCELLED) => Ok(None),
             _ => Err(NdError::Protocol(
                 "receiver did not acknowledge the live media LOAD".into(),
@@ -86,8 +178,8 @@ impl CastChannel {
 
         // A refusal comes back as a message, not as a transport error: without
         // this check the queue would move on believing the item was playing.
-        match response.get("type").and_then(Value::as_str) {
-            Some("MEDIA_STATUS") => {}
+        match message_type(&response) {
+            Some(MEDIA_STATUS) => {}
             Some(LOAD_CANCELLED) => return Ok(None),
             Some("LOAD_FAILED") => {
                 let reason = response
@@ -123,9 +215,8 @@ impl CastChannel {
         start: nd_core::media::PlaybackStart,
     ) -> Result<Value> {
         let mut response = loaded.clone();
-        let session = loaded
-            .pointer("/status/0/mediaSessionId")
-            .and_then(Value::as_i64)
+        let session = MediaEntry::first(loaded)
+            .and_then(MediaEntry::session_id)
             .ok_or_else(|| NdError::Protocol("LOAD returned no media session".into()))?;
         if file.kind() != nd_core::media::MediaKind::Photo {
             response = self
@@ -137,13 +228,12 @@ impl CastChannel {
                     }),
                 )
                 .await?;
-            let entry = crate::media::active_status(&response, session, url).ok_or_else(|| {
+            let entry = MediaEntry::of_session(&response, session, url).ok_or_else(|| {
                 NdError::Protocol("receiver did not confirm initial volume".into())
             })?;
-            if entry.pointer("/volume/muted").and_then(Value::as_bool) != Some(start.muted)
+            if entry.muted() != Some(start.muted)
                 || !entry
-                    .pointer("/volume/level")
-                    .and_then(Value::as_f64)
+                    .volume_level()
                     .is_some_and(|level| (level - start.volume).abs() < 0.001)
             {
                 return Err(NdError::Protocol(
@@ -155,7 +245,7 @@ impl CastChannel {
             response = self
                 .start_step(app, json!({"type":"PLAY", "mediaSessionId": session}))
                 .await?;
-            if crate::media::active_status(&response, session, url).is_none() {
+            if MediaEntry::of_session(&response, session, url).is_none() {
                 return Err(NdError::Protocol(
                     "receiver did not acknowledge playback".into(),
                 ));
@@ -169,7 +259,7 @@ impl CastChannel {
     /// it acknowledged.
     async fn start_step(&self, app: &LaunchedApp, request: Value) -> Result<Value> {
         let response = self.request(NS_MEDIA, &app.transport_id, request).await?;
-        if response.get("type").and_then(Value::as_str) == Some("INVALID_PLAYER_STATE") {
+        if message_type(&response) == Some("INVALID_PLAYER_STATE") {
             return Err(NdError::Unsupported(
                 "the receiver loaded this file and could not start it".into(),
             ));
@@ -295,5 +385,47 @@ mod tests {
         });
         assert_eq!(shadow["edgeType"], "DROP_SHADOW");
         assert_eq!(shadow["edgeColor"], "#00000080");
+    }
+
+    #[test]
+    fn stale_status_keeps_current_item() {
+        let status = json!({"type": "MEDIA_STATUS", "status": [{"mediaSessionId": 5, "media": {"contentId": "file-one"}, "playerState": "IDLE", "idleReason": "FINISHED"}]});
+        assert!(MediaEntry::of_session(&status, 6, "file-two").is_none());
+        assert!(MediaEntry::of_session(&status, 5, "file-two").is_none());
+        assert!(MediaEntry::of_session(&status, 5, "file-one").is_some());
+        assert!(MediaEntry::of_session(&json!({"type": "PING"}), 5, "file-one").is_none());
+    }
+
+    #[test]
+    fn idle_ends_item_only_with_reason() {
+        let ended = json!({"playerState": "IDLE", "idleReason": "FINISHED"});
+        assert_eq!(MediaEntry(&ended).idle_reason(), Some("FINISHED"));
+        // The receiver is IDLE when the app has just started.
+        assert_eq!(
+            MediaEntry(&json!({"playerState": "IDLE"})).idle_reason(),
+            None
+        );
+        assert_eq!(MediaEntry(&Value::Null).idle_reason(), None);
+        for state in ["PLAYING", "BUFFERING", "PAUSED"] {
+            // A receiver may repeat the reason its last item ended.
+            let playing = json!({"playerState": state, "idleReason": "FINISHED"});
+            assert_eq!(MediaEntry(&playing).idle_reason(), None, "{state}");
+        }
+    }
+
+    #[test]
+    fn refused_rate_change_is_unapplied() {
+        let refused = json!({"type": "INVALID_REQUEST", "reason": "INVALID_COMMAND"});
+        assert!(!is_media_status(&refused));
+        let applied = json!({"type": "MEDIA_STATUS", "status": [{"playbackRate": 1.2}]});
+        assert!(is_media_status(&applied));
+    }
+
+    #[test]
+    fn media_session_id_is_extracted() {
+        let session_id = |payload| MediaEntry::first(payload).and_then(MediaEntry::session_id);
+        let payload = json!({"status": [{"mediaSessionId": 7, "currentTime": 1.0}]});
+        assert_eq!(session_id(&payload), Some(7));
+        assert_eq!(session_id(&json!({"status": []})), None);
     }
 }

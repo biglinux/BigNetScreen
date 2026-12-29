@@ -15,8 +15,6 @@ mod recording_sink;
 #[cfg(test)]
 mod television;
 
-pub(crate) use playing_item::{active_status, idle_reason};
-
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::path::PathBuf;

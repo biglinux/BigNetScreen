@@ -38,8 +38,10 @@ use nd_core::sink::{SinkState, SinkStatus};
 use nd_core::stream_server::{CAST_MEDIA, StreamServer};
 use nd_core::{NdError, Result};
 
-use crate::cast::{CastChannel, CastEvent, DEFAULT_MEDIA_RECEIVER, Held, LaunchedApp, NS_MEDIA};
-use crate::media::{active_status, idle_reason};
+use crate::cast::{
+    CastChannel, CastEvent, DEFAULT_MEDIA_RECEIVER, Held, LaunchedApp, MediaEntry, NS_MEDIA,
+    message_type,
+};
 use drain::{BufferDrain, LAG_PROBE_INTERVAL};
 
 /// How long to wait for the receiver to open the `GET` after the `LOAD`.
@@ -430,12 +432,13 @@ impl LoadedStream {
         let loaded = channel
             .load_media(app, &url, CAST_MEDIA.content_type)
             .await?;
-        Ok(loaded.map(|loaded| Self {
-            url,
-            session_id: loaded
-                .pointer("/status/0/mediaSessionId")
-                .and_then(Value::as_i64),
-            plays: loaded.pointer("/status/0/playerState") == Some(&"PLAYING".into()),
+        Ok(loaded.map(|loaded| {
+            let entry = MediaEntry::first(&loaded);
+            Self {
+                url,
+                session_id: entry.and_then(MediaEntry::session_id),
+                plays: entry.and_then(MediaEntry::player_state) == Some("PLAYING"),
+            }
         }))
     }
 
@@ -443,32 +446,27 @@ impl LoadedStream {
     /// stream: stopped there, replaced by another sender's, or failed.
     fn dropped(&mut self, payload: &Value) -> Option<Result<Held>> {
         let named = || {
-            let entries = payload.get("status")?.as_array()?;
-            let ours = |entry: &&Value| {
-                entry.pointer("/media/contentId").and_then(Value::as_str) == Some(&self.url)
-            };
-            entries.iter().find(ours)?.get("mediaSessionId")?.as_i64()
+            MediaEntry::all(payload)
+                .find(|entry| entry.content_id() == Some(&self.url))?
+                .session_id()
         };
         self.session_id = self.session_id.or_else(named);
         let ours = self
             .session_id
-            .and_then(|id| active_status(payload, id, &self.url));
-        match ours.and_then(idle_reason) {
+            .and_then(|id| MediaEntry::of_session(payload, id, &self.url));
+        match ours.and_then(MediaEntry::idle_reason) {
             Some("INTERRUPTED") => return Some(Ok(Held::Another)),
             Some("CANCELLED") => return Some(Ok(Held::Ours)),
             _ => {}
         }
         // A receiver need not say whose failure it reports.
         let unnamed = || {
-            let entry = payload.pointer("/status/0")?;
-            let another = entry
-                .pointer("/media/contentId")
-                .and_then(Value::as_str)
-                .is_some_and(|id| id != self.url);
-            let named = self.session_id.is_some() && entry.get("mediaSessionId").is_some();
+            let entry = MediaEntry::first(payload)?;
+            let another = entry.content_id().is_some_and(|id| id != self.url);
+            let named = self.session_id.is_some() && entry.names_session();
             (!named && !another).then_some(entry)
         };
-        if ours.or_else(unnamed).and_then(idle_reason) == Some("ERROR") {
+        if ours.or_else(unnamed).and_then(MediaEntry::idle_reason) == Some("ERROR") {
             tracing::error!("the receiver stopped with a media error");
             return Some(Err(NdError::Protocol(
                 "the receiver stopped playback with a media error".into(),
@@ -516,8 +514,8 @@ async fn play_out(
 
 /// What the receiver says its player is doing.
 fn player_state(event: &CastEvent) -> Option<&str> {
-    let state = event.payload.pointer("/status/0/playerState")?;
-    (event.namespace == NS_MEDIA).then(|| state.as_str())?
+    let entry = MediaEntry::first(&event.payload)?;
+    (event.namespace == NS_MEDIA).then(|| entry.player_state())?
 }
 
 /// What a message from the receiver means for the session: `Some` ends it.
@@ -559,7 +557,7 @@ fn receiver_event(
 /// another command: the LOAD waits for its own. Without interpreting that, the
 /// app would say "streaming" to a TV sitting on its home screen.
 fn media_error(event: &CastEvent) -> Option<String> {
-    let kind = event.payload.get("type").and_then(Value::as_str)?;
+    let kind = message_type(&event.payload)?;
     match kind {
         "LOAD_FAILED" | "LOAD_CANCELLED" | "ERROR" => {
             let detail = event
