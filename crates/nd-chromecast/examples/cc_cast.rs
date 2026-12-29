@@ -22,9 +22,10 @@ mod logging;
 #[path = "terminal/watched_session.rs"]
 mod watched_session;
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
+use nd_chromecast::cast::{self, CastReceiver};
 use nd_chromecast::session;
 use nd_core::pipeline::VideoSource;
 use nd_core::sink::SinkStatus;
@@ -45,6 +46,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let use_screen = rest.iter().any(|a| a == "screen");
     let secs: u64 = rest.iter().find_map(|a| a.parse().ok()).unwrap_or(60);
 
+    let receiver = CastReceiver {
+        address: SocketAddr::new(ip, cast::PORT),
+        identity: &ip.to_string(),
+    };
     let status = Arc::new(SinkStatus::new());
     let (handle, cancel) = session::cancellation();
 
@@ -62,23 +67,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "capture started (node {}, {:?})",
             source.node_id, source.size
         );
-        let outcome = session::run(
-            ip,
-            nd_chromecast::cast::PORT,
-            &ip.to_string(),
-            source,
-            &status,
-            cancel,
-        )
-        .await;
+        let outcome = session::run(receiver, source, &status, cancel).await;
         let _ = backend.stop().await;
         outcome
     } else {
         eprintln!("streaming a 1280x720 test pattern");
         session::run_with_video(
-            ip,
-            nd_chromecast::cast::PORT,
-            &ip.to_string(),
+            receiver,
             VideoSource::Test,
             None,
             (1280, 720),

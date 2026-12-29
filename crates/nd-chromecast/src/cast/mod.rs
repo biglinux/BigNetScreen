@@ -125,6 +125,17 @@ impl CastEvent {
     }
 }
 
+/// A Cast receiver, as discovery announced it.
+#[derive(Clone, Copy, Debug)]
+pub struct CastReceiver<'a> {
+    /// Where its control channel is. A receiver may choose another port than
+    /// [`PORT`], which nearly every one answers on.
+    pub address: SocketAddr,
+    /// The mDNS instance the person chose, under which the device's key is
+    /// remembered; see [`crate::identity`].
+    pub identity: &'a str,
+}
+
 struct PendingReply {
     namespace: String,
     source_id: String,
@@ -134,6 +145,8 @@ type Pending = Arc<Mutex<HashMap<i32, PendingReply>>>;
 
 /// A control connection to a Cast receiver.
 pub struct CastChannel {
+    /// The receiver it is connected to.
+    pub(crate) address: SocketAddr,
     writer: Arc<ControlWriter>,
     events: tokio::sync::Mutex<mpsc::Receiver<CastEvent>>,
     pending: Pending,
@@ -168,28 +181,25 @@ impl CastChannel {
     /// # Errors
     ///
     /// Those of [`Self::connect_to`].
-    pub async fn connect(ip: IpAddr, receiver: &str) -> Result<Self> {
-        Self::connect_to(ip, PORT, receiver).await
+    pub async fn connect(ip: IpAddr, identity: &str) -> Result<Self> {
+        let address = SocketAddr::new(ip, PORT);
+        Self::connect_to(CastReceiver { address, identity }).await
     }
 
-    /// Connects on the port the receiver announced.
-    ///
-    /// Nearly every Cast device answers on [`PORT`], but the port is part of
-    /// the mDNS record because a receiver may choose another one.
-    ///
-    /// `receiver` is the identity the person chose (the mDNS instance), under
-    /// which the device's key is remembered; see [`crate::identity`].
+    /// Connects to the address the receiver announced.
     ///
     /// # Errors
     ///
     /// [`NdError::Network`] when the receiver is not reached in time, and
     /// [`NdError::Protocol`] when it does not prove the key remembered for
     /// `receiver`, or does not answer the question in time.
-    pub async fn connect_to(ip: IpAddr, port: u16, receiver: &str) -> Result<Self> {
-        let mut stream = open_tls(ip, port).await?;
+    pub async fn connect_to(receiver: CastReceiver<'_>) -> Result<Self> {
+        let address = receiver.address;
+        let ip = address.ip();
+        let mut stream = open_tls(ip, address.port()).await?;
         let proof = authenticate_device(&mut stream).await?;
         // Remembering a key writes the store: blocking file I/O.
-        let receiver = receiver.to_owned();
+        let receiver = receiver.identity.to_owned();
         tokio::task::spawn_blocking(move || match proof {
             Proof::Key(key) => identity::check_and_remember(&receiver, Some(&key)),
             Proof::Declined => identity::check_and_remember(&receiver, None),
@@ -213,6 +223,7 @@ impl CastChannel {
         let ping_task = tokio::spawn(heartbeat(writer.clone()));
 
         let channel = Self {
+            address,
             writer,
             events: tokio::sync::Mutex::new(event_rx),
             pending,
@@ -232,16 +243,15 @@ impl CastChannel {
     /// `cancel` changes before the app is asked for; the launch itself is not
     /// cut short, since ending the app takes the session id it answers.
     pub(crate) async fn open_app(
-        address: SocketAddr,
-        receiver: &str,
+        receiver: CastReceiver<'_>,
         app_id: &str,
         cancel: &mut watch::Receiver<bool>,
-    ) -> Result<Option<(Self, LaunchedApp)>> {
+    ) -> Result<Option<ConnectedApp>> {
         if *cancel.borrow() {
             return Ok(None);
         }
         let channel = tokio::select! {
-            channel = Self::connect_to(address.ip(), address.port(), receiver) => channel?,
+            channel = Self::connect_to(receiver) => channel?,
             _ = cancel.changed() => return Ok(None),
         };
         if *cancel.borrow() {
@@ -249,7 +259,7 @@ impl CastChannel {
             return Ok(None);
         }
         match channel.launch(app_id).await {
-            Ok(app) => Ok(Some((channel, app))),
+            Ok(app) => Ok(Some(ConnectedApp { channel, app })),
             Err(err) => {
                 channel.close().await;
                 Err(err)
@@ -618,6 +628,13 @@ pub struct LaunchedApp {
     /// Where messages addressed to the app go.
     pub transport_id: String,
     pub session_id: String,
+}
+
+/// An app and the control channel it was launched through, which its
+/// messages take.
+pub struct ConnectedApp {
+    pub channel: CastChannel,
+    pub app: LaunchedApp,
 }
 
 fn session_absent(response: &Value, session_id: &str) -> bool {

@@ -66,7 +66,7 @@ async fn stop_interrupts_a_silent_receiver() {
         (asked["type"] == "LOAD").then(|| json!({"type": "MEDIA_STATUS", "status": []}))
     })
     .await;
-    let (channel, app) = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
+    let connected = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
     let server = StreamServer::bind(receiver.address.ip(), CAST_MEDIA)
         .await
         .unwrap();
@@ -78,8 +78,7 @@ async fn stop_interrupts_a_silent_receiver() {
     let status = SinkStatus::new();
     let (handle, cancelled) = cancellation();
     let session = serve_receiver(
-        &channel,
-        &app,
+        &connected,
         &server,
         &mut stream,
         Some(&mut drain),
@@ -109,7 +108,7 @@ async fn unfetched_stream_ends_the_session() {
     let identity = "http-unfetched";
     let receiver = TestReceiver::start(identity, |_| Some(json!({"type": "MEDIA_STATUS"}))).await;
     let ip = receiver.address.ip();
-    let (channel, app) = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
+    let connected = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
     let server = StreamServer::bind(ip, CAST_MEDIA).await.unwrap();
     let cfg = StreamConfig {
         encoder: pipeline::H264Encoder::X264,
@@ -118,15 +117,7 @@ async fn unfetched_stream_ends_the_session() {
     let mut stream = TsPipeline::build(&cfg, &pipeline::VideoSource::Test).unwrap();
     let status = SinkStatus::new();
     let (_handle, cancelled) = cancellation();
-    let session = serve_receiver(
-        &channel,
-        &app,
-        &server,
-        &mut stream,
-        None,
-        &status,
-        cancelled,
-    );
+    let session = serve_receiver(&connected, &server, &mut stream, None, &status, cancelled);
     let waiting = async {
         receiver.asked("LOAD", 1).await;
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -225,8 +216,7 @@ async fn pause_before_the_fetch(identity: &'static str, says_so_first: bool) {
     let source = film_source(&film, &control, Some(from_its_first_second()));
     let status = SinkStatus::new();
     let (handle, cancelled) = cancellation();
-    let (ip, port) = (receiver.address.ip(), receiver.address.port());
-    let session = run(ip, port, identity, source, &status, cancelled);
+    let session = run(receiver.announced(), source, &status, cancelled);
     let person = async {
         receiver.asked("LOAD", 1).await;
         // Playing it now would play its opening to nobody.
@@ -292,14 +282,7 @@ async fn film_over_http(
     let source = film_source(&film, &control, None);
     let status = SinkStatus::new();
     let (_handle, cancelled) = cancellation();
-    let session = run(
-        receiver.address.ip(),
-        receiver.address.port(),
-        identity,
-        source,
-        &status,
-        cancelled,
-    );
+    let session = run(receiver.announced(), source, &status, cancelled);
     let (outcome, (controls, stopped_early)) =
         tokio::time::timeout(Duration::from_secs(40), async {
             tokio::join!(session, watch_film(&receiver, &control, reason))
@@ -336,8 +319,10 @@ async fn replaced_film_ends_there() {
 async fn stop_ends_a_connection_attempt() {
     // It takes the connection and never speaks.
     let mute = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = mute.local_addr().unwrap();
-    let (ip, port) = (address.ip(), address.port());
+    let receiver = CastReceiver {
+        address: mute.local_addr().unwrap(),
+        identity: "mute",
+    };
     let video = pipeline::VideoSource::Test;
     let status = SinkStatus::new();
     // A computer without a sound server runs this too. The settings stay: tests
@@ -352,10 +337,9 @@ async fn stop_ends_a_connection_attempt() {
         let session = async {
             let (video, size) = (video.clone(), (320, 240));
             if mirroring {
-                crate::mirror_session::run(ip, port, "mute", video, None, size, &status, cancelled)
-                    .await
+                crate::mirror_session::run(receiver, video, None, size, &status, cancelled).await
             } else {
-                run_with_video(ip, port, "mute", video, None, size, &status, cancelled).await
+                run_with_video(receiver, video, None, size, &status, cancelled).await
             }
         };
         let person = async {

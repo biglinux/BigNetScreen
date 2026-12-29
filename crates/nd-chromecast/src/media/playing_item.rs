@@ -7,13 +7,12 @@ use nd_core::Result;
 use nd_core::media::{MediaCommand, PlaybackState, seek_target};
 
 use super::Shared;
-use crate::cast::{CastChannel, LaunchedApp, MediaEntry, NS_MEDIA};
+use crate::cast::{ConnectedApp, MediaEntry, NS_MEDIA};
 
 /// The item the receiver is playing: where its commands go, and which status
 /// entries are its own.
 pub(super) struct PlayingItem<'a> {
-    pub(super) channel: &'a CastChannel,
-    pub(super) app: &'a LaunchedApp,
+    pub(super) connected: &'a ConnectedApp,
     pub(super) url: String,
     pub(super) session_id: i64,
     pub(super) photo: bool,
@@ -28,9 +27,8 @@ impl PlayingItem<'_> {
     /// A media request for this item; `mediaSessionId` is filled in.
     pub(super) async fn request(&self, mut payload: Value) -> Result<Value> {
         payload["mediaSessionId"] = json!(self.session_id);
-        self.channel
-            .request(NS_MEDIA, &self.app.transport_id, payload)
-            .await
+        let ConnectedApp { channel, app } = self.connected;
+        channel.request(NS_MEDIA, &app.transport_id, payload).await
     }
 
     /// Carries out a player command, publishing why when it cannot. The

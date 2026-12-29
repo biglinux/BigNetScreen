@@ -16,7 +16,7 @@ use nd_core::{NdError, Result};
 
 use super::playing_item::{PlayingItem, update_playback};
 use super::{MediaItem, PHOTO_SECONDS, Queue, Shared, next_command};
-use crate::cast::{CastChannel, Held, LaunchedApp, MediaEntry, NS_MEDIA, TextTrack};
+use crate::cast::{ConnectedApp, Held, MediaEntry, NS_MEDIA, TextTrack};
 use crate::file_server::{FileServer, MediaKind};
 
 /// How long the receiver may go without reporting on an item it plays. A
@@ -40,8 +40,7 @@ enum ItemEnd {
 
 /// The queue's state across items.
 pub(super) struct CastQueue<'a> {
-    pub(super) channel: &'a CastChannel,
-    pub(super) app: &'a LaunchedApp,
+    pub(super) connected: &'a ConnectedApp,
     /// Serves the local files, when there are any.
     pub(super) server: Option<&'a FileServer>,
     pub(super) shared: &'a Shared,
@@ -172,9 +171,9 @@ impl<'a> CastQueue<'a> {
     ) -> Result<Option<(PlayingItem<'a>, Value)>> {
         let subtitles_url = self.server.map(FileServer::subtitles_url);
         let track = subtitles.and_then(|pending| pending.track(subtitles_url.as_deref()));
-        let Some(loaded) = self
-            .channel
-            .load_item(self.app, url, file, self.sender_name, start, track.as_ref())
+        let ConnectedApp { channel, app } = self.connected;
+        let Some(loaded) = channel
+            .load_item(app, url, file, self.sender_name, start, track.as_ref())
             .await
             .map_err(|err| match err {
                 NdError::Unsupported(reason) => {
@@ -186,8 +185,7 @@ impl<'a> CastQueue<'a> {
             return Ok(None);
         };
         let item = PlayingItem {
-            channel: self.channel,
-            app: self.app,
+            connected: self.connected,
             session_id: MediaEntry::first(&loaded)
                 .and_then(MediaEntry::session_id)
                 .ok_or_else(|| NdError::Protocol("LOAD returned no media session".into()))?,
@@ -227,12 +225,12 @@ impl<'a> CastQueue<'a> {
             _ = playing.second.tick(), if !playing.item.photo && !playing.position.paused => {
                 playing.count_second(self.shared).await
             }
-            event = self.channel.next_event() => {
+            event = self.connected.channel.next_event() => {
                 let event =
                     event.ok_or_else(|| NdError::Protocol("media channel closed".into()))?;
                 // Another sender took the receiver over: the queue ends here,
                 // as the mirroring and HTTP sessions do.
-                if event.closes(self.app) {
+                if event.closes(&self.connected.app) {
                     return Ok(ControlFlow::Break(ItemEnd::Over(Held::Ours)));
                 }
                 (event.namespace == NS_MEDIA).then_some(event.payload)
@@ -769,12 +767,11 @@ mod tests {
         })
         .await;
         let (folder, film, server) = served_film(&format!("{identity}-film")).await;
-        let (channel, app) = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
+        let connected = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
         let shared = Shared::default();
         let (_commands, commands) = mpsc::channel(1);
         let queue = CastQueue {
-            channel: &channel,
-            app: &app,
+            connected: &connected,
             server: Some(&server),
             shared: &shared,
             sender_name: "test",

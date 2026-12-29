@@ -327,12 +327,13 @@ impl Sink for MdnsSink {
         // the negotiation fails, never in the middle of a stream that started.
         let video = source.video_source();
         let size = source.size_or((1920, 1080));
-        let (ip, port) = (self.endpoint.ip(), self.endpoint.port());
+        let receiver = cast::CastReceiver {
+            address: self.endpoint,
+            identity: &self.info.id,
+        };
 
         let result = match mirror_session::run(
-            ip,
-            port,
-            &self.info.id,
+            receiver,
             video,
             source.media.as_ref(),
             size,
@@ -348,7 +349,7 @@ impl Sink for MdnsSink {
                     "this receiver does not accept mirroring; using the HTTP path"
                 );
                 self.status.reset();
-                session::run(ip, port, &self.info.id, source, &self.status, cancel).await
+                session::run(receiver, source, &self.status, cancel).await
             }
             other => {
                 drop(source);

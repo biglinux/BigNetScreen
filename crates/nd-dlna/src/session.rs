@@ -212,7 +212,7 @@ fn stream_description(source: &CaptureSource, cfg: &StreamConfig) -> String {
 /// the session fails with a network error.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the session's own inputs, passed through once"
+    reason = "one `select!` loop needs the server, the pipeline and the renderer together"
 )]
 async fn serve_until_over(
     server: &StreamServer,

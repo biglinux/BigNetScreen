@@ -29,7 +29,7 @@ use nd_core::{NdError, Result};
 use nd_dlna::avtransport;
 use nd_dlna::renderer::{Accepted, Renderer, accepts, accepts_film};
 
-use crate::cast::{CastChannel, DEFAULT_MEDIA_RECEIVER, Held};
+use crate::cast::{CastChannel, CastReceiver, DEFAULT_MEDIA_RECEIVER, Held};
 use crate::file_server::{FileServer, MediaFile, MediaKind};
 use cast_queue::CastQueue;
 use decoded_queue::DecodedQueue;
@@ -392,21 +392,20 @@ impl MediaSession {
                         .and_then(MediaItem::file)
                         .and_then(read_subtitles);
                     let server = serve_files(receiver, port, &files).await?;
-                    let opened = CastChannel::open_app(
-                        receiver,
-                        &identity,
-                        DEFAULT_MEDIA_RECEIVER,
-                        &mut cancelled,
-                    );
-                    let Some((channel, app)) = opened.await? else {
+                    let receiver = CastReceiver {
+                        address: receiver,
+                        identity: &identity,
+                    };
+                    let opened =
+                        CastChannel::open_app(receiver, DEFAULT_MEDIA_RECEIVER, &mut cancelled);
+                    let Some(connected) = opened.await? else {
                         return Ok(());
                     };
                     let outcome = if shared.stopping.load(Ordering::SeqCst) {
                         Ok(Held::Ours)
                     } else {
                         let queue = CastQueue {
-                            channel: &channel,
-                            app: &app,
+                            connected: &connected,
                             server: server.as_ref(),
                             shared: &shared,
                             sender_name: &sender_name,
@@ -420,7 +419,7 @@ impl MediaSession {
                         }
                     };
                     drop(server);
-                    channel.finish_app(&app, outcome).await
+                    connected.channel.finish_app(&connected.app, outcome).await
                 }
                 .await;
                 shared.finish(outcome);

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::cast::{CastChannel, LaunchedApp, MediaEntry, NS_MEDIA, is_media_status, message_type};
+use crate::cast::{ConnectedApp, MediaEntry, NS_MEDIA, is_media_status, message_type};
 
 /// How often we ask the receiver where it is playing.
 pub(super) const LAG_PROBE_INTERVAL: Duration = Duration::from_secs(2);
@@ -215,13 +215,9 @@ impl BufferDrain {
     /// Asks where the receiver is playing, moves the target on a stall or a
     /// stable stretch, and changes the rate when the delay left the target.
     /// `started` is when the receiver opened the stream.
-    pub(super) async fn probe(
-        &mut self,
-        channel: &CastChannel,
-        app: &LaunchedApp,
-        started: std::time::Instant,
-    ) {
+    pub(super) async fn probe(&mut self, connected: &ConnectedApp, started: std::time::Instant) {
         self.lag.start(started);
+        let ConnectedApp { channel, app } = connected;
         let status = match channel
             .request(NS_MEDIA, &app.transport_id, json!({"type": "GET_STATUS"}))
             .await
@@ -254,17 +250,12 @@ impl BufferDrain {
         let Some(rate) = wanted.filter(|rate| self.rate != Some(*rate)) else {
             return;
         };
-        self.set_rate(channel, app, session_id, rate).await;
+        self.set_rate(connected, session_id, rate).await;
     }
 
     /// Asks for `rate`. A refusal ends draining for the session.
-    async fn set_rate(
-        &mut self,
-        channel: &CastChannel,
-        app: &LaunchedApp,
-        session_id: i64,
-        rate: f64,
-    ) {
+    async fn set_rate(&mut self, connected: &ConnectedApp, session_id: i64, rate: f64) {
+        let ConnectedApp { channel, app } = connected;
         let reply = channel
             .request(
                 NS_MEDIA,
@@ -626,7 +617,7 @@ mod tests {
             }
         })
         .await;
-        let (channel, app) = receiver.open(crate::cast::DEFAULT_MEDIA_RECEIVER).await;
+        let connected = receiver.open(crate::cast::DEFAULT_MEDIA_RECEIVER).await;
         let ago = |seconds| {
             std::time::Instant::now()
                 .checked_sub(Duration::from_secs(seconds))
@@ -639,7 +630,7 @@ mod tests {
         };
         for _ in 0..probes {
             drain.lag.previous = Some((ago(2), 8.0));
-            drain.probe(&channel, &app, ago(20)).await;
+            drain.probe(&connected, ago(20)).await;
         }
         let rates = receiver
             .heard()

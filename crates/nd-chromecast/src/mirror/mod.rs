@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 
 use nd_core::{NdError, Result};
 
-use crate::cast::{CastChannel, LaunchedApp};
+use crate::cast::ConnectedApp;
 
 mod answer;
 mod playback;
@@ -403,20 +403,19 @@ fn offer_audio(cfg: &MirrorConfig, ssrc: u32) -> Result<(Value, OfferedStream)> 
 /// the offer or takes none of its picture, and [`NdError::Protocol`] when the channel closes or the
 /// answer does not match the offer.
 pub async fn negotiate(
-    channel: &CastChannel,
-    app: &LaunchedApp,
-    receiver_ip: IpAddr,
+    connected: &ConnectedApp,
     cfg: &MirrorConfig,
     seq_num: i64,
 ) -> Result<Negotiated> {
     let (payload, offer) = build_offer(cfg, seq_num)?;
     tracing::debug!("sending the mirroring OFFER");
 
-    channel
-        .send_json(NS_WEBRTC, &app.transport_id, &payload)
+    connected
+        .channel
+        .send_json(NS_WEBRTC, &connected.app.transport_id, &payload)
         .await?;
 
-    let payload = wait_for_answer(channel, app).await?;
+    let payload = wait_for_answer(connected).await?;
     let answer = parse_answer(&payload, seq_num)?;
     answer.check_against(&offer)?;
     tracing::info!(
@@ -434,7 +433,7 @@ pub async fn negotiate(
         "mirroring negotiated"
     );
     Ok(Negotiated {
-        receiver_ip,
+        receiver_ip: connected.channel.address.ip(),
         answer,
         offer,
     })
@@ -442,7 +441,8 @@ pub async fn negotiate(
 
 /// The ANSWER of the mirroring app. It carries no `requestId`, so it arrives
 /// as a spontaneous event rather than through the normal request correlation.
-async fn wait_for_answer(channel: &CastChannel, app: &LaunchedApp) -> Result<Value> {
+async fn wait_for_answer(connected: &ConnectedApp) -> Result<Value> {
+    let ConnectedApp { channel, app } = connected;
     let deadline = tokio::time::Instant::now() + ANSWER_TIMEOUT;
     loop {
         let event = tokio::time::timeout_at(deadline, channel.next_event())

@@ -33,7 +33,6 @@ mod worker;
 
 pub(crate) use pacing::MAX_VIDEO_BITRATE_KBPS;
 
-use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use gst::prelude::*;
@@ -44,7 +43,7 @@ use nd_core::pipeline::{self, StreamConfig};
 use nd_core::sink::{SinkState, SinkStatus};
 use nd_core::{NdError, Result};
 
-use crate::cast::{CastChannel, Held, LaunchedApp};
+use crate::cast::{CastChannel, CastReceiver, ConnectedApp, Held};
 use crate::mirror::{self, MIRRORING_APP_ID, MirrorConfig, Negotiated};
 use crate::session::{pipeline_end, prepare_file, show_link};
 use streaming::{StreamWorkers, accepted_tracks, stream};
@@ -66,16 +65,8 @@ pub fn is_unsupported(err: &NdError) -> bool {
 ///
 /// The receiver cannot be reached, refuses the session or stops answering, or
 /// the pipeline fails. Ending through `cancel` is not an error.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the session's own inputs, passed through once"
-)]
 pub async fn run(
-    receiver_ip: IpAddr,
-    // The control port the receiver announced over mDNS.
-    receiver_port: u16,
-    // The discovery identity its device key is remembered under.
-    receiver: &str,
+    receiver: CastReceiver<'_>,
     video: pipeline::VideoSource,
     // A file played in place of the screen: its controls and where it starts.
     media: Option<&nd_core::capture::MediaPlayback>,
@@ -94,10 +85,8 @@ pub async fn run(
         return Ok(());
     }
     // Read while the channel connects and the app launches, which take longer.
-    let mut playback = tokio::spawn(mirror::Playback::of_receiver(receiver_ip));
-    let control = SocketAddr::new(receiver_ip, receiver_port);
-    let Some((channel, app)) =
-        CastChannel::open_app(control, receiver, MIRRORING_APP_ID, &mut cancel).await?
+    let mut playback = tokio::spawn(mirror::Playback::of_receiver(receiver.address.ip()));
+    let Some(connected) = CastChannel::open_app(receiver, MIRRORING_APP_ID, &mut cancel).await?
     else {
         return Ok(());
     };
@@ -113,10 +102,7 @@ pub async fn run(
         None => Ok(()),
         Some(playback) => {
             mirror(
-                &channel,
-                &app,
-                receiver_ip,
-                receiver_port,
+                &connected,
                 playback,
                 &video,
                 media,
@@ -127,19 +113,13 @@ pub async fn run(
             .await
         }
     };
-    channel.finish_app(&app, result.map(|()| Held::Ours)).await
+    let outcome = result.map(|()| Held::Ours);
+    connected.channel.finish_app(&connected.app, outcome).await
 }
 
 /// Starts the capture, negotiates the mode with the receiver and streams it.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the session's own inputs, passed through once"
-)]
 async fn mirror(
-    channel: &CastChannel,
-    app: &LaunchedApp,
-    receiver_ip: IpAddr,
-    receiver_port: u16,
+    connected: &ConnectedApp,
     playback: mirror::Playback,
     video: &pipeline::VideoSource,
     media: Option<&nd_core::capture::MediaPlayback>,
@@ -158,9 +138,7 @@ async fn mirror(
 
     let (events, mut workers) = start_capture(&cfg, video).await?;
     let result = mirror_capture(
-        channel,
-        app,
-        SocketAddr::new(receiver_ip, receiver_port),
+        connected,
         playback,
         media,
         &mut cfg,
@@ -182,16 +160,14 @@ async fn end_workers(workers: StreamWorkers) -> Result<()> {
         .map_err(|e| NdError::Gst(format!("Cast worker shutdown failed: {e}")))
 }
 
-/// Negotiates the running capture with the receiver at `control` and streams
-/// it, leaving its threads in `workers`.
+/// Negotiates the running capture with the receiver and streams it, leaving
+/// its threads in `workers`.
 #[expect(
     clippy::too_many_arguments,
     reason = "the session's own inputs, passed through once"
 )]
 async fn mirror_capture(
-    channel: &CastChannel,
-    app: &LaunchedApp,
-    control: SocketAddr,
+    connected: &ConnectedApp,
     playback: mirror::Playback,
     media: Option<&nd_core::capture::MediaPlayback>,
     cfg: &mut StreamConfig,
@@ -207,9 +183,7 @@ async fn mirror_capture(
     let controls = media.and_then(|media| media.control.as_ref());
     let has_sound = has_sound(cfg.audio, &gst_pipeline);
     let Some(session) = negotiate_mode(
-        channel,
-        app,
-        control.ip(),
+        connected,
         playback,
         media.is_some() && has_sound,
         cfg,
@@ -225,7 +199,7 @@ async fn mirror_capture(
     }
     // What goes on the wall is what the receiver agreed to.
     let without_sound = has_sound && session.audio().is_none();
-    show_link(status, cfg, control, without_sound);
+    show_link(status, cfg, connected.channel.address, without_sound);
 
     let (stop, mut stopped) = tokio::sync::watch::channel(*cancel.borrow());
     let streaming = stream(
@@ -238,7 +212,7 @@ async fn mirror_capture(
         status,
         &mut stopped,
     );
-    while_app_runs(channel, app, streaming, stop, cancel).await
+    while_app_runs(connected, streaming, stop, cancel).await
 }
 
 /// Starts a file where the player left it and waits for the size of the
@@ -289,8 +263,7 @@ fn ignore_refused_tracks(controls: &FilePlaybackControl, session: &Negotiated) {
 /// Follows `streaming` to its end, told through `stop` once the session is
 /// cancelled or the receiver's app goes away.
 async fn while_app_runs(
-    channel: &CastChannel,
-    app: &LaunchedApp,
+    connected: &ConnectedApp,
     streaming: impl Future<Output = Result<()>>,
     stop: tokio::sync::watch::Sender<bool>,
     cancel: &mut tokio::sync::watch::Receiver<bool>,
@@ -303,10 +276,10 @@ async fn while_app_runs(
                 let _ = stop.send(true);
                 return streaming.await;
             }
-            event = channel.next_event() => {
+            event = connected.channel.next_event() => {
                 let outcome = match event {
                     None => Err(NdError::Protocol("Cast control channel closed".into())),
-                    Some(event) if event.closes(app) => Ok(()),
+                    Some(event) if event.closes(&connected.app) => Ok(()),
                     Some(_) => continue,
                 };
                 let _ = stop.send(true);
@@ -354,14 +327,8 @@ fn offered_mode(cfg: &mut StreamConfig, playback: mirror::Playback) -> MirrorCon
 /// A receiver that has no room for the sound gets a screen's picture alone; a
 /// file with sound is [`NdError::Unsupported`] here, since the HTTP path plays
 /// it whole.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the session's own inputs, passed through once"
-)]
 async fn negotiate_mode(
-    channel: &CastChannel,
-    app: &LaunchedApp,
-    receiver_ip: IpAddr,
+    connected: &ConnectedApp,
     playback: mirror::Playback,
     film_with_sound: bool,
     cfg: &mut StreamConfig,
@@ -372,7 +339,7 @@ async fn negotiate_mode(
     let mut seq_num = 1;
     let session = loop {
         let session = tokio::select! {
-            result = mirror::negotiate(channel, app, receiver_ip, &mirror_cfg, seq_num) => result?,
+            result = mirror::negotiate(connected, &mirror_cfg, seq_num) => result?,
             _ = cancel.changed() => return Ok(None),
         };
         if mirror_cfg.with_audio && !session.takes_audio() {

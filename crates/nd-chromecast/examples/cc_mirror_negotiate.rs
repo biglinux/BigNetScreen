@@ -11,7 +11,7 @@ mod logging;
 
 use std::net::IpAddr;
 
-use nd_chromecast::cast::CastChannel;
+use nd_chromecast::cast::{CastChannel, ConnectedApp};
 use nd_chromecast::mirror::{self, MIRRORING_APP_ID, MirrorConfig, Negotiated};
 
 #[tokio::main]
@@ -31,6 +31,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("starting the mirroring app {MIRRORING_APP_ID}…");
     let app = channel.launch(MIRRORING_APP_ID).await?;
     println!("app: transport={}", app.transport_id);
+    let connected = ConnectedApp { channel, app };
 
     let cfg = MirrorConfig {
         with_audio,
@@ -48,7 +49,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     );
 
-    match mirror::negotiate(&channel, &app, ip, &cfg, 1).await {
+    match mirror::negotiate(&connected, &cfg, 1).await {
         Ok(session) => print_session(&session),
         Err(err) => {
             println!("\n❌ failed: {err}");
@@ -56,7 +57,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let _ = channel.stop_app(&app).await;
+    let _ = connected.channel.stop_app(&connected.app).await;
     Ok(())
 }
 

@@ -22,7 +22,7 @@
 
 mod drain;
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -39,8 +39,8 @@ use nd_core::stream_server::{CAST_MEDIA, StreamServer};
 use nd_core::{NdError, Result};
 
 use crate::cast::{
-    CastChannel, CastEvent, DEFAULT_MEDIA_RECEIVER, Held, LaunchedApp, MediaEntry, NS_MEDIA,
-    message_type,
+    CastChannel, CastEvent, CastReceiver, ConnectedApp, DEFAULT_MEDIA_RECEIVER, Held, LaunchedApp,
+    MediaEntry, NS_MEDIA, message_type,
 };
 use drain::{BufferDrain, LAG_PROBE_INTERVAL};
 
@@ -74,28 +74,14 @@ impl SessionHandle {
 ///
 /// Those of [`run_with_video`].
 pub async fn run(
-    receiver_ip: IpAddr,
-    // The control port the receiver announced over mDNS.
-    receiver_port: u16,
-    // The discovery identity its device key is remembered under.
-    receiver: &str,
+    receiver: CastReceiver<'_>,
     source: CaptureSource,
     status: &SinkStatus,
     cancel: tokio::sync::watch::Receiver<bool>,
 ) -> Result<()> {
     let video = source.video_source();
     let size = source.size_or((1920, 1080));
-    let result = run_with_video(
-        receiver_ip,
-        receiver_port,
-        receiver,
-        video,
-        source.media.as_ref(),
-        size,
-        status,
-        cancel,
-    )
-    .await;
+    let result = run_with_video(receiver, video, source.media.as_ref(), size, status, cancel).await;
     drop(source);
     result
 }
@@ -111,14 +97,8 @@ pub async fn run(
 /// The stream server cannot be bound, no encoder works, the receiver cannot be
 /// reached or refuses the stream, or the pipeline fails. Ending through
 /// `cancel` is not an error.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the session's own inputs, passed through once"
-)]
 pub async fn run_with_video(
-    receiver_ip: IpAddr,
-    receiver_port: u16,
-    receiver: &str,
+    receiver: CastReceiver<'_>,
     video: pipeline::VideoSource,
     media: Option<&MediaPlayback>,
     size: (u32, u32),
@@ -130,11 +110,10 @@ pub async fn run_with_video(
     // Silence Wi-Fi Direct scanning for as long as this lasts (see `nd_core::radio`).
     let _radio = nd_core::radio::quiet();
 
-    let server = StreamServer::bind(receiver_ip, CAST_MEDIA).await?;
+    let server = StreamServer::bind(receiver.address.ip(), CAST_MEDIA).await?;
     let audio = media.map_or_else(pipeline::AudioSource::detect, MediaPlayback::audio_source);
     let cfg = stream_config(size, audio).await?;
-    let control = SocketAddr::new(receiver_ip, receiver_port);
-    show_link(status, &cfg, control, false);
+    show_link(status, &cfg, receiver.address, false);
     let mut stream = TsPipeline::build(&cfg, &video)?;
     if !prepare_file(media, stream.guard.pipeline(), &mut cancel).await? {
         return Ok(());
@@ -142,8 +121,8 @@ pub async fn run_with_video(
     stream.control = media.and_then(|media| media.control.clone());
 
     status.set(SinkState::WaitSocket);
-    let Some((channel, app)) =
-        CastChannel::open_app(control, receiver, DEFAULT_MEDIA_RECEIVER, &mut cancel).await?
+    let Some(connected) =
+        CastChannel::open_app(receiver, DEFAULT_MEDIA_RECEIVER, &mut cancel).await?
     else {
         return Ok(());
     };
@@ -154,8 +133,7 @@ pub async fn run_with_video(
         // read as a delay.
         let mut drain = media.is_none().then(BufferDrain::new);
         let outcome = serve_receiver(
-            &channel,
-            &app,
+            &connected,
             &server,
             &mut stream,
             drain.as_mut(),
@@ -170,7 +148,7 @@ pub async fn run_with_video(
     };
     // The app on the TV is stopped before the pipeline goes down, so the
     // receiver is not left showing a media error.
-    let result = channel.finish_app(&app, result).await;
+    let result = connected.channel.finish_app(&connected.app, result).await;
     drop(stream);
     result
 }
@@ -287,15 +265,14 @@ impl TsPipeline {
 /// started earlier, the encoder runs into the void and burns the first key
 /// frame.
 async fn serve_receiver(
-    channel: &CastChannel,
-    app: &LaunchedApp,
+    connected: &ConnectedApp,
     server: &StreamServer,
     stream: &mut TsPipeline,
     drain: Option<&mut BufferDrain>,
     status: &SinkStatus,
     mut cancel: tokio::sync::watch::Receiver<bool>,
 ) -> Result<Held> {
-    let Some(mut media) = LoadedStream::load(channel, app, server.url()).await? else {
+    let Some(mut media) = LoadedStream::load(connected, server.url()).await? else {
         return Ok(Held::Another);
     };
     tracing::info!("LOAD sent; waiting for the receiver to fetch the stream");
@@ -320,7 +297,7 @@ async fn serve_receiver(
 
     let followed = tokio::select! {
         result = serve => result.map(|()| Some(Held::Ours)),
-        followed = follow_stream(channel, app, &mut stream.events, stream.control.as_ref(), &mut media, drain, &started_at) => {
+        followed = follow_stream(connected, &mut stream.events, stream.control.as_ref(), &mut media, drain, &started_at) => {
             followed
         }
         () = first_client_missing(&started_at) => Err(NdError::Protocol(format!(
@@ -334,7 +311,7 @@ async fn serve_receiver(
         return Ok(held);
     }
     let let_go = tokio::select! {
-        let_go = play_out(channel, app, server, &stream.sink, &mut media) => let_go,
+        let_go = play_out(connected, server, &stream.sink, &mut media) => let_go,
         _ = cancel.changed() => return Ok(Held::Ours),
     };
     if let_go.is_some()
@@ -360,8 +337,7 @@ const FETCH_POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// Follows the receiver and the pipeline until one of them ends the session.
 /// `None` when a file was sent to its end, which the receiver still plays out.
 async fn follow_stream(
-    channel: &CastChannel,
-    app: &LaunchedApp,
+    connected: &ConnectedApp,
     events: &mut pipeline::PipelineEvents,
     mut control: Option<&FilePlaybackControl>,
     media: &mut LoadedStream,
@@ -379,8 +355,9 @@ async fn follow_stream(
             ended = pipeline_end(events) => {
                 return ended.map(|()| drain.is_some().then_some(Held::Ours));
             }
-            event = channel.next_event() => {
+            event = connected.channel.next_event() => {
                 media.plays |= event.as_ref().and_then(player_state) == Some("PLAYING");
+                let app = &connected.app;
                 if let Some(outcome) = receiver_event(event, app, media, drain.as_deref_mut()) {
                     return outcome.map(Some);
                 }
@@ -392,7 +369,7 @@ async fn follow_stream(
             }
             _ = probe.tick(), if drain.is_some() => {
                 if let (Some(drain), Some(started)) = (drain.as_deref_mut(), started.get()) {
-                    drain.probe(channel, app, *started).await;
+                    drain.probe(connected, *started).await;
                 }
             }
         }
@@ -428,9 +405,10 @@ struct LoadedStream {
 
 impl LoadedStream {
     /// LOADs `url`. `None` when another sender took the receiver meanwhile.
-    async fn load(channel: &CastChannel, app: &LaunchedApp, url: String) -> Result<Option<Self>> {
-        let loaded = channel
-            .load_media(app, &url, CAST_MEDIA.content_type)
+    async fn load(connected: &ConnectedApp, url: String) -> Result<Option<Self>> {
+        let loaded = connected
+            .channel
+            .load_media(&connected.app, &url, CAST_MEDIA.content_type)
             .await?;
         Ok(loaded.map(|loaded| {
             let entry = MediaEntry::first(&loaded);
@@ -481,21 +459,20 @@ impl LoadedStream {
 /// with whose item it holds. A failure it reports is only logged: the whole file
 /// was sent, and its last seconds are all that can be missing.
 async fn play_out(
-    channel: &CastChannel,
-    app: &LaunchedApp,
+    connected: &ConnectedApp,
     server: &StreamServer,
     sink: &gst::Element,
     media: &mut LoadedStream,
 ) -> Option<Held> {
     let played = async {
         server.finish(sink).await;
-        while let Some(event) = channel.next_event().await {
+        while let Some(event) = connected.channel.next_event().await {
             if event.namespace == NS_MEDIA
                 && let Some(Ok(held)) = media.dropped(&event.payload)
             {
                 return Some(held);
             }
-            if event.closes(app) {
+            if event.closes(&connected.app) {
                 return Some(Held::Ours);
             }
             if player_state(&event) == Some("IDLE") {

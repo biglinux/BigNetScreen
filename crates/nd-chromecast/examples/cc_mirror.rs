@@ -12,9 +12,10 @@ mod logging;
 #[path = "terminal/watched_session.rs"]
 mod watched_session;
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
+use nd_chromecast::cast::{self, CastReceiver};
 use nd_chromecast::{mirror_session, session};
 use nd_core::pipeline::VideoSource;
 use nd_core::sink::SinkStatus;
@@ -67,9 +68,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     eprintln!("mirroring to {ip} for up to {secs}s…");
     let result = mirror_session::run(
-        ip,
-        nd_chromecast::cast::PORT,
-        &ip.to_string(),
+        CastReceiver {
+            address: SocketAddr::new(ip, cast::PORT),
+            identity: &ip.to_string(),
+        },
         video,
         None,
         size,
