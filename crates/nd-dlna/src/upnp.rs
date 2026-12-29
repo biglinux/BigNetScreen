@@ -9,6 +9,16 @@
 //! [`nd_core::sink::sanitize_name`], and a plain tag scan extracts the values
 //! without resolving any entity a document declares.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 use std::borrow::Cow;
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -23,6 +33,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 /// Descriptions run to a few kilobytes; SOAP replies to a few hundred bytes.
 /// `GetProtocolInfo` is the outlier and still under 64 KiB on every set seen.
 const MAX_RESPONSE_BYTES: usize = 512 * 1024;
+/// The byte past the cap is what tells a response that is too large.
+const RESPONSE_READ_LIMIT: u64 = MAX_RESPONSE_BYTES as u64 + 1;
 
 /// An absolute `http://host:port/path` split into the parts a request needs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,10 +51,9 @@ impl Endpoint {
     /// something that asked for TLS is the wrong way to find that out.
     pub fn parse(url: &str) -> Option<Self> {
         let rest = url.strip_prefix("http://")?;
-        let (authority, path) = match rest.find('/') {
-            Some(at) => (&rest[..at], &rest[at..]),
-            None => (rest, "/"),
-        };
+        let (authority, path) = rest
+            .find('/')
+            .map_or((rest, "/"), |path_start| rest.split_at(path_start));
         if !is_request_target(path) {
             return None;
         }
@@ -164,39 +175,35 @@ fn truncated(text: &str) -> String {
 /// open. A response past [`MAX_RESPONSE_BYTES`] or shorter than it declared is
 /// refused.
 async fn read_response<R: AsyncRead + Unpin>(stream: &mut R) -> Result<String> {
-    let mut raw = Vec::with_capacity(4096);
-    let mut chunk = [0u8; 4096];
-
+    let mut stream = stream.take(RESPONSE_READ_LIMIT);
     // Headers first: the body cannot be framed before they are known.
-    let head_end = read_head(stream, &mut raw, &mut chunk).await?;
+    let (mut reply, mut body) = read_head(&mut stream).await?;
 
-    let head = String::from_utf8_lossy(&raw[..head_end]).into_owned();
+    let head = String::from_utf8_lossy(&reply);
     let chunked = header(&head, "transfer-encoding")
         .is_some_and(|coding| coding.eq_ignore_ascii_case("chunked"));
     // RFC 9112, 6.3: the chunks frame the body whatever length is declared.
     let want = header(&head, "content-length")
         .and_then(|length| length.parse::<usize>().ok())
         .filter(|_| !chunked);
-    let body_start = head_end + 4;
     let oversized = || NdError::Protocol("the device sent an oversized response".into());
-    if want.is_some_and(|length| length > MAX_RESPONSE_BYTES.saturating_sub(body_start)) {
+    let body_limit = MAX_RESPONSE_BYTES.saturating_sub(reply.len());
+    if want.is_some_and(|length| length > body_limit) {
         return Err(oversized());
     }
 
     loop {
-        if want.is_some_and(|length| raw.len() - body_start >= length) {
+        if want.is_some_and(|length| body.len() >= length) {
             break;
         }
-        if chunked && let Some(body) = joined_chunks(&raw[body_start..])? {
-            raw.truncate(body_start);
-            raw.extend_from_slice(&body);
+        if chunked && let Some(joined) = joined_chunks(&body)? {
+            body = joined;
             break;
         }
-        if raw.len() > MAX_RESPONSE_BYTES {
+        if body.len() > body_limit {
             return Err(oversized());
         }
-        let read = stream.read(&mut chunk).await.map_err(NdError::network)?;
-        if read == 0 {
+        if stream.read_buf(&mut body).await.map_err(NdError::network)? == 0 {
             if chunked || want.is_some() {
                 return Err(NdError::Network(
                     "the device closed the connection mid-reply".into(),
@@ -204,38 +211,32 @@ async fn read_response<R: AsyncRead + Unpin>(stream: &mut R) -> Result<String> {
             }
             break;
         }
-        raw.extend_from_slice(&chunk[..read]);
     }
-    Ok(String::from_utf8_lossy(&raw).into_owned())
+    reply.append(&mut body);
+    Ok(String::from_utf8_lossy_owned(reply))
 }
 
-/// Reads into `raw` until the headers are whole and returns where they end.
-async fn read_head<R: AsyncRead + Unpin>(
-    stream: &mut R,
-    raw: &mut Vec<u8>,
-    chunk: &mut [u8],
-) -> Result<usize> {
+/// Reads until the headers are whole and returns them, blank line included,
+/// with what came of the body.
+async fn read_head<R: AsyncRead + Unpin>(stream: &mut R) -> Result<(Vec<u8>, Vec<u8>)> {
+    const BLANK_LINE: &[u8] = b"\r\n\r\n";
+    let mut head = Vec::with_capacity(4096);
     loop {
-        if let Some(at) = find_blank_line(raw) {
-            return Ok(at);
+        if let Some(at) = head.windows(BLANK_LINE.len()).position(|w| w == BLANK_LINE) {
+            let body = head.split_off(at.saturating_add(BLANK_LINE.len()));
+            return Ok((head, body));
         }
-        let read = stream.read(chunk).await.map_err(NdError::network)?;
-        if read == 0 {
+        if stream.read_buf(&mut head).await.map_err(NdError::network)? == 0 {
             return Err(NdError::Network(
                 "the device closed the connection mid-header".into(),
             ));
         }
-        raw.extend_from_slice(&chunk[..read]);
-        if raw.len() > MAX_RESPONSE_BYTES {
+        if head.len() > MAX_RESPONSE_BYTES {
             return Err(NdError::Protocol(
                 "the device sent oversized headers".into(),
             ));
         }
     }
-}
-
-fn find_blank_line(bytes: &[u8]) -> Option<usize> {
-    bytes.windows(4).position(|w| w == b"\r\n\r\n")
 }
 
 /// The value of the header `name`, if the device sent it.
@@ -249,13 +250,15 @@ fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
 /// The body sent as `chunks` (RFC 9112, 7.1), or `None` until the last one
 /// has arrived.
 fn joined_chunks(mut chunks: &[u8]) -> Result<Option<Vec<u8>>> {
+    const LINE_END: &[u8; 2] = b"\r\n";
     let malformed = || NdError::Protocol("the device sent a malformed chunk".into());
     let mut body = Vec::new();
     loop {
-        let Some(line_end) = chunks.windows(2).position(|pair| pair == b"\r\n") else {
+        let Some(line_length) = chunks.windows(2).position(|pair| pair == LINE_END) else {
             return Ok(None);
         };
-        let size = std::str::from_utf8(&chunks[..line_end])
+        let (line, rest) = chunks.split_at(line_length);
+        let size = std::str::from_utf8(line)
             .ok()
             .and_then(|line| line.split(';').next())
             .and_then(|size| usize::from_str_radix(size.trim(), 16).ok())
@@ -264,14 +267,17 @@ fn joined_chunks(mut chunks: &[u8]) -> Result<Option<Vec<u8>>> {
         if size == 0 {
             return Ok(Some(body));
         }
-        let content = &chunks[line_end + 2..];
-        if content.len() < size + 2 {
+        let Some((content, rest)) = rest.trim_prefix(LINE_END).split_at_checked(size) else {
             return Ok(None);
+        };
+        let Some((line_end, rest)) = rest.split_first_chunk() else {
+            return Ok(None);
+        };
+        if line_end != LINE_END {
+            return Err(malformed());
         }
-        body.extend_from_slice(&content[..size]);
-        chunks = content[size..]
-            .strip_prefix(b"\r\n")
-            .ok_or_else(malformed)?;
+        body.extend_from_slice(content);
+        chunks = rest;
     }
 }
 
@@ -311,19 +317,20 @@ const CDATA_END: &str = "]]>";
 /// outside of CDATA sections. Namespace prefixes are ignored: devices send both
 /// `<friendlyName>` and `<dlna:friendlyName>`.
 pub fn tag_text<'a>(xml: &'a str, tag: &str) -> Option<Cow<'a, str>> {
-    let mut cursor = 0usize;
-    let mut body_start = None;
-    while let Some(offset) = xml[cursor..].find('<') {
-        let open = cursor + offset;
-        if xml[open..].starts_with(CDATA_START) {
-            cursor = open + xml[open..].find(CDATA_END)? + CDATA_END.len();
+    let mut rest = xml;
+    // From after the opening tag to the end of the document.
+    let mut body: Option<&str> = None;
+    while let Some(at) = rest.find('<') {
+        let (_, markup) = rest.split_at(at);
+        if let Some(section) = markup.strip_prefix(CDATA_START) {
+            (_, rest) = section.split_once(CDATA_END)?;
             continue;
         }
-        let close = open + xml[open..].find('>')?;
-        let inner = &xml[open + 1..close];
-        let closing = inner.starts_with('/');
+        let (element, after) = markup.split_once('>')?;
+        let element = element.trim_prefix('<');
+        let closing = element.starts_with('/');
         // Stop at whatever ends the name: attributes, or a self-closing slash.
-        let name = inner
+        let name = element
             .trim_start_matches('/')
             .split([' ', '\t', '\r', '\n', '/'])
             .next()
@@ -331,15 +338,16 @@ pub fn tag_text<'a>(xml: &'a str, tag: &str) -> Option<Cow<'a, str>> {
         // `<dlna:friendlyName>` is the same element as `<friendlyName>`, and
         // `<myFriendlyName>` is not: the whole part after the colon must match.
         if name.rsplit(':').next() == Some(tag) {
-            match (closing, body_start) {
-                (false, None) => body_start = Some(close + 1),
-                (true, Some(start)) => {
-                    return Some(character_data(xml[start..open].trim()));
+            match (closing, body) {
+                (false, None) => body = Some(after),
+                (true, Some(body)) => {
+                    let text = body.get(..body.len().checked_sub(markup.len())?)?;
+                    return Some(character_data(text.trim()));
                 }
                 _ => {}
             }
         }
-        cursor = close + 1;
+        rest = after;
     }
     None
 }

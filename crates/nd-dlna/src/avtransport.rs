@@ -9,6 +9,16 @@
 //! No AVTransport:1 action sets the renderer's playback buffer, so its share of
 //! the delay cannot be changed from here.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 use nd_core::Result;
 use nd_core::stream_server::MediaType;
 use nd_core::xml;
@@ -219,6 +229,7 @@ pub async fn position(control: &Service) -> Result<Position> {
 }
 
 /// `H:MM:SS`, the form `Seek` takes.
+#[expect(clippy::cast_possible_truncation, reason = "a float cast saturates")]
 fn clock(seconds: f64) -> String {
     let total = seconds.max(0.0).round() as u64;
     format!("{}:{:02}:{:02}", total / 3600, total / 60 % 60, total % 60)

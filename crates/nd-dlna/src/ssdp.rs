@@ -3,6 +3,16 @@
 //! with a `LOCATION` pointing at its description. `avahi-browse` shows mDNS
 //! services only, never a DLNA television.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -194,8 +204,8 @@ async fn search_on(
 ) -> Result<Vec<Announcement>> {
     let mut sockets = send_search(addresses, target).await?;
     let mut found: Vec<Announcement> = Vec::new();
-    let deadline = Instant::now() + LISTEN;
-    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+    let started = Instant::now();
+    while let Some(remaining) = LISTEN.checked_sub(started.elapsed()) {
         if sockets.is_empty() {
             break;
         }
@@ -204,8 +214,9 @@ async fn search_on(
                 let mut buffer = [0u8; MAX_REPLY_BYTES];
                 let (read, sender) = socket.recv_from(&mut buffer).await?;
                 Ok::<_, std::io::Error>(
-                    std::str::from_utf8(&buffer[..read])
-                        .ok()
+                    buffer
+                        .get(..read)
+                        .and_then(|reply| std::str::from_utf8(reply).ok())
                         .and_then(parse_reply)
                         .filter(|announcement| describes_itself(announcement, sender)),
                 )
@@ -320,7 +331,11 @@ fn take_silent(known: &mut Known, found: &[Announcement]) -> Vec<String> {
     known
         .extract_if(|usn, (_, misses)| {
             let answered = found.iter().any(|announcement| &announcement.usn == usn);
-            *misses = if answered { 0 } else { *misses + 1 };
+            *misses = if answered {
+                0
+            } else {
+                misses.saturating_add(1)
+            };
             *misses >= MISSES_BEFORE_REMOVAL
         })
         .map(|(_, (sink, _))| sink.info().id)
