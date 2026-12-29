@@ -590,16 +590,30 @@ mod tests {
     fn cut_reply_never_aims_elsewhere() {
         let sender = "192.168.1.59:1900".parse().unwrap();
         let reply = "HTTP/1.1 200 OK\r\nUSN: uuid:x\r\n\
-            LOCATION: http://192.168.1.59:55000/dmr/ddd.xml\r\n\r\n";
-        let accepted: Vec<_> = (0..reply.len())
+            LOCATION: http://192.168.1.59:55/d.xml\r\n\r\n";
+        let (own, elsewhere): (Vec<_>, Vec<_>) = (0..reply.len())
             .filter_map(|end| parse_reply(&reply[..end]))
-            .filter(|announcement| describes_itself(announcement, sender))
-            .collect();
-        assert!(!accepted.is_empty());
-        for announcement in accepted {
-            let location = Endpoint::parse(&announcement.location).unwrap();
-            assert_eq!(location.addr.ip(), sender.ip(), "{announcement:?}");
-        }
+            .partition(|announcement| describes_itself(announcement, sender));
+        let locations = |announcements: Vec<Announcement>| {
+            let mut locations: Vec<_> = announcements.into_iter().map(|a| a.location).collect();
+            locations.dedup();
+            locations
+        };
+        assert_eq!(locations(elsewhere), ["http://192.168.1.5"]);
+        assert_eq!(
+            locations(own),
+            [
+                "http://192.168.1.59",
+                "http://192.168.1.59:5",
+                "http://192.168.1.59:55",
+                "http://192.168.1.59:55/",
+                "http://192.168.1.59:55/d",
+                "http://192.168.1.59:55/d.",
+                "http://192.168.1.59:55/d.x",
+                "http://192.168.1.59:55/d.xm",
+                "http://192.168.1.59:55/d.xml",
+            ]
+        );
     }
 
     #[test]
