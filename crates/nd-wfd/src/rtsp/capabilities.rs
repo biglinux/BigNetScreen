@@ -102,14 +102,9 @@ const HH_MODES: &[(u32, u32, u32, bool)] = &[
     (848, 480, 60, false),
 ];
 
-/// The largest picture Wi-Fi Display can carry, over every table.
-///
-/// A sink advertises its modes as bits into the three tables above, so nothing
-/// larger than this can be negotiated with any sink that exists. It is what a
-/// virtual screen should be created at: making a 3440x1440 desktop for a
-/// protocol whose ceiling is 1920x1200 only buys a `videoscale` on every frame.
-///
-/// Computed rather than written down, so adding a mode cannot leave it stale.
+/// The largest picture Wi-Fi Display can carry, over every table, and so the
+/// size of a virtual screen: a larger one would only be scaled down on every
+/// frame.
 pub const MAX_SOURCE_SIZE: (u32, u32) = {
     let (width, height) = widest(CEA_MODES, 0, 0);
     let (width, height) = widest(VESA_MODES, width, height);
@@ -217,22 +212,20 @@ impl SinkCaps {
     /// sink declares no native mode.
     ///
     /// The criteria, in order:
-    /// 1. the aspect ratio closest to the sink's native mode, or to the
-    ///    captured screen when the sink declares none. A mode
-    ///    with another aspect forces letterboxing or distorts the picture,
-    ///    which is worse than losing a few pixels;
-    /// 2. the largest area, without exceeding the requested cap;
+    ///
+    /// 1. the closest aspect ratio, since another one adds bars or distorts the
+    ///    picture;
+    /// 2. the largest area within `max`;
     /// 3. the highest frame rate.
     ///
-    /// Without criterion (1), a sink that advertises the whole VESA table
-    /// leads to 1920x1200p30 on a 16:9 screen: more pixels, but with bars and
-    /// half the smoothness of 1920x1080p60.
+    /// Without the first, a sink that advertises the whole VESA table gives a
+    /// 16:9 screen 1920x1200p30, with bars and half the smoothness of
+    /// 1920x1080p60.
     pub fn best_mode_for(&self, source: (u32, u32), max: (u32, u32)) -> Option<WfdMode> {
-        // The sink's native mode gives the panel's shape, a better aspect
-        // target than the captured screen. It is not a ceiling: the
-        // specification leaves the choice among advertised modes to the
-        // source, and a 4K TV may declare 1280x720p30 native while
-        // advertising 1920x1080p60.
+        // The native mode gives the panel's shape and is not a ceiling: the
+        // specification leaves the choice among the advertised modes to the
+        // source, and a 4K TV may declare 1280x720p30 native while advertising
+        // 1920x1080p60.
         let (src_w, src_h) = self
             .native
             .map_or(source, |native| (native.width, native.height));
@@ -397,9 +390,7 @@ mod tests {
 
     #[test]
     fn advertised_modes_fit_the_ceiling() {
-        // MAX_SOURCE_SIZE decides how big a virtual screen gets made, so a new
-        // table entry that outgrew it would silently cost a scale on every
-        // frame instead of failing here.
+        // A mode larger than MAX_SOURCE_SIZE would be scaled on every frame.
         for modes in [CEA_MODES, VESA_MODES, HH_MODES] {
             for (width, height, _, _) in modes {
                 assert!(

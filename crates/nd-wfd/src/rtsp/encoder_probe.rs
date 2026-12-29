@@ -13,21 +13,18 @@ use nd_core::{NdError, Result};
 use super::WfdCastConfig;
 use super::negotiation::Format;
 
-/// The window in which an encoder must prove it produces frames.
-///
-/// Short enough not to delay the picture noticeably, long enough for a
-/// hardware encoder to initialise its driver.
+/// The window in which an encoder must produce frames: enough for a hardware
+/// encoder to initialize its driver, and short beside the time a session takes
+/// to start.
 const ENCODER_PROBE: Duration = Duration::from_millis(1200);
 /// How long a file gets to show its first picture: one started far from a key
 /// frame decodes everything from there on first.
 const FIRST_PICTURE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Brings the streaming pipeline up, choosing the encoder from evidence.
-///
-/// Tries the candidates in order, hardware before software, and accepts the
-/// first one that actually produces frames within [`ENCODER_PROBE`]. A static
-/// driver blocklist would age: a driver that hangs while encoding in one
-/// release works in the next.
+/// Brings the streaming pipeline up with the first candidate, hardware before
+/// software, that produces frames within [`ENCODER_PROBE`]. A list of bad
+/// drivers would age: one that hangs while encoding in one release works in the
+/// next.
 pub(super) async fn start_pipeline(
     cfg: &WfdCastConfig,
     Format { mode, sound }: Format,
@@ -53,11 +50,8 @@ pub(super) async fn start_pipeline(
         width: mode.width,
         height: mode.height,
         fps: mode.fps,
-        // No endpoint: in Miracast we are the RTSP server and the sink
-        // listens on nothing we may rely on, so there is no address to
-        // measure a round trip against. The sink's IP on our own port
-        // would read as "the receiver is not answering" all through a
-        // healthy session.
+        // The sink connects to this computer and listens on nothing known, so
+        // there is no address to time a round trip against.
         endpoint: None,
         receivers: None,
         without_sound: !sound
