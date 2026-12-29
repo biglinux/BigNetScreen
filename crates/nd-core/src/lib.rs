@@ -13,6 +13,7 @@
 //!   DLNA receivers fetch the stream from ([`stream_server`]);
 //! - the environment variables that diagnose a run ([`overrides`]);
 //! - the burst ceiling Cast mirroring and Miracast send UDP by ([`pacing`]);
+//! - the films tests are run on (`test_media`, behind the `test-media` feature);
 //! - text escaped for the XML and HTML documents sent to receivers ([`xml`]).
 
 pub mod capture;
@@ -34,6 +35,8 @@ pub mod settings;
 pub mod sink;
 pub mod stream_server;
 pub mod subtitles;
+#[cfg(any(test, feature = "test-media"))]
+pub mod test_media;
 pub mod virtual_sink;
 pub mod xml;
 

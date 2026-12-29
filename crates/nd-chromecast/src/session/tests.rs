@@ -3,38 +3,12 @@ use crate::cast::test_receiver::TestReceiver;
 use serde_json::json;
 use tokio::sync::watch;
 
-/// Writes a film in a folder of the test's own, its picture `seconds` long
-/// and its sound `sound_seconds`, or without a sound track for zero.
+/// Writes a film in a folder of the test's own.
 pub(crate) fn test_film(test: &str, seconds: u32, sound_seconds: u32) -> std::path::PathBuf {
-    pipeline::init().unwrap();
     let folder = crate::identity::test_store(test);
     std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join("film.mkv");
-    let sound = match sound_seconds {
-        0 => String::new(),
-        _ => format!(
-            "audiotestsrc num-buffers={} ! audio/x-raw,rate=48000 ! vorbisenc ! mux.",
-            sound_seconds * 48_000 / 1024
-        ),
-    };
-    let writer = gst::parse::launch(&format!(
-        "matroskamux name=mux ! filesink location=\"{}\" \
-         videotestsrc num-buffers={} ! video/x-raw,width=320,height=240,framerate=30/1 \
-         ! vp8enc deadline=1 ! mux. {sound}",
-        path.display(),
-        seconds * 30,
-    ))
-    .unwrap()
-    .downcast::<gst::Pipeline>()
-    .unwrap();
-    let guard = PipelineGuard::new(writer.clone());
-    writer.set_state(gst::State::Playing).unwrap();
-    writer
-        .bus()
-        .unwrap()
-        .timed_pop_filtered(gst::ClockTime::from_seconds(20), &[gst::MessageType::Eos])
-        .expect("the film is written");
-    drop(guard);
+    nd_core::test_media::film(&path, seconds, sound_seconds);
     path
 }
 

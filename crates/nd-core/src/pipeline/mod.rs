@@ -297,28 +297,6 @@ fn recalculate_latency(pipeline: gst::Pipeline, recalculating: &Arc<AtomicBool>)
     });
 }
 
-/// Runs a description that writes a test file, until it ends.
-#[cfg(test)]
-pub(crate) fn write_test_media(description: &str) {
-    init().unwrap();
-    let pipeline = gst::parse::launch(description)
-        .unwrap()
-        .downcast::<gst::Pipeline>()
-        .unwrap();
-    let guard = PipelineGuard::new(pipeline);
-    guard.pipeline().set_state(gst::State::Playing).unwrap();
-    let message = guard
-        .pipeline()
-        .bus()
-        .unwrap()
-        .timed_pop_filtered(
-            gst::ClockTime::from_seconds(20),
-            &[gst::MessageType::Eos, gst::MessageType::Error],
-        )
-        .expect("the fixture pipeline must finish");
-    assert_eq!(message.type_(), gst::MessageType::Eos, "{message:?}");
-}
-
 #[cfg(test)]
 mod tests {
     use super::source::quoted;
@@ -331,7 +309,7 @@ mod tests {
         use futures::StreamExt;
         init().unwrap();
         let path = std::env::temp_dir().join(format!("nd-eos-{}.wav", std::process::id()));
-        crate::pipeline::write_test_media(&format!(
+        crate::test_media::write(&format!(
             "audiotestsrc num-buffers=10 ! wavenc ! filesink location={}",
             quoted(&path)
         ));
@@ -374,7 +352,7 @@ mod tests {
         } else {
             ""
         };
-        write_test_media(&format!(
+        crate::test_media::write(&format!(
             "videotestsrc num-buffers=15 ! video/x-raw,width=320,height=240,framerate=30/1 ! vp8enc deadline=1 ! matroskamux name=mux ! filesink location={} {audio}",
             quoted(&path)
         ));
