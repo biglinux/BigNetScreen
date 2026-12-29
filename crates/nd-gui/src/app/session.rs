@@ -69,6 +69,41 @@ impl AppModel {
         self.call_then(sender, start, AppCmd::Started, AppCmd::ShareRefused);
     }
 
+    pub(super) fn stop(&mut self, sender: &ComponentSender<Self>) {
+        self.failure = None;
+        self.status = tr!("Stopping…");
+        self.call(sender, |service| async move { service.stop().await });
+    }
+
+    pub(super) fn rescan(&mut self, sender: &ComponentSender<Self>) {
+        self.failure = None;
+        self.dismissed.clear();
+        self.status = tr!("Searching…");
+        self.call(sender, |service| async move { service.rescan().await });
+    }
+
+    pub(super) fn control_media(
+        &mut self,
+        command: &nd_core::media::MediaCommand,
+        sender: &ComponentSender<Self>,
+    ) {
+        if let nd_core::media::MediaCommand::Remove(path) = command {
+            self.leave_out_of_pending(path);
+        }
+        let (name, value, path) = wire::media_command_args(command);
+        self.call(sender, move |service| async move {
+            match service.control_media(name, value, &path).await {
+                // It ended as the control was used.
+                Err(zbus::Error::MethodError(name, ..))
+                    if name.as_str() == Refusal::NothingPlaying.error_name() =>
+                {
+                    Ok(())
+                }
+                answer => answer,
+            }
+        });
+    }
+
     /// Says why the service refused a call. After a refused stop the other
     /// share goes on, and the one asked for must not start whenever it ends.
     pub(super) fn refused(&mut self, reason: String, root: &adw::ApplicationWindow) {
@@ -117,12 +152,23 @@ impl AppModel {
 
     /// Takes a file removed from the queue out of the share that waits for the
     /// one playing it to stop.
-    pub(super) fn leave_out_of_pending(&mut self, path: &std::path::Path) {
+    fn leave_out_of_pending(&mut self, path: &std::path::Path) {
         if let Some(Request::Files(files, _)) = &mut self.pending {
             files.retain(|file| file.path != path);
             if files.is_empty() {
                 self.pending = None;
             }
+        }
+    }
+
+    /// Stops the running share for the one asked for meanwhile.
+    pub(super) fn switch_stream(&mut self, sender: &ComponentSender<Self>) {
+        self.pending = self.switch_to.take();
+        if self.is_busy() {
+            self.stop(sender);
+        } else {
+            // The other share ended while the question was on screen.
+            self.begin_pending(sender);
         }
     }
 

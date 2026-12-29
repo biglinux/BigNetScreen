@@ -136,6 +136,18 @@ impl AppModel {
         dialog.present();
     }
 
+    pub(super) fn install_ndi(
+        &mut self,
+        root: &adw::ApplicationWindow,
+        sender: &ComponentSender<Self>,
+    ) {
+        if self.ndi_installing.replace(true) {
+            return;
+        }
+        self.ndi_install_dialog = Some(dialogs::ndi_installing(root));
+        sender.oneshot_command(async { AppCmd::NdiInstalled(crate::ndi_setup::install().await) });
+    }
+
     /// Explains the refusal or the error the banner is about.
     pub(super) fn show_failure(
         &self,

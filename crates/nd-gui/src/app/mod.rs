@@ -138,9 +138,54 @@ pub enum AppMsg {
     SendMedia(Vec<MediaFile>, String),
     /// Whether any file is chosen to send.
     FilesChosen(bool),
-    CancelMedia,
     ControlMedia(nd_core::media::MediaCommand),
     About,
+}
+
+impl From<OptionsOutput> for AppMsg {
+    fn from(output: OptionsOutput) -> Self {
+        match output {
+            OptionsOutput::Share(share) => AppMsg::Share(share),
+            OptionsOutput::Settings(settings) => AppMsg::OptionsChanged(settings),
+        }
+    }
+}
+
+impl From<ShareOutput> for AppMsg {
+    fn from(output: ShareOutput) -> Self {
+        match output {
+            ShareOutput::Listed(listed) => AppMsg::Listed(listed),
+            ShareOutput::Cast(id) => AppMsg::Cast(id),
+            ShareOutput::Web => AppMsg::PublishWeb,
+            ShareOutput::Ndi => AppMsg::PublishNdi,
+            ShareOutput::Retrusted => AppMsg::Retrusted,
+            ShareOutput::ForgetFailed(reason) => AppMsg::ForgetFailed(reason),
+            ShareOutput::Stop => AppMsg::Stop,
+        }
+    }
+}
+
+impl From<MediaOutput> for AppMsg {
+    fn from(output: MediaOutput) -> Self {
+        match output {
+            MediaOutput::Send(files, target) => AppMsg::SendMedia(files, target),
+            MediaOutput::Chosen(chosen) => AppMsg::FilesChosen(chosen),
+            MediaOutput::Cancel => AppMsg::Stop,
+            MediaOutput::Control(command) => AppMsg::ControlMedia(command),
+        }
+    }
+}
+
+impl From<SettingsOutput> for AppMsg {
+    fn from(output: SettingsOutput) -> Self {
+        match output {
+            SettingsOutput::Changed(settings) => AppMsg::SettingsChanged(settings),
+            SettingsOutput::Refreshed(settings, saved) => {
+                AppMsg::SettingsRefreshed(settings, saved)
+            }
+            SettingsOutput::Saved(result) => AppMsg::SettingsSaved(result),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -304,42 +349,15 @@ impl Component for AppModel {
         sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
         let layer = gtk::Overlay::new();
-        let options = OptionsPanel::builder().launch(layer.clone()).forward(
-            sender.input_sender(),
-            |output| match output {
-                OptionsOutput::Share(share) => AppMsg::Share(share),
-                OptionsOutput::Settings(settings) => AppMsg::OptionsChanged(settings),
-            },
-        );
-        let share_page = SharePage::builder()
+        let input = sender.input_sender();
+        let options = OptionsPanel::builder()
+            .launch(layer.clone())
+            .forward(input, AppMsg::from);
+        let share_page = SharePage::builder().launch(()).forward(input, AppMsg::from);
+        let media = MediaPage::builder().launch(()).forward(input, AppMsg::from);
+        let settings_page = SettingsPage::builder()
             .launch(())
-            .forward(sender.input_sender(), |output| match output {
-                ShareOutput::Listed(listed) => AppMsg::Listed(listed),
-                ShareOutput::Cast(id) => AppMsg::Cast(id),
-                ShareOutput::Web => AppMsg::PublishWeb,
-                ShareOutput::Ndi => AppMsg::PublishNdi,
-                ShareOutput::Retrusted => AppMsg::Retrusted,
-                ShareOutput::ForgetFailed(reason) => AppMsg::ForgetFailed(reason),
-                ShareOutput::Stop => AppMsg::Stop,
-            });
-        let media = MediaPage::builder()
-            .launch(())
-            .forward(sender.input_sender(), |output| match output {
-                MediaOutput::Send(files, target) => AppMsg::SendMedia(files, target),
-                MediaOutput::Chosen(chosen) => AppMsg::FilesChosen(chosen),
-                MediaOutput::Cancel => AppMsg::CancelMedia,
-                MediaOutput::Control(command) => AppMsg::ControlMedia(command),
-            });
-        let settings_page = SettingsPage::builder().launch(()).forward(
-            sender.input_sender(),
-            |output| match output {
-                SettingsOutput::Changed(settings) => AppMsg::SettingsChanged(settings),
-                SettingsOutput::Refreshed(settings, saved) => {
-                    AppMsg::SettingsRefreshed(settings, saved)
-                }
-                SettingsOutput::Saved(result) => AppMsg::SettingsSaved(result),
-            },
-        );
+            .forward(input, AppMsg::from);
         let settings_view = adw::ToolbarView::new();
         // Built by the kit, so a double-click on a button in the bar never maximizes.
         settings_view.add_top_bar(&big_gtk_kit::window_handle::header_bar(
@@ -435,16 +453,7 @@ impl Component for AppModel {
                 }
             }
             AppMsg::PublishWeb => self.begin(Request::Cast(nd_webrtc::ID.into()), &sender),
-            AppMsg::InstallNdi => {
-                if self.ndi_installing.get() {
-                    return;
-                }
-                self.ndi_installing.set(true);
-                self.ndi_install_dialog = Some(dialogs::ndi_installing(root));
-                sender.oneshot_command(async {
-                    AppCmd::NdiInstalled(crate::ndi_setup::install().await)
-                });
-            }
+            AppMsg::InstallNdi => self.install_ndi(root, &sender),
             // The service keeps a failed load of the runtime until it exits; the
             // next one finds what was installed meanwhile.
             AppMsg::NdiGuideClosed => {
@@ -468,33 +477,16 @@ impl Component for AppModel {
                 let monitor = SourceType::Monitor.as_str();
                 self.cast(id, format!("{monitor}:{screen}"), &sender);
             }
-            AppMsg::SwitchStream => {
-                self.pending = self.switch_to.take();
-                if self.is_busy() {
-                    sender.input(AppMsg::Stop);
-                } else {
-                    // The other share ended while the question was on screen.
-                    self.begin_pending(&sender);
-                }
-            }
+            AppMsg::SwitchStream => self.switch_stream(&sender),
             AppMsg::Retrusted => {
                 self.error_settled =
                     Refusal::of(&self.state.status.detail) == Some(Refusal::IdentityChanged);
             }
             AppMsg::ForgetFailed(reason) => dialogs::forget_failure(root, &reason),
-            AppMsg::Stop | AppMsg::CancelMedia => {
-                self.failure = None;
-                self.status = tr!("Stopping…");
-                self.call(&sender, |service| async move { service.stop().await });
-            }
+            AppMsg::Stop => self.stop(&sender),
             // F5 reaches here with the Search button insensitive.
             AppMsg::Rescan if self.service.is_none() => {}
-            AppMsg::Rescan => {
-                self.failure = None;
-                self.dismissed.clear();
-                self.status = tr!("Searching…");
-                self.call(&sender, |service| async move { service.rescan().await });
-            }
+            AppMsg::Rescan => self.rescan(&sender),
             AppMsg::Listed(listed) => self.receivers_listed = listed,
             AppMsg::DismissIssues => self.dismissed = self.state.issues.clone(),
             AppMsg::ShowIssues => {
@@ -523,23 +515,7 @@ impl Component for AppModel {
             AppMsg::SendMedia(files, target) => {
                 self.begin(Request::Files(files, target), &sender);
             }
-            AppMsg::ControlMedia(command) => {
-                if let nd_core::media::MediaCommand::Remove(path) = &command {
-                    self.leave_out_of_pending(path);
-                }
-                let (name, value, path) = wire::media_command_args(&command);
-                self.call(&sender, move |service| async move {
-                    match service.control_media(name, value, &path).await {
-                        // It ended as the control was used.
-                        Err(zbus::Error::MethodError(name, ..))
-                            if name.as_str() == Refusal::NothingPlaying.error_name() =>
-                        {
-                            Ok(())
-                        }
-                        answer => answer,
-                    }
-                });
-            }
+            AppMsg::ControlMedia(command) => self.control_media(&command, &sender),
             AppMsg::About => dialogs::about(root),
         }
 
