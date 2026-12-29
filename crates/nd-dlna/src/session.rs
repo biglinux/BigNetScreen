@@ -652,7 +652,7 @@ fn adopt_negotiated_size(
     (cfg.width, cfg.height) = (width, height);
     let kbps = cfg.scaled_bitrate_kbps();
     if pipeline::set_encoder_bitrate(gst_pipeline, cfg.encoder, kbps)
-        && let Some(mux) = gst_pipeline.by_name("mux")
+        && let Some(mux) = gst_pipeline.by_name(pipeline::MUX_NAME)
     {
         let mux_bitrate = u64::from(kbps) * 1_000;
         mux.set_property("bitrate", mux_bitrate);

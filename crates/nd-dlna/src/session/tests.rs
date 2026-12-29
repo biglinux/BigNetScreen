@@ -838,7 +838,7 @@ async fn downscale_retunes_backlog_bound() {
     .expect("the picture size must be negotiated");
 
     let mux_bitrate = gst_pipeline
-        .by_name("mux")
+        .by_name(pipeline::MUX_NAME)
         .unwrap()
         .property::<u64>("bitrate");
     assert!(mux_bitrate < u64::from(started_at), "{mux_bitrate} bit/s");

@@ -47,6 +47,16 @@ pub const FILE_SUBTITLES_NAME: &str = "file-subtitles";
 /// The parser of a subtitle file read beside the video, which a seek moves
 /// with the decoder.
 pub const FILE_SUBTITLE_PARSER_NAME: &str = "file-subtitle-parser";
+/// What lets the file's own picture out on time.
+pub(crate) const FILE_VIDEO_SYNC_NAME: &str = "file-video-sync";
+/// What lets the file's own sound out on time.
+pub(crate) const FILE_AUDIO_SYNC_NAME: &str = "file-audio-sync";
+/// What repeats a photo's picture.
+pub(crate) const FILE_PHOTO_NAME: &str = "file-photo";
+/// The picture drawn for a song.
+pub(super) const FILE_PICTURE_NAME: &str = "file-picture";
+/// The silence under a file's sound.
+pub(super) const FILE_SILENCE_NAME: &str = "file-silence";
 /// The subtitle formats the file decoder hands out: text, the pictures of DVD,
 /// DVB and Blu-ray subtitles, and closed captions, which are not drawn but have
 /// a place among the tracks.
@@ -256,19 +266,19 @@ fn media_description(
         // stream, so `imagefreeze` repeats it for the whole session.
         crate::media::MediaKind::Photo => {
             format!(
-                "{decoder} {FILE_DECODER_NAME}. ! queue ! imagefreeze name=file-photo ! videoconvert"
+                "{decoder} {FILE_DECODER_NAME}. ! queue ! imagefreeze name={FILE_PHOTO_NAME} ! videoconvert"
             )
         }
         crate::media::MediaKind::Video => match subtitle {
             None => format!(
                 "{decoder} \
-                 {FILE_DECODER_NAME}. ! queue ! identity name=file-video-sync sync=true ! videoconvert"
+                 {FILE_DECODER_NAME}. ! queue ! identity name={FILE_VIDEO_SYNC_NAME} sync=true ! videoconvert"
             ),
             // The subtitle branch comes before the picture's, which ends the
             // fragment for the caller to continue.
             Some(subtitle) => format!(
                 "{decoder} {input} \
-                 {FILE_DECODER_NAME}. ! queue ! identity name=file-video-sync sync=true ! videoconvert \
+                 {FILE_DECODER_NAME}. ! queue ! identity name={FILE_VIDEO_SYNC_NAME} sync=true ! videoconvert \
                  ! subtitleoverlay name={FILE_SUBTITLES_NAME} ! videoconvert",
                 input = subtitle_input(subtitle),
             ),
@@ -277,7 +287,7 @@ fn media_description(
         // branch, and the screen shows what is playing.
         crate::media::MediaKind::Music => format!(
             "{decoder} \
-             videotestsrc name=file-picture is-live=true pattern=black \
+             videotestsrc name={FILE_PICTURE_NAME} is-live=true pattern=black \
              ! textoverlay text={title} halignment=center valignment=center \
                font-desc=\"Sans 32\" ! videoconvert",
             // The element reads its text as Pango markup.
@@ -452,7 +462,7 @@ impl AudioSource {
                 let file_sound = match track {
                     Some(place) => format!(
                         "{skipped}{FILE_DECODER_NAME}. ! queue name={FILE_AUDIO_QUEUE_NAME} \
-                         ! identity name=file-audio-sync sync=true ! audioconvert ! audioresample \
+                         ! identity name={FILE_AUDIO_SYNC_NAME} sync=true ! audioconvert ! audioresample \
                          ! audio/x-raw,rate=48000,channels=2 ! {FILE_MIXER_NAME}. ",
                         skipped = skipped_tracks(*place, "audio/x-raw")
                     ),
@@ -460,7 +470,7 @@ impl AudioSource {
                 };
                 format!(
                     "audiomixer name={FILE_MIXER_NAME} latency=20000000 \
-                     audiotestsrc name=file-silence is-live=true wave=silence samplesperbuffer=480 \
+                     audiotestsrc name={FILE_SILENCE_NAME} is-live=true wave=silence samplesperbuffer=480 \
                      ! audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! {FILE_MIXER_NAME}. \
                      {file_sound}{FILE_MIXER_NAME}. ! volume name={FILE_VOLUME_NAME}"
                 )
