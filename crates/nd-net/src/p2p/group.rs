@@ -440,7 +440,157 @@ fn current_uid() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::method_error;
+    use crate::networkmanager::{NetworkManagerProxy, WifiP2pProxy};
+    use crate::tests::{method_error, stand_in_bus};
+    use tokio::sync::watch;
+    use zbus::OwnedVariant;
+
+    type Fields = HashMap<String, OwnedVariant>;
+
+    const NETWORK_MANAGER: &str = "/org/freedesktop/NetworkManager";
+    const RECEIVER: &str = "/org/freedesktop/NetworkManager/WifiP2PPeer/1";
+
+    fn object(path: &str) -> OwnedObjectPath {
+        path.try_into().unwrap()
+    }
+
+    /// Forms its first group at `/a/1`, the second at `/a/2`; `cancel` is the
+    /// person giving up as soon as it starts one.
+    struct NetworkManager {
+        asked: Vec<(HashMap<String, Fields>, Fields)>,
+        ended: Vec<OwnedObjectPath>,
+        cancel: Option<watch::Sender<bool>>,
+    }
+
+    #[zbus::interface(name = "org.freedesktop.NetworkManager")]
+    impl NetworkManager {
+        fn add_and_activate_connection2(
+            &mut self,
+            connection: HashMap<String, Fields>,
+            _device: OwnedObjectPath,
+            specific_object: OwnedObjectPath,
+            options: Fields,
+        ) -> (OwnedObjectPath, OwnedObjectPath, Fields) {
+            assert_eq!(specific_object, object(RECEIVER));
+            self.asked.push((connection, options));
+            if let Some(cancel) = &self.cancel {
+                cancel.send_replace(true);
+            }
+            let group = object(&format!("/a/{}", self.asked.len()));
+            (object("/s/1"), group, Fields::new())
+        }
+
+        fn deactivate_connection(&mut self, active: OwnedObjectPath) {
+            self.ended.push(active);
+        }
+    }
+
+    struct Group(ActiveState);
+
+    #[zbus::interface(name = "org.freedesktop.NetworkManager.Connection.Active")]
+    impl Group {
+        #[zbus(property)]
+        fn state(&self) -> u32 {
+            match self.0 {
+                ActiveState::Activated => 2,
+                _ => 4,
+            }
+        }
+        #[zbus(property)]
+        fn ip4_config(&self) -> OwnedObjectPath {
+            object("/ip/link")
+        }
+    }
+
+    struct Link;
+
+    #[zbus::interface(name = "org.freedesktop.NetworkManager.IP4Config")]
+    impl Link {
+        #[zbus(property)]
+        fn address_data(&self) -> Vec<HashMap<String, Variant<'static>>> {
+            vec![HashMap::from([
+                ("address".into(), "10.42.0.1".into()),
+                ("prefix".into(), 24u32.into()),
+            ])]
+        }
+    }
+
+    /// A Wi-Fi Direct device whose first group drops at once, and the bus of
+    /// its [`NetworkManager`].
+    async fn stand_in(cancel: Option<watch::Sender<bool>>) -> (P2pDevice, zbus::Connection) {
+        let nm = NetworkManager {
+            asked: Vec::new(),
+            ended: Vec::new(),
+            cancel,
+        };
+        let (client, service) = stand_in_bus(|bus| {
+            bus.serve_at(NETWORK_MANAGER, nm)
+                .serve_at("/a/1", Group(ActiveState::Deactivated))
+                .serve_at("/a/2", Group(ActiveState::Activated))
+                .serve_at("/ip/link", Link)
+        })
+        .await;
+        let path = object("/d/p2p");
+        let device = P2pDevice {
+            p2p: WifiP2pProxy::builder(&client)
+                .path(path.clone())
+                .cache_properties(CacheProperties::No)
+                .build()
+                .await
+                .unwrap(),
+            nm: NetworkManagerProxy::new(&client).await.unwrap(),
+            conn: client,
+            path,
+        };
+        (device, service)
+    }
+
+    /// The computer's own traffic never leaves through the receiver, and no
+    /// saved connection stays behind.
+    #[tokio::test]
+    async fn group_is_only_the_link_to_the_receiver() {
+        let (device, service) = stand_in(None).await;
+        device.connect(RECEIVER).await.unwrap();
+        let objects = service.object_server();
+        let nm = objects.interface::<_, NetworkManager>(NETWORK_MANAGER);
+        let nm = nm.await.unwrap();
+        let (settings, options) = &nm.get().await.asked[0];
+        for family in ["ipv4", "ipv6"] {
+            let never_default = bool::try_from(&settings[family]["never-default"]);
+            assert!(never_default.unwrap(), "{family}");
+        }
+        let elements = settings["wifi-p2p"]["wfd-ies"].try_clone().unwrap();
+        assert_eq!(Vec::<u8>::try_from(elements).unwrap(), WFD_SOURCE_IES);
+        assert_eq!(<&str>::try_from(&options["persist"]).unwrap(), "volatile");
+    }
+
+    #[tokio::test]
+    async fn cancelled_group_is_torn_down() {
+        let (person, mut cancel) = watch::channel(false);
+        let (device, service) = stand_in(Some(person)).await;
+        let minute = Duration::from_secs(60);
+        let formed = device.connect_and_wait_cancelled(RECEIVER, 3, minute, &mut cancel);
+        assert!(matches!(formed.await, Err(NdError::Cancelled)));
+        let objects = service.object_server();
+        let nm = objects.interface::<_, NetworkManager>(NETWORK_MANAGER);
+        let nm = nm.await.unwrap();
+        assert_eq!(nm.get().await.asked.len(), 1);
+        assert_eq!(nm.get().await.ended, [object("/a/1")]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dropped_group_is_formed_again() {
+        let (device, service) = stand_in(None).await;
+        let minute = Duration::from_secs(60);
+        let (group, link) = device.connect_and_wait(RECEIVER, 2, minute).await.unwrap();
+        assert_eq!(group, object("/a/2"));
+        assert_eq!(link.ip, Ipv4Addr::new(10, 42, 0, 1));
+        assert_eq!(link.prefix, 24);
+        let objects = service.object_server();
+        let nm = objects.interface::<_, NetworkManager>(NETWORK_MANAGER);
+        let nm = nm.await.unwrap();
+        assert_eq!(nm.get().await.ended, [object("/a/1")]);
+    }
 
     #[test]
     fn torn_down_means_already_down() {

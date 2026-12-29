@@ -46,17 +46,10 @@ mod tests {
 
     #[test]
     fn filters_peers_by_link() {
-        // The machine is on its home network at the same time; a receiver
-        // there is not a peer of the Wi-Fi Direct group.
+        // A receiver on the home network is not a peer of the Wi-Fi Direct
+        // group, nor is an address that never answered (flags `0x0`).
         assert_eq!(parse_arp(TABLE, "p2p-wlp2s0-0"), vec!["10.42.0.215"]);
         assert_eq!(parse_arp(TABLE, "wlp2s0"), vec!["192.168.68.115"]);
-    }
-
-    #[test]
-    fn unanswered_entry_is_skipped() {
-        // Flags `0x0` is an address the kernel asked about and never heard back
-        // from, so no receiver joined.
-        assert!(!parse_arp(TABLE, "p2p-wlp2s0-0").contains(&"10.42.0.99".to_string()));
     }
 
     #[test]

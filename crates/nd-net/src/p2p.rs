@@ -558,9 +558,9 @@ mod tests {
         assert_eq!(WFD_SOURCE_IES[0], 0x00);
         let declared = u16::from_be_bytes([WFD_SOURCE_IES[1], WFD_SOURCE_IES[2]]);
         assert_eq!(usize::from(declared), WFD_SOURCE_IES.len() - 3);
-        // Bits 0-1 of the device bitmap: 00 = WFD source.
+        // The device bitmap: a source, free for a session, Wi-Fi Direct.
         let bitmap = u16::from_be_bytes([WFD_SOURCE_IES[3], WFD_SOURCE_IES[4]]);
-        assert_eq!(bitmap & 0b11, 0);
+        assert_eq!(bitmap, 0x0090);
         let port = u16::from_be_bytes([WFD_SOURCE_IES[5], WFD_SOURCE_IES[6]]);
         assert_eq!(port, crate::firewall::RTSP_PORT);
     }
@@ -588,18 +588,17 @@ mod tests {
         assert!(sink.is_wfd);
     }
 
-    struct Devices;
+    struct Devices(&'static [&'static str]);
 
     #[zbus::interface(name = "org.freedesktop.NetworkManager")]
     impl Devices {
         fn get_all_devices(&self) -> Vec<OwnedObjectPath> {
-            ["/d/wifi", "/d/off", "/d/gone", "/d/p2p"]
-                .map(|path| path.try_into().unwrap())
-                .into()
+            let paths = self.0.iter();
+            paths.map(|path| (*path).try_into().unwrap()).collect()
         }
     }
 
-    struct Radio(u32, u32);
+    struct Radio(u32, u32, &'static str);
 
     #[zbus::interface(name = "org.freedesktop.NetworkManager.Device")]
     impl Radio {
@@ -610,6 +609,10 @@ mod tests {
         #[zbus(property)]
         fn state(&self) -> u32 {
             self.1
+        }
+        #[zbus(property)]
+        fn interface(&self) -> &str {
+            self.2
         }
     }
 
@@ -652,14 +655,14 @@ mod tests {
 
     #[tokio::test]
     async fn screen_mirroring_opened_later_is_seen() {
+        let wifi = Radio(DEVICE_TYPE_WIFI, DEVICE_STATE_ACTIVATED, "wlan0");
+        let p2p = |state| Radio(DEVICE_TYPE_WIFI_P2P, state, "p2p-dev-wlan0");
         let (client, service) = crate::tests::stand_in_bus(|bus| {
-            bus.serve_at("/org/freedesktop/NetworkManager", Devices)
-                .serve_at("/d/wifi", Radio(DEVICE_TYPE_WIFI, DEVICE_STATE_ACTIVATED))
-                .serve_at("/d/off", Radio(DEVICE_TYPE_WIFI_P2P, 20))
-                .serve_at(
-                    "/d/p2p",
-                    Radio(DEVICE_TYPE_WIFI_P2P, DEVICE_STATE_DISCONNECTED),
-                )
+            let listed = Devices(&["/d/wifi", "/d/off", "/d/gone", "/d/p2p"]);
+            bus.serve_at("/org/freedesktop/NetworkManager", listed)
+                .serve_at("/d/wifi", wifi)
+                .serve_at("/d/off", p2p(20))
+                .serve_at("/d/p2p", p2p(DEVICE_STATE_DISCONNECTED))
                 .serve_at("/d/p2p", Peers)
                 .serve_at(PEER, Television { offers: false })
                 .serve_at(OTHER_RADIOS_PEER, Television { offers: false })
@@ -692,6 +695,38 @@ mod tests {
         let emitter = peer.signal_emitter();
         peer.get().await.wfd_i_es_changed(emitter).await.unwrap();
         assert!(next(&mut events).await);
+    }
+
+    /// The other Wi-Fi adapter is on a network all along.
+    #[tokio::test]
+    async fn radio_is_shared_while_its_own_wifi_is_up() {
+        const FAILED: u32 = 120;
+        for (state, shared) in [
+            (DEVICE_STATE_ACTIVATED, true),
+            (DEVICE_STATE_PREPARE, true),
+            (DEVICE_STATE_DISCONNECTED, false),
+            (FAILED, false),
+        ] {
+            let (client, _service) = crate::tests::stand_in_bus(|bus| {
+                let wifi = |state, name| Radio(DEVICE_TYPE_WIFI, state, name);
+                let listed = Devices(&["/d/other", "/d/gone", "/d/wifi", "/d/p2p"]);
+                bus.serve_at("/org/freedesktop/NetworkManager", listed)
+                    .serve_at("/d/other", wifi(DEVICE_STATE_ACTIVATED, "wlan1"))
+                    .serve_at("/d/wifi", wifi(state, "wlan0"))
+                    .serve_at(
+                        "/d/p2p",
+                        Radio(
+                            DEVICE_TYPE_WIFI_P2P,
+                            DEVICE_STATE_DISCONNECTED,
+                            "p2p-dev-wlan0",
+                        ),
+                    )
+            })
+            .await;
+            let device = P2pDevice::on(client).await.unwrap();
+            let read = device.radio_shared_with_station().await;
+            assert_eq!(read.unwrap(), shared, "{state}");
+        }
     }
 
     #[test]
