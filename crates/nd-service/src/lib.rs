@@ -30,11 +30,13 @@ pub mod dbus;
 pub mod engine;
 pub mod wire;
 
-/// The build date, in the `yy.mm.dd` form the package names its releases with.
-///
-/// Stamped by `build.rs`. Not Cargo's version: that one is crate metadata and
-/// says nothing about which rolling build someone is running.
-pub const VERSION: &str = env!("BIGNETSCREEN_VERSION");
+/// The release, then in parentheses the build date that names the package.
+pub const VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    " (",
+    env!("BIGNETSCREEN_BUILD_DATE"),
+    ")"
+);
 
 /// The bus name, object path and interface the service answers on.
 ///
