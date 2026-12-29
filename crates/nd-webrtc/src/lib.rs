@@ -1,16 +1,17 @@
 //! Publishing the screen to any web browser on the network.
 //!
-//! No app on the receiver: a TV, a phone or a laptop opens a short address,
-//! types the four-digit PIN shown on this computer, and the picture appears.
-//! OBS gets it the same way through a *Browser Source*.
+//! A TV, a phone or a laptop opens a short address, types the four-digit PIN
+//! shown on this computer and sees the picture, with no app installed. OBS gets
+//! it the same way through a *Browser Source*.
 //!
-//! Under the hood this is WebRTC with WHEP signalling. `whepserversink`, from
-//! the system's gst-plugins-rs `rswebrtc` plugin, encodes with the best encoder it
-//! finds, adapts the bitrate to the network and retransmits what gets lost;
-//! `server` is the front door in front of it, serving the page and holding
-//! the PIN. The element itself listens on the loopback interface only.
-//! `net` holds the addresses, ports and secrets of a session, and `page` the
-//! document a receiver opens.
+//! The picture travels by WebRTC with WHEP signaling. `whepserversink`, from
+//! the system's gst-plugins-rs `rswebrtc` plugin, encodes it, adapts the
+//! bitrate to the network and retransmits what is lost. It listens on the
+//! loopback interface only.
+//!
+//! - `server` stands in front of it, serving the page and checking the PIN.
+//! - `net` holds the addresses, ports and secrets of a session.
+//! - `page` is the document a receiver opens.
 
 mod net;
 mod page;
@@ -56,15 +57,13 @@ pub fn available() -> bool {
         .all(|name| gst::ElementFactory::find(name).is_some())
 }
 
-/// Bends `webrtcsink`'s encoder choice to this project's policy, once.
+/// Applies this project's encoder order to `webrtcsink`, once per process.
 ///
-/// The element takes the highest-ranked encoder that produces the codec. Our
-/// own choice (see `nd_core::pipeline::encoder_candidates`) already knows
-/// which hardware encoders cannot work on this driver and in what order the
-/// rest deserve a try, so those ranks are written into the registry before
-/// the element reads them. The list is read on the first element, which is
-/// why this must run before the first pipeline and only ever changes ranks
-/// in this process.
+/// The element takes the highest-ranked encoder of the codec, from a list it
+/// reads when the first one is created. The order of
+/// `nd_core::pipeline::encoder_candidates`, which leaves out what cannot work
+/// on this driver, becomes those ranks, so this must run before the first
+/// pipeline.
 fn apply_encoder_policy(driver: GpuDriver) {
     static APPLIED: OnceLock<()> = OnceLock::new();
     APPLIED.get_or_init(|| {
@@ -89,12 +88,9 @@ fn apply_encoder_policy(driver: GpuDriver) {
     });
 }
 
-/// Bitrate targets for the encoder, in bits per second.
-///
-/// A screen is mostly still with sharp edges: about 0.08 bit per pixel per
-/// frame keeps text readable (1080p60 lands near 10 Mbit/s), with room above
-/// for the adaptive controller to climb when the network allows and a floor
-/// below which the picture would stop being a screen.
+/// Bitrate targets for the encoder, in bits per second: about 0.08 bit per
+/// pixel per frame keeps text readable (1080p60 lands near 10 Mbit/s), with
+/// room above for the adaptive controller and a floor below.
 fn bitrates(size: (u32, u32), fps: u32) -> (u32, u32, u32) {
     let pixels_per_second = u64::from(size.0) * u64::from(size.1) * u64::from(fps.max(1));
     let start = (pixels_per_second * 8 / 100).clamp(1_000_000, 20_000_000) as u32;
@@ -103,10 +99,9 @@ fn bitrates(size: (u32, u32), fps: u32) -> (u32, u32, u32) {
     (min, start, max)
 }
 
-/// The pipeline: the capture scaled and paced, sound if any, both into the
-/// element. Pixel format is left to the element, which converts to whatever
-/// its encoder needs. Square pixels, or a picture of another shape would be
-/// stretched instead of framed.
+/// The pipeline: the capture scaled and paced, and sound if any, into the
+/// element, which converts the pixel format for its encoder. Without square
+/// pixels a picture of another shape would be stretched.
 fn description(
     video: &pipeline::VideoSource,
     audio: Option<pipeline::AudioSource>,
@@ -230,9 +225,6 @@ impl WebRtcPublisher {
 }
 
 /// A running publication: the pipeline, the front door and the secrets.
-///
-/// [`WebRtcPublisher`] drives one of these; it is public so an example can
-/// publish a test pattern for trying the page on real receivers.
 /// Dropping it takes the pipeline to `Null` and closes the door.
 pub struct Session {
     guard: PipelineGuard,
@@ -269,11 +261,8 @@ impl Session {
         &mut self.events
     }
 
-    /// Takes everything down.
-    ///
-    /// `webrtcsink` refuses to be set to `Null` from inside the async runtime
-    /// (it would block it while its own tasks wind down), so the drop runs on
-    /// a blocking thread.
+    /// Takes everything down, on a blocking thread: `webrtcsink` cannot be set
+    /// to `Null` from inside the async runtime.
     pub async fn close(self) {
         if let Err(err) = tokio::task::spawn_blocking(move || drop(self)).await {
             tracing::error!(%err, "the WebRTC publication failed to shut down");

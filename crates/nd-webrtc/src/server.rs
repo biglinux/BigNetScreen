@@ -1,20 +1,18 @@
 //! The front door: the page, the PIN check, and the WHEP proxy.
 //!
-//! The WHEP element listens on the loopback interface only. Receivers never
-//! reach it directly; they talk to this server, which lets them through once
-//! the PIN has been accepted:
+//! The WHEP element listens on the loopback interface only. Receivers talk to
+//! this server, which lets them through once the PIN has been accepted:
 //!
-//! 1. `GET /`: the page (no secret needed; it is only a form).
+//! 1. `GET /`: the page, which holds no secret.
 //! 2. `POST /pin`: the four digits. Right: `200` and the session token.
-//!    Wrong: `403`. Too many wrong ones: `429` for a while, because four
-//!    digits are only a lock if they cannot be tried ten thousand times.
+//!    Wrong: `403`. Too many wrong ones: `429` for a while, since four digits
+//!    are soon guessed.
 //! 3. `POST /whep?token=…`, `PATCH`/`DELETE /whep/resource/<id>?token=…`:
-//!    forwarded to the element. A missing or wrong token is a `404`, so the
-//!    server does not even confirm what lives here.
+//!    forwarded to the element. A missing or wrong token is a `404`, which does
+//!    not say what lives here.
 //!
-//! No TLS: the page stays on the local network, and a certificate a TV would
-//! trust cannot be had for a private address. The token in the query string
-//! is the same barrier the Chromecast path uses.
+//! No TLS: no authority certifies a private address, so a TV would reject the
+//! page. The token in the query string is the barrier the Cast path uses too.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -42,10 +40,9 @@ const REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(60);
 /// Wrong PINs tolerated from one address before it is locked out.
 const PIN_ATTEMPTS: u32 = 5;
-/// Wrong PINs tolerated from all addresses together before the door locks
-/// for everyone: per-address lockouts alone let many addresses guess in
-/// parallel. One address that waits out its own lockouts reaches it too: the
-/// picture stays closed to a guesser at the cost of closing it to everyone.
+/// Wrong PINs tolerated from all addresses together before the door locks for
+/// everyone, since lockouts per address let many addresses guess in parallel. A
+/// single address that waits out its own lockouts reaches it too.
 const PIN_ATTEMPTS_ALL: u32 = 4 * PIN_ATTEMPTS;
 /// Addresses whose attempts are remembered; past this, addresses that are
 /// not locked out are forgotten, and the shared limit still applies.
@@ -56,11 +53,9 @@ const PIN_LOCKOUT: Duration = Duration::from_secs(30);
 const PIN_LOCKOUT_MAX: Duration = Duration::from_secs(15 * 60);
 /// Time given to the element behind the door to answer.
 const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(15);
-/// How long to keep knocking while the element is still starting up.
-///
-/// `webrtcsink` only opens its WHEP server once it has seen the first frames
-/// and settled on a codec, a moment after the pipeline starts. A receiver
-/// that arrives in that window should wait, not be turned away.
+/// How long to retry while the element starts. `webrtcsink` opens its WHEP
+/// server only after the first frames, and a receiver that arrives before that
+/// has to wait.
 const UPSTREAM_STARTUP: Duration = Duration::from_secs(8);
 const UPSTREAM_RETRY: Duration = Duration::from_millis(200);
 
@@ -411,11 +406,9 @@ fn record_pin_attempt(
     }
 }
 
-/// Forwards one request to the WHEP element on the loopback interface.
-///
-/// Only the headers that matter for WHEP travel: content type, `If-Match` for
-/// trickle ICE, and back the content type and the resource `Location`, which
-/// is rewritten to carry the token so the browser can `PATCH`/`DELETE` it.
+/// Forwards one request to the WHEP element on the loopback interface, with the
+/// headers WHEP uses: content type, `If-Match` for trickle ICE and, on the way
+/// back, the resource `Location`, rewritten to carry the token.
 async fn forward(shared: &Shared, request: Request<Incoming>, upstream_path: &str) -> Reply {
     let mut builder = Request::builder()
         .method(request.method().clone())
