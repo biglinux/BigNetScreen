@@ -280,6 +280,12 @@ impl Session {
         driver: GpuDriver,
         text: &PageText,
     ) -> Result<Self> {
+        if !available() {
+            return Err(NdError::Unsupported(
+                "WebRTC publishing needs GStreamer's webrtcbin, DTLS-SRTP and the RTP payloaders"
+                    .into(),
+            ));
+        }
         let listener = net::bind_front_door(net::lan_ip().await?).await?;
         Self::start_at(listener, video, audio, target, fps, driver, text).await
     }
@@ -294,12 +300,6 @@ impl Session {
         driver: GpuDriver,
         text: &PageText,
     ) -> Result<Self> {
-        if !available() {
-            return Err(NdError::Unsupported(
-                "WebRTC publishing needs GStreamer's webrtcbin, DTLS-SRTP and the RTP payloaders"
-                    .into(),
-            ));
-        }
         apply_encoder_policy(driver);
 
         let whep_port = net::free_loopback_port()?;
@@ -519,16 +519,6 @@ mod tests {
         assert_eq!(sink.property::<Option<String>>("stun-server"), None);
     }
 
-    #[test]
-    fn router_is_asked_for_no_port() {
-        let sink = configured_sink();
-        let webrtcbin = gst::ElementFactory::make("webrtcbin").build().unwrap();
-        sink.emit_by_name::<()>("consumer-added", &[&"peer", &webrtcbin]);
-        let ice = webrtcbin.property::<gst::glib::Object>("ice-agent");
-        let agent = ice.property::<gst::glib::Object>("agent");
-        assert!(!agent.property::<bool>("upnp"));
-    }
-
     fn text() -> PageText {
         PageText {
             lang: "en".into(),
@@ -589,6 +579,35 @@ mod tests {
         String::from_utf8(body.to_bytes().to_vec()).unwrap()
     }
 
+    /// Has `webrtcbin` connect over the loopback, which it leaves out of the
+    /// addresses it finds, so that the test needs no network.
+    fn stay_on_this_computer(webrtcbin: &gst::Element) {
+        let ice = webrtcbin.property::<gst::glib::Object>("ice-agent");
+        assert!(ice.emit_by_name::<bool>("add-local-ip-address", &[&"127.0.0.1"]));
+    }
+
+    /// Whether each viewer's element was still to look for addresses, and
+    /// whether it was to ask the router for ports.
+    fn watch_viewers(session: &Session) -> Arc<Mutex<Vec<(bool, bool)>>> {
+        let viewers = Arc::new(Mutex::new(Vec::new()));
+        let added = viewers.clone();
+        session
+            .sink
+            .connect("consumer-added", false, move |values| {
+                let webrtcbin = values[2].get::<gst::Element>().unwrap();
+                stay_on_this_computer(&webrtcbin);
+                let state = webrtcbin.property_value("ice-gathering-state");
+                let untouched = state.transform::<i32>().unwrap().get::<i32>() == Ok(0);
+                let agent = webrtcbin
+                    .property::<gst::glib::Object>("ice-agent")
+                    .property::<gst::glib::Object>("agent");
+                let upnp = agent.property::<bool>("upnp");
+                added.lock().unwrap().push((untouched, upnp));
+                None
+            });
+        viewers
+    }
+
     /// A receiver playing `endpoint`, and the count of frames it decoded.
     fn play_endpoint(endpoint: &str) -> (PipelineGuard, Arc<AtomicUsize>) {
         let receiver = gst::parse::launch(
@@ -615,6 +634,7 @@ mod tests {
                 .is_some_and(|made| made.name() == "webrtcbin")
             {
                 keep_off_the_router(element);
+                stay_on_this_computer(element);
             }
         });
         let guard = PipelineGuard::new(receiver);
@@ -653,6 +673,7 @@ mod tests {
         session.rate_for(measured_picture(&session).await, 30);
         // After the encoders the element tries out on its own.
         let encoders = watch_encoders(&session);
+        let viewers = watch_viewers(&session);
 
         let token = token_for_pin(&session.access).await;
         let endpoint = format!("{}/whep?token={token}", session.access.url);
@@ -671,6 +692,11 @@ mod tests {
         session.close().await;
         assert!(received >= 10, "decoded frames received: {received}");
         assert_eq!(receivers, 1, "the publisher counts its receiver");
+        assert_eq!(
+            *viewers.lock().unwrap(),
+            [(true, false)],
+            "the router is left alone from before the first address"
+        );
         // The rate of a 320x240 picture, in kbit/s or bit/s as the element
         // counts; a 4K ceiling would start at 20 Mbit/s.
         assert!(!rates.is_empty());
