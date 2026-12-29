@@ -51,9 +51,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         identity: &ip.to_string(),
     };
     let status = Arc::new(SinkStatus::new());
-    let (handle, cancel) = session::cancellation();
+    let (cancel, cancelled) = tokio::sync::watch::channel(false);
 
-    watched_session::stop_later(handle, secs);
+    watched_session::stop_later(cancel, secs);
     let reporter = watched_session::print_states(status.clone());
 
     eprintln!("streaming to {ip} for up to {secs}s…");
@@ -67,7 +67,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "capture started (node {}, {:?})",
             source.node_id, source.size
         );
-        let outcome = session::run(receiver, source, &status, cancel).await;
+        let outcome = session::run(receiver, source, &status, cancelled).await;
         let _ = backend.stop().await;
         outcome
     } else {
@@ -78,7 +78,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             None,
             (1280, 720),
             &status,
-            cancel,
+            cancelled,
         )
         .await
     };

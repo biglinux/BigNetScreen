@@ -1,6 +1,7 @@
 use super::*;
 use crate::cast::test_receiver::TestReceiver;
 use serde_json::json;
+use tokio::sync::watch;
 
 /// Writes a film in a folder of the test's own, its picture `seconds` long
 /// and its sound `sound_seconds`, or without a sound track for zero.
@@ -76,7 +77,7 @@ async fn stop_interrupts_a_silent_receiver() {
     let mut stream = TsPipeline::build(&cfg, &pipeline::VideoSource::Test).unwrap();
     let mut drain = BufferDrain::new();
     let status = SinkStatus::new();
-    let (handle, cancelled) = cancellation();
+    let (cancel, cancelled) = watch::channel(false);
     let session = serve_receiver(
         &connected,
         &server,
@@ -93,7 +94,7 @@ async fn stop_interrupts_a_silent_receiver() {
             () = reading => panic!("the stream ended"),
             () = receiver.asked("GET_STATUS", 1) => {}
         }
-        handle.stop();
+        cancel.send_replace(true);
     };
     let ended = tokio::time::timeout(Duration::from_secs(8), async {
         tokio::join!(session, viewer).0
@@ -116,7 +117,7 @@ async fn unfetched_stream_ends_the_session() {
     };
     let mut stream = TsPipeline::build(&cfg, &pipeline::VideoSource::Test).unwrap();
     let status = SinkStatus::new();
-    let (_handle, cancelled) = cancellation();
+    let (_cancel, cancelled) = watch::channel(false);
     let session = serve_receiver(&connected, &server, &mut stream, None, &status, cancelled);
     let waiting = async {
         receiver.asked("LOAD", 1).await;
@@ -215,7 +216,7 @@ async fn pause_before_the_fetch(identity: &'static str, says_so_first: bool) {
     let control = FilePlaybackControl::default();
     let source = film_source(&film, &control, Some(from_its_first_second()));
     let status = SinkStatus::new();
-    let (handle, cancelled) = cancellation();
+    let (cancel, cancelled) = watch::channel(false);
     let session = run(receiver.announced(), source, &status, cancelled);
     let person = async {
         receiver.asked("LOAD", 1).await;
@@ -243,7 +244,7 @@ async fn pause_before_the_fetch(identity: &'static str, says_so_first: bool) {
             let held = control.state();
             tokio::time::sleep(Duration::from_millis(500)).await;
             let later = control.state();
-            handle.stop();
+            cancel.send_replace(true);
             (held, later)
         };
         tokio::join!(watching, holding).1
@@ -281,7 +282,7 @@ async fn film_over_http(
     let control = FilePlaybackControl::default();
     let source = film_source(&film, &control, None);
     let status = SinkStatus::new();
-    let (_handle, cancelled) = cancellation();
+    let (_cancel, cancelled) = watch::channel(false);
     let session = run(receiver.announced(), source, &status, cancelled);
     let (outcome, (controls, stopped_early)) =
         tokio::time::timeout(Duration::from_secs(40), async {
@@ -333,7 +334,7 @@ async fn stop_ends_a_connection_attempt() {
         ..nd_core::settings::current()
     });
     for mirroring in [true, false] {
-        let (handle, cancelled) = cancellation();
+        let (cancel, cancelled) = watch::channel(false);
         let session = async {
             let (video, size) = (video.clone(), (320, 240));
             if mirroring {
@@ -344,7 +345,7 @@ async fn stop_ends_a_connection_attempt() {
         };
         let person = async {
             let _held = mute.accept().await.unwrap();
-            handle.stop();
+            cancel.send_replace(true);
             // Less than the connection's own limit.
             tokio::time::sleep(Duration::from_secs(3)).await;
         };
@@ -482,14 +483,6 @@ fn ordinary_media_messages_pass() {
         };
         assert!(media_error(&event).is_none(), "{:?}", event.payload);
     }
-}
-
-#[test]
-fn cancellation_signals_the_session() {
-    let (handle, mut rx) = cancellation();
-    assert!(!*rx.borrow());
-    handle.stop();
-    assert!(*rx.borrow_and_update());
 }
 
 #[test]

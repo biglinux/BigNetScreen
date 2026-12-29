@@ -48,19 +48,6 @@ const FIRST_CLIENT_TIMEOUT: Duration = Duration::from_secs(20);
 /// ended.
 const PLAY_OUT_LIMIT: Duration = Duration::from_secs(15);
 
-/// A handle for ending a running session.
-#[derive(Clone, Debug)]
-pub struct SessionHandle {
-    cancel: tokio::sync::watch::Sender<bool>,
-}
-
-impl SessionHandle {
-    /// Requests that the session end.
-    pub fn stop(&self) {
-        let _ = self.cancel.send(true);
-    }
-}
-
 /// Runs a cast session from a screen capture or a file played in its place.
 /// `status` receives its transitions. `source` lives to the end: the pipeline
 /// uses its PipeWire descriptor for the whole session.
@@ -543,12 +530,6 @@ fn media_error(event: &CastEvent) -> Option<String> {
             None
         }
     }
-}
-
-/// Creates a session's cancellation pair.
-pub fn cancellation() -> (SessionHandle, tokio::sync::watch::Receiver<bool>) {
-    let (tx, rx) = tokio::sync::watch::channel(false);
-    (SessionHandle { cancel: tx }, rx)
 }
 
 #[cfg(test)]
