@@ -610,6 +610,23 @@ mod tests {
     use super::*;
     use big_gtk_kit::hover_card::CardEvent;
 
+    /// Set on a widget, it adds one when GTK finalizes the widget, which is
+    /// after it disposed of it.
+    struct Finalized(std::rc::Rc<std::cell::Cell<usize>>);
+
+    impl Drop for Finalized {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+
+    impl Finalized {
+        fn watch(count: &std::rc::Rc<std::cell::Cell<usize>>, widget: &impl IsA<gtk::Widget>) {
+            // SAFETY: no other code sets or reads this key.
+            unsafe { widget.set_data("bns-test-finalized", Self(count.clone())) };
+        }
+    }
+
     /// Runs on a session bus where nothing provides the sharing service, as
     /// the hidden session's own bus is.
     #[test]
@@ -647,22 +664,11 @@ mod tests {
             "/proc/bns-leak-test"
         );
         adw::init().unwrap();
-        struct Finalized(std::rc::Rc<std::cell::Cell<bool>>);
-        impl Drop for Finalized {
-            fn drop(&mut self) {
-                self.0.set(true);
-            }
-        }
         let context = gtk::glib::MainContext::default();
         for force in [false, true].into_iter().cycle().take(10) {
-            let finalized = std::rc::Rc::new(std::cell::Cell::new(false));
+            let finalized = std::rc::Rc::default();
             let controller = AppModel::builder().launch(());
-            // SAFETY: this test exclusively owns the key and observes its destructor.
-            unsafe {
-                controller
-                    .widget()
-                    .set_data("bns-save-finalization", Finalized(finalized.clone()));
-            }
+            Finalized::watch(&finalized, controller.widget());
             controller.widget().present();
             let mut changed = settings::current();
             changed.system_audio = !changed.system_audio;
@@ -690,8 +696,9 @@ mod tests {
             drop(dialog);
             drop(controller);
             context.block_on(gtk::glib::timeout_future(Duration::from_millis(500)));
-            assert!(
+            assert_eq!(
                 finalized.get(),
+                1,
                 "save-error window did not finalize (force={force})"
             );
         }
@@ -702,27 +709,14 @@ mod tests {
     #[ignore = "requires an isolated GTK session"]
     fn window_tree_finalizes_after_close() {
         adw::init().unwrap();
-        let finalized = std::rc::Rc::new(std::cell::Cell::new(0));
-        struct Finalized(std::rc::Rc<std::cell::Cell<usize>>);
-        impl Drop for Finalized {
-            fn drop(&mut self) {
-                self.0.set(self.0.get() + 1);
-            }
-        }
+        let finalized = std::rc::Rc::default();
         let context = gtk::glib::MainContext::default();
         let cycles = std::env::var("BIGNETSCREEN_LEAK_CYCLES")
             .map(|value| value.parse::<usize>().unwrap())
             .unwrap_or(5);
         for cycle in 1..=cycles {
             let controller = AppModel::builder().launch(());
-            // SAFETY: this test owns this qdata key and never reads its value.
-            // Its destructor observes finalization, rather than disposal.
-            unsafe {
-                controller
-                    .widgets()
-                    .split
-                    .set_data("bns-test-finalization", Finalized(finalized.clone()));
-            }
+            Finalized::watch(&finalized, &controller.widgets().split);
             controller.widget().present();
             context.block_on(gtk::glib::timeout_future(Duration::from_millis(100)));
             controller.widgets().split.set_show_sidebar(false);

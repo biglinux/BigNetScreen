@@ -214,9 +214,8 @@ mod tests {
     use super::*;
     use nd_core::sink::SinkKind;
 
-    #[test]
-    fn failed_receiver_keeps_its_address() {
-        let row = DeviceRow {
+    fn television(state: SinkState, detail: &str) -> DeviceRow {
+        DeviceRow {
             entry: DeviceEntry {
                 id: "tv".into(),
                 name: "TV".into(),
@@ -224,12 +223,39 @@ mod tests {
                 address: "192.168.0.50".into(),
                 kind: SinkKind::Chromecast,
                 castable: true,
-                state: SinkState::Error,
-                detail: "protocol: tcp connect error (os error 111)".into(),
+                state,
+                detail: detail.into(),
                 mode: String::new(),
                 blocked: None,
             },
-        };
+        }
+    }
+
+    #[test]
+    fn button_follows_the_receiver() {
+        let impostor = format!("protocol: changed: {}", Refusal::IdentityChanged.text());
+        for (state, detail, action) in [
+            (SinkState::Disconnected, "", Some(RowAction::Cast)),
+            (SinkState::Error, "no route to host", Some(RowAction::Cast)),
+            (SinkState::Error, &impostor, Some(RowAction::TrustAgain)),
+            (SinkState::Disconnected, &impostor, Some(RowAction::Cast)),
+            (SinkState::Connecting, "", None),
+            (SinkState::Streaming, "", None),
+        ] {
+            let mut row = television(state, detail);
+            assert!(row.action() == action, "{state:?} {detail}");
+            row.entry.castable = false;
+            let trusted = action.filter(|action| *action == RowAction::TrustAgain);
+            assert!(row.action() == trusted, "listed only: {state:?} {detail}");
+        }
+    }
+
+    #[test]
+    fn failed_receiver_keeps_its_address() {
+        let row = television(
+            SinkState::Error,
+            "protocol: tcp connect error (os error 111)",
+        );
         let subtitle = row.subtitle();
         assert!(
             subtitle.starts_with("Chromecast · 192.168.0.50 · "),

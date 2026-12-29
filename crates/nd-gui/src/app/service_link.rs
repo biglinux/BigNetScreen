@@ -436,7 +436,7 @@ mod tests {
             paused: true,
             can_pause: true,
             can_seek: false,
-            finished: false,
+            finished: true,
             detail: String::new(),
             control_detail: "seek refused".into(),
         };
@@ -445,7 +445,13 @@ mod tests {
             ..ServiceState::default()
         };
         let status = state.media_status();
-        assert_eq!(status.queue.len(), 2);
+        assert_eq!(
+            (status.title.as_str(), status.position, status.total),
+            ("Song", 1, 2)
+        );
+        let queue = ["/music/a.mp3", "/music/b.mp3"].map(PathBuf::from);
+        assert_eq!(status.queue, queue);
+        assert!(status.playback.paused && status.finished);
         assert_eq!(status.playback.seconds, 30.5);
         assert_eq!(status.playback.duration, Some(240.0));
         assert!(status.playback.can_pause && !status.playback.can_seek);

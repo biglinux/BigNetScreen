@@ -227,6 +227,7 @@ mod tests {
             .collect();
         let page = nd_service::web_page_text(String::new(), &marked);
         for text in [
+            &page.lang,
             &page.prompt,
             &page.join,
             &page.wrong_pin,
@@ -252,7 +253,10 @@ mod tests {
     fn found_counts_receivers_to_share_to() {
         let found = wire::Status::found(4);
         let idle = wire::Session::idle();
-        assert!(describe_status(&found, &idle, 2).contains('2'));
+        assert_eq!(
+            describe_status(&found, &idle, 2),
+            tr_n!("{} receiver found", "{} receivers found", 2_usize).replace("{}", "2")
+        );
         assert_eq!(
             describe_status(&found, &idle, 0),
             tr!("No receivers found"),
@@ -285,9 +289,8 @@ mod tests {
         let wrapped = "br.com.biglinux.BigNetScreen1.Error.UnknownReceiver: unknown-receiver";
         assert_eq!(
             describe_refusal(wrapped),
-            describe_refusal("unknown-receiver")
+            tr!("That device is no longer available. Search for devices and pick it again.")
         );
-        assert!(!describe_refusal(wrapped).is_empty());
         assert_eq!(
             describe_refusal("something odd"),
             tr!("Sharing could not be completed. Open Details to see why.")
@@ -298,16 +301,23 @@ mod tests {
     #[test]
     fn banner_leaves_long_refusal_to_details() {
         let refused = format!("protocol: changed: {}", Refusal::IdentityChanged.text());
-        // Three lines of a banner in a window 480 pixels wide.
-        assert!(banner_refusal(&refused).chars().count() <= 100);
+        assert_eq!(
+            banner_refusal(&refused),
+            tr!("This receiver may not be the device used before. Open Details.")
+        );
         assert!(known_refusal(&refused).is_some_and(|text| text.contains("choose Trust again")));
         let running =
             "br.com.biglinux.BigNetScreen1.Error.StreamRunning: a stream is already running";
-        assert_eq!(banner_refusal(running), describe_refusal(running));
+        assert_eq!(banner_refusal(running), tr!("A stream is already running"));
         let unread = format!(
             "/x/settings.conf: denied: {}",
             Refusal::SettingsUnreadable.text()
         );
-        assert!(!banner_refusal(&unread).contains("settings.conf"));
+        assert_eq!(
+            banner_refusal(&unread),
+            tr!(
+                "The settings file could not be read, so nothing was shared. Open Details to see why."
+            )
+        );
     }
 }
