@@ -7,6 +7,7 @@
 
 use std::time::Duration;
 
+use nd_core::overrides;
 use serde_json::{Value, json};
 
 use crate::cast::{ConnectedApp, MediaEntry, NS_MEDIA, is_media_status, message_type};
@@ -68,18 +69,15 @@ struct DrainController {
 
 impl DrainController {
     fn new() -> Self {
-        let get = |k: &str, d: f64| {
-            std::env::var(k)
-                .ok()
-                .and_then(|v| v.parse::<f64>().ok())
-                .filter(|v| v.is_finite() && *v > 0.0)
-                .unwrap_or(d)
-        };
         Self {
-            target: get("BIGNETSCREEN_CC_LAG_TARGET", LAG_TARGET_START),
-            rate: get("BIGNETSCREEN_CC_DRAIN_RATE", DRAIN_RATE),
+            target: overrides::number(
+                "BIGNETSCREEN_CC_LAG_TARGET",
+                LAG_TARGET_MIN..=LAG_TARGET_MAX,
+            )
+            .unwrap_or(LAG_TARGET_START),
+            rate: overrides::number("BIGNETSCREEN_CC_DRAIN_RATE", 1.0..=2.0).unwrap_or(DRAIN_RATE),
             // In the film profile the receiver keeps its own buffer.
-            enabled: std::env::var("BIGNETSCREEN_CC_NO_DRAIN").is_err()
+            enabled: overrides::switch("BIGNETSCREEN_CC_NO_DRAIN") != Some(true)
                 && !nd_core::latency::is_film(),
             stable: 0,
             floor: LAG_TARGET_MIN,

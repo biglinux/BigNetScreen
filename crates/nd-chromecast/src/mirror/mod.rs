@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use nd_core::{NdError, Result};
+use nd_core::{NdError, Result, overrides};
 
 use crate::cast::ConnectedApp;
 
@@ -63,14 +63,11 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(15);
 /// on any network variation.
 pub const DEFAULT_TARGET_DELAY_MS: u32 = 150;
 
-/// Pins the playout delay for a measurement.
-const TARGET_DELAY_VARIABLE: &str = "BIGNETSCREEN_CAST_TARGET_DELAY_MS";
-
 /// The playout delay to request, given the latency profile. The receiver holds
 /// frames for this long, which smooths out uneven arrival and delays the
 /// pointer by the same amount.
 pub fn target_delay_ms() -> u32 {
-    pinned_delay_ms(std::env::var(TARGET_DELAY_VARIABLE).ok().as_deref())
+    pinned_delay_ms()
         .unwrap_or_else(|| nd_core::latency::cast_playout_delay_ms(DEFAULT_TARGET_DELAY_MS))
 }
 
@@ -78,26 +75,12 @@ pub fn target_delay_ms() -> u32 {
 /// low-latency profile, unless `BIGNETSCREEN_CAST_TARGET_DELAY_MS` pins it
 /// for a measurement.
 pub(crate) fn adapts_playout_delay() -> bool {
-    nd_core::latency::current() == nd_core::latency::Profile::Low
-        && pinned_delay_ms(std::env::var(TARGET_DELAY_VARIABLE).ok().as_deref()).is_none()
+    nd_core::latency::current() == nd_core::latency::Profile::Low && pinned_delay_ms().is_none()
 }
 
-/// The delay the variable pins. No floor: a knob that exists to measure what
-/// the receiver will take cannot refuse the values worth measuring, zero
-/// included.
-fn pinned_delay_ms(value: Option<&str>) -> Option<u32> {
-    number_from(TARGET_DELAY_VARIABLE, value).map(|delay| delay.min(1_000))
-}
-
-/// The number in a diagnostic variable; one that is not a number is said and
-/// left out.
-fn number_from(variable: &str, value: Option<&str>) -> Option<u32> {
-    let value = value?;
-    let number = value.parse().ok();
-    if number.is_none() {
-        tracing::warn!(variable, value, "not a number; ignored");
-    }
-    number
+/// The delay pinned for a measurement, zero included.
+fn pinned_delay_ms() -> Option<u32> {
+    overrides::number("BIGNETSCREEN_CAST_TARGET_DELAY_MS", 0..=1_000)
 }
 
 /// A stream's keys (the receiver decrypts with what we sent in the OFFER).
@@ -196,15 +179,10 @@ pub struct Offer {
 /// [`crate::mirror_session::MAX_VIDEO_BITRATE_KBPS`].
 pub(crate) fn cast_bitrate_kbps(cfg: &nd_core::pipeline::StreamConfig) -> u32 {
     let ceiling = crate::mirror_session::MAX_VIDEO_BITRATE_KBPS;
-    // `BIGNETSCREEN_CAST_BITRATE_KBPS` answers one question the table cannot:
-    // whether a receiver that struggles with a mode is struggling with its
-    // bitrate or with its pixel rate. Send the same mode with fewer bits and
-    // see. Still held to the pacer, which is a physical limit and not a guess.
-    const VARIABLE: &str = "BIGNETSCREEN_CAST_BITRATE_KBPS";
-    if let Some(kbps) = number_from(VARIABLE, std::env::var(VARIABLE).ok().as_deref()) {
-        return kbps.clamp(500, ceiling);
-    }
-    cfg.scaled_bitrate_kbps().min(ceiling)
+    // Fewer bits at the same mode tell a receiver that cannot take the bitrate
+    // from one that cannot decode the pixels.
+    overrides::number("BIGNETSCREEN_CAST_BITRATE_KBPS", 500..=ceiling)
+        .unwrap_or_else(|| cfg.scaled_bitrate_kbps().min(ceiling))
 }
 
 /// A negotiated session, ready to receive packets.
@@ -391,12 +369,6 @@ fn offer_audio(cfg: &MirrorConfig, ssrc: u32) -> Result<(Value, OfferedStream)> 
 /// [`NdError::Unsupported`] when the receiver does not answer in time, refuses
 /// the offer or takes none of its picture, and [`NdError::Protocol`] when the
 /// channel closes or the answer does not match the offer.
-///
-/// # Errors
-///
-/// [`NdError::Unsupported`] when the receiver does not answer in time, refuses
-/// the offer or takes none of its picture, and [`NdError::Protocol`] when the channel closes or the
-/// answer does not match the offer.
 pub async fn negotiate(
     connected: &ConnectedApp,
     cfg: &MirrorConfig,
@@ -487,33 +459,6 @@ mod tests {
         assert!((50_001..=100_000).contains(&video.ssrc));
         for stream in payload["offer"]["supportedStreams"].as_array().unwrap() {
             assert!(stream.get("rtpExtensions").is_none());
-        }
-    }
-
-    #[test]
-    fn unreadable_delay_pins_nothing() {
-        for value in [
-            None,
-            Some(""),
-            Some("invalid"),
-            Some("-1"),
-            Some("4294967296"),
-        ] {
-            assert_eq!(pinned_delay_ms(value), None);
-        }
-    }
-
-    #[test]
-    fn pinned_delay_is_bounded() {
-        for (value, expected) in [
-            // Zero reaches the receiver: a floor would make a test of a
-            // shorter buffer report success without testing it.
-            ("0", 0),
-            ("50", 50),
-            ("1000", 1000),
-            ("4294967295", 1000),
-        ] {
-            assert_eq!(pinned_delay_ms(Some(value)), Some(expected));
         }
     }
 

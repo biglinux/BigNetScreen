@@ -36,7 +36,7 @@ pub fn log_min_latency(pipeline: &gst::Pipeline) {
 /// no capture buffers, so only the pair tells a quiet compositor from an
 /// encoder that cannot keep up.
 pub(crate) fn instrument_framerate(pipeline: &gst::Pipeline) {
-    if std::env::var("BIGNETSCREEN_FPS_LOG").as_deref() != Ok("1") {
+    if crate::overrides::switch("BIGNETSCREEN_FPS_LOG") != Some(true) {
         return;
     }
     for (element, label) in [

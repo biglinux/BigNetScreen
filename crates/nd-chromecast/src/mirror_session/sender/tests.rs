@@ -5,15 +5,6 @@ use super::*;
 use crate::flow::MAX_UNACKED_FRAMES;
 use crate::rtcp::Nack;
 
-#[test]
-fn corrected_sender_reports_default_on() {
-    assert!(resolve_rtcp_enabled(None));
-    assert!(resolve_rtcp_enabled(Some("1")));
-    for value in ["0", "false", "OFF", "no"] {
-        assert!(!resolve_rtcp_enabled(Some(value)));
-    }
-}
-
 /// A video sender fed through an `appsrc`, sending to a local socket.
 fn video_sender() -> (StreamSender, gst_app::AppSrc, UdpSocket, gst::Pipeline) {
     track_sender(true)

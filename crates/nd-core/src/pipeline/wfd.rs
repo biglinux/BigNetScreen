@@ -38,8 +38,7 @@ pub const WFD_AUDIO_PID: u16 = 0x1100;
 fn rtp_sink_syncs_to_clock(source: &VideoSource) -> bool {
     source.is_media()
         || crate::latency::is_film()
-        || std::env::var("BIGNETSCREEN_RTP_SYNC")
-            .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        || crate::overrides::switch("BIGNETSCREEN_RTP_SYNC") == Some(true)
 }
 
 /// The quantizer floor for `vah264enc` on this path (see

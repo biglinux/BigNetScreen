@@ -6,6 +6,7 @@
 //! builders in `wfd`, `mirror` and `ts_http` read every stage from it.
 
 use super::{AudioSource, H264Encoder, H264Profile, VideoSource};
+use crate::overrides;
 
 /// One session's encoding parameters, as negotiated with the receiver.
 #[derive(Clone, Copy, Debug)]
@@ -226,10 +227,8 @@ impl StreamConfig {
     /// The maximum distance between key frames, in frames: [`Self::gop_seconds`]
     /// at this frame rate, `0` for none. `BIGNETSCREEN_GOP` overrides it.
     pub fn gop(&self) -> u32 {
-        if let Ok(value) = std::env::var("BIGNETSCREEN_GOP")
-            && let Ok(gop) = value.parse::<u32>()
-        {
-            return gop.max(1);
+        if let Some(gop) = overrides::number("BIGNETSCREEN_GOP", 1..=u32::MAX) {
+            return gop;
         }
         if self.gop_seconds == 0 {
             return 0;
@@ -242,9 +241,7 @@ impl StreamConfig {
     /// The film profile adds buffering on top. `BIGNETSCREEN_PIPELINE_LATENCY_MS`
     /// overrides it, for bisecting interoperability problems.
     pub fn latency_ms(&self) -> u64 {
-        if let Ok(value) = std::env::var("BIGNETSCREEN_PIPELINE_LATENCY_MS")
-            && let Ok(ms) = value.parse::<u64>()
-        {
+        if let Some(ms) = overrides::number("BIGNETSCREEN_PIPELINE_LATENCY_MS", 0..=u64::MAX) {
             return ms;
         }
         let encoder_latency = self.encoder.pipeline_latency_ms();

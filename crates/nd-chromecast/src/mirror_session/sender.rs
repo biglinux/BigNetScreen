@@ -67,16 +67,7 @@ fn max_in_flight(round_trip: Option<Duration>, playout_delay_ms: u32) -> Duratio
 /// Sender reports are on unless `BIGNETSCREEN_CAST_RTCP` turns them off for
 /// diagnosis: a long-lived stream needs its A/V clock mapping.
 fn rtcp_enabled() -> bool {
-    resolve_rtcp_enabled(std::env::var("BIGNETSCREEN_CAST_RTCP").ok().as_deref())
-}
-
-fn resolve_rtcp_enabled(value: Option<&str>) -> bool {
-    !value.is_some_and(|v| {
-        matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "0" | "false" | "no" | "off"
-        )
-    })
+    nd_core::overrides::switch("BIGNETSCREEN_CAST_RTCP") != Some(false)
 }
 
 /// Whether a send that failed lost its datagram as the network does, leaving

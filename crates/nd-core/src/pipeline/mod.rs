@@ -180,7 +180,7 @@ pub fn build_configured_pipeline(
         pipeline.set_latency(gst::ClockTime::from_mseconds(latency_ms));
     }
     instrument_framerate(&pipeline);
-    if std::env::var("BIGNETSCREEN_LATENCY").is_ok() {
+    if crate::overrides::switch("BIGNETSCREEN_LATENCY") == Some(true) {
         instrument_latency(&pipeline);
     }
     source::hold_to_virtual_card(&pipeline);

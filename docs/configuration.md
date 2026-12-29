@@ -49,12 +49,14 @@ These change one decision for one run, to compare or bisect a problem. Set them 
 the service, which does the streaming: stop sharing, wait for the service to exit
 (or end it), then start it in a terminal with
 `BIGNETSCREEN_ENCODER=x264enc bignetscreend --foreground`. They are not settings:
-values and names can change between versions.
+values and names can change between versions. A number outside the range becomes the
+nearest one allowed, and a value that cannot be read is ignored with a warning in the
+log. A switch takes `1`, `true`, `yes` or `on`, and `0`, `false`, `no` or `off`.
 
 | Variable | Effect |
 | --- | --- |
 | `BIGNETSCREEN_FPS_LOG=1` | Log each second the frame rate arriving from the compositor and leaving the encoder. |
-| `BIGNETSCREEN_LATENCY` | Set to anything: log every five seconds how old frames are at each pipeline stage, on this computer only. |
+| `BIGNETSCREEN_LATENCY=1` | Log every five seconds how old frames are at each pipeline stage, on this computer only. |
 | `BIGNETSCREEN_ENCODER` | Use this H.264 encoder element (for example `vah264enc`, `x264enc`) when installed, overriding the driver rules and the hardware setting. |
 | `BIGNETSCREEN_CAPTURE` | `portal` or `mutter`: force the capture backend of the window's casts. Casts from other programs always use the portal. |
 | `BIGNETSCREEN_CAPTURE_KEEPALIVE_MS` | Milliseconds between repeated frames when the compositor sends no damage (1 to 5000, default 33). |
@@ -66,10 +68,10 @@ values and names can change between versions.
 | `BIGNETSCREEN_CAST_TARGET_DELAY_MS` | Cast mirroring: the receiver's playout delay (0 to 1000), fixed for the whole session, which stops the low-latency profile from moving it. Current receivers end a session offered 0. |
 | `BIGNETSCREEN_CAST_RTCP=0` | Cast mirroring: stop sending RTCP sender reports. |
 | `BIGNETSCREEN_CC_SYNC_METHOD` | Cast HTTP: the stream's sync method (default `next-keyframe`). |
-| `BIGNETSCREEN_CC_LAG_TARGET` | Cast HTTP: the starting lag target in seconds (default 0.9). |
-| `BIGNETSCREEN_CC_DRAIN_RATE` | Cast HTTP: the playback rate used to drain lag (default 1.2). |
-| `BIGNETSCREEN_CC_NO_DRAIN` | Set to anything: Cast HTTP never speeds playback up to drain lag. |
-| `NETWORK_DISPLAYS_DUMMY` | Set to anything: list two fake receivers, for testing the interface without a real one. |
+| `BIGNETSCREEN_CC_LAG_TARGET` | Cast HTTP: the starting lag target in seconds (0.35 to 2.5, default 0.9). |
+| `BIGNETSCREEN_CC_DRAIN_RATE` | Cast HTTP: the playback rate used to drain lag (1 to 2, default 1.2). |
+| `BIGNETSCREEN_CC_NO_DRAIN=1` | Cast HTTP: never speed playback up to drain lag. |
+| `BIGNETSCREEN_DUMMY=1` | List two fake receivers, for testing the interface without a real one. |
 
 `BIGNETSCREEN_LOCALEDIR` points the window at compiled translations that are not
 installed (`make run` builds them in the checkout and sets it). `BIGNETSCREEN_LAYOUT_DIR`, `BIGNETSCREEN_LEAK_CYCLES`
