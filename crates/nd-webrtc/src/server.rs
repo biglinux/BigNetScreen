@@ -495,11 +495,11 @@ fn reply_from_upstream(answer: Response<Bytes>, token: &str) -> Reply {
 
 /// Connects to the element, retrying while it is still coming up.
 async fn connect_upstream(port: u16) -> std::result::Result<TcpStream, String> {
-    let deadline = Instant::now() + UPSTREAM_STARTUP;
+    let deadline = tokio::time::Instant::now() + UPSTREAM_STARTUP;
     loop {
         match TcpStream::connect(("127.0.0.1", port)).await {
             Ok(stream) => return Ok(stream),
-            Err(err) if Instant::now() < deadline => {
+            Err(err) if tokio::time::Instant::now() < deadline => {
                 tracing::trace!(%err, "WHEP element not up yet; retrying");
                 tokio::time::sleep(UPSTREAM_RETRY).await;
             }
@@ -600,36 +600,39 @@ mod tests {
         );
     }
 
+    /// Stands in for the WHEP element: its port, and the one request it gets,
+    /// answered with `answer`.
+    async fn element(answer: String) -> (u16, tokio::task::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let asked = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = vec![0; 8192];
+            let read = stream.read(&mut request).await.unwrap();
+            stream.write_all(answer.as_bytes()).await.unwrap();
+            String::from_utf8(request[..read].to_vec()).unwrap()
+        });
+        (port, asked)
+    }
+
     #[tokio::test]
     async fn forwarded_location_carries_token() {
-        // A stand-in for the WHEP element: answers any POST with 201 + Location.
-        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let whep_port = upstream.local_addr().unwrap().port();
-        tokio::spawn(async move {
-            loop {
-                let (mut stream, _) = upstream.accept().await.unwrap();
-                tokio::spawn(async move {
-                    let mut buf = vec![0u8; 8192];
-                    let n = stream.read(&mut buf).await.unwrap();
-                    let seen = String::from_utf8_lossy(&buf[..n]).to_string();
-                    assert!(seen.starts_with("POST /whep/endpoint HTTP/1.1"), "{seen}");
-                    assert!(seen.contains("content-type: application/sdp"), "{seen}");
-                    assert!(seen.ends_with("v=0 offer"), "{seen}");
-                    let body = "v=0 answer";
-                    let reply = format!(
-                        "HTTP/1.1 201 Created\r\nContent-Type: application/sdp\r\nLocation: /whep/resource/abc\r\nContent-Length: {}\r\n\r\n{body}",
-                        body.len()
-                    );
-                    stream.write_all(reply.as_bytes()).await.unwrap();
-                });
-            }
-        });
+        let (whep_port, asked) = element(
+            "HTTP/1.1 201 Created\r\nContent-Type: application/sdp\r\n\
+             Location: /whep/resource/abc\r\nContent-Length: 10\r\n\r\nv=0 answer"
+                .into(),
+        )
+        .await;
         let door = door("1234", whep_port).await;
         let (status, headers, body) = request(
             door.local_addr(),
             &post("/whep?token=feedface", "application/sdp", "v=0 offer"),
         )
         .await;
+        let asked = asked.await.unwrap();
+        assert!(asked.starts_with("POST /whep/endpoint HTTP/1.1"), "{asked}");
+        assert!(asked.contains("content-type: application/sdp"), "{asked}");
+        assert!(asked.ends_with("v=0 offer"), "{asked}");
         assert_eq!(status, 201);
         assert!(
             headers.contains("location: /whep/resource/abc?token=feedface"),
@@ -642,6 +645,29 @@ mod tests {
         assert_eq!(body, "v=0 answer");
     }
 
+    /// Trickle ICE, and a browser that leaves.
+    #[tokio::test]
+    async fn resource_requests_reach_the_element() {
+        for (method, body) in [("PATCH", "a=candidate"), ("DELETE", "")] {
+            let (whep_port, asked) = element("HTTP/1.1 204 No Content\r\n\r\n".into()).await;
+            let door = door("1234", whep_port).await;
+            let sent = format!(
+                "{method} /whep/resource/abc?token=feedface HTTP/1.1\r\nHost: x\r\n\
+                 If-Match: \"tag\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let (status, ..) = request(door.local_addr(), &sent).await;
+            assert_eq!(status, 204, "{method}");
+            let asked = asked.await.unwrap();
+            assert!(
+                asked.starts_with(&format!("{method} /whep/resource/abc HTTP/1.1")),
+                "{asked}"
+            );
+            assert!(asked.contains("if-match: \"tag\""), "{asked}");
+            assert!(asked.ends_with(&format!("\r\n\r\n{body}")), "{asked}");
+        }
+    }
+
     #[tokio::test]
     async fn unusual_location_is_bad_gateway() {
         for location in [
@@ -652,17 +678,10 @@ mod tests {
             "whep/resource/abc",
             "/whep/resource/\u{e9}",
         ] {
-            let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let whep_port = upstream.local_addr().unwrap().port();
-            let answer = format!(
+            let (whep_port, _) = element(format!(
                 "HTTP/1.1 201 Created\r\nLocation: {location}\r\nContent-Length: 0\r\n\r\n"
-            );
-            tokio::spawn(async move {
-                let (mut stream, _) = upstream.accept().await.unwrap();
-                let mut buf = vec![0u8; 8192];
-                let _ = stream.read(&mut buf).await.unwrap();
-                stream.write_all(answer.as_bytes()).await.unwrap();
-            });
+            ))
+            .await;
             let door = door("1234", whep_port).await;
             let (status, headers, _) = request(
                 door.local_addr(),
@@ -740,10 +759,28 @@ mod tests {
         assert!(answer.is_empty(), "a client past the limit was served");
     }
 
+    /// Clients that hold a connection without finishing a request, before and
+    /// after its headers, would otherwise keep browsers out.
+    #[tokio::test(start_paused = true)]
+    async fn silent_clients_are_let_go() {
+        let door = door("1234", 1).await;
+        for sent in [
+            "GET / HTTP/1.1\r\n",
+            "POST /pin HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\n12",
+        ] {
+            let mut client = TcpStream::connect(door.local_addr()).await.unwrap();
+            client.write_all(sent.as_bytes()).await.unwrap();
+            let connected = tokio::time::Instant::now();
+            let _ = client.read_to_end(&mut Vec::new()).await;
+            let held = connected.elapsed().as_secs();
+            assert_eq!(held, REQUEST_READ_TIMEOUT.as_secs(), "{sent}");
+        }
+    }
+
     #[tokio::test]
     async fn whep_needs_the_token() {
         // Without the token the PIN hands out, the stream is not there at all.
-        let door = door("1234", free_port()).await;
+        let door = door("1234", 1).await;
         for raw in [
             post("/whep", "application/sdp", "v=0"),
             post("/whep?token=deadbeef", "application/sdp", "v=0"),
@@ -756,9 +793,12 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn absent_element_is_bad_gateway() {
-        let door = door("1234", free_port()).await;
+        // Bound and never listening: no other program can answer there.
+        let absent = tokio::net::TcpSocket::new_v4().unwrap();
+        absent.bind(([127, 0, 0, 1], 0).into()).unwrap();
+        let door = door("1234", absent.local_addr().unwrap().port()).await;
         let (status, _, _) = request(
             door.local_addr(),
             &post("/whep?token=feedface", "application/sdp", "v=0"),
@@ -767,13 +807,6 @@ mod tests {
         assert_eq!(status, 502);
     }
 
-    fn free_port() -> u16 {
-        std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port()
-    }
     const PEER: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 168, 1, 20));
 
     fn peer(last: u8) -> IpAddr {
@@ -824,6 +857,10 @@ mod tests {
         for attempt in 0..PIN_ATTEMPTS_ALL {
             let from = peer(100 + (attempt / (PIN_ATTEMPTS - 1)) as u8);
             record_pin_attempt(&mut guards, from, "0000", "1234", now);
+            // Someone who has the PIN gives the others no more attempts.
+            if attempt == PIN_ATTEMPTS {
+                record_pin_attempt(&mut guards, PEER, "1234", "1234", now);
+            }
         }
         assert_eq!(
             record_pin_attempt(&mut guards, PEER, "1234", "1234", now),
@@ -835,6 +872,9 @@ mod tests {
     fn remembered_guessers_are_bounded() {
         let now = Instant::now();
         let mut guards = PinGuards::default();
+        for _ in 0..PIN_ATTEMPTS {
+            record_pin_attempt(&mut guards, peer(66), "0000", "1234", now);
+        }
         for host in 0..2 * MAX_TRACKED_PEERS as u32 {
             let from = IpAddr::V4(std::net::Ipv4Addr::from_bits(0x0a00_0000 + host));
             // The shared lockout would refuse the attempt before it is counted.
@@ -842,6 +882,7 @@ mod tests {
             record_pin_attempt(&mut guards, from, "0000", "1234", now);
             assert!(guards.peers.len() <= MAX_TRACKED_PEERS);
         }
+        assert!(guards.locked(peer(66), now), "forgotten while locked out");
     }
 
     #[test]

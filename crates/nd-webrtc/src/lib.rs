@@ -280,6 +280,20 @@ impl Session {
         driver: GpuDriver,
         text: &PageText,
     ) -> Result<Self> {
+        let listener = net::bind_front_door(net::lan_ip().await?).await?;
+        Self::start_at(listener, video, audio, target, fps, driver, text).await
+    }
+
+    /// [`Self::start`] for receivers that come to `listener`.
+    async fn start_at(
+        listener: tokio::net::TcpListener,
+        video: &pipeline::VideoSource,
+        audio: Option<pipeline::AudioSource>,
+        target: VideoTarget,
+        fps: u32,
+        driver: GpuDriver,
+        text: &PageText,
+    ) -> Result<Self> {
         if !available() {
             return Err(NdError::Unsupported(
                 "WebRTC publishing needs GStreamer's webrtcbin, DTLS-SRTP and the RTP payloaders"
@@ -288,12 +302,9 @@ impl Session {
         }
         apply_encoder_policy(driver);
 
-        // Where the receivers come to, and what lets them in.
-        let ip = net::lan_ip().await?;
         let whep_port = net::free_loopback_port()?;
         let token = nd_core::secret::random_token()?;
         let pin = net::random_pin()?;
-        let listener = net::bind_front_door(ip).await?;
         let door = server::serve(
             listener,
             server::FrontDoorConfig {
@@ -468,6 +479,30 @@ mod tests {
         }
     }
 
+    /// Reached from elsewhere, the element would hand out the stream without
+    /// the PIN.
+    #[test]
+    fn element_listens_on_this_computer_only() {
+        let desc = description(
+            &pipeline::VideoSource::Test,
+            None,
+            VideoTarget::UpTo((640, 360)),
+            30,
+        );
+        gst::init().unwrap();
+        let built = gst::parse::launch(&desc).unwrap().downcast().unwrap();
+        configure_sink(&built, VideoTarget::UpTo((640, 360)), 30, 8123).unwrap();
+        let sink = built.by_name(SINK_NAME).unwrap();
+        let signaller = sink.property::<gst::glib::Object>("signaller");
+        assert_eq!(
+            signaller
+                .property::<String>("host-addr")
+                .trim_end_matches('/'),
+            "http://127.0.0.1:8123"
+        );
+        assert_eq!(sink.property::<Option<String>>("stun-server"), None);
+    }
+
     fn text() -> PageText {
         PageText {
             lang: "en".into(),
@@ -570,12 +605,8 @@ mod tests {
     /// through the front door with the PIN and gets decoded video.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn receiver_with_pin_gets_video() {
-        assert!(available());
-        if net::lan_ip().await.is_err() {
-            eprintln!("no network; skipping the end-to-end check");
-            return;
-        }
-        let session = Session::start(
+        let session = Session::start_at(
+            tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(),
             &pipeline::VideoSource::Test,
             None,
             VideoTarget::UpTo((3840, 2160)),
