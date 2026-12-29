@@ -1,5 +1,8 @@
 use super::*;
+use std::collections::HashMap;
 use std::time::Duration;
+
+use futures::StreamExt;
 use tokio::sync::{mpsc, watch};
 
 use nd_capture::Requester;
@@ -219,6 +222,71 @@ async fn other_programs_are_no_window() {
     .await
     .unwrap();
     drop(service);
+}
+
+/// A client that never hears of a change goes on showing the old value.
+#[tokio::test]
+async fn every_change_is_announced() {
+    type Change = fn(&mut engine::Snapshot);
+    let changes: [(&str, Change); 10] = [
+        ("Receivers", |snapshot| {
+            snapshot
+                .receivers
+                .push(Receiver::of(&nd_ndi::NdiPublisher::new("TV".into())));
+        }),
+        ("Session", |snapshot| snapshot.session.id = "tv".into()),
+        ("LinkProbe", |snapshot| snapshot.link_probe.push('!')),
+        ("Status", |snapshot| snapshot.status.count += 1),
+        ("Issues", |snapshot| {
+            snapshot.issues.push(Issue {
+                provider: "dlna".into(),
+                reason: "no network".into(),
+            });
+        }),
+        ("Media", |snapshot| snapshot.media.active = true),
+        ("PlayerSession", |snapshot| {
+            snapshot.media_owner = Some(engine::MediaOwner {
+                id: "session".into(),
+                sender: ":1.10".into(),
+                receiver: "tv".into(),
+            });
+        }),
+        ("PlayerSession", |snapshot| {
+            snapshot.media_volume = Some(0.5)
+        }),
+        ("PlayerSession", |snapshot| {
+            snapshot.media_muted = Some(true)
+        }),
+        ("VirtualAvailable", |snapshot| {
+            snapshot.virtual_available = !snapshot.virtual_available;
+        }),
+    ];
+    let (publisher, snapshots) = watch::channel(idle_snapshot());
+    let service = Service {
+        engine: engine::Handle {
+            commands: mpsc::channel(1).0,
+            snapshots,
+        },
+    };
+    let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+    let serving = zbus::connection::Builder::unix_stream(theirs)
+        .server(zbus::Guid::generate())
+        .p2p()
+        .serve_at(OBJECT_PATH, service);
+    let client = zbus::connection::Builder::unix_stream(ours).p2p();
+    let (serving, client) = tokio::try_join!(serving.build(), client.build()).unwrap();
+    let mut signals = zbus::MessageStream::from(&client);
+    emit_property_changes(&serving).await.unwrap();
+    for (property, change) in changes {
+        publisher.send_modify(change);
+        let signal = tokio::time::timeout(Duration::from_secs(5), signals.next())
+            .await
+            .unwrap_or_else(|_| panic!("{property} must be announced"));
+        let body = signal.unwrap().unwrap().body();
+        let (_, changed, _): (&str, HashMap<&str, zbus::Variant<'_>>, Vec<&str>) =
+            body.deserialize().unwrap();
+        assert_eq!(Vec::from_iter(changed.into_keys()), [property]);
+    }
 }
 
 /// The interface on this process's session bus, over an engine that lists a

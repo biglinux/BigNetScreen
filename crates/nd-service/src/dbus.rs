@@ -560,7 +560,6 @@ pub trait Service {
 /// The session bus is unreachable or another process keeps the name.
 pub async fn serve(engine: engine::Handle) -> zbus::Result<zbus::Connection> {
     let connection = zbus::connection::Builder::session()
-        .name(BUS_NAME)
         .serve_at(
             OBJECT_PATH,
             Service {
@@ -571,6 +570,8 @@ pub async fn serve(engine: engine::Handle) -> zbus::Result<zbus::Connection> {
         .await?;
     forward_disconnects(&connection, engine).await?;
     emit_property_changes(&connection).await?;
+    // Last: a client that finds the service hears of every change from then on.
+    connection.request_name(BUS_NAME).await?;
     Ok(connection)
 }
 
@@ -608,8 +609,8 @@ async fn emit_property_changes(connection: &zbus::Connection) -> zbus::Result<()
         .interface::<_, Service>(OBJECT_PATH)
         .await?;
     let mut snapshots = emitter.get().await.engine.subscribe();
+    let mut previous = snapshots.borrow_and_update().clone();
     tokio::spawn(async move {
-        let mut previous = snapshots.borrow().clone();
         while snapshots.changed().await.is_ok() {
             let current = snapshots.borrow().clone();
             let interface = emitter.get().await;
