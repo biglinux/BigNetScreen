@@ -544,9 +544,10 @@ mod tests {
         }
     }
 
+    /// Everything but the sender, which needs the vendor's runtime.
     #[test]
-    fn raw_branches_negotiate_the_requested_format() {
-        pipeline::init().unwrap();
+    fn picture_leaves_with_the_sound_beside_it() {
+        assert!(available());
         let description = description(
             &pipeline::VideoSource::Test,
             Some(pipeline::AudioSource::Silence),
@@ -554,17 +555,13 @@ mod tests {
             30,
         )
         .replace(
-            "ndisinkcombiner name=ndi-combine ! ndisink name=ndi-output sync=true",
-            "",
+            "ndisink name=ndi-output sync=true",
+            "fakesink name=out sync=false signal-handoffs=true",
         )
-        .replace("ndi-combine.video", "fakesink sync=false")
-        .replace("ndi-combine.audio", "fakesink sync=false")
-        .replace("is-live=true", "num-buffers=3");
-        let pipeline = gst::parse::launch(&description)
-            .unwrap()
-            .downcast::<gst::Pipeline>()
-            .unwrap();
-        let _guard = PipelineGuard::new(pipeline.clone());
+        .replace("is-live=true", "num-buffers=30");
+        let running = launch(&description);
+        let pipeline = running.pipeline();
+        let sent = count_buffers(pipeline, "out");
         pipeline.set_state(gst::State::Playing).unwrap();
         let message = pipeline
             .bus()
@@ -575,5 +572,13 @@ mod tests {
             )
             .expect("finite raw branches finish");
         assert_eq!(message.type_(), gst::MessageType::Eos, "{message:?}");
+        assert!(sent.load(Ordering::Relaxed) > 0);
+        let combiner = pipeline.by_name("ndi-combine").unwrap();
+        let sound = combiner.static_pad("audio").unwrap().current_caps();
+        let sound = sound.unwrap();
+        let sound = sound.structure(0).unwrap();
+        assert_eq!(sound.get::<&str>("format"), Ok("F32LE"));
+        assert_eq!(sound.get::<i32>("rate"), Ok(48_000));
+        assert_eq!(sound.get::<i32>("channels"), Ok(2));
     }
 }
