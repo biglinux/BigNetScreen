@@ -35,11 +35,8 @@ pub(super) fn parse_segment_target(target: &str, token: &str) -> Option<(usize, 
     Some((index.parse().ok()?, part))
 }
 
-/// Extracts the file's index from `/<token>/<index>`.
-///
-/// Returns `None` for anything else, including a correct token with junk after
-/// it. There is no filename in this path by design: the index is looked up in a
-/// list fixed when the session started.
+/// Extracts the file's index from `/<token>/<index>`. `None` for anything else,
+/// a correct token with more after the index included.
 pub(super) fn parse_target(target: &str, token: &str) -> Option<usize> {
     let path = target.split('?').next().unwrap_or(target);
     let rest = path.strip_prefix('/')?;
@@ -126,8 +123,8 @@ mod tests {
 
     #[test]
     fn only_indexes_are_served() {
-        // The point of indexing: there is no filename to escape from. Each of
-        // these is simply not a number, so it addresses nothing.
+        // The path holds an index and no file name, and none of these is a
+        // number.
         for attack in [
             "/abc123/../../etc/passwd",
             "/abc123/%2e%2e%2fetc%2fpasswd",

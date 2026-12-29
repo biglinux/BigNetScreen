@@ -1,7 +1,7 @@
 //! The Google Cast (CASTV2) control channel over TLS (port 8009).
 //!
 //! Every message is a protobuf `CastMessage` behind a 4-byte length
-//! (`wire`); `payload_utf8` carries JSON organised by namespace:
+//! (`wire`); `payload_utf8` carries JSON organized by namespace:
 //! `connection` (CONNECT/CLOSE), `heartbeat` (PING/PONG), `receiver`
 //! (LAUNCH/STOP/GET_STATUS) and `media` (LOAD/PLAY).
 //!
@@ -51,10 +51,9 @@ const PLATFORM_DEST: &str = "receiver-0";
 
 /// `CONNECT`, with the fields Chromium's own sender puts in it.
 ///
-/// A bare `{"type":"CONNECT"}` opens the virtual connection but does not say
-/// who is on the other end, and a receiver that never learned it had a local
-/// sender does not always release the session when that sender leaves: the
-/// device then refuses new connections until reset from its own settings.
+/// Without them a receiver does not know that its sender is a local one, and
+/// does not always release the session when that sender leaves: it then refuses
+/// new connections until reset from its own settings.
 ///
 /// `connType` 1 is `CONNECTION_TYPE_LOCAL`; `sdkType` 2 and the platform
 /// numbering (6 for Linux) are Chromium's, from
@@ -75,12 +74,10 @@ fn connect_payload() -> String {
     .to_string()
 }
 
-/// `CLOSE`, with the reason for a sender that left on purpose.
-///
-/// `reasonCode` 5 is Chromium's `kVirtualConnectionClosedByPeer`: "gracefully
-/// closed by the sender". Without it the receiver cannot tell a sender that
-/// left from one whose network died, and it keeps the connection open waiting
-/// for the sender that is never coming back.
+/// `CLOSE`, with the reason for a sender that left on purpose: `reasonCode` 5
+/// is Chromium's `kVirtualConnectionClosedByPeer`. Without it the receiver
+/// takes the sender for one whose network died and keeps the connection open
+/// for it.
 const CLOSE_PAYLOAD: &str = r#"{"type":"CLOSE","reasonCode":5}"#;
 const NS_CONNECTION: &str = "urn:x-cast:com.google.cast.tp.connection";
 const NS_HEARTBEAT: &str = "urn:x-cast:com.google.cast.tp.heartbeat";
@@ -98,10 +95,9 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long one frame, including waiting for the writer, may take.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 const STOP_TIMEOUT: Duration = Duration::from_secs(3);
-/// How long to allow the receiver to start an application.
-///
-/// Far more generous than an ordinary request: a freshly switched-on device
-/// takes longer than [`REQUEST_TIMEOUT`] to bring the Default Media Receiver up.
+/// How long the receiver may take to start an application. A device just
+/// switched on takes longer than [`REQUEST_TIMEOUT`] to bring the Default Media
+/// Receiver up.
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(45);
 /// Silence that ends the channel: several heartbeat intervals with not even a
 /// PING or PONG from the receiver.
@@ -571,7 +567,7 @@ async fn open_tls(ip: IpAddr, port: u16) -> Result<TlsStream<TcpStream>> {
         // refusal by something that is listening.
         .map_err(|_| {
             NdError::Network(format!(
-                "{ip}:{port} did not answer — the receiver may be asleep, or its \
+                "{ip}:{port} did not answer: the receiver may be asleep, or its \
                  casting service switched off"
             ))
         })?

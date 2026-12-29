@@ -17,7 +17,7 @@ async fn report<T: std::fmt::Debug>(name: &str, action: impl Future<Output = nd_
     let at = std::time::Instant::now();
     match action.await {
         Ok(answer) => println!("{name}: {answer:?} in {:?}", at.elapsed()),
-        Err(err) => println!("{name}: FAILED — {err}"),
+        Err(err) => println!("{name}: FAILED: {err}"),
     }
 }
 

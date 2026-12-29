@@ -146,7 +146,7 @@ async fn main() -> nd_core::Result<()> {
     eprintln!("\n{frames} frames captured in {secs}s (asked for {fps} fps)");
     if frames == 0 {
         eprintln!(
-            "the monitor was created but produced nothing — this is the silent failure \
+            "the monitor was created but produced nothing: this is the silent failure \
              the example exists to catch"
         );
     } else {

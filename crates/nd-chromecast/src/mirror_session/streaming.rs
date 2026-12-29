@@ -56,11 +56,9 @@ impl Drop for StreamWorkers {
     }
 }
 
-/// The UDP socket every track of the session sends from.
-///
-/// The receiver ties the session to the address of the first packet it gets;
-/// a socket per track would make audio arrive from another port, and the
-/// receiver would take it for another session.
+/// The UDP socket every track of the session sends from. The receiver ties the
+/// session to the address of the first packet it gets, and would take another
+/// port for another session.
 fn session_socket(target: SocketAddr) -> Result<UdpSocket> {
     let net = |e: std::io::Error| NdError::Network(e.to_string());
     let bind = if target.is_ipv4() {

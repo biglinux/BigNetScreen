@@ -17,13 +17,11 @@ pub(super) const LAG_PROBE_INTERVAL: Duration = Duration::from_secs(2);
 /// its own, so the count follows its messages and needs a bound.
 const MAX_LAG_SAMPLES: usize = 512;
 
-/// The initial delay target, in seconds.
-///
-/// It starts from a safe value and tightens from there. Starting aggressive
-/// and loosening on stalls is worse: every stall throws the delay back past
-/// the receiver's own buffer and stutters the picture.
+/// The initial delay target, in seconds. It is a safe one that tightens from
+/// there, because every stall throws the delay back past the receiver's own
+/// buffer and stutters the picture.
 const LAG_TARGET_START: f64 = 0.9;
-/// The target's ceiling: above it there is nothing left worth doing.
+/// The target's ceiling.
 const LAG_TARGET_MAX: f64 = 2.5;
 /// The floor: below it the buffer cannot absorb even normal network variation.
 const LAG_TARGET_MIN: f64 = 0.35;
@@ -31,38 +29,29 @@ const LAG_TARGET_MIN: f64 = 0.35;
 const LAG_TARGET_STEP: f64 = 0.25;
 /// How much the target tightens after a stable stretch.
 const LAG_TIGHTEN_STEP: f64 = 0.1;
-/// Consecutive stall-free samples before tightening further.
-///
-/// At ~2 s per sample, that is ~20 s of stability before each tightening:
-/// enough time for a network variation to show up.
+/// Consecutive stall-free samples before tightening further: about 20 s, enough
+/// for a network variation to show up.
 const LAG_TIGHTEN_AFTER: u32 = 10;
-/// The safety margin above a target that demonstrably stalled.
-///
-/// Generous on purpose: scraping the same point again only produces more
-/// stalls, and every stall is a visible stutter.
+/// The safety margin above a target that stalled: the same point again would
+/// only stall again.
 const LAG_STALL_MARGIN: f64 = 0.4;
-/// How many stalls are tolerated before the target is frozen.
-///
-/// After that, this device's floor with this content and this network is
-/// known well enough; pushing further only costs smoothness, and stutter
-/// grates more than delay.
+/// How many stalls are tolerated before the target is frozen. By then the floor
+/// of this device, content and network is known.
 const MAX_STALL_PROBES: u32 = 2;
-/// Hysteresis: how far above the target the delay must be before draining
-/// starts.
+/// How far above the target the delay must be before draining starts.
 const LAG_TARGET_MARGIN: f64 = 0.15;
 /// The playback rate while draining; faster than this, the speed-up shows.
 const DRAIN_RATE: f64 = 1.2;
 
 /// Keeps the receiver as close to real time as it can go without stalling.
 ///
-/// The Default Media Receiver is a file player: it
-/// pre-buffers a few seconds before starting and, since it receives at the
-/// same rate it plays, keeps that slack forever. Playing back slightly faster
-/// consumes the slack and brings the picture closer to real time.
+/// The Default Media Receiver plays files: it pre-buffers a few seconds before
+/// starting and, since it receives at the rate it plays, keeps them for good.
+/// Playing slightly faster consumes them.
 ///
 /// Draining too hard empties the buffer, the receiver stalls to refill and the
 /// whole delay comes back. Where that happens depends on the device and the
-/// network, so the target starts low and rises with each stall.
+/// network, so the target rises with each stall.
 struct DrainController {
     target: f64,
     rate: f64,
@@ -89,9 +78,7 @@ impl DrainController {
         Self {
             target: get("BIGNETSCREEN_CC_LAG_TARGET", LAG_TARGET_START),
             rate: get("BIGNETSCREEN_CC_DRAIN_RATE", DRAIN_RATE),
-            // The film profile answers "quick response or smooth playback"
-            // for every protocol; on this path smooth means leaving the
-            // receiver's own buffer alone.
+            // In the film profile the receiver keeps its own buffer.
             enabled: std::env::var("BIGNETSCREEN_CC_NO_DRAIN").is_err()
                 && !nd_core::latency::is_film(),
             stable: 0,
@@ -108,16 +95,12 @@ impl DrainController {
         }
         self.stable = 0;
         self.stalls += 1;
-        // This target demonstrably does not hold. The floor gets a wide
-        // margin: scraping the same point again would only cause more
-        // stutter.
+        // A target close to one that stalled would stall too.
         self.floor = (self.target + LAG_STALL_MARGIN).min(LAG_TARGET_MAX);
         self.target = (self.target + LAG_TARGET_STEP).min(LAG_TARGET_MAX);
 
-        // Stalling even after freezing means not even the final target holds
-        // on this device with this content. Pushing on would only produce more
-        // stutter: better to give up draining and leave the receiver with its
-        // natural buffer, which is smooth.
+        // Not even the frozen target holds on this device with this content, so
+        // the receiver keeps its natural buffer, which is smooth.
         if self.frozen {
             self.enabled = false;
             tracing::info!(
@@ -128,14 +111,12 @@ impl DrainController {
         }
 
         if self.stalls >= MAX_STALL_PROBES {
-            // Enough is known about this device/content/network. Probing on
-            // would trade smoothness for tenths of a second, and stutter
-            // grates far more than delay.
+            // Probing on would trade smoothness for tenths of a second.
             self.frozen = true;
             tracing::info!(
                 final_target_s = format!("{:.2}", self.target),
                 stalls = self.stalls,
-                "delay target frozen: prioritising smoothness"
+                "delay target frozen: prioritizing smoothness"
             );
         } else {
             tracing::info!(
@@ -145,11 +126,7 @@ impl DrainController {
         }
     }
 
-    /// A stall-free sample: after enough stability, it tightens.
-    ///
-    /// This is how the target converges downwards without stuttering the
-    /// picture: instead of finding the floor by falling into it, it comes
-    /// close from above and stops.
+    /// A stall-free sample: after enough of them the target tightens.
     fn on_stable(&mut self) {
         if !self.enabled {
             return;
@@ -303,21 +280,17 @@ impl BufferDrain {
     }
 }
 
-/// Measures the receiver's real delay from its `MEDIA_STATUS` messages.
-///
-/// The receiver reports `currentTime`: the position it is playing at within
-/// the stream. Since the stream starts the moment it opens the connection,
-/// `elapsed − currentTime` is how far behind the receiver is: the depth of its
-/// buffer.
+/// Measures the receiver's delay from its `MEDIA_STATUS` messages: the stream
+/// starts when the receiver opens the connection, so `elapsed − currentTime`,
+/// its position in the stream, is the depth of its buffer.
 struct LagMeter {
-    /// The instant the receiver opened the connection: the stream's zero from
-    /// its point of view. It only exists once that has happened.
+    /// The instant the receiver opened the connection, once it has.
     started: Option<std::time::Instant>,
     /// The most recent [`MAX_LAG_SAMPLES`] delays, oldest first.
     samples: std::collections::VecDeque<f64>,
     /// The last sample (instant, position), for detecting stalls.
     previous: Option<(std::time::Instant, f64)>,
-    /// Did the last observation indicate the receiver stopped advancing?
+    /// Whether the receiver had stopped advancing at the last observation.
     stalled: bool,
 }
 

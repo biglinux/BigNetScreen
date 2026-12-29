@@ -1,24 +1,22 @@
 //! A Cast mirroring session: negotiate, encode and stream.
 //!
-//! Capture feeds a pipeline ending in an appsink with no container; each
-//! H.264 or Opus frame is encrypted with AES-CTR-128, packetised into Cast RTP
-//! and sent over UDP to the receiver.
+//! Capture feeds a pipeline ending in an appsink with no container; each H.264
+//! or Opus frame is encrypted with AES-CTR-128, packetized into Cast RTP and
+//! sent over UDP to the receiver. The delay is the negotiated `targetDelay`,
+//! the receiver's jitter buffer.
 //!
-//! No muxer, no HTTP and no media player on the other end: the delay is the
-//! negotiated `targetDelay` (the receiver's jitter buffer) rather than the
-//! Default Media Receiver's seconds of pre-buffering ([`crate::session`]).
+//! UDP corrects no errors: the receiver declares what it lost and waits for it.
+//! Without the resend one lost datagram freezes the picture while the
+//! receiver's reports still look healthy.
 //!
-//! Retransmission is not optional. The transport is UDP with no error
-//! correction; the receiver declares what it lost and waits for the resend,
-//! and without it one lost datagram freezes the picture while the receiver
-//! keeps sending healthy-looking feedback.
-//!
-//! `streaming` starts the threads of the negotiated tracks and waits for their
-//! end. `sender` puts one track on the wire and `repairs` resends what it lost,
-//! `worker` drives both on the track's own thread, `feedback` routes what the
-//! receiver sends back, and `pacing` bounds the bursts every send goes
-//! through. `timestamps` and `flow_watch` are the track's RTP clock and its
-//! diagnostics.
+//! - `streaming` starts the threads of the negotiated tracks and waits for
+//!   their end.
+//! - `worker` drives one track on its own thread.
+//! - `sender` puts it on the wire, and `repairs` resends what was lost.
+//! - `feedback` routes what the receiver sends back.
+//! - `pacing` bounds the bursts every send goes through.
+//! - `timestamps` and `flow_watch` are the track's RTP clock and its
+//!   diagnostics.
 
 mod feedback;
 mod flow_watch;
@@ -48,13 +46,9 @@ use crate::mirror::{self, MIRRORING_APP_ID, MirrorConfig, Negotiated};
 use crate::session::{pipeline_end, prepare_file, show_link};
 use streaming::{StreamWorkers, accepted_tracks, stream};
 
-/// Does the receiver lack mirroring support, so that the HTTP path is worth
-/// a try?
-///
-/// Only that case justifies falling back to the Default Media Receiver:
-/// restarting over HTTP after the stream broke midway trades one failure for
-/// another at many times the delay. The error type carries the distinction;
-/// message text does not.
+/// Whether the receiver lacks mirroring support, the one case where the HTTP
+/// path is worth a try: started after the stream broke midway, it would only
+/// add seconds of delay.
 pub fn is_unsupported(err: &NdError) -> bool {
     matches!(err, NdError::Unsupported(_))
 }
@@ -543,8 +537,8 @@ mod tests {
 
     #[test]
     fn http_fallback_on_negotiation_failure_only() {
-        // The HTTP path costs seconds of delay: it is only worth taking when
-        // the device genuinely has no mirroring support.
+        // The HTTP path costs seconds of delay, so it is taken only when the
+        // device has no mirroring support.
         assert!(is_unsupported(&NdError::Unsupported(
             "the receiver refused to start app 0F5096E8: NOT_FOUND".into()
         )));

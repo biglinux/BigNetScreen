@@ -1,9 +1,9 @@
 //! Cast Streaming: the OFFER/ANSWER negotiation of the Chromecast mirroring
 //! path. [`crate::mirror_session`] streams what is negotiated here.
 //!
-//! Unlike the Default Media Receiver (`CC1AD845` + HTTP), which is a file
-//! player and pre-buffers for seconds, here we talk to the mirroring app built
-//! into the device:
+//! The other end is the mirroring app built into the device, with no container,
+//! no HTTP server and no media player, so nothing pre-buffers for seconds as the
+//! Default Media Receiver does:
 //!
 //! ```text
 //!   LAUNCH 0F5096E8 ("Chrome Mirroring")
@@ -15,12 +15,8 @@
 //!   RTP/UDP with an AES-CTR-128 encrypted payload
 //! ```
 //!
-//! There is no container, no HTTP server and no media player on the other end,
-//! and therefore none of the pre-buffering that costs seconds.
-//!
-//! The protocol is not proprietary: it is implemented in the
-//! [Open Screen Library](https://chromium.googlesource.com/openscreen/+/HEAD/cast/streaming/),
-//! Google's own open source, which is the reference used here.
+//! Reference: Google's
+//! [Open Screen Library](https://chromium.googlesource.com/openscreen/+/HEAD/cast/streaming/).
 
 use std::net::IpAddr;
 #[cfg(test)]
@@ -61,22 +57,18 @@ const OPUS_CHANNELS: u32 = 2;
 /// How long to wait for the receiver's ANSWER.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// The playout delay requested from the receiver, in milliseconds.
-///
-/// This is the jitter buffer on the other end: the floor of end-to-end
-/// latency on this path. Chrome uses ~150 ms for screen mirroring; below that
-/// the receiver starts stuttering on any network variation. Adjustable because
-/// the sweet spot depends on the network.
+/// The playout delay requested from the receiver, in milliseconds: the jitter
+/// buffer on the other end, and so the floor of the delay on this path. Chrome
+/// asks for about 150 ms for screen mirroring; below that the receiver stutters
+/// on any network variation.
 pub const DEFAULT_TARGET_DELAY_MS: u32 = 150;
 
 /// Pins the playout delay for a measurement.
 const TARGET_DELAY_VARIABLE: &str = "BIGNETSCREEN_CAST_TARGET_DELAY_MS";
 
-/// The playout delay to request, given the latency profile.
-///
-/// This is the Cast equivalent of the Miracast jitter buffer: the receiver
-/// holds frames for this long before showing them, which is what smooths out
-/// uneven arrival and delays the pointer by the same amount.
+/// The playout delay to request, given the latency profile. The receiver holds
+/// frames for this long, which smooths out uneven arrival and delays the
+/// pointer by the same amount.
 pub fn target_delay_ms() -> u32 {
     pinned_delay_ms(std::env::var(TARGET_DELAY_VARIABLE).ok().as_deref())
         .unwrap_or_else(|| nd_core::latency::cast_playout_delay_ms(DEFAULT_TARGET_DELAY_MS))
@@ -199,12 +191,9 @@ pub struct Offer {
     pub target_delay_ms: u32,
 }
 
-/// The bitrate to ask the encoder for.
-///
-/// What the mode needs, held to what the sender can actually push. The two are
-/// decided independently (the table by resolution and frame rate, the pacer by
-/// what a Wi-Fi queue tolerates), and above 1440p60 the table asks for more
-/// than the pacer delivers. See [`crate::mirror_session::MAX_VIDEO_BITRATE_KBPS`].
+/// The bitrate to ask the encoder for: what the mode's table entry says, up to
+/// what the pacer can send, which is less above 1440p60. See
+/// [`crate::mirror_session::MAX_VIDEO_BITRATE_KBPS`].
 pub(crate) fn cast_bitrate_kbps(cfg: &nd_core::pipeline::StreamConfig) -> u32 {
     let ceiling = crate::mirror_session::MAX_VIDEO_BITRATE_KBPS;
     // `BIGNETSCREEN_CAST_BITRATE_KBPS` answers one question the table cannot:
@@ -301,7 +290,7 @@ impl Negotiated {
 
 /// Builds the offer's JSON.
 ///
-/// The field names follow what Open Screen serialises; the receiver is picky
+/// The field names follow what Open Screen serializes; the receiver is picky
 /// and silently ignores a malformed offer.
 pub(crate) fn build_offer(cfg: &MirrorConfig, seq_num: i64) -> Result<(Value, Offer)> {
     // Match Open Screen's priority ranges without reusing constants between
@@ -396,6 +385,12 @@ fn offer_audio(cfg: &MirrorConfig, ssrc: u32) -> Result<(Value, OfferedStream)> 
 
 /// Runs the full negotiation against an already connected receiver. Each one
 /// with the same `app` takes a `seq_num` of its own.
+///
+/// # Errors
+///
+/// [`NdError::Unsupported`] when the receiver does not answer in time, refuses
+/// the offer or takes none of its picture, and [`NdError::Protocol`] when the
+/// channel closes or the answer does not match the offer.
 ///
 /// # Errors
 ///

@@ -101,8 +101,8 @@ impl<'a> MediaEntry<'a> {
 }
 
 impl CastChannel {
-    /// Tells the receiver app to load a media URL (our HTTP stream). `None`
-    /// when another sender's LOAD took its place.
+    /// Tells the receiver app to load the URL of the live stream. `None` when
+    /// another sender's LOAD took its place.
     ///
     /// # Errors
     ///
@@ -144,15 +144,12 @@ impl CastChannel {
 
     /// Tells the receiver app to play a file from this computer.
     ///
-    /// [`Self::load_media`] describes the live stream instead. Two
-    /// differences decide whether the file plays properly:
+    /// It differs from the live stream of [`Self::load_media`] in two fields:
     ///
-    /// - `streamType: BUFFERED`. A file has a beginning and an end, so the
-    ///   receiver may buffer ahead and offer a position bar. Declared `LIVE`,
-    ///   as mirroring is, the receiver refuses to seek and shows no duration;
-    /// - metadata. Without it the receiver shows a bare URL (the token and
-    ///   an index). `metadataType` 0 is the
-    ///   generic one, understood by every receiver.
+    /// - `streamType: BUFFERED`: declared `LIVE`, the receiver refuses to seek
+    ///   and shows no duration;
+    /// - the metadata, without which the receiver shows the URL. `metadataType`
+    ///   0 is the generic one, understood by every receiver.
     ///
     /// `subtitles` names the text track sent beside the file, shown at once:
     /// where the receiver fetches it and how it looks.

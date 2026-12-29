@@ -170,10 +170,10 @@ impl Provider for MdnsProvider {
     }
 }
 
-/// Picks, among the announced addresses, one that can actually be connected to.
+/// The announced address to connect to.
 ///
-/// IPv4 first, since most receivers announce nothing else, then routable
-/// IPv6, so a receiver on an IPv6-only network still appears.
+/// IPv4 first, since most receivers announce nothing else, then routable IPv6,
+/// so a receiver on an IPv6-only network still appears.
 ///
 /// The lowest of a family, so a receiver keeps its address between
 /// announcements. Never a link-local one: `IpAddr` has no interface index.
@@ -213,7 +213,7 @@ fn receiver(service: &ResolvedService, kind: SinkKind) -> Option<(SinkInfo, Sock
 
     // The friendly name from the `fn` TXT record (Chromecast); failing
     // that, the instance part of the fullname (AirPlay and Miracast).
-    // Sanitised: it comes off the network and ends up in UI labels and,
+    // Sanitized: it comes off the network and ends up in UI labels and,
     // further along, in other processes' arguments.
     let raw_name = service
         .get_property_val_str("fn")

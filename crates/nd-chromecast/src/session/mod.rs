@@ -2,20 +2,17 @@
 //! MPEG-TS stream. The sink in `lib.rs` takes it when the receiver has no
 //! mirroring app ([`crate::mirror_session`] is the low-latency path).
 //!
-//! Capture feeds the nd-core pipeline into a `multisocketsink`. The Cast
-//! channel ([`crate::cast`]) sends LAUNCH and then LOAD with the URL; the
-//! receiver opens the GET, and `nd_core::stream_server` hands that socket to
-//! the sink.
-//!
-//! The order is load-bearing:
+//! Capture feeds the nd-core pipeline into a `multisocketsink`. A session
+//! starts in this order:
 //!
 //! 1. the HTTP server listens, because the `LOAD` URL has to answer;
 //! 2. the pipeline is built and in `Ready`, as `build_pipeline` returns it:
 //!    `multisocketsink` refuses `add` in `Null` with only a `WARNING`, and the
 //!    receiver then gets zero bytes;
-//! 3. `LAUNCH` of the Default Media Receiver and `LOAD` of the URL;
-//! 4. the receiver opens the `GET`, the socket goes to the sink, and only then
-//!    does the pipeline go to `Playing`.
+//! 3. the Cast channel ([`crate::cast`]) sends `LAUNCH` of the Default Media
+//!    Receiver and `LOAD` of the URL;
+//! 4. the receiver opens the `GET`, `nd_core::stream_server` hands the socket
+//!    to the sink, and only then does the pipeline go to `Playing`.
 //!
 //! The receiver buffers seconds of a stream it treats as a file; `drain`
 //! plays it slightly fast to bring the picture back toward real time.
@@ -65,10 +62,8 @@ impl SessionHandle {
 }
 
 /// Runs a cast session from a screen capture or a file played in its place.
-///
-/// `status` receives the transitions for the UI to follow. The `CaptureSource`
-/// is kept alive to the end: the PipeWire descriptor is used by the pipeline
-/// for the whole session.
+/// `status` receives its transitions. `source` lives to the end: the pipeline
+/// uses its PipeWire descriptor for the whole session.
 ///
 /// # Errors
 ///
@@ -86,11 +81,9 @@ pub async fn run(
     result
 }
 
-/// Runs a session from an arbitrary video source.
-///
-/// Kept apart from [`run`] so a test pattern can be streamed during field
-/// testing without opening the screen capture dialog. `media` is the file
-/// `video` plays: its sound goes out, and its control takes the pipeline.
+/// Runs a session from any video source, a test pattern included. `media` is
+/// the file `video` plays: its sound goes out, and its control takes the
+/// pipeline.
 ///
 /// # Errors
 ///
@@ -259,11 +252,9 @@ impl TsPipeline {
     }
 }
 
-/// LOADs the stream URL and serves the receiver until the session ends.
-///
-/// The pipeline goes to `Playing` only when the receiver opens the `GET`:
-/// started earlier, the encoder runs into the void and burns the first key
-/// frame.
+/// LOADs the stream URL and serves the receiver until the session ends. The
+/// pipeline plays only once the receiver opens the `GET`, or the first key
+/// frame would go to nobody.
 async fn serve_receiver(
     connected: &ConnectedApp,
     server: &StreamServer,
@@ -525,14 +516,12 @@ fn receiver_event(
     media_error(&event).map(|err| Err(NdError::Protocol(err)))
 }
 
-/// Turns a receiver message into an error when it signals the media was
-/// refused.
+/// The error in a receiver message that says the media was refused.
 ///
-/// The Default Media Receiver does not close the connection when it cannot
-/// play something: it answers `LOAD_FAILED`, or reports the stream it dropped
+/// The Default Media Receiver keeps the connection open when it cannot play
+/// something: it answers `LOAD_FAILED`, or reports the stream it dropped
 /// ([`LoadedStream::dropped`]). An `INVALID_REQUEST` here is a late answer to
-/// another command: the LOAD waits for its own. Without interpreting that, the
-/// app would say "streaming" to a TV sitting on its home screen.
+/// another command: the LOAD waits for its own.
 fn media_error(event: &CastEvent) -> Option<String> {
     let kind = message_type(&event.payload)?;
     match kind {
@@ -545,7 +534,7 @@ fn media_error(event: &CastEvent) -> Option<String> {
                 .unwrap_or_else(|| "no detail".into());
             tracing::error!(%kind, %detail, "the receiver refused the media");
             Some(format!(
-                "the receiver refused the media ({kind}: {detail}) — the container or \
+                "the receiver refused the media ({kind}: {detail}): the container or \
                  the codec is not accepted by this device"
             ))
         }

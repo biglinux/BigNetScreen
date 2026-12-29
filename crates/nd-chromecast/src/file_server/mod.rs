@@ -4,8 +4,8 @@
 //! itself ([`crate::media`] hands it over). Unlike the live stream of
 //! `nd_core::stream_server`, a file:
 //!
-//! - must support `Range`: receivers seek by byte range, and some firmware
-//!   opens the file with a range request before playing at all;
+//! - supports `Range`: receivers seek by byte range, and some firmware opens
+//!   the file with a range request before it plays;
 //! - is finite: the response carries a `Content-Length` and ends;
 //! - is served more than once: the receiver reconnects when it seeks, so the
 //!   server stays up for the whole session.
@@ -13,10 +13,9 @@
 //! A receiver may stop reading a file for as long as a pause lasts, so an
 //! idle file connection is only closed to make room for another.
 //!
-//! Anything reachable here is the person's own files. The path carries a
-//! random token, only the receiver's IP is answered, and the URL names an
-//! index into the list the session was started with, never a path: there is
-//! no filename to normalise, so directory traversal cannot be expressed.
+//! The files are the person's own. The path carries a random token, only the
+//! receiver's IP is answered, and the URL names an index into the list the
+//! session was started with, never a path.
 
 mod media_file;
 mod request;
