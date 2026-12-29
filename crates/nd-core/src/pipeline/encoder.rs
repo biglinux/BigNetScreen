@@ -439,44 +439,49 @@ mod tests {
         );
     }
 
-    #[test]
-    fn openh264_bitrate_is_bits_per_second() {
-        // `openh264enc` measures bitrate in bit/s; fed kbit/s, the software
-        // fallback sends 10 kbit/s of unrecognizable picture.
+    /// The settings of `encoder`'s line, those of V4L2 one by one too.
+    fn settings_of(encoder: H264Encoder) -> Vec<String> {
         let cfg = StreamConfig {
-            encoder: H264Encoder::OpenH264,
+            encoder,
             ..Default::default()
         };
-        let desc = cfg.encoder.encoder_description(&cfg);
-        assert!(desc.contains("bitrate=10000000"), "{desc}");
+        encoder
+            .encoder_description(&cfg)
+            .split([' ', ','])
+            .map(str::to_string)
+            .collect()
     }
 
+    /// The bitrate's unit is each element's own: a wrong one sends a thousandth
+    /// of the picture, or a thousand times what the network takes.
     #[test]
-    fn kbps_encoders_keep_kilobits() {
-        for enc in [
-            H264Encoder::X264,
-            H264Encoder::VaH264,
-            H264Encoder::VaapiH264,
-            H264Encoder::NvH264,
+    fn every_encoder_is_told_ten_megabits() {
+        for (encoder, bitrate) in [
+            (H264Encoder::X264, "bitrate=10000"),
+            (H264Encoder::VaH264, "bitrate=10000"),
+            (H264Encoder::VaapiH264, "bitrate=10000"),
+            (H264Encoder::NvH264, "bitrate=10000"),
+            (H264Encoder::V4l2H264, "video_bitrate=10000000"),
+            (H264Encoder::OpenH264, "bitrate=10000000"),
         ] {
-            let cfg = StreamConfig {
-                encoder: enc,
-                ..Default::default()
-            };
-            let desc = cfg.encoder.encoder_description(&cfg);
-            assert!(desc.contains("bitrate=10000"), "{enc:?}: {desc}");
+            let settings = settings_of(encoder);
+            assert!(settings.iter().any(|set| set == bitrate), "{settings:?}");
         }
     }
 
     #[test]
-    fn hardware_encoders_disable_b_frames() {
-        let cfg = StreamConfig {
-            encoder: H264Encoder::VaH264,
-            ..Default::default()
-        };
-        let desc = cfg.encoder.encoder_description(&cfg);
-        assert!(desc.contains("b-frames=0"), "{desc}");
-        assert!(desc.contains("rate-control=cbr"), "{desc}");
+    fn constant_rate_and_no_b_frames() {
+        for (encoder, rate, b_frames) in [
+            (H264Encoder::X264, "pass=cbr", "bframes=0"),
+            (H264Encoder::VaH264, "rate-control=cbr", "b-frames=0"),
+            (H264Encoder::VaapiH264, "rate-control=cbr", "max-bframes=0"),
+            (H264Encoder::NvH264, "rc-mode=cbr", "bframes=0"),
+        ] {
+            let settings = settings_of(encoder);
+            for wanted in [rate, b_frames] {
+                assert!(settings.iter().any(|set| set == wanted), "{settings:?}");
+            }
+        }
     }
 
     #[test]

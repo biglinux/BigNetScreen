@@ -323,7 +323,7 @@ mod tests {
     fn cut_beside_the_last_keeps_nothing() {
         crate::pipeline::init().unwrap();
         let path = std::env::temp_dir().join(format!("nd-sound-pass-{}.mkv", std::process::id()));
-        crate::test_media::write(&format!(
+        crate::test_support::write(&format!(
             "audiotestsrc num-buffers=10 ! avenc_ac3 ! ac3parse ! matroskamux \
              ! filesink location=\"{}\"",
             path.display()

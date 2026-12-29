@@ -327,7 +327,7 @@ mod tests {
             (&film, "mp4mux", h264("I420"), "avenc_aac ! aacparse"),
             (&deep, "mp4mux", h264("I420_10LE"), "avenc_aac ! aacparse"),
         ] {
-            crate::test_media::write(&format!(
+            crate::test_support::write(&format!(
                 "{mux} name=mux ! filesink location=\"{}\" videotestsrc num-buffers=10 ! video/x-raw,width=64,height=48,framerate=10/1 ! {video} ! mux. audiotestsrc num-buffers=10 ! {audio} ! mux.",
                 path.display()
             ));

@@ -1373,6 +1373,7 @@ dependencies = [
  "gio",
  "gstreamer",
  "gstreamer-pbutils",
+ "nd-core",
  "thiserror",
  "tokio",
  "tracing",

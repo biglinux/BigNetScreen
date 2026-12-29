@@ -535,6 +535,7 @@ mod tests {
     #[test]
     fn progress_clears_stale_message() {
         let status = SinkStatus::new();
+        status.fail("it failed");
         status.set(SinkState::Connecting);
         assert!(status.state().is_busy());
         assert!(status.message().is_none());
@@ -552,9 +553,18 @@ mod tests {
     }
 
     #[test]
-    fn only_airplay_is_uncastable() {
-        assert!(!SinkKind::AirPlay.is_castable());
-        assert!(SinkKind::Chromecast.is_castable());
-        assert!(SinkKind::WfdP2p.is_castable());
+    fn airplay_is_only_listed() {
+        for (kind, castable) in [
+            (SinkKind::Ndi, true),
+            (SinkKind::WebRtc, true),
+            (SinkKind::Chromecast, true),
+            (SinkKind::Dlna, true),
+            (SinkKind::WfdP2p, true),
+            (SinkKind::WfdMice, true),
+            (SinkKind::AirPlay, false),
+            (SinkKind::Dummy, false),
+        ] {
+            assert_eq!(kind.is_castable(), castable, "{kind:?}");
+        }
     }
 }

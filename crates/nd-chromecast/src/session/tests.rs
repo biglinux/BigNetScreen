@@ -8,7 +8,7 @@ pub(crate) fn test_film(test: &str, seconds: u32, sound_seconds: u32) -> std::pa
     let folder = crate::identity::test_store(test);
     std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join("film.mkv");
-    nd_core::test_media::film(&path, seconds, sound_seconds);
+    nd_core::test_support::film(&path, seconds, sound_seconds);
     path
 }
 
@@ -305,7 +305,7 @@ async fn stop_ends_a_connection_attempt() {
     };
     let video = pipeline::VideoSource::Test;
     let status = SinkStatus::new();
-    nd_core::test_media::use_plain_settings();
+    nd_core::test_support::use_plain_settings();
     for mirroring in [true, false] {
         let (cancel, cancelled) = watch::channel(false);
         let session = async {

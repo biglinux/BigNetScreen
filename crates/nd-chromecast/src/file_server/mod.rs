@@ -751,7 +751,7 @@ pub(crate) mod tests {
         let folder = crate::identity::test_store("segments");
         std::fs::create_dir_all(&folder).unwrap();
         let film = folder.join("film.mkv");
-        nd_core::test_media::write(&format!(
+        nd_core::test_support::write(&format!(
             "videotestsrc num-buffers=150 \
              ! video/x-raw,width=160,height=120,framerate=25/1,format=I420 \
              ! x264enc key-int-max=50 ! h264parse ! matroskamux ! filesink location=\"{}\"",

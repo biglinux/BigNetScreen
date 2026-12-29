@@ -383,7 +383,7 @@ fn seeking_clamps_and_rejects_invalid_positions() {
 
 fn film(name: &str, seconds: u32) -> (PathBuf, VideoSource) {
     let path = std::env::temp_dir().join(format!("bns-{name}-{}.mkv", std::process::id()));
-    crate::test_media::film(&path, seconds, seconds);
+    crate::test_support::film(&path, seconds, seconds);
     let source = video_of(&path);
     (path, source)
 }

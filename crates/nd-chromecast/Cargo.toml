@@ -36,7 +36,7 @@ tokio = { workspace = true, features = ["signal", "test-util"] }
 # Signs the local test receiver's identity answers; already in the tree via rustls.
 ring = "0.17"
 nd-capture.workspace = true
-nd-core = { workspace = true, features = ["test-media"] }
+nd-core = { workspace = true, features = ["test-support"] }
 tracing-subscriber.workspace = true
 
 [lints]

@@ -38,6 +38,7 @@ gtk = { package = "gtk4", version = "0.11", features = ["v4_22"] }
 
 [dev-dependencies]
 async-trait.workspace = true
+nd-core = { workspace = true, features = ["test-support"] }
 
 # The Rust library name is gettextrs; used by i18n.rs.
 [package.metadata.cargo-machete]

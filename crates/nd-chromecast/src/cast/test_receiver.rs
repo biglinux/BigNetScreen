@@ -260,7 +260,7 @@ impl TestReceiver {
         identity: &'static str,
         media: impl FnMut(&Value) -> Option<Value> + Send + 'static,
     ) -> Self {
-        nd_core::test_media::use_plain_settings();
+        nd_core::test_support::use_plain_settings();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let heard = Arc::new(Mutex::new(Vec::new()));

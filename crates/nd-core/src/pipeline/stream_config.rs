@@ -333,6 +333,15 @@ mod tests {
             "a negotiated mode is never exceeded"
         );
 
+        chosen.quality = crate::settings::Quality::Medium;
+        crate::settings::set_in_memory(&chosen);
+        for send in [
+            StreamConfig::preferred_or,
+            StreamConfig::capped_by_preference,
+        ] {
+            assert_eq!(send(CHROMECAST_MAX_RESOLUTION), (1280, 720));
+        }
+
         let mut untouched = restore.clone();
         untouched.quality = crate::settings::Quality::default();
         crate::settings::set_in_memory(&untouched);

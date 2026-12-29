@@ -49,7 +49,7 @@ struct Screening {
 impl Screening {
     async fn of(name: &str, seconds: u32) -> Self {
         let film = std::env::temp_dir().join(format!("bns-dlna-{name}-{}.mkv", std::process::id()));
-        nd_core::test_media::film(&film, seconds, seconds);
+        nd_core::test_support::film(&film, seconds, seconds);
         nd_core::settings::set_in_memory(&Settings {
             port: 0,
             system_audio: false,

@@ -179,8 +179,10 @@ mod tests {
 
     #[test]
     fn serial_reaches_pipeline_without_node() {
+        let authorized = std::fs::File::open("/dev/null").unwrap();
+        let fd = format!("fd={} ", authorized.as_raw_fd());
         let source = CaptureSource {
-            pipewire_fd: None,
+            pipewire_fd: Some(authorized.into()),
             node_id: 42,
             pipewire_serial: Some(u64::from(u32::MAX) + 123),
             source_type: SourceType::Monitor,
@@ -193,6 +195,7 @@ mod tests {
             description.contains("target-object=4294967418"),
             "{description}"
         );
+        assert!(description.contains(&fd), "{description}");
         assert!(!description.contains("path="), "{description}");
     }
 

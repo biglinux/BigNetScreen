@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::ran_alone;
 
 /// Serializes the tests that change the settings in force, which are one per
 /// process. They are loaded before the lock is handed out, so a test that reads
@@ -230,13 +231,24 @@ fn settings_round_trip() {
         latency: crate::latency::Profile::Film,
         device_name: "Tales' laptop".to_string(),
         port: 31789,
-        custom_width: 1920,
-        custom_height: 1080,
+        custom_width: 2560,
+        custom_height: 1600,
         // Every field here is away from its default on purpose: the round
         // trip only proves anything for a value the parser had to read.
         hardware_encoding: false,
     };
     assert_eq!(read(&settings.to_file()), settings);
+}
+
+#[test]
+fn every_protocol_survives_the_file() {
+    for protocol in [Protocol::Auto, Protocol::Miracast, Protocol::Cast] {
+        let written = Settings {
+            protocol,
+            ..Default::default()
+        };
+        assert_eq!(read(&written.to_file()).protocol, protocol);
+    }
 }
 
 #[test]
@@ -462,4 +474,60 @@ fn unreadable_file_never_replaced() {
     );
     assert!(directory.is_dir());
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn choices_are_saved_and_read_again() {
+    use std::os::unix::fs::PermissionsExt;
+    if ran_alone("settings::tests::choices_are_saved_and_read_again", &[]) {
+        return;
+    }
+    let chosen = Settings {
+        fps: 24,
+        system_audio: false,
+        ..current()
+    };
+    let path = path().unwrap();
+    set_in_memory(&chosen);
+    assert!(
+        !path.exists(),
+        "a slider's values are not written one by one"
+    );
+    assert_eq!(persist().unwrap(), chosen);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(read(&text), chosen);
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+
+    let edited = text.replace("fps = 24", "fps = 50");
+    std::fs::write(&path, &edited).unwrap();
+    assert_eq!(current().fps, 24);
+    assert_eq!(reload().unwrap().fps, 50);
+    persist().unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
+
+    restore_defaults();
+    persist().unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(read(&text), Settings::default());
+}
+
+#[test]
+fn failed_save_is_tried_again() {
+    if ran_alone("settings::tests::failed_save_is_tried_again", &[]) {
+        return;
+    }
+    let chosen = Settings {
+        fps: 24,
+        ..current()
+    };
+    set_in_memory(&chosen);
+    let folder = path().unwrap().parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+    std::fs::write(&folder, "").unwrap();
+    assert!(persist().is_err());
+    assert_eq!(current(), chosen);
+    std::fs::remove_file(&folder).unwrap();
+    persist().unwrap();
+    assert_eq!(reload().unwrap(), chosen);
 }

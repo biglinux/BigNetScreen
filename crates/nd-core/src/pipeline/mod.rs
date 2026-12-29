@@ -307,7 +307,7 @@ mod tests {
         use futures::StreamExt;
         init().unwrap();
         let path = std::env::temp_dir().join(format!("nd-eos-{}.wav", std::process::id()));
-        crate::test_media::write(&format!(
+        crate::test_support::write(&format!(
             "audiotestsrc num-buffers=10 ! wavenc ! filesink location={}",
             quoted(&path)
         ));
@@ -350,7 +350,7 @@ mod tests {
         } else {
             ""
         };
-        crate::test_media::write(&format!(
+        crate::test_support::write(&format!(
             "videotestsrc num-buffers=15 ! video/x-raw,width=320,height=240,framerate=30/1 ! vp8enc deadline=1 ! matroskamux name=mux ! filesink location={} {audio}",
             quoted(&path)
         ));
@@ -547,19 +547,18 @@ mod tests {
         }
     }
 
-    /// Parses every description with GStreamer. Encoders and muxers missing
-    /// from the machine are tolerated.
+    /// Every element these descriptions name comes in a package BigNetScreen
+    /// depends on.
     #[test]
     fn descriptions_parse_in_gstreamer() {
-        if init().is_err() {
-            return;
-        }
-        for enc in probe_encoders() {
+        init().unwrap();
+        for encoder in probe_encoders() {
             let cfg = StreamConfig {
-                encoder: enc,
+                encoder,
                 ..Default::default()
             };
-            for desc in [
+            let receiver = IpAddr::V4(Ipv4Addr::LOCALHOST);
+            for description in [
                 ts_http_pipeline_description(
                     &cfg,
                     &VideoSource::Test,
@@ -569,17 +568,12 @@ mod tests {
                 wfd_pipeline_description(
                     &cfg,
                     &VideoSource::Test,
-                    &WfdTransport::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 19000),
+                    &WfdTransport::new(receiver, 19000),
                 ),
+                mirror_pipeline_description(&cfg, &VideoSource::Test, CHROMECAST_MAX_RESOLUTION),
             ] {
-                if let Err(err) = gst::parse::launch(&desc) {
-                    let msg = err.to_string();
-                    // "no element" is a plugin missing from the test machine;
-                    // anything else is a fault in the description.
-                    assert!(
-                        msg.contains("no element") || msg.contains("elemento"),
-                        "{enc:?}: {msg}\n{desc}"
-                    );
+                if let Err(err) = gst::parse::launch(&description) {
+                    panic!("{encoder:?}: {err}\n{description}");
                 }
             }
         }

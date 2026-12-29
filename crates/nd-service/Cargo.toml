@@ -37,7 +37,10 @@ ashpd = { version = "0.14", default-features = false, features = ["tokio", "inhi
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
+nd-core = { workspace = true, features = ["test-support"] }
 async-trait.workspace = true
+# `p2p` stands a client in without a bus.
+zbus = { workspace = true, features = ["p2p"] }
 # `test-util` gives the paused clock: the idle-exit test would otherwise have
 # to wait the real grace period to prove anything.
 tokio = { workspace = true, features = ["test-util"] }

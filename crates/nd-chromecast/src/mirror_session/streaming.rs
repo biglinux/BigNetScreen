@@ -453,7 +453,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn rtcp_thread_is_joined_on_stop() {
-        nd_core::test_media::use_plain_settings();
+        nd_core::test_support::use_plain_settings();
         let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
         let cfg = StreamConfig {
             width: 320,

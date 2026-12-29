@@ -521,17 +521,27 @@ mod tests {
     }
 
     #[test]
-    fn switch_chooses_the_monitor() {
-        let off = crate::settings::Settings {
-            virtual_audio: false,
-            ..Default::default()
-        };
-        assert_eq!(Monitor::from_settings(&off), Monitor::Default);
-        let on = crate::settings::Settings {
-            virtual_audio: true,
-            ..Default::default()
-        };
-        assert_eq!(Monitor::from_settings(&on), Monitor::Virtual);
+    fn switches_choose_the_sound() {
+        let volume = 0.4;
+        let mixed = |monitor| AudioSource::SystemAndMic { monitor, volume };
+        for (system_audio, virtual_audio, microphone, sound) in [
+            (false, false, false, AudioSource::Silence),
+            (false, true, false, AudioSource::Silence),
+            (false, true, true, AudioSource::Mic { volume }),
+            (true, false, false, AudioSource::System(Monitor::Default)),
+            (true, true, false, AudioSource::System(Monitor::Virtual)),
+            (true, false, true, mixed(Monitor::Default)),
+            (true, true, true, mixed(Monitor::Virtual)),
+        ] {
+            let settings = crate::settings::Settings {
+                system_audio,
+                virtual_audio,
+                microphone,
+                mic_volume: 40,
+                ..Default::default()
+            };
+            assert_eq!(AudioSource::for_settings(&settings), sound);
+        }
     }
 
     #[test]

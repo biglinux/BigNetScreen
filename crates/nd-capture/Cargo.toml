@@ -29,6 +29,7 @@ wayland-backend = "0.3"
 wayland-scanner = "0.31"
 
 [dev-dependencies]
+nd-core = { workspace = true, features = ["test-support"] }
 zbus = { workspace = true, features = ["p2p", "service"] }
 tracing-subscriber.workspace = true
 gstreamer-app.workspace = true

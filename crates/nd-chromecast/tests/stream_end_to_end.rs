@@ -80,7 +80,7 @@ impl TestStream {
             media_stack_available(),
             "DEPENDENCY: GStreamer Cast media plugins are required"
         );
-        nd_core::test_media::use_plain_settings();
+        nd_core::test_support::use_plain_settings();
         let loopback = IpAddr::V4(Ipv4Addr::LOCALHOST);
         let server = StreamServer::bind(loopback, CAST_MEDIA)
             .await

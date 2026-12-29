@@ -17,6 +17,7 @@ tokio.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 zbus = { workspace = true, features = ["p2p", "service"] }
 
 [lints]
