@@ -1,18 +1,18 @@
 //! Capture through `org.gnome.Mutter.ScreenCast` on native GNOME.
 //!
-//! It exists for the virtual monitor: a screen at exactly the resolution the
-//! sink negotiated, with no scaling and no change to the user's physical
-//! layout, which the portal cannot size. [`crate::select_backend_for`] picks
-//! it for that case and falls back to the portal when it fails.
+//! It exists for the virtual monitor, a screen at the resolution the sink
+//! negotiated, which the portal cannot size. [`crate::select_backend_for`]
+//! picks it for that case and falls back to the portal when it fails.
 //!
 //! Differences from the portal:
+//!
 //! - there is no PipeWire descriptor: the node lives in the session's own
 //!   PipeWire daemon, so [`CaptureSource::pipewire_fd`] is `None`;
 //! - Mutter announces a node id alone, so the serial that targets the stream is
 //!   read from the daemon as soon as the node is announced;
-//! - the session is only visible to the D-Bus connection that created it,
-//!   which is why the [`Connection`] is kept alongside the paths;
-//! - unavailable under Flatpak, whose sandbox does not reach Mutter.
+//! - the session is visible only to the D-Bus connection that created it, so
+//!   the [`Connection`] is kept alongside the paths;
+//! - Flatpak's sandbox does not reach Mutter.
 //!
 //! A virtual monitor emits no frames until caps are negotiated, so
 //! `pipewiresrc` needs the high `keepalive-time` `nd_core::pipeline` sets.
@@ -36,11 +36,9 @@ use crate::cap_err;
 /// How long to wait for the virtual monitor to appear in the display
 /// configuration.
 ///
-/// Generous on purpose. The monitor only exists once PipeWire has negotiated
-/// a size, which happens when the pipeline connects, and on the Miracast path
-/// that waits for the whole M1–M7 negotiation with the receiver. A limit that
-/// expires first leaves the layout unapplied and the user with the
-/// compositor's default scale on their own screen.
+/// It exists once the pipeline connects, and on the Miracast path that waits
+/// for the whole M1–M7 negotiation with the receiver. A limit that expires
+/// first leaves the user's own screen at the compositor's default scale.
 const VIRTUAL_MONITOR_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// How many times to try connecting to the freshly announced virtual stream.
@@ -126,11 +124,8 @@ struct ActiveSession {
     conn: Connection,
     session: OwnedObjectPath,
     /// The `RecordVirtual` session that created the extra screen, when the
-    /// stream handed to the caller comes from `RecordMonitor` instead.
-    ///
-    /// Two sessions are needed because Mutter draws the pointer into a monitor
-    /// stream and not into a virtual one. The virtual session creates the
-    /// screen; the monitor session is what gets streamed.
+    /// stream handed to the caller comes from `RecordMonitor` (see
+    /// [`MutterBackend::open_virtual`]).
     virtual_session: Option<OwnedObjectPath>,
     /// Keeps the virtual stream consumed. The screen exists only while someone
     /// is reading it, so a `fakesink` holds it open while the real pipeline
@@ -164,11 +159,8 @@ pub struct MutterBackend {
     pub cursor_mode: u32,
     /// The connector to capture, or the primary monitor's.
     pub monitor_connector: Option<String>,
-    /// The desktop arrangement as it was before the virtual monitor appeared.
-    ///
-    /// Kept so it can be restored: Mutter regenerates a default layout every
-    /// time the monitor set changes, and that default overrides the scale and
-    /// refresh mode the user chose (see [`crate::display_config`]).
+    /// The desktop arrangement from before the virtual monitor, to restore (see
+    /// [`crate::display_config`]).
     layout: Mutex<Option<crate::display_config::LayoutSnapshot>>,
 }
 
@@ -196,10 +188,9 @@ impl MutterBackend {
         // `is-platform` makes the new screen part of the desktop layout, an
         // extension windows can be dragged onto, rather than a detached stream.
         properties.insert("is-platform", Variant::from(true));
-        // `modes` sets the size, and makes the stream non-resizable "as if it
-        // was a regular monitor". Without it the size is left to PipeWire
-        // negotiation, nothing downstream constrains it, and the compositor
-        // hands over its minimum: a 16x16 monitor stretched over the receiver.
+        // `modes` sets the size and makes the stream non-resizable. Without it
+        // PipeWire negotiates the size, nothing downstream constrains it, and
+        // the compositor hands over its minimum: a 16x16 monitor.
         let mode = HashMap::from([
             ("size", Variant::from(size)),
             ("refresh-rate", Variant::from(60.0f64)),
@@ -239,19 +230,17 @@ impl MutterBackend {
 
     /// Creates a virtual monitor and returns its stream.
     ///
-    /// Two sessions, because Mutter draws the pointer into a `RecordMonitor`
-    /// stream and not into a `RecordVirtual` one, with the same
-    /// `cursor-mode: embedded`. The virtual session only creates the screen;
-    /// once it exists it is a connector like any other, and a second session
-    /// records it as a monitor, pointer included.
+    /// With the same `cursor-mode: embedded`, Mutter draws the pointer into a
+    /// `RecordMonitor` stream and not into a `RecordVirtual` one. The virtual
+    /// session only creates the screen; a second session records it as a
+    /// monitor, pointer included.
     ///
-    /// Everything opened is recorded in `active` and `layout` as it happens,
-    /// so a failure part-way is undone by [`CaptureBackend::stop`].
+    /// Everything opened is recorded in `active` and `layout` as it happens, so
+    /// [`CaptureBackend::stop`] undoes a failure part-way.
     async fn open_virtual(&self, conn: Connection) -> Result<CaptureSource> {
         let size = self.virtual_size;
-        // Taken before the monitor set changes: Mutter regenerates a default
-        // layout the moment the virtual monitor appears, and that default
-        // replaces the user's chosen scale and refresh mode.
+        // Taken before the monitor set changes and Mutter generates a default
+        // layout.
         let layout_before = crate::display_config::LayoutSnapshot::capture(&conn).await;
         let connectors_before = crate::display_config::connectors(&conn).await?;
 
@@ -307,9 +296,8 @@ impl MutterBackend {
             pipewire_serial: monitor_node.serial,
             source_type: SourceType::Virtual,
             size: Some(size),
-            // Mutter's advertised buffer range is not in front of us the way
-            // KWin's is, so this keeps the element's own default rather than
-            // guessing at a floor that could fail the allocation.
+            // The range Mutter offers is not known here, and asking for more
+            // fails the allocation.
             min_buffers: None,
             media: None,
         })
@@ -383,7 +371,7 @@ async fn create_session(
         .await
         .map_err(|e| {
             NdError::Capture(format!(
-                "Mutter refused to create the capture session ({e}) — \
+                "Mutter refused to create the capture session ({e}): \
                  use the portal (BIGNETSCREEN_CAPTURE=portal)"
             ))
         })?;
@@ -475,11 +463,9 @@ fn stream_node(
     Ok(None)
 }
 
-/// Holds the virtual stream open with a minimal pipeline.
-///
-/// A virtual monitor exists only while something consumes its stream. The
-/// caller reads the monitor stream instead, so without this the screen would
-/// vanish the moment it was created.
+/// Holds the virtual stream open with a minimal pipeline: a virtual monitor
+/// exists only while something consumes its stream, and the caller reads the
+/// monitor stream.
 async fn keep_virtual_stream_alive(node: StreamNode) -> Result<PipelineGuard> {
     let source = nd_core::pipeline::VideoSource::PipeWire {
         fd: None,
@@ -489,10 +475,9 @@ async fn keep_virtual_stream_alive(node: StreamNode) -> Result<PipelineGuard> {
     }
     .description();
     // Without `videoconvert` the pipeline fails to negotiate and
-    // `gstpipewiresrc` reports "target not found". `videorate drop-only` in
-    // front of it keeps this cheap: the frames are thrown away, and
-    // converting every one of them only to discard it costs enough CPU to
-    // make the audio stutter.
+    // `gstpipewiresrc` reports "target not found". `videorate drop-only`
+    // discards the frames before they are converted, whose cost made the sound
+    // stutter.
     let desc = format!(
         "{source} ! videorate drop-only=true ! video/x-raw,framerate=1/1 \
          ! videoconvert ! fakesink sync=false"
@@ -640,9 +625,8 @@ impl CaptureBackend for MutterBackend {
             tracing::warn!(%err, "the Mutter recording session did not stop");
         }
 
-        // The keep-alive pipeline and the virtual session go last: dropping
-        // them first would remove the screen out from under the session that
-        // was recording it.
+        // The keep-alive pipeline and the virtual session go last, since the
+        // screen the other session records disappears with them.
         if let Some(keep_alive) = active.keep_alive
             && let Err(err) = tokio::task::spawn_blocking(move || drop(keep_alive)).await
         {
@@ -658,12 +642,10 @@ impl CaptureBackend for MutterBackend {
             tracing::warn!(%err, "the virtual screen session did not stop");
         }
 
-        // Removing the monitor changes the set again, so Mutter regenerates a
-        // default layout a second time. Restoring puts the user's own screen
-        // back exactly as they had it.
-        // The layout from before the capture is the one left when the
-        // compositor refuses what the rearranged one is without this screen,
-        // as when it stood between two others.
+        // Mutter generates a default layout when the monitor goes away too. The
+        // layout from before the capture is the fallback for a compositor that
+        // refuses the rearranged one without this screen, as when it stood
+        // between two others.
         for layout in [rearranged, saved].into_iter().flatten() {
             match layout.restore(&active.conn).await {
                 Ok(()) => {

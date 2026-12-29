@@ -28,16 +28,13 @@ fn portal_err(err: ashpd::Error) -> NdError {
     }
 }
 
-/// Does a selection of this kind keep its authorisation between casts?
+/// Whether a selection of this kind keeps its authorization between casts.
 ///
-/// Sharing "the whole screen" of a single-screen desktop means the same screen
-/// every time, so asking again on each cast is noise. Sharing "a window" is a
-/// choice, and it is usually a different one: restoring it skipped the picker
-/// and silently cast the window from the previous run. A screen among several
-/// is a choice too, so a monitor is not restored when `monitors`, the count of
-/// logical monitors the compositor reports, is more than one. Logical, because
-/// that is what the picker lists: a mirrored projector is one screen to choose.
-/// An unknown count keeps restoring.
+/// The whole screen of a single-screen desktop is the same every time. A window
+/// is a choice, and so is a screen among several: restoring one casts whatever
+/// was picked last, with no dialog. `monitors` counts the logical monitors the
+/// compositor reports, which is what the picker lists; an unknown count
+/// restores.
 fn restores_selection(source_type: SourceType, monitors: Option<usize>) -> bool {
     match source_type {
         SourceType::Monitor => monitors.is_none_or(|count| count < 2),
@@ -54,11 +51,8 @@ async fn monitor_count() -> Option<usize> {
     display_config::logical_monitor_count(&conn).await
 }
 
-/// Where the restore token for a given source kind lives.
-///
-/// The kind is part of the file name on purpose. A token belongs to the
-/// selection that produced it, and handing a window's token to a screen
-/// request would restore that window instead.
+/// Where the restore token for a given source kind lives. A token restores the
+/// selection that produced it, so each kind has its own file.
 fn restore_token_path(source_type: SourceType) -> Option<PathBuf> {
     let dir = nd_core::persistence::app_dir(nd_core::persistence::BaseDir::Data)?;
     Some(dir.join(format!("restore-token-{}", source_type.as_str())))
@@ -201,9 +195,8 @@ impl PortalBackend {
         let session = std::sync::Arc::new(session);
         *self.session.lock().await = Some(session.clone());
 
-        // The cursor has to come embedded in the video; if the portal does
-        // not support that, carry on without it rather than failing the whole
-        // session.
+        // A portal that cannot embed the cursor in the video still casts,
+        // without it.
         let cursor_mode = match proxy.available_cursor_modes().await {
             Ok(modes) if modes.contains(CursorMode::EMBEDDED) => CursorMode::EMBEDDED,
             _ => CursorMode::HIDDEN,
@@ -230,10 +223,8 @@ impl PortalBackend {
             pipewire_serial: streams.serial,
             source_type,
             size: streams.size,
-            // The portal fronts whatever compositor is there, and their
-            // advertised buffer ranges are not all in front of us. The element
-            // default stands; asking for more than a producer offers fails the
-            // allocation rather than being clamped.
+            // The range the compositor behind the portal offers is not known
+            // here, and asking for more fails the allocation.
             min_buffers: None,
             media: None,
         })
@@ -284,9 +275,8 @@ impl CaptureBackend for PortalBackend {
     async fn start(&self, source_type: SourceType) -> Result<CaptureSource> {
         let proxy = Screencast::new().await.map_err(cap_err)?;
 
-        // Asking for a type the portal does not support gets the session
-        // closed with no explanation; checking first gives the user a useful
-        // message.
+        // The portal closes the session with no explanation when asked for a
+        // type it does not support.
         let supported = self.supported_sources().await;
         if !supported.contains(&source_type) {
             return Err(NdError::Unsupported(format!(

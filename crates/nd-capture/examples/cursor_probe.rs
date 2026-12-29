@@ -30,7 +30,7 @@ async fn grab(source_type: SourceType, cursor_mode: u32) -> nd_core::Result<(Vec
     // any difference at all re-encodes the whole frame, so two captures of the
     // same still screen come out wildly different byte-wise. On raw video a
     // still screen gives byte-identical frames, and a drawn pointer shows up as
-    // a small, localised difference.
+    // a small, localized difference.
     // A PNG alongside the byte comparison: counting differing pixels says
     // *something* changed, never *what*. The file lets a human look.
     let png = format!("/tmp/bignetscreen-cursor-{cursor_mode}.png");
@@ -133,7 +133,7 @@ async fn main() -> nd_core::Result<()> {
         Some("virtual") => SourceType::Virtual,
         _ => SourceType::Monitor,
     };
-    eprintln!("capturing {source_type:?} — keep the pointer still over that screen\n");
+    eprintln!("capturing {source_type:?}: keep the pointer still over that screen\n");
 
     eprintln!("1/2  cursor hidden…");
     let (hidden, width) = grab(source_type, 0).await?;
@@ -189,7 +189,7 @@ async fn virtual_as_monitor() -> nd_core::Result<()> {
     let keeper = MutterBackend::new();
     let virtual_source = keeper.start(SourceType::Virtual).await?;
 
-    // Something must consume the stream or the screen never materialises.
+    // Something must consume the stream or the screen never materializes.
     let desc = format!(
         "{} ! videoconvert ! fakesink sync=false",
         virtual_source.video_source().description()
@@ -213,11 +213,11 @@ async fn virtual_as_monitor() -> nd_core::Result<()> {
     // nothing either way.
     for remaining in (1..=20).rev() {
         if remaining % 5 == 0 || remaining <= 3 {
-            eprintln!("  move the pointer onto the extra screen — capturing in {remaining}s");
+            eprintln!("  move the pointer onto the extra screen, capturing in {remaining}s");
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
-    eprintln!("  capturing now — keep the pointer still");
+    eprintln!("  capturing now, keep the pointer still");
 
     let mut shooter = MutterBackend::new();
     shooter.monitor_connector = Some(connector);
@@ -240,6 +240,6 @@ async fn virtual_as_monitor() -> nd_core::Result<()> {
     drop(virtual_source);
     keeper.stop().await?;
 
-    println!("\nsaved {png} — open it and look for the pointer");
+    println!("\nsaved {png}: open it and look for the pointer");
     Ok(())
 }

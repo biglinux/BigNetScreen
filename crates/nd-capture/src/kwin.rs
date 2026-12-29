@@ -6,29 +6,16 @@
 //! outside a sandbox, so it is [`crate::Requester`] that keeps other programs'
 //! casts on the portal.
 //!
-//! The ScreenCast portal has no way to say how big a virtual screen should be,
-//! so `xdg-desktop-portal-kde` picks for everyone with a literal:
-//!
-//! ```c++
-//! // src/screencast.cpp, v6.7.4:234
-//! stream = WaylandIntegration::startStreamingVirtual(
-//!     OutputsModel::virtualScreenIdForApp(session->appId()), outputName,
-//!     {1920, 1080}, cursorMode);
-//! ```
-//!
-//! KWin's own `zkde_screencast_unstable_v1` does take a size, and it is what
-//! the portal calls underneath, so on KWin this crate asks the compositor
-//! directly, as it asks Mutter on GNOME.
+//! A virtual screen gets its size from here because the ScreenCast portal has
+//! no argument for one: `xdg-desktop-portal-kde` calls this same protocol with
+//! a fixed 1920x1080 (`src/screencast.cpp`, `startStreamingVirtual`).
 //!
 //! The screen KWin creates runs at 60 Hz (`OutputModeline(size, 60000)` in
 //! `drm_virtual_output.cpp`) and the protocol has no refresh-rate argument, so
-//! a higher fps setting cannot be honoured here. KWin's capture is driven by
-//! damage, not by a clock (`OutputScreenCastSource` follows
-//! `OutputLayer::repaintScheduled`): the frame rate is the rate the screen is
-//! painted at, so a 24 fps video streams at 24. A virtual screen's vblank is a
-//! `QTimer` (`SoftwareVsyncMonitor`, truncating to whole milliseconds) feeding
-//! a second `QTimer` in the screencast's pacing, which keeps it below 60 even
-//! when the screen repaints constantly; closing that gap means patching KWin.
+//! a higher frame rate setting has no effect here. KWin captures on damage, so
+//! a 24 FPS video streams at 24. The timers that pace a virtual screen
+//! (`SoftwareVsyncMonitor` and the screencast's own) truncate to whole
+//! milliseconds, which keeps it below 60 even when it repaints constantly.
 
 use std::time::{Duration, Instant};
 
@@ -68,22 +55,20 @@ use protocol::zkde_screencast_stream_unstable_v1::{
 };
 use protocol::zkde_screencast_unstable_v1::ZkdeScreencastUnstableV1 as Manager;
 
-/// `stream_virtual_output_with_description` arrived in version 4. Version 2
-/// has the request without a description, but a screen the user cannot name in
-/// their display settings is not worth a second code path.
+/// `stream_virtual_output_with_description` arrived in version 4. Version 2 has
+/// the request without a description, which would leave the screen unnamed in
+/// the display settings.
 const MIN_VERSION: u32 = 4;
 /// The highest version this code knows how to read. Version 6 adds `serial`,
 /// which is what [`CaptureSource::pipewire_serial`] wants.
 const MAX_VERSION: u32 = 6;
 
-/// The buffer pool to insist on, at the top of what KWin offers.
+/// The buffer pool to ask for, the most KWin offers
+/// (`SPA_POD_CHOICE_RANGE_Int(3, 2, 4)` in `screencaststream.cpp`).
 ///
-/// `screencaststream.cpp` advertises `SPA_POD_CHOICE_RANGE_Int(3, 2, 4)`. Left
-/// to settle on its own the count varies per stream and stays for its life,
-/// and a stream that lands low stutters while the compositor sits idle.
-///
-/// Four and not more: asking beyond what the producer offers fails the
-/// allocation outright rather than being clamped.
+/// Without it the count varies per stream and stays for its life, and a stream
+/// with few buffers stutters. A request above what the producer offers fails
+/// the allocation.
 const KWIN_BUFFER_POOL: u32 = 4;
 
 /// Draw the cursor into the frames (`pointer.embedded`).
@@ -466,10 +451,8 @@ impl KWinBackend {
             pipewire_serial,
             source_type: SourceType::Virtual,
             size: Some((width, height)),
-            // KWin offers two to four buffers and prefers three, and where the
-            // negotiation lands is fixed for the life of the stream. Pin it to
-            // the top: the compositor can only paint into a buffer we have
-            // given back, and this pipeline holds one by design.
+            // KWin paints only into a buffer that was given back, and this
+            // pipeline holds one.
             min_buffers: Some(KWIN_BUFFER_POOL),
             media: None,
         })
