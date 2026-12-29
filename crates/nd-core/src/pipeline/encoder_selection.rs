@@ -107,19 +107,6 @@ pub fn probe_encoders() -> Vec<H264Encoder> {
         .collect()
 }
 
-/// Picks the best encoder from a list of candidates.
-///
-/// The rules: discard hardware encoding when the driver is known to be
-/// problematic (`nouveau`), and never cross stacks (NVENC only on NVIDIA;
-/// VA-API does not work under NVIDIA's proprietary driver).
-pub(crate) fn select_encoder(available: &[H264Encoder], driver: GpuDriver) -> Option<H264Encoder> {
-    available
-        .iter()
-        .copied()
-        .filter(|enc| encoder_fits_driver(*enc, driver))
-        .max_by_key(|enc| enc.priority())
-}
-
 /// Whether an encoder can run at all on top of the given driver.
 ///
 /// Software encoders always can. Hardware ones need a driver whose encoding
@@ -188,23 +175,27 @@ fn forced_encoder(installed: &[H264Encoder]) -> Option<H264Encoder> {
     forced
 }
 
-/// The order in which encoders are tried: hardware first, software in reserve.
-///
-/// Only what cannot work is filtered out here (NVENC without an NVIDIA card,
-/// VA-API under NVIDIA's own driver). Whether a hardware encoder really works
-/// is decided by running it, in [`working_encoder`].
+/// The installed encoders in the order they are tried.
 pub fn encoder_candidates(driver: GpuDriver, acceleration: Acceleration) -> Vec<H264Encoder> {
-    let available = probe_encoders();
-    if let Some(forced) = forced_encoder(&available) {
+    let installed = probe_encoders();
+    if let Some(forced) = forced_encoder(&installed) {
         return vec![forced];
     }
-    let mut candidates: Vec<H264Encoder> = available
-        .into_iter()
-        .filter(|enc| acceleration.permits(*enc) && encoder_fits_driver(*enc, driver))
-        .collect();
-    candidates.sort_by_key(|enc| std::cmp::Reverse(enc.priority()));
+    let candidates = attempt_order(installed, driver, acceleration);
     tracing::info!(?candidates, ?driver, ?acceleration, "encoder attempt order");
     candidates
+}
+
+/// Hardware first, software in reserve. Only what cannot work is left out;
+/// [`working_encoder`] finds out the rest by running them.
+fn attempt_order(
+    mut encoders: Vec<H264Encoder>,
+    driver: GpuDriver,
+    acceleration: Acceleration,
+) -> Vec<H264Encoder> {
+    encoders.retain(|enc| acceleration.permits(*enc) && encoder_fits_driver(*enc, driver));
+    encoders.sort_by_key(|enc| std::cmp::Reverse(enc.priority()));
+    encoders
 }
 
 /// A pipeline that counts the frames leaving its encoder.
@@ -295,30 +286,22 @@ pub async fn working_encoder(
     ))
 }
 
-/// The highest-priority installed encoder the driver and the preference allow,
-/// without running it.
+/// The first of [`encoder_candidates`], without running it.
 ///
 /// # Errors
 ///
 /// [`NdError::Unsupported`] when no allowed encoder is installed.
 pub fn best_encoder(driver: GpuDriver, acceleration: Acceleration) -> Result<H264Encoder> {
-    let installed = probe_encoders();
-    if let Some(forced) = forced_encoder(&installed) {
-        return Ok(forced);
-    }
-    let available: Vec<H264Encoder> = installed
+    encoder_candidates(driver, acceleration)
         .into_iter()
-        .filter(|enc| acceleration.permits(*enc))
-        .collect();
-    let chosen = select_encoder(&available, driver);
-    tracing::info!(?available, ?driver, ?chosen, "H.264 encoder selection");
-    chosen.ok_or_else(|| {
-        NdError::Unsupported(
-            "no H.264 encoder found: install gst-plugins-ugly (x264), \
-             gst-plugins-bad (openh264) or gst-plugin-va (VA-API)"
-                .into(),
-        )
-    })
+        .next()
+        .ok_or_else(|| {
+            NdError::Unsupported(
+                "no H.264 encoder found: install gst-plugins-ugly (x264), \
+                 gst-plugins-bad (openh264) or gst-plugin-va (VA-API)"
+                    .into(),
+            )
+        })
 }
 
 #[cfg(test)]
@@ -359,125 +342,39 @@ mod tests {
     }
 
     #[test]
-    fn intel_drivers_prefer_hardware() {
-        // A driver that hangs or stalls is caught at runtime by the absence of
-        // frames, so no Intel driver is ruled out in advance.
-        let avail = [H264Encoder::VaH264, H264Encoder::X264];
-        for driver in [GpuDriver::I915, GpuDriver::Xe, GpuDriver::Amdgpu] {
+    fn attempt_order_follows_the_driver() {
+        use GpuDriver::{Amdgpu, I915, Nouveau, Nvidia, Unknown, Xe};
+        use H264Encoder::*;
+        let va = vec![VaH264, VaapiH264, V4l2H264, X264, OpenH264];
+        for (driver, order) in [
+            (I915, va.clone()),
+            (Xe, va.clone()),
+            (Amdgpu, va.clone()),
+            (Unknown, va),
+            (Nvidia, vec![NvH264, V4l2H264, X264, OpenH264]),
+            (Nouveau, vec![X264, OpenH264]),
+        ] {
+            let all = || H264Encoder::ALL.to_vec();
             assert_eq!(
-                select_encoder(&avail, driver),
-                Some(H264Encoder::VaH264),
+                attempt_order(all(), driver, Acceleration::Allowed),
+                order,
+                "{driver:?}"
+            );
+            assert_eq!(
+                attempt_order(all(), driver, Acceleration::Off),
+                [X264, OpenH264],
                 "{driver:?}"
             );
         }
     }
 
     #[test]
-    fn nouveau_still_avoids_hardware() {
-        // This block stays: `nouveau` exposes no usable NVENC, and that is
-        // structural rather than a driver bug that could be fixed.
-        let avail = [H264Encoder::NvH264, H264Encoder::X264];
-        assert_eq!(
-            select_encoder(&avail, GpuDriver::Nouveau),
-            Some(H264Encoder::X264)
-        );
-    }
-
-    #[test]
-    fn driver_encoder_allow_list() {
-        use H264Encoder::*;
-
-        // The machines this ships to mostly have no usable hardware encoder,
-        // so the rule that decides what they get is worth pinning. Reads as a
-        // table on purpose: a change to `encoder_fits_driver` should have to
-        // change a row here and say why.
-        let allowed = |driver: GpuDriver| {
-            H264Encoder::ALL
-                .into_iter()
-                .filter(|enc| encoder_fits_driver(*enc, driver))
-                .collect::<Vec<_>>()
-        };
-
-        // Software is never filtered out, whatever the machine has. It is the
-        // only thing keeping a session possible on hardware we cannot use.
-        for driver in [
-            GpuDriver::I915,
-            GpuDriver::Xe,
-            GpuDriver::Amdgpu,
-            GpuDriver::Nvidia,
-            GpuDriver::Nouveau,
-            GpuDriver::Unknown,
-        ] {
-            let allowed = allowed(driver);
-            assert!(allowed.contains(&X264), "{driver:?} lost x264");
-            assert!(allowed.contains(&OpenH264), "{driver:?} lost openh264");
-        }
-
-        // NVENC only where NVIDIA's own driver is loaded, and VA-API never
-        // alongside it: the NVIDIA stack exposes no usable VA-API encoder.
-        assert!(encoder_fits_driver(NvH264, GpuDriver::Nvidia));
-        assert!(!encoder_fits_driver(VaH264, GpuDriver::Nvidia));
-        assert!(!encoder_fits_driver(VaapiH264, GpuDriver::Nvidia));
-        for driver in [GpuDriver::I915, GpuDriver::Amdgpu, GpuDriver::Unknown] {
-            assert!(!encoder_fits_driver(NvH264, driver), "NVENC on {driver:?}");
-            assert!(
-                encoder_fits_driver(VaH264, driver),
-                "no VA-API on {driver:?}"
-            );
-        }
-
-        // `nouveau` exposes no usable NVENC, so it gets nothing in hardware.
-        assert_eq!(allowed(GpuDriver::Nouveau), vec![X264, OpenH264]);
-
-        // Intel `xe` is offered VA-API like any other driver. On a machine
-        // whose encoder stalls, what saves the session is `working_encoder`
-        // moving on after the probe's timeout.
-        assert!(
-            encoder_fits_driver(VaH264, GpuDriver::Xe),
-            "if this ever changes, the probe is no longer what saves an xe machine"
-        );
-    }
-
-    #[test]
-    fn turning_acceleration_off_leaves_only_software() {
-        use H264Encoder::*;
-
-        for enc in [VaH264, VaapiH264, NvH264, V4l2H264] {
-            assert!(Acceleration::Allowed.permits(enc));
-            assert!(
-                !Acceleration::Off.permits(enc),
-                "{enc:?} survived the switch"
-            );
-        }
-        // Turning it off must never leave a session with nothing to encode
-        // with, so software is permitted either way.
-        for enc in [X264, OpenH264] {
-            assert!(Acceleration::Allowed.permits(enc));
-            assert!(Acceleration::Off.permits(enc), "{enc:?} went with it");
-        }
-
+    fn setting_turns_acceleration_off() {
         let settings = crate::settings::Settings {
             hardware_encoding: false,
             ..Default::default()
         };
         assert_eq!(Acceleration::from_settings(&settings), Acceleration::Off);
-    }
-
-    #[test]
-    fn candidates_keep_a_software_backup() {
-        // If the GPU produces no frames, the software path has to be in the
-        // list to take over.
-        let candidates = encoder_candidates(GpuDriver::Xe, Acceleration::Allowed);
-        if candidates.len() < 2 {
-            return; // a test machine with only one encoder
-        }
-        assert!(
-            candidates.iter().any(|e| !e.is_hardware()),
-            "no software fallback: {candidates:?}"
-        );
-        let mut sorted = candidates.clone();
-        sorted.sort_by_key(|e| std::cmp::Reverse(e.priority()));
-        assert_eq!(candidates, sorted, "it must come ordered by priority");
     }
 
     #[test]
@@ -519,33 +416,6 @@ mod tests {
         let frames = monitored.frames_encoded();
         super::super::stop(&monitored.pipeline);
         assert_eq!(frames, 0, "there should be no frames");
-    }
-
-    #[test]
-    fn nvenc_only_on_nvidia() {
-        let avail = [H264Encoder::NvH264, H264Encoder::X264];
-        assert_eq!(
-            select_encoder(&avail, GpuDriver::Nvidia),
-            Some(H264Encoder::NvH264)
-        );
-        assert_eq!(
-            select_encoder(&avail, GpuDriver::I915),
-            Some(H264Encoder::X264)
-        );
-    }
-
-    #[test]
-    fn proprietary_nvidia_skips_va() {
-        let avail = [H264Encoder::VaH264, H264Encoder::X264];
-        assert_eq!(
-            select_encoder(&avail, GpuDriver::Nvidia),
-            Some(H264Encoder::X264)
-        );
-    }
-
-    #[test]
-    fn no_encoder_available() {
-        assert_eq!(select_encoder(&[], GpuDriver::I915), None);
     }
 
     #[test]
