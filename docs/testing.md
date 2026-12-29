@@ -15,7 +15,7 @@ cargo deny check
 
 `kit_revision.py` requires one big-gtk-kit revision in every manifest and lockfile. `cargo deny check` applies the license, source and advisory policy of `deny.toml`; without a current advisory database it counts as not run.
 
-[CI](../.github/workflows/ci.yml) runs the same checks except `kit_revision.py`, and adds the minimum Rust version, the desktop entry and AppStream validators, and a check that `po/bignetscreen.pot` is up to date.
+[CI](../.github/workflows/ci.yml) runs the same checks except `kit_revision.py`, and adds the minimum Rust version, the service tests below that need a private session bus, the desktop entry and AppStream validators, and a check that `po/bignetscreen.pot` is up to date.
 
 While working, run the tests of the crate you changed first: `cargo test --locked -p nd-chromecast`.
 
@@ -25,7 +25,7 @@ A test that needs more than a plain process is ignored, with the reason in its a
 
 | Tests | What they need |
 | --- | --- |
-| `nd-service`: `caller`, `dbus`, `engine` and `tests/watch.rs` | A private session bus and a `HOME` of their own, one test at a time |
+| `nd-service`: `caller`, `dbus` and `tests/watch.rs` | A private session bus and settings of their own, one test at a time |
 | `nd-gui` | A private graphical session with its own D-Bus, one process per test |
 | `nd-core`: `virtual_sink`, `pipeline/source` | A running PipeWire; for the second, one without the virtual sound card |
 | `nd-core`: `pipeline/mirror` | GStreamer's NVIDIA plugins and an NVIDIA card |
@@ -36,7 +36,8 @@ The service tests take the bus name, so two on one bus fail. This runs them in o
 
 ```sh
 cargo test --locked -p nd-service --no-run
-CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup" HOME="$(mktemp -d)" \
+home=$(mktemp -d)
+XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data" XDG_STATE_HOME="$home/state" \
 BNS_TEST_PRIVATE_BUS=1 dbus-run-session -- \
 cargo test --locked -p nd-service -- --ignored --test-threads=1
 ```

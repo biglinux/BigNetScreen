@@ -57,6 +57,13 @@ jobs:
       - name: Tests
         run: cargo test --workspace --locked
 
+      - name: Service tests on a private session bus
+        run: |
+          home=$(mktemp -d)
+          XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data" XDG_STATE_HOME="$home/state" \
+          BNS_TEST_PRIVATE_BUS=1 dbus-run-session -- \
+          cargo test --locked -p nd-service -- --ignored --test-threads=1
+
       - name: Release build
         run: cargo build --release --locked
 
