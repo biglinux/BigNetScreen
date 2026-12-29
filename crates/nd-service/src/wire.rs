@@ -210,29 +210,114 @@ pub mod link_probe {
     pub const AVAILABLE: &str = "available";
 }
 
-/// Why the service refused or ended a request: the last `: `-separated part
-/// of the error it returns, for clients to put into words.
-pub mod refusal {
-    pub const STREAM_RUNNING: &str = "a stream is already running";
-    pub const UNKNOWN_RECEIVER: &str = "unknown-receiver";
-    pub const NOT_CASTABLE: &str = "not-castable";
-    pub const NDI_UNAVAILABLE: &str = "ndi-unavailable";
-    pub const NDI_CPU_UNSUPPORTED: &str = "ndi-cpu-unsupported";
-    pub const WEBRTC_UNAVAILABLE: &str = "webrtc-unavailable";
+/// Why the service refused or ended a request, for clients to put into words.
+///
+/// A refused call fails with [`Self::error_name`]. The error's message and the
+/// `detail` of [`Status`], [`Receiver`] and [`Media`] end with [`Self::text`],
+/// after `": "` when something comes before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    StreamRunning,
+    UnknownReceiver,
+    NotCastable,
+    NdiUnavailable,
+    NdiCpuUnsupported,
+    WebRtcUnavailable,
     /// The settings file was never read, so whether to send sound is unknown.
-    pub const SETTINGS_UNREADABLE: &str = "settings-unreadable";
+    SettingsUnreadable,
     /// A Stop came while the files were read: what the person asked for.
-    pub const STOPPED_READING: &str = "stopped before the files were ready";
-    /// For a player, which only these receivers let control the playback.
-    pub const NO_PLAYER_CONTROLS: &str = "player controls require a Chromecast or DLNA receiver";
+    StoppedReading,
+    /// For a player, which only some receivers let control the playback.
+    NoPlayerControls,
+    /// A control for a session another connection started, or a finished one.
+    NotThePlayer,
+    NothingPlaying,
     /// For a cast not started from the window, whose screen the desktop's
     /// dialog chooses.
-    pub const SCREEN_NEEDS_WINDOW: &str = "a cast not started from the BigNetScreen window \
-        asks in the desktop's screen-sharing dialog, which cannot be told a screen: \
-        cast `screen` and choose it there";
-    /// Appears in every error about creating or removing the sound card.
-    pub const SOUND_CARD: &str = "virtual sound card";
+    ScreenNeedsWindow,
+    IdentityChanged,
+    IdentityUnanswered,
 }
+
+impl Refusal {
+    const ALL: [Self; 14] = [
+        Self::StreamRunning,
+        Self::UnknownReceiver,
+        Self::NotCastable,
+        Self::NdiUnavailable,
+        Self::NdiCpuUnsupported,
+        Self::WebRtcUnavailable,
+        Self::SettingsUnreadable,
+        Self::StoppedReading,
+        Self::NoPlayerControls,
+        Self::NotThePlayer,
+        Self::NothingPlaying,
+        Self::ScreenNeedsWindow,
+        Self::IdentityChanged,
+        Self::IdentityUnanswered,
+    ];
+
+    /// Part of the D-Bus contract: released players search the message for it.
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::StreamRunning => "a stream is already running",
+            Self::UnknownReceiver => "unknown-receiver",
+            Self::NotCastable => "not-castable",
+            Self::NdiUnavailable => "ndi-unavailable",
+            Self::NdiCpuUnsupported => "ndi-cpu-unsupported",
+            Self::WebRtcUnavailable => "webrtc-unavailable",
+            Self::SettingsUnreadable => "settings-unreadable",
+            Self::StoppedReading => "stopped before the files were ready",
+            Self::NoPlayerControls => "player controls require a Chromecast or DLNA receiver",
+            Self::NotThePlayer => "this player does not own the media session",
+            Self::NothingPlaying => "nothing is playing",
+            Self::ScreenNeedsWindow => {
+                "a cast not started from the BigNetScreen window asks in the desktop's \
+                 screen-sharing dialog, which cannot be told a screen; leave it out and choose \
+                 it there"
+            }
+            Self::IdentityChanged => nd_chromecast::identity::IDENTITY_CHANGED,
+            Self::IdentityUnanswered => nd_chromecast::identity::IDENTITY_UNANSWERED,
+        }
+    }
+
+    pub fn error_name(self) -> &'static str {
+        match self {
+            Self::StreamRunning => "br.com.biglinux.BigNetScreen1.Error.StreamRunning",
+            Self::UnknownReceiver => "br.com.biglinux.BigNetScreen1.Error.UnknownReceiver",
+            Self::NotCastable => "br.com.biglinux.BigNetScreen1.Error.NotCastable",
+            Self::NdiUnavailable => "br.com.biglinux.BigNetScreen1.Error.NdiUnavailable",
+            Self::NdiCpuUnsupported => "br.com.biglinux.BigNetScreen1.Error.NdiCpuUnsupported",
+            Self::WebRtcUnavailable => "br.com.biglinux.BigNetScreen1.Error.WebRtcUnavailable",
+            Self::SettingsUnreadable => "br.com.biglinux.BigNetScreen1.Error.SettingsUnreadable",
+            Self::StoppedReading => "br.com.biglinux.BigNetScreen1.Error.StoppedReading",
+            Self::NoPlayerControls => "br.com.biglinux.BigNetScreen1.Error.NoPlayerControls",
+            Self::NotThePlayer => "br.com.biglinux.BigNetScreen1.Error.NotThePlayer",
+            Self::NothingPlaying => "br.com.biglinux.BigNetScreen1.Error.NothingPlaying",
+            Self::ScreenNeedsWindow => "br.com.biglinux.BigNetScreen1.Error.ScreenNeedsWindow",
+            Self::IdentityChanged => "br.com.biglinux.BigNetScreen1.Error.IdentityChanged",
+            Self::IdentityUnanswered => "br.com.biglinux.BigNetScreen1.Error.IdentityUnanswered",
+        }
+    }
+
+    /// The refusal `reason` ends with.
+    pub fn of(reason: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|refusal| {
+            reason
+                .strip_suffix(refusal.text())
+                .is_some_and(|before| before.is_empty() || before.ends_with(": "))
+        })
+    }
+}
+
+impl From<Refusal> for String {
+    fn from(refusal: Refusal) -> Self {
+        refusal.text().to_string()
+    }
+}
+
+/// Appears in every error about the virtual sound card, wherever it failed.
+pub const SOUND_CARD: &str = "virtual sound card";
 
 impl Status {
     /// `None` for a kind from a newer service.
@@ -453,7 +538,7 @@ pub fn media_command_from_args(name: &str, argument: f64, path: &str) -> Option<
 
 pub fn source_from_name(name: &str) -> Option<SourceType> {
     match name {
-        "monitor" | "screen" => Some(SourceType::Monitor),
+        "monitor" => Some(SourceType::Monitor),
         "window" => Some(SourceType::Window),
         "virtual" => Some(SourceType::Virtual),
         _ => None,
@@ -553,6 +638,25 @@ mod tests {
     }
 
     #[test]
+    fn refusals_read_back_from_a_message() {
+        for refusal in Refusal::ALL {
+            assert_eq!(Refusal::of(refusal.text()), Some(refusal));
+            let wrapped = format!("protocol: {}", refusal.text());
+            assert_eq!(Refusal::of(&wrapped), Some(refusal));
+            let name = format!("{}.Error.{refusal:?}", crate::dbus::INTERFACE);
+            assert_eq!(refusal.error_name(), name);
+        }
+        for other in [
+            "",
+            "stopped",
+            "receiver not-castable",
+            "not-castable: later",
+        ] {
+            assert_eq!(Refusal::of(other), None, "{other}");
+        }
+    }
+
+    #[test]
     fn idle_session_has_empty_id() {
         assert!(Session::idle().is_idle());
     }
@@ -572,7 +676,7 @@ mod tests {
             Some((SourceType::Monitor, None))
         );
         assert_eq!(
-            source_from_arg("screen:DP-1"),
+            source_from_arg("monitor:DP-1"),
             Some((SourceType::Monitor, Some("DP-1".into())))
         );
         assert_eq!(

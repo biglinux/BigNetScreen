@@ -170,7 +170,11 @@ async fn calls_extend_the_service() {
         };
         engine.command(player).await;
         let why = started.try_recv().unwrap().unwrap_err();
-        assert_eq!(why == refusal::STOPPED_READING, stopped, "{why}");
+        assert_eq!(
+            Refusal::of(&why) == Some(Refusal::StoppedReading),
+            stopped,
+            "{why}"
+        );
         let (reply, mut sent) = oneshot::channel();
         let files = Command::SendMedia {
             target: "nobody".into(),
@@ -180,7 +184,11 @@ async fn calls_extend_the_service() {
         };
         engine.command(files).await;
         let why = sent.try_recv().unwrap().unwrap_err();
-        assert_eq!(why == refusal::STOPPED_READING, stopped, "{why}");
+        assert_eq!(
+            Refusal::of(&why) == Some(Refusal::StoppedReading),
+            stopped,
+            "{why}"
+        );
     }
     engine.command(Command::EndReading).await;
     for reading in [1, 0] {
@@ -239,7 +247,11 @@ async fn unread_settings_refuse_a_share() {
     let files = engine.send_media("tv".into(), Vec::new(), None);
     for refused in [cast, files] {
         let why = refused.unwrap_err();
-        assert!(why.ends_with(refusal::SETTINGS_UNREADABLE), "{why}");
+        assert_eq!(
+            Refusal::of(&why),
+            Some(Refusal::SettingsUnreadable),
+            "{why}"
+        );
     }
     assert!(engine.active_cast.is_none());
 }

@@ -274,7 +274,7 @@ impl AppModel {
     pub(super) fn share_refused(&mut self, reason: String, root: &adw::ApplicationWindow) {
         self.starting = false;
         // A Stop from any client is what somebody asked for.
-        if reason.ends_with(wire::refusal::STOPPED_READING) {
+        if Refusal::of(&reason) == Some(Refusal::StoppedReading) {
             self.status = self.state.describe();
         } else {
             self.refused(reason, root);

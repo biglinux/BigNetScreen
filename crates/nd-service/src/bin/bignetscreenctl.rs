@@ -14,7 +14,7 @@ use futures::StreamExt;
 
 use nd_core::capture::SourceType;
 use nd_service::dbus::ServiceProxy;
-use nd_service::wire::{Session, Status, StatusKind, WITHOUT_SOUND, refusal, source_from_name};
+use nd_service::wire::{Refusal, Session, Status, StatusKind, WITHOUT_SOUND, source_from_name};
 use zbus::names::OwnedUniqueName;
 
 const USAGE: &str = "\
@@ -184,7 +184,7 @@ async fn run(args: &[String]) -> Result<(), Failure> {
         "cast" => {
             let (id, source) = cast_arguments(&args[1..])?;
             no_more(args, 3)?;
-            connect().await?.cast(id, source, &[]).await.map_err(bus)?;
+            connect().await?.cast(id, &source, &[]).await.map_err(bus)?;
         }
         "stop" => connect().await?.stop().await.map_err(bus)?,
         "restart" => connect().await?.restart_when_idle().await.map_err(bus)?,
@@ -194,32 +194,28 @@ async fn run(args: &[String]) -> Result<(), Failure> {
         }
         "media" => {
             let (what, value, path) = media_arguments(&args[1..])?;
-            control_media(what, value, &path).await?;
+            let service = connect().await?;
+            service
+                .control_media(what, value, &path)
+                .await
+                .map_err(bus)?;
         }
         other => return Err(format!("unknown command `{other}`\n\n{USAGE}").into()),
     }
     Ok(())
 }
 
-/// The service only queues a control: with nothing playing, nobody would say
-/// that it did nothing.
-async fn control_media(what: &str, value: f64, path: &str) -> Result<(), Failure> {
-    let service = connect().await?;
-    if !service.media().await.map_err(bus)?.active {
-        return Err(Failure::Service("nothing is playing".into()));
-    }
-    service.control_media(what, value, path).await.map_err(bus)
-}
-
-/// The receiver and the source `Cast` takes, from the words after `cast`.
-fn cast_arguments(args: &[String]) -> Result<(&str, &str), String> {
+/// The receiver and the source `Cast` takes, from the words after `cast`. A
+/// monitor is called a screen here.
+fn cast_arguments(args: &[String]) -> Result<(&str, String), String> {
     let id = args.first().ok_or("cast needs the id of a receiver")?;
-    let source = args.get(1).map_or(
-        nd_core::capture::SourceType::Monitor.as_str(),
-        String::as_str,
-    );
-    if nd_service::wire::source_from_arg(source).is_none() {
-        return Err(format!("unknown source `{}`", source.escape_debug()));
+    let word = args.get(1).map_or("screen", String::as_str);
+    let source = match word.strip_prefix("screen") {
+        Some(name) => format!("{}{name}", SourceType::Monitor.as_str()),
+        None => word.to_owned(),
+    };
+    if nd_service::wire::source_from_arg(&source).is_none() {
+        return Err(format!("unknown source `{}`", word.escape_debug()));
     }
     Ok((id, source))
 }
@@ -429,19 +425,28 @@ fn bus(err: zbus::Error) -> Failure {
     })
 }
 
-/// A refusal tag as a sentence, any other reason as it is.
+/// A refusal whose text is only a tag as a sentence, any other reason as it is.
 fn explain(reason: &str) -> &str {
-    match reason.rsplit(": ").next().unwrap_or(reason) {
-        refusal::UNKNOWN_RECEIVER => "no receiver with that id is on the network now",
-        refusal::NOT_CASTABLE => "this receiver can be found, but not shared to",
-        refusal::NDI_UNAVAILABLE => "NDI support could not be loaded",
-        refusal::NDI_CPU_UNSUPPORTED => "the NDI runtime does not support this processor",
-        refusal::WEBRTC_UNAVAILABLE => "GStreamer's WebRTC plugins are not installed",
+    let Some(refusal) = Refusal::of(reason) else {
+        return reason;
+    };
+    match refusal {
+        Refusal::UnknownReceiver => "no receiver with that id is on the network now",
+        Refusal::NotCastable => "this receiver can be found, but not shared to",
+        Refusal::NdiUnavailable => "NDI support could not be loaded",
+        Refusal::NdiCpuUnsupported => "the NDI runtime does not support this processor",
+        Refusal::WebRtcUnavailable => "GStreamer's WebRTC plugins are not installed",
         // The reason names the file and why.
-        refusal::SETTINGS_UNREADABLE => reason
-            .trim_suffix(refusal::SETTINGS_UNREADABLE)
-            .trim_suffix(": "),
-        _ => reason,
+        Refusal::SettingsUnreadable => reason.trim_suffix(refusal.text()).trim_suffix(": "),
+        // What comes before the tag says it.
+        Refusal::IdentityChanged => reason.trim_suffix(refusal.text()).trim_suffix(": "),
+        Refusal::StreamRunning
+        | Refusal::StoppedReading
+        | Refusal::NoPlayerControls
+        | Refusal::NotThePlayer
+        | Refusal::NothingPlaying
+        | Refusal::ScreenNeedsWindow
+        | Refusal::IdentityUnanswered => reason,
     }
 }
 
@@ -493,16 +498,30 @@ mod tests {
         );
         let files = describe(&status, &Session::idle());
         assert_eq!(files, "sharing files with TV");
-        let refused = Status::error(format!("protocol: {}", refusal::UNKNOWN_RECEIVER));
+        let refused = Status::error(format!("protocol: {}", Refusal::UnknownReceiver.text()));
         assert_eq!(
             describe(&refused, &Session::idle()),
             "error: no receiver with that id is on the network now"
         );
-        let unread = format!("/x/settings.toml: denied: {}", refusal::SETTINGS_UNREADABLE);
+        let unread = format!(
+            "/x/settings.conf: denied: {}",
+            Refusal::SettingsUnreadable.text()
+        );
         assert_eq!(
             describe(&Status::error(unread), &Session::idle()),
-            "error: /x/settings.toml: denied"
+            "error: /x/settings.conf: denied"
         );
+    }
+
+    #[test]
+    fn screen_asks_for_a_monitor() {
+        let source = |line| cast_arguments(&words(line)).map(|(_, source)| source);
+        assert_eq!(source("tv"), Ok("monitor".into()));
+        assert_eq!(source("tv screen"), Ok("monitor".into()));
+        assert_eq!(source("tv screen:DP-1"), Ok("monitor:DP-1".into()));
+        assert_eq!(source("tv window"), Ok("window".into()));
+        assert!(source("tv screenshot").is_err());
+        assert!(source("tv nonsense").is_err());
     }
 
     #[test]

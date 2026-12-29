@@ -315,8 +315,7 @@ impl ServiceState {
 }
 
 /// Reads every published property at once. A missing property fails the
-/// connection instead of drawing its default as if the service had said so;
-/// `LinkProbe`, which older services lack, stays pending.
+/// connection instead of drawing its default as if the service had said so.
 async fn read_state(
     properties: &zbus::fdo::PropertiesProxy<'_>,
 ) -> Result<ServiceState, LinkFailure> {
@@ -335,6 +334,7 @@ async fn read_state(
     for required in [
         "Receivers",
         "Session",
+        "LinkProbe",
         "Status",
         "Issues",
         "Media",

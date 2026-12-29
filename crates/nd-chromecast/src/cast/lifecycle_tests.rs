@@ -361,7 +361,6 @@ async fn silent_receiver_is_asked_again() {
     drop(connect("silent-receiver").await.unwrap());
     let error = connect("silent-receiver").await.err().unwrap().to_string();
     assert!(error.ends_with(identity::IDENTITY_UNANSWERED), "{error}");
-    assert!(!identity::refused_for_identity(&error), "{error}");
     drop(
         connect("silent-stranger")
             .await

@@ -5,7 +5,7 @@
 //! crosses the bus: the service publishes kinds and tags, and these functions
 //! turn them into sentences.
 
-use nd_service::wire::{self, StatusKind, refusal};
+use nd_service::wire::{self, Refusal, StatusKind};
 
 use crate::{tr, tr_n};
 
@@ -73,20 +73,20 @@ pub(super) fn describe_refusal(reason: &str) -> String {
 /// [`describe_refusal`] for the banner, which cuts a text past three lines in a
 /// narrow window: the long explanation is left to its Details.
 pub(super) fn banner_refusal(reason: &str) -> String {
-    if nd_chromecast::identity::refused_for_identity(reason) {
-        return tr!("This receiver may not be the device used before. Open Details.");
-    }
-    if reason.ends_with(refusal::SETTINGS_UNREADABLE) {
-        return tr!(
+    match Refusal::of(reason) {
+        Some(Refusal::IdentityChanged) => {
+            tr!("This receiver may not be the device used before. Open Details.")
+        }
+        Some(Refusal::SettingsUnreadable) => tr!(
             "The settings file could not be read, so nothing was shared. Open Details to see why."
-        );
+        ),
+        _ => describe_refusal(reason),
     }
-    describe_refusal(reason)
 }
 
 /// The sentence for a refusal this build recognises.
 pub(super) fn known_refusal(reason: &str) -> Option<String> {
-    if reason.contains(refusal::SOUND_CARD) {
+    if reason.contains(wire::SOUND_CARD) {
         return Some(tr!(
             "Could not prepare the BigNetScreen sound output. Check the Sound option and try again."
         ));
@@ -94,35 +94,40 @@ pub(super) fn known_refusal(reason: &str) -> Option<String> {
     if reason.starts_with(SAVE_FAILED) {
         return Some(tr!("Could not save settings"));
     }
-    let tail = reason.rsplit(": ").next().unwrap_or(reason);
-    let sentence = match tail {
-        refusal::UNKNOWN_RECEIVER => {
+    let sentence = match Refusal::of(reason)? {
+        Refusal::UnknownReceiver => {
             tr!("That device is no longer available. Search for devices and pick it again.")
         }
-        refusal::NOT_CASTABLE => {
+        Refusal::NotCastable => {
             tr!("This device can be found on the network, but BigNetScreen cannot share to it.")
         }
-        refusal::NDI_UNAVAILABLE => {
+        Refusal::NdiUnavailable => {
             tr!("NDI support could not be loaded. Reinstall BigNetScreen to restore it.")
         }
-        refusal::NDI_CPU_UNSUPPORTED => tr!(
+        Refusal::NdiCpuUnsupported => tr!(
             "The NDI runtime does not support this processor, so installing it again will not help."
         ),
-        refusal::WEBRTC_UNAVAILABLE => tr!(
+        Refusal::WebRtcUnavailable => tr!(
             "Sharing with a web browser needs GStreamer's WebRTC plugins, which this system \
              does not have."
         ),
-        refusal::STREAM_RUNNING => tr!("A stream is already running"),
-        nd_chromecast::identity::IDENTITY_CHANGED => tr!(
+        Refusal::StreamRunning => tr!("A stream is already running"),
+        Refusal::IdentityChanged => tr!(
             "This receiver did not prove it is the same device used before, so the screen was \
              not sent. Someone on the network may be impersonating it. If you replaced or reset \
              the device, choose Trust again on its row. A speaker group can also cause this, when \
              another of its speakers answers."
         ),
-        nd_chromecast::identity::IDENTITY_UNANSWERED => {
+        Refusal::IdentityUnanswered => {
             tr!("The receiver did not answer in time, so the screen was not sent. Try again.")
         }
-        _ => return None,
+        // The window asks for none of the others, or shows them apart.
+        Refusal::SettingsUnreadable
+        | Refusal::StoppedReading
+        | Refusal::NoPlayerControls
+        | Refusal::NotThePlayer
+        | Refusal::NothingPlaying
+        | Refusal::ScreenNeedsWindow => return None,
     };
     Some(sentence)
 }
@@ -280,7 +285,7 @@ mod tests {
     #[test]
     fn wrapped_refusal_reads_as_sentence() {
         // zbus prefixes the reason with the error name; the tag is at the end.
-        let wrapped = "org.freedesktop.DBus.Error.Failed: unknown-receiver";
+        let wrapped = "br.com.biglinux.BigNetScreen1.Error.UnknownReceiver: unknown-receiver";
         assert_eq!(
             describe_refusal(wrapped),
             describe_refusal("unknown-receiver")
@@ -295,16 +300,17 @@ mod tests {
 
     #[test]
     fn banner_leaves_long_refusal_to_details() {
-        let refused = format!(
-            "protocol: changed: {}",
-            nd_chromecast::identity::IDENTITY_CHANGED
-        );
+        let refused = format!("protocol: changed: {}", Refusal::IdentityChanged.text());
         // Three lines of a banner in a window 480 pixels wide.
         assert!(banner_refusal(&refused).chars().count() <= 100);
         assert!(known_refusal(&refused).is_some_and(|text| text.contains("choose Trust again")));
-        let running = "org.freedesktop.DBus.Error.Failed: a stream is already running";
+        let running =
+            "br.com.biglinux.BigNetScreen1.Error.StreamRunning: a stream is already running";
         assert_eq!(banner_refusal(running), describe_refusal(running));
-        let unread = format!("/x/settings.toml: denied: {}", refusal::SETTINGS_UNREADABLE);
-        assert!(!banner_refusal(&unread).contains("settings.toml"));
+        let unread = format!(
+            "/x/settings.conf: denied: {}",
+            Refusal::SettingsUnreadable.text()
+        );
+        assert!(!banner_refusal(&unread).contains("settings.conf"));
     }
 }

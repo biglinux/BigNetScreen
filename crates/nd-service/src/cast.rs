@@ -112,7 +112,7 @@ async fn ndi_ready(cancel: &mut watch::Receiver<bool>) -> Result<bool, Outcome> 
         // Installing it again would change nothing, so this is a plain failure
         // rather than the offer to install.
         Some(nd_ndi::RuntimeCheck::CpuUnsupported { .. }) => Err(Outcome::failed(
-            crate::wire::refusal::NDI_CPU_UNSUPPORTED.into(),
+            crate::wire::Refusal::NdiCpuUnsupported.into(),
         )),
         Some(nd_ndi::RuntimeCheck::Missing) | None => Err(Outcome {
             error: None,

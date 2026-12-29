@@ -27,7 +27,7 @@ use nd_core::provider::DiscoveryEvent;
 use nd_core::settings::{self, Settings};
 use nd_core::sink::{Sink, SinkState};
 
-use crate::wire::{Issue, Status, StatusKind, WITHOUT_SOUND, refusal};
+use crate::wire::{Issue, Refusal, Status, StatusKind, WITHOUT_SOUND};
 
 mod discovery;
 mod session;
@@ -154,6 +154,23 @@ impl Handle {
             .map_err(|_| "the session service is not running".to_string())
     }
 
+    /// Sends the command `ask` makes around a reply channel and waits for the
+    /// engine's answer.
+    ///
+    /// # Errors
+    ///
+    /// The engine has stopped.
+    pub(crate) async fn ask<T>(
+        &self,
+        ask: impl FnOnce(oneshot::Sender<T>) -> Command,
+    ) -> Result<T, String> {
+        let (reply, answer) = oneshot::channel();
+        self.send(ask(reply)).await?;
+        answer
+            .await
+            .map_err(|_| "the session service stopped answering".to_string())
+    }
+
     /// # Errors
     ///
     /// The reason the engine refused the session, or that it has stopped.
@@ -165,8 +182,7 @@ impl Handle {
         requester: Requester,
         page_text: Vec<(String, String)>,
     ) -> Result<(), String> {
-        let (reply, answer) = oneshot::channel();
-        self.send(Command::Cast {
+        self.ask(|reply| Command::Cast {
             id,
             source,
             screen,
@@ -174,10 +190,8 @@ impl Handle {
             page_text,
             reply,
         })
-        .await?;
-        answer
-            .await
-            .map_err(|_| "the session service stopped answering".to_string())?
+        .await
+        .flatten()
     }
 
     /// # Errors
@@ -189,17 +203,14 @@ impl Handle {
         files: Vec<MediaFile>,
         stops: watch::Receiver<()>,
     ) -> Result<(), String> {
-        let (reply, answer) = oneshot::channel();
-        self.send(Command::SendMedia {
+        self.ask(|reply| Command::SendMedia {
             target,
             files,
             stops,
             reply,
         })
-        .await?;
-        answer
-            .await
-            .map_err(|_| "the session service stopped answering".to_string())?
+        .await
+        .flatten()
     }
 }
 
@@ -218,13 +229,13 @@ pub fn start() -> Handle {
 
 /// The preferences as the file holds them, which the window writes.
 fn read_settings() -> Result<Settings, String> {
-    settings::reload().map_err(|err| format!("{err}: {}", refusal::SETTINGS_UNREADABLE))
+    settings::reload().map_err(|err| format!("{err}: {}", Refusal::SettingsUnreadable.text()))
 }
 
 /// Refuses files that were still being read when a Stop came.
 fn still_wanted(stops: Option<&watch::Receiver<()>>) -> Result<(), String> {
     if stops.is_some_and(|stops| stops.has_changed().unwrap_or(true)) {
-        return Err(refusal::STOPPED_READING.into());
+        return Err(Refusal::StoppedReading.into());
     }
     Ok(())
 }
@@ -439,7 +450,7 @@ impl Engine {
             Command::ControlMedia(command, reply) => {
                 let result = match &self.media_session {
                     Some(session) => session.command(command).map_err(|err| err.to_string()),
-                    None => Ok(()),
+                    None => Err(Refusal::NothingPlaying.into()),
                 };
                 let _ = reply.send(result);
             }
@@ -743,12 +754,9 @@ impl Engine {
             .as_ref()
             .is_some_and(|owner| owner.sender == sender && owner.id == id)
         {
-            return Err("this player does not own the media session".into());
+            return Err(Refusal::NotThePlayer.into());
         }
-        let session = self
-            .media_session
-            .as_ref()
-            .ok_or("the media session has ended")?;
+        let session = self.media_session.as_ref().ok_or(Refusal::NothingPlaying)?;
         match command {
             Some(command) => session.command(command).map_err(|err| err.to_string()),
             None => {

@@ -28,11 +28,10 @@ use relm4::gtk;
 use relm4::prelude::*;
 
 use nd_chromecast::file_server::MediaFile;
-use nd_chromecast::identity::refused_for_identity;
 use nd_core::capture::SourceType;
 use nd_core::settings::{self, Settings};
 use nd_service::dbus::ServiceProxy;
-use nd_service::wire::{self, StatusKind};
+use nd_service::wire::{self, Refusal, StatusKind};
 
 use crate::pages::Discovery;
 use crate::pages::media::{MediaMsg, MediaOutput, MediaPage};
@@ -480,7 +479,8 @@ impl Component for AppModel {
                 }
             }
             AppMsg::Retrusted => {
-                self.error_settled = refused_for_identity(&self.state.status.detail);
+                self.error_settled =
+                    Refusal::of(&self.state.status.detail) == Some(Refusal::IdentityChanged);
             }
             AppMsg::ForgetFailed(reason) => dialogs::forget_failure(root, &reason),
             AppMsg::Stop | AppMsg::CancelMedia => {
@@ -530,7 +530,15 @@ impl Component for AppModel {
                 }
                 let (name, value, path) = wire::media_command_args(&command);
                 self.call(&sender, move |service| async move {
-                    service.control_media(name, value, &path).await
+                    match service.control_media(name, value, &path).await {
+                        // It ended as the control was used.
+                        Err(zbus::Error::MethodError(name, ..))
+                            if name.as_str() == Refusal::NothingPlaying.error_name() =>
+                        {
+                            Ok(())
+                        }
+                        answer => answer,
+                    }
                 });
             }
             AppMsg::About => dialogs::about(root),
