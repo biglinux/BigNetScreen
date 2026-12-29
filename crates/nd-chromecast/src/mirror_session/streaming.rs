@@ -28,14 +28,16 @@ use crate::session::pipeline_end;
 /// failed startup.
 pub(super) struct StreamWorkers {
     pub(super) pipeline: gst::Pipeline,
+    pub(super) events: pipeline::PipelineEvents,
     stop: Arc<AtomicBool>,
     threads: Vec<std::thread::JoinHandle<()>>,
 }
 
 impl StreamWorkers {
-    pub(super) fn new(pipeline: &gst::Pipeline) -> Self {
+    pub(super) fn new(pipeline: gst::Pipeline, events: pipeline::PipelineEvents) -> Self {
         Self {
-            pipeline: pipeline.clone(),
+            pipeline,
+            events,
             stop: Arc::default(),
             threads: Vec::new(),
         }
@@ -257,14 +259,9 @@ fn start_workers(
 /// The pipeline arrives built and running: its negotiated size is what the
 /// OFFER was written from. A file paused meanwhile, through `controls`, shows
 /// its first picture and stays there.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the session's own inputs, passed through once"
-)]
 pub(super) async fn stream(
     cfg: &StreamConfig,
     workers: &mut StreamWorkers,
-    events: pipeline::PipelineEvents,
     session: &Negotiated,
     playback: mirror::Playback,
     controls: Option<&FilePlaybackControl>,
@@ -313,7 +310,7 @@ pub(super) async fn stream(
     follow(
         signals.picture_shown.subscribe(),
         finished,
-        events,
+        &mut workers.events,
         controls,
         status,
         cancel,
@@ -326,7 +323,7 @@ pub(super) async fn stream(
 async fn follow(
     mut picture_shown: tokio::sync::watch::Receiver<bool>,
     finished: tokio::sync::oneshot::Receiver<Result<()>>,
-    events: pipeline::PipelineEvents,
+    events: &mut pipeline::PipelineEvents,
     controls: Option<&FilePlaybackControl>,
     status: &SinkStatus,
     cancel: &mut tokio::sync::watch::Receiver<bool>,
@@ -348,7 +345,7 @@ async fn follow(
 /// to wait for.
 async fn outcome(
     mut finished: tokio::sync::oneshot::Receiver<Result<()>>,
-    mut events: pipeline::PipelineEvents,
+    events: &mut pipeline::PipelineEvents,
     cancel: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<()> {
     loop {
@@ -356,7 +353,7 @@ async fn outcome(
             result = &mut finished => return result.unwrap_or_else(|_| {
                 Err(NdError::Gst("Cast workers exited without a completion status".into()))
             }),
-            ended = pipeline_end(&mut events) => ended?,
+            ended = pipeline_end(events) => ended?,
             _ = cancel.changed() => return Ok(()),
         }
     }
@@ -406,10 +403,10 @@ mod tests {
     #[tokio::test]
     async fn end_of_stream_awaits_tracks() {
         let (signals, finished) = tokio::sync::oneshot::channel();
-        let (mut bus, events) = futures::channel::mpsc::channel(1);
+        let (mut bus, mut events) = futures::channel::mpsc::channel(1);
         let (_stop, mut cancel) = tokio::sync::watch::channel(false);
         bus.try_send(pipeline::PipelineEvent::Eos).unwrap();
-        let ended = outcome(finished, events, &mut cancel);
+        let ended = outcome(finished, &mut events, &mut cancel);
         tokio::pin!(ended);
         let early = tokio::time::timeout(Duration::from_millis(50), &mut ended).await;
         assert!(early.is_err(), "{early:?}");
@@ -458,8 +455,8 @@ mod tests {
             pipeline::CHROMECAST_MAX_RESOLUTION,
         );
         let (gst_pipeline, events) = pipeline::build_pipeline(&desc, cfg.latency_ms()).unwrap();
-        let mut workers = StreamWorkers::new(&gst_pipeline);
         gst_pipeline.set_state(gst::State::Playing).unwrap();
+        let mut workers = StreamWorkers::new(gst_pipeline, events);
         // Armed only now: a cold plugin registry can make the build above slower
         // than the deadline, and `stream` would then return before starting.
         let (tx, mut rx) = tokio::sync::watch::channel(false);
@@ -470,7 +467,6 @@ mod tests {
         stream(
             &cfg,
             &mut workers,
-            events,
             &negotiated,
             mirror::Playback::Chromium,
             None,

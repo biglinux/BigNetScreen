@@ -136,13 +136,12 @@ async fn mirror(
         return Ok(());
     }
 
-    let (events, mut workers) = start_capture(&cfg, video).await?;
+    let mut workers = start_capture(&cfg, video).await?;
     let result = mirror_capture(
         connected,
         playback,
         media,
         &mut cfg,
-        events,
         &mut workers,
         status,
         cancel,
@@ -162,24 +161,19 @@ async fn end_workers(workers: StreamWorkers) -> Result<()> {
 
 /// Negotiates the running capture with the receiver and streams it, leaving
 /// its threads in `workers`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the session's own inputs, passed through once"
-)]
 async fn mirror_capture(
     connected: &ConnectedApp,
     playback: mirror::Playback,
     media: Option<&nd_core::capture::MediaPlayback>,
     cfg: &mut StreamConfig,
-    mut events: pipeline::PipelineEvents,
     workers: &mut StreamWorkers,
     status: &SinkStatus,
     cancel: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<()> {
-    let gst_pipeline = workers.pipeline.clone();
-    if !open_capture(media, cfg, &gst_pipeline, &mut events, cancel).await? {
+    if !open_capture(media, cfg, workers, cancel).await? {
         return Ok(());
     }
+    let gst_pipeline = workers.pipeline.clone();
     let controls = media.and_then(|media| media.control.as_ref());
     let has_sound = has_sound(cfg.audio, &gst_pipeline);
     let Some(session) = negotiate_mode(
@@ -205,7 +199,6 @@ async fn mirror_capture(
     let streaming = stream(
         cfg,
         workers,
-        events,
         &session,
         playback,
         controls,
@@ -220,11 +213,10 @@ async fn mirror_capture(
 async fn open_capture(
     media: Option<&nd_core::capture::MediaPlayback>,
     cfg: &mut StreamConfig,
-    gst_pipeline: &gst::Pipeline,
-    events: &mut pipeline::PipelineEvents,
+    workers: &mut StreamWorkers,
     cancel: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<bool> {
-    if !prepare_file(media, gst_pipeline, cancel).await? {
+    if !prepare_file(media, &workers.pipeline, cancel).await? {
         return Ok(false);
     }
     if let Some(controls) = media.and_then(|media| media.control.as_ref()) {
@@ -232,8 +224,8 @@ async fn open_capture(
     }
     // A capture that fails here has no size, and must not reach the OFFER.
     tokio::select! {
-        () = adopt_capture_size(cfg, gst_pipeline) => Ok(true),
-        ended = pipeline_end(events) => ended.map(|()| false),
+        () = adopt_capture_size(cfg, &workers.pipeline) => Ok(true),
+        ended = pipeline_end(&mut workers.events) => ended.map(|()| false),
         _ = cancel.changed() => Ok(false),
     }
 }
@@ -453,21 +445,18 @@ async fn mirror_config(
 }
 
 /// Builds and starts the capture.
-async fn start_capture(
-    cfg: &StreamConfig,
-    video: &pipeline::VideoSource,
-) -> Result<(pipeline::PipelineEvents, StreamWorkers)> {
+async fn start_capture(cfg: &StreamConfig, video: &pipeline::VideoSource) -> Result<StreamWorkers> {
     let ceiling = StreamConfig::preferred_or(pipeline::CHROMECAST_MAX_RESOLUTION);
     let desc = pipeline::mirror_pipeline_description(cfg, video, ceiling);
     let (gst_pipeline, events) = pipeline::build_pipeline(&desc, cfg.latency_ms())?;
-    let workers = StreamWorkers::new(&gst_pipeline);
+    let workers = StreamWorkers::new(gst_pipeline, events);
     // Frames produced before the senders exist are dropped by the leaky
     // video queue; nothing reaches the network until the ANSWER arrives.
-    if let Err(err) = pipeline::play(&gst_pipeline).await {
+    if let Err(err) = pipeline::play(&workers.pipeline).await {
         end_workers(workers).await?;
         return Err(err);
     }
-    Ok((events, workers))
+    Ok(workers)
 }
 
 /// Waits for the capture to negotiate and takes its size into `cfg`. Until
