@@ -123,11 +123,9 @@ const CONNECTION_ACTIVATED: u32 = 2;
 
 /// One IPv4 source per active LAN connection, including non-default routes.
 ///
-/// Read on each SSDP sweep to follow Wi-Fi/Ethernet changes, over one
-/// system-bus connection kept for as long as this value lives. What a
-/// connection is gets asked once it is up, and only its address, which a DHCP
-/// server may change, on every sweep: a desktop with containers has many
-/// connections, and few of them are networks to search.
+/// Each SSDP sweep reads it, over one system-bus connection. Once a connection
+/// is up its kind is remembered and only its address, which a DHCP server may
+/// change, is read again.
 #[derive(Default)]
 pub struct LanAddresses {
     nm: Option<NetworkManagerProxy<'static>>,
