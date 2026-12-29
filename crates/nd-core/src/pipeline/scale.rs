@@ -7,10 +7,11 @@
 //! the capsfilter takes a range and the true size is known only once caps are
 //! negotiated ([`negotiated_video_size`]).
 
-use std::time::Duration;
+use std::sync::Arc;
 
 use gst::prelude::*;
 use gstreamer as gst;
+use tokio::sync::Notify;
 
 use super::{CAPTURE_SOURCE_NAME, StreamConfig};
 use crate::{NdError, Result};
@@ -58,18 +59,13 @@ impl VideoTarget {
 /// full-size scale and color conversion to show nothing new.
 const MAX_DUPLICATION_NS: u64 = 500_000_000;
 
-/// How often a pipeline is asked for its picture size until it has one.
-const SIZE_POLL_INTERVAL: Duration = Duration::from_millis(100);
-
 /// The size the encoder is fed, once the pipeline has negotiated.
 ///
 /// The Cast OFFER carries it, and nothing earlier knows it: the portal
 /// announces a compositor-space size, and a second PipeWire stream cannot look
 /// up the portal's node. `None` until the caps are negotiated.
 pub fn negotiated_video_size(pipeline: &gst::Pipeline) -> Option<(u32, u32)> {
-    pipeline
-        .by_name(SCALE_CAPS)?
-        .static_pad("src")?
+    scaled_pad(pipeline)?
         .current_caps()
         .as_deref()
         .and_then(caps_size)
@@ -78,12 +74,21 @@ pub fn negotiated_video_size(pipeline: &gst::Pipeline) -> Option<(u32, u32)> {
 /// Waits for [`negotiated_video_size`], however long the capture takes to show
 /// its first picture.
 pub async fn measured_video_size(pipeline: &gst::Pipeline) -> (u32, u32) {
+    let changed = Arc::new(Notify::new());
+    if let Some(pad) = scaled_pad(pipeline) {
+        let changed = changed.clone();
+        pad.connect_caps_notify(move |_| changed.notify_one());
+    }
     loop {
         if let Some(size) = negotiated_video_size(pipeline) {
             return size;
         }
-        tokio::time::sleep(SIZE_POLL_INTERVAL).await;
+        changed.notified().await;
     }
+}
+
+fn scaled_pad(pipeline: &gst::Pipeline) -> Option<gst::Pad> {
+    pipeline.by_name(SCALE_CAPS)?.static_pad("src")
 }
 
 /// Narrows the mirroring capsfilter to one exact size and frame rate, and
@@ -173,7 +178,8 @@ impl StreamConfig {
 mod tests {
     use super::*;
     use crate::pipeline::{
-        H264Encoder, PipelineGuard, SQUARE_PIXELS, VideoSource, init, mirror_pipeline_description,
+        H264Encoder, PipelineGuard, SQUARE_PIXELS, VideoSource, build_pipeline, init,
+        mirror_pipeline_description,
     };
 
     /// The stage a path that agreed on one mode (Miracast) runs.
@@ -232,6 +238,28 @@ mod tests {
             Some((640, 360)),
             "the minimum ratio no longer breaks the ranged scaler; the pin may be redundant"
         );
+    }
+
+    #[tokio::test]
+    async fn picture_size_is_waited_for() {
+        init().unwrap();
+        let (pipeline, _) = build_pipeline(
+            &format!(
+                "videotestsrc ! video/x-raw,width=64,height=48 ! capsfilter name={SCALE_CAPS} ! fakesink"
+            ),
+            0,
+        )
+        .unwrap();
+        let guard = PipelineGuard::new(pipeline);
+        let measured = async {
+            tokio::join!(measured_video_size(guard.pipeline()), async {
+                guard.pipeline().set_state(gst::State::Playing).unwrap();
+            })
+        };
+        let (size, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), measured)
+            .await
+            .expect("the size arrives");
+        assert_eq!(size, (64, 48));
     }
 
     /// A window's shape may change after its size was pinned: it gets bars.

@@ -458,17 +458,10 @@ async fn start_capture(cfg: &StreamConfig, video: &pipeline::VideoSource) -> Res
 /// documents why that is not pixels), and the OFFER must not carry a guess.
 async fn adopt_capture_size(cfg: &mut StreamConfig, gst_pipeline: &gst::Pipeline) {
     let portal = (cfg.width, cfg.height);
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        if let Some(negotiated) = pipeline::negotiated_video_size(gst_pipeline) {
-            (cfg.width, cfg.height) = negotiated;
-            break;
-        }
-        if tokio::time::Instant::now() >= deadline {
-            tracing::info!("the capture did not negotiate a size in time");
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
+    let measured = pipeline::measured_video_size(gst_pipeline);
+    match tokio::time::timeout(Duration::from_secs(5), measured).await {
+        Ok(size) => (cfg.width, cfg.height) = size,
+        Err(_) => tracing::info!("the capture did not negotiate a size in time"),
     }
     log_capture(gst_pipeline, cfg, portal);
 }

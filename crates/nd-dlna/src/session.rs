@@ -576,16 +576,11 @@ async fn start_picture(
     cancel: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<bool> {
     pipeline::play(pipeline).await?;
-    let deadline = tokio::time::Instant::now() + PICTURE_START_TIMEOUT;
-    while pipeline::negotiated_video_size(pipeline).is_none()
-        && tokio::time::Instant::now() < deadline
-    {
-        tokio::select! {
-            () = tokio::time::sleep(Duration::from_millis(10)) => {}
-            _ = cancel.changed() => return Ok(false),
-        }
+    let measured = pipeline::measured_video_size(pipeline);
+    tokio::select! {
+        _ = tokio::time::timeout(PICTURE_START_TIMEOUT, measured) => Ok(true),
+        _ = cancel.changed() => Ok(false),
     }
-    Ok(true)
 }
 
 /// Tells the renderer to play the stream, which it gave up on `attempts` times;
