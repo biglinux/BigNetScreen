@@ -459,6 +459,10 @@ msgstr "Volum microfon"
 msgid "Miracast"
 msgstr "Miracast"
 
+#: crates/nd-gui/src/pages/mod.rs
+msgid "Miracast (LAN)"
+msgstr "Miracast (LAN)"
+
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Miracast (Wi-Fi Direct) does not work in the Flatpak build (it needs the "
@@ -483,10 +487,6 @@ msgstr ""
 "Miracast (Wi-Fi Direct) necesită un adaptor Wi-Fi, iar acest computer nu are "
 "unul. Transmiterea prin rețea funcționează totuși."
 
-#: crates/nd-gui/src/pages/settings.rs
-msgid "Miracast only"
-msgstr "Doar Miracast"
-
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Miracast (Wi-Fi Direct) unavailable: this Wi-Fi card does not support Wi-Fi "
@@ -494,6 +494,10 @@ msgid ""
 msgstr ""
 "Miracast (Wi-Fi Direct) indisponibil: această placă Wi-Fi nu acceptă Wi-Fi "
 "Direct"
+
+#: crates/nd-gui/src/pages/settings.rs
+msgid "Miracast only"
+msgstr "Doar Miracast"
 
 #: crates/nd-gui/src/pages/options.rs
 msgid "Mix your voice into what is sent"
@@ -525,13 +529,15 @@ msgstr "NDI a fost instalat"
 #: crates/nd-gui/src/app/dialogs.rs
 msgid ""
 "NDI needs a proprietary library that is not included with BigNetScreen. "
-"Install ndi-sdk from the AUR and the required build tools? Your system will "
-"ask for administrator authentication. Other sharing methods work without it."
+"Install ndi-sdk from the AUR, its build tools, and Avahi, the service that "
+"lets receivers find this computer? Your system will ask for administrator "
+"authentication. Other sharing methods work without it."
 msgstr ""
 "NDI necesită o bibliotecă proprietară care nu este inclusă în BigNetScreen. "
-"Doriți să instalați ndi-sdk din AUR și instrumentele necesare pentru "
-"construire? Sistemul va solicita autentificarea administratorului. Celelalte "
-"metode de partajare funcționează și fără această bibliotecă."
+"Doriți să instalați ndi-sdk din AUR, instrumentele pentru construirea lui și "
+"Avahi, serviciul prin care receptoarele găsesc acest computer? Sistemul va "
+"solicita autentificarea administratorului. Celelalte metode de partajare "
+"funcționează și fără această bibliotecă."
 
 #: crates/nd-gui/src/app/dialogs.rs
 msgid ""
@@ -1133,328 +1139,3 @@ msgid "{}: this is not a photo, video or music file that can be sent."
 msgstr ""
 "{}: nu este o fotografie, un videoclip sau un fișier muzical care poate fi "
 "trimis."
-
-#: crates/nd-gui/src/pages/mod.rs
-msgid "Miracast (LAN)"
-msgstr "Miracast (LAN)"
-
-#~ msgid "Local network only (Chromecast, DLNA, AirPlay)"
-#~ msgstr "Doar rețeaua locală (Chromecast, DLNA, AirPlay)"
-
-#~ msgid "Preferred protocol"
-#~ msgstr "Protocol preferat"
-
-#~ msgid "Got it"
-#~ msgstr "Am înțeles"
-
-#~ msgid "Restart BigNetScreen to use NDI."
-#~ msgstr "Reporniți BigNetScreen pentru a utiliza NDI."
-
-#, fuzzy
-#~ msgid "Before sharing"
-#~ msgstr "Oprește trimiterea"
-
-#~ msgid "Choose a device…"
-#~ msgstr "Alegeți un dispozitiv…"
-
-#~ msgid "Choose which device to send to."
-#~ msgstr "Alege dispozitivul către care să trimiți."
-
-#~ msgid "Nothing selected"
-#~ msgstr "Nimic selectat"
-
-#~ msgid "Send to"
-#~ msgstr "Trimiteți către"
-
-#~ msgid "Send to device"
-#~ msgstr "Trimiteți către dispozitiv"
-
-#~ msgid "24 FPS"
-#~ msgstr "24 FPS"
-
-#~ msgid "25 FPS"
-#~ msgstr "25 FPS"
-
-#~ msgid "30 FPS"
-#~ msgstr "30 FPS"
-
-#~ msgid "50 FPS"
-#~ msgstr "50 FPS"
-
-#~ msgid "60 FPS"
-#~ msgstr "60 FPS"
-
-#, fuzzy
-#~ msgid ""
-#~ "60 is smoother and costs about half as much again in bandwidth. Many "
-#~ "Chromecast models mirror at 30 and will hold it there."
-#~ msgstr ""
-#~ "60 este mai fluid și costă aproximativ jumătate mai mult în lățime de "
-#~ "bandă"
-
-#, fuzzy
-#~ msgid ""
-#~ "A ceiling: a smaller screen is sent as it is. Above 1080p is sent only if "
-#~ "the receiver accepts it — many Chromecast models mirror at 1080p and will "
-#~ "hold it there."
-#~ msgstr ""
-#~ "O limită: un ecran mai mic este trimis așa cum este. Peste 1080p, nu "
-#~ "toate receptoarele îl vor accepta."
-
-#~ msgid "All protocols"
-#~ msgstr "Toate protocoalele"
-
-#, fuzzy
-#~ msgid "All system audio"
-#~ msgstr "Include sunetul de sistem"
-
-#~ msgid "An extra desktop, just for this"
-#~ msgstr "Un desktop suplimentar, doar pentru aceasta"
-
-#~ msgid ""
-#~ "Aspect ratio is preserved. Miracast uses a supported mode within these "
-#~ "limits."
-#~ msgstr ""
-#~ "Raportul de aspect este păstrat. Miracast folosește un mod acceptat în "
-#~ "aceste limite."
-
-#~ msgid "Back"
-#~ msgstr "Înapoi"
-
-#~ msgid "Choose the device to send to."
-#~ msgstr "Alegeți dispozitivul către care să trimiteți."
-
-#, fuzzy
-#~ msgid "Choose the sound to share"
-#~ msgstr "Alegeți dispozitivul către care să trimiteți."
-
-#~ msgid ""
-#~ "Choose this computer in OBS or another NDI receiver. Uses the name and "
-#~ "audio options in Settings."
-#~ msgstr ""
-#~ "Alege acest computer în OBS sau într-un alt receptor NDI. Se vor folosi "
-#~ "numele și opțiunile audio din Setări."
-
-#~ msgid "Connection"
-#~ msgstr "Conexiune"
-
-#~ msgid "Find and connect to nearby wireless receivers."
-#~ msgstr "Găsește și conectează-te la receptoare wireless din apropiere."
-
-#, fuzzy
-#~ msgid ""
-#~ "For Miracast, open screen mirroring on the TV or projector, then refresh "
-#~ "the device list."
-#~ msgstr ""
-#~ "Activați oglindirea ecranului pe televizor sau proiector înainte de "
-#~ "conectare."
-
-#~ msgid "Frame rate"
-#~ msgstr "Rată de cadre"
-
-#~ msgid "Home"
-#~ msgstr "Acasă"
-
-#~ msgid "Include system audio"
-#~ msgstr "Include sunetul de sistem"
-
-#~ msgid "Include the microphone"
-#~ msgstr "Include microfonul"
-
-#~ msgid "Media"
-#~ msgstr "Media"
-
-#, fuzzy
-#~ msgid "Microphone off"
-#~ msgstr "Volum microfon"
-
-#~ msgid "Mirror screen"
-#~ msgstr "Oglindire ecran"
-
-#, fuzzy
-#~ msgid "Network response"
-#~ msgstr "răspuns rapid"
-
-#, fuzzy
-#~ msgid "No receivers match this filter"
-#~ msgstr "Nu s-au găsit receptoare"
-
-#~ msgid "One window only"
-#~ msgstr "Doar o fereastră"
-
-#~ msgid "Pick files and choose where to play them."
-#~ msgstr "Selectează fișierele și alege unde să le redai."
-
-#~ msgid "Protocol"
-#~ msgstr "Protocol"
-
-#~ msgid "Ready"
-#~ msgstr "Gata"
-
-#~ msgid "Receivers found"
-#~ msgstr "Receptoare găsite"
-
-#~ msgid "Resolution limit"
-#~ msgstr "Rezoluție maximă"
-
-#~ msgid "Screen"
-#~ msgstr "Ecran"
-
-#~ msgid "Send media"
-#~ msgstr "Trimiteți media"
-
-#~ msgid "Share your screen wirelessly"
-#~ msgstr "Partajează-ți ecranul fără fir"
-
-#~ msgid ""
-#~ "Sharing a window opens your desktop’s own picker. Only visible windows "
-#~ "can be shared."
-#~ msgstr ""
-#~ "Partajarea unei ferestre deschide selectorul propriu al desktopului. Doar "
-#~ "ferestrele vizibile pot fi partajate."
-
-#~ msgid "Status"
-#~ msgstr "Stare"
-
-#~ msgid "Streaming at"
-#~ msgstr "Transmisie la"
-
-#, fuzzy
-#~ msgid "System audio off"
-#~ msgstr "Include sunetul de sistem"
-
-#~ msgid "These apply to your next session."
-#~ msgstr "Acestea se aplică următoarei tale sesiuni."
-
-#~ msgid "What do you want to share?"
-#~ msgstr "Ce doriți să partajați?"
-
-#, fuzzy
-#~ msgid "Where do you want to share?"
-#~ msgstr "Ce doriți să partajați?"
-
-#~ msgid "Window"
-#~ msgstr "Fereastră"
-
-#~ msgid "not published yet"
-#~ msgstr "neafisat încă"
-
-#~ msgid "{} device found"
-#~ msgid_plural "{} devices found"
-#~ msgstr[0] "{} dispozitiv găsit"
-#~ msgstr[1] "{} dispozitive găsite"
-#~ msgstr[2] "{} dispozitive găsite"
-
-#, fuzzy
-#~ msgid "The receiver of your files"
-#~ msgstr "{} receptor găsit"
-
-#~ msgid "A new screen"
-#~ msgstr "Un ecran nou"
-
-#~ msgid "Connected to"
-#~ msgstr "Conectat la"
-
-#~ msgid "Disconnect"
-#~ msgstr "Deconectare"
-
-#~ msgid "Find compatible devices"
-#~ msgstr "Căutați dispozitive compatibile"
-
-#~ msgid "NDI unavailable. See the NDI setup guide."
-#~ msgstr "NDI nu este disponibil. Consultă ghidul de configurare NDI."
-
-#~ msgid "No device found yet. Turn your TV, projector or Chromecast on."
-#~ msgstr ""
-#~ "Niciun dispozitiv găsit încă. Pornește televizorul, proiectorul sau "
-#~ "Chromecast-ul."
-
-#~ msgid "Refresh"
-#~ msgstr "Reîmprospătare"
-
-#~ msgid "Scan again"
-#~ msgstr "Scanează din nou"
-
-#, fuzzy
-#~ msgid "Sound routed to BigNetScreen"
-#~ msgstr "Despre BigNetScreen"
-
-#~ msgid "Stop"
-#~ msgstr "Oprire"
-
-#~ msgid "item"
-#~ msgstr "element"
-
-#~ msgid "shows up in discovery only"
-#~ msgstr "apare doar în descoperire"
-
-#~ msgid "Can't find your device?"
-#~ msgstr "Nu găsiți dispozitivul?"
-
-#~ msgid "Chromecast / AirPlay"
-#~ msgstr "Chromecast / AirPlay"
-
-#~ msgid "Chromecast / AirPlay only"
-#~ msgstr "Doar Chromecast / AirPlay"
-
-#~ msgid ""
-#~ "Chromecasts show up on their own. A TV or projector only appears while it "
-#~ "is in screen mirroring mode — on Fire TV, under Settings › Display and "
-#~ "Sounds › Display Mirroring."
-#~ msgstr ""
-#~ "Chromecast-urile apar de la sine. Un televizor sau un proiector apare "
-#~ "doar când este în modul oglindire ecran — pe Fire TV, prin Setări › "
-#~ "Display și Sunete › Oglindire afișaj."
-
-#~ msgid "Excellent"
-#~ msgstr "Excelent"
-
-#~ msgid "Good"
-#~ msgstr "Bun"
-
-#~ msgid "Keep every device on the same Wi-Fi network for the best results."
-#~ msgstr ""
-#~ "Menține toate dispozitivele pe aceeași rețea Wi-Fi pentru cele mai bune "
-#~ "rezultate."
-
-#~ msgid "Keep the receiver ready"
-#~ msgstr "Pregătiți receptorul"
-
-#~ msgid "Miracast unavailable"
-#~ msgstr "Miracast indisponibil"
-
-#~ msgid "Refresh the device list and check that your receiver is turned on."
-#~ msgstr ""
-#~ "Reîmprospătați lista de dispozitive și verificați dacă receptorul este "
-#~ "pornit."
-
-#~ msgid "Saved as you change them"
-#~ msgstr "Salvat pe măsură ce le modificați"
-
-#~ msgid "Send whatever this computer is playing"
-#~ msgstr "Trimiteți orice redă acest computer"
-
-#~ msgid "Settings cannot be saved on this system."
-#~ msgstr "Setările nu pot fi salvate pe acest sistem."
-
-#~ msgid ""
-#~ "Sound goes to the receiver and to this computer. Mute this computer if "
-#~ "you hear an echo."
-#~ msgstr ""
-#~ "Sunetul merge la receptor și la acest computer. Pune-l pe mut la acest "
-#~ "computer dacă auzi un ecou."
-
-#~ msgid "Tips"
-#~ msgstr "Sfaturi"
-
-#~ msgid "Weak signal"
-#~ msgstr "Semnal slab"
-
-#~ msgid "instant response"
-#~ msgstr "răspuns instantaneu"
-
-#~ msgid "ms round trip"
-#~ msgstr "ms dus-întors"
-
-#~ msgid "Stop sharing your screen before sending files"
-#~ msgstr "Oprește partajarea ecranului înainte de a trimite fișiere"

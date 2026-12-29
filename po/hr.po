@@ -454,6 +454,10 @@ msgstr "Jačina mikrofona"
 msgid "Miracast"
 msgstr "Miracast"
 
+#: crates/nd-gui/src/pages/mod.rs
+msgid "Miracast (LAN)"
+msgstr "Miracast (LAN)"
+
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Miracast (Wi-Fi Direct) does not work in the Flatpak build (it needs the "
@@ -478,10 +482,6 @@ msgstr ""
 "Miracast (Wi-Fi Direct) zahtijeva Wi-Fi adapter, a ovo računalo ga nema. "
 "Slanje putem mreže i dalje radi."
 
-#: crates/nd-gui/src/pages/settings.rs
-msgid "Miracast only"
-msgstr "Samo Miracast"
-
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Miracast (Wi-Fi Direct) unavailable: this Wi-Fi card does not support Wi-Fi "
@@ -489,6 +489,10 @@ msgid ""
 msgstr ""
 "Miracast (Wi-Fi Direct) nije dostupan: ova Wi-Fi kartica ne podržava Wi-Fi "
 "Direct"
+
+#: crates/nd-gui/src/pages/settings.rs
+msgid "Miracast only"
+msgstr "Samo Miracast"
 
 #: crates/nd-gui/src/pages/options.rs
 msgid "Mix your voice into what is sent"
@@ -518,13 +522,15 @@ msgstr "NDI je instaliran"
 #: crates/nd-gui/src/app/dialogs.rs
 msgid ""
 "NDI needs a proprietary library that is not included with BigNetScreen. "
-"Install ndi-sdk from the AUR and the required build tools? Your system will "
-"ask for administrator authentication. Other sharing methods work without it."
+"Install ndi-sdk from the AUR, its build tools, and Avahi, the service that "
+"lets receivers find this computer? Your system will ask for administrator "
+"authentication. Other sharing methods work without it."
 msgstr ""
 "NDI zahtijeva vlasničku biblioteku koja nije uključena u BigNetScreen. "
-"Želite li instalirati ndi-sdk iz AUR-a i potrebne alate za izgradnju? Sustav "
-"će zatražiti administratorsku autentifikaciju. Ostali načini dijeljenja rade "
-"i bez te biblioteke."
+"Želite li instalirati ndi-sdk iz AUR-a, alate za njegovu izgradnju i Avahi, "
+"uslugu putem koje prijamnici pronalaze ovo računalo? Sustav će zatražiti "
+"administratorsku autentifikaciju. Ostali načini dijeljenja rade i bez te "
+"biblioteke."
 
 #: crates/nd-gui/src/app/dialogs.rs
 msgid ""
@@ -1120,320 +1126,3 @@ msgid "{}: this is not a photo, video or music file that can be sent."
 msgstr ""
 "{}: ovo nije fotografija, videozapis ni glazbena datoteka koja se može "
 "poslati."
-
-#: crates/nd-gui/src/pages/mod.rs
-msgid "Miracast (LAN)"
-msgstr "Miracast (LAN)"
-
-#~ msgid "Local network only (Chromecast, DLNA, AirPlay)"
-#~ msgstr "Samo lokalna mreža (Chromecast, DLNA, AirPlay)"
-
-#~ msgid "Preferred protocol"
-#~ msgstr "Željeni protokol"
-
-#~ msgid "Got it"
-#~ msgstr "Razumijem"
-
-#~ msgid "Restart BigNetScreen to use NDI."
-#~ msgstr "Ponovno pokrenite BigNetScreen da biste koristili NDI."
-
-#, fuzzy
-#~ msgid "Before sharing"
-#~ msgstr "Zaustavi slanje"
-
-#~ msgid "Choose a device…"
-#~ msgstr "Odaberite uređaj…"
-
-#~ msgid "Choose which device to send to."
-#~ msgstr "Odaberite uređaj na koji želite poslati."
-
-#~ msgid "Nothing selected"
-#~ msgstr "Ništa nije odabrano"
-
-#~ msgid "Send to"
-#~ msgstr "Pošalji na"
-
-#~ msgid "Send to device"
-#~ msgstr "Pošalji na uređaj"
-
-#~ msgid "24 FPS"
-#~ msgstr "24 FPS"
-
-#~ msgid "25 FPS"
-#~ msgstr "25 FPS"
-
-#~ msgid "30 FPS"
-#~ msgstr "30 FPS"
-
-#~ msgid "50 FPS"
-#~ msgstr "50 FPS"
-
-#~ msgid "60 FPS"
-#~ msgstr "60 FPS"
-
-#, fuzzy
-#~ msgid ""
-#~ "60 is smoother and costs about half as much again in bandwidth. Many "
-#~ "Chromecast models mirror at 30 and will hold it there."
-#~ msgstr "60 je glađe i košta otprilike pola više u propusnosti"
-
-#, fuzzy
-#~ msgid ""
-#~ "A ceiling: a smaller screen is sent as it is. Above 1080p is sent only if "
-#~ "the receiver accepts it — many Chromecast models mirror at 1080p and will "
-#~ "hold it there."
-#~ msgstr ""
-#~ "Ograničenje: manji zaslon šalje se kakav jest. Iznad 1080p neće ga svaki "
-#~ "prijamnik prihvatiti."
-
-#~ msgid "All protocols"
-#~ msgstr "Svi protokoli"
-
-#, fuzzy
-#~ msgid "All system audio"
-#~ msgstr "Uključi sistemski zvuk"
-
-#~ msgid "An extra desktop, just for this"
-#~ msgstr "Dodatna radna površina, samo za ovo"
-
-#~ msgid ""
-#~ "Aspect ratio is preserved. Miracast uses a supported mode within these "
-#~ "limits."
-#~ msgstr ""
-#~ "Omjer slike ostaje sačuvan. Miracast koristi podržani način rada unutar "
-#~ "ovih ograničenja."
-
-#~ msgid "Back"
-#~ msgstr "Natrag"
-
-#~ msgid "Choose the device to send to."
-#~ msgstr "Odaberite uređaj na koji želite poslati."
-
-#, fuzzy
-#~ msgid "Choose the sound to share"
-#~ msgstr "Odaberite uređaj na koji želite poslati."
-
-#~ msgid ""
-#~ "Choose this computer in OBS or another NDI receiver. Uses the name and "
-#~ "audio options in Settings."
-#~ msgstr ""
-#~ "U OBS-u ili drugom NDI prijamniku odaberite ovo računalo. Koristit će se "
-#~ "naziv i postavke zvuka iz Postavki."
-
-#~ msgid "Connection"
-#~ msgstr "Veza"
-
-#~ msgid "Find and connect to nearby wireless receivers."
-#~ msgstr "Pronađi i poveži se s obližnjim bežičnim prijamnicima."
-
-#, fuzzy
-#~ msgid ""
-#~ "For Miracast, open screen mirroring on the TV or projector, then refresh "
-#~ "the device list."
-#~ msgstr ""
-#~ "Prije povezivanja uključite zrcaljenje zaslona na televizoru ili "
-#~ "projektoru."
-
-#~ msgid "Frame rate"
-#~ msgstr "Broj sličica u sekundi"
-
-#~ msgid "Home"
-#~ msgstr "Početna"
-
-#~ msgid "Include system audio"
-#~ msgstr "Uključi sistemski zvuk"
-
-#~ msgid "Include the microphone"
-#~ msgstr "Uključi mikrofon"
-
-#~ msgid "Media"
-#~ msgstr "Mediji"
-
-#, fuzzy
-#~ msgid "Microphone off"
-#~ msgstr "Jačina mikrofona"
-
-#~ msgid "Mirror screen"
-#~ msgstr "Preslikaj zaslon"
-
-#, fuzzy
-#~ msgid "Network response"
-#~ msgstr "brz odgovor"
-
-#, fuzzy
-#~ msgid "No receivers match this filter"
-#~ msgstr "Nisu pronađeni prijamnici"
-
-#~ msgid "One window only"
-#~ msgstr "Samo jedan prozor"
-
-#~ msgid "Pick files and choose where to play them."
-#~ msgstr "Odaberite datoteke i odredite gdje će se reproducirati."
-
-#~ msgid "Protocol"
-#~ msgstr "Protokol"
-
-#~ msgid "Ready"
-#~ msgstr "Spremno"
-
-#~ msgid "Receivers found"
-#~ msgstr "Pronađeni prijamnici"
-
-#~ msgid "Resolution limit"
-#~ msgstr "Maksimalna razlučivost"
-
-#~ msgid "Screen"
-#~ msgstr "Zaslon"
-
-#~ msgid "Send media"
-#~ msgstr "Pošalji medije"
-
-#~ msgid "Share your screen wirelessly"
-#~ msgstr "Dijelite svoj zaslon bežično"
-
-#~ msgid ""
-#~ "Sharing a window opens your desktop’s own picker. Only visible windows "
-#~ "can be shared."
-#~ msgstr ""
-#~ "Dijeljenje prozora otvara izbornik vaše radne površine. Mogu se dijeliti "
-#~ "samo vidljivi prozori."
-
-#~ msgid "Status"
-#~ msgstr "Status"
-
-#~ msgid "Streaming at"
-#~ msgstr "Prijenos uživo na"
-
-#, fuzzy
-#~ msgid "System audio off"
-#~ msgstr "Uključi sistemski zvuk"
-
-#~ msgid "These apply to your next session."
-#~ msgstr "To se primjenjuje na vašu sljedeću sesiju."
-
-#~ msgid "What do you want to share?"
-#~ msgstr "Što želite podijeliti?"
-
-#, fuzzy
-#~ msgid "Where do you want to share?"
-#~ msgstr "Što želite podijeliti?"
-
-#~ msgid "Window"
-#~ msgstr "Prozor"
-
-#~ msgid "not published yet"
-#~ msgstr "još nije objavljeno"
-
-#~ msgid "{} device found"
-#~ msgid_plural "{} devices found"
-#~ msgstr[0] "pronađen {} uređaj"
-#~ msgstr[1] "{} pronađenih uređaja"
-#~ msgstr[2] "{} pronađenih uređaja"
-
-#, fuzzy
-#~ msgid "The receiver of your files"
-#~ msgstr "Pronađen je {} prijamnik"
-
-#~ msgid "A new screen"
-#~ msgstr "Novi zaslon"
-
-#~ msgid "Connected to"
-#~ msgstr "Povezano s"
-
-#~ msgid "Disconnect"
-#~ msgstr "Prekini vezu"
-
-#~ msgid "Find compatible devices"
-#~ msgstr "Pronađi kompatibilne uređaje"
-
-#~ msgid "NDI unavailable. See the NDI setup guide."
-#~ msgstr "NDI nije dostupan. Pogledajte vodič za postavljanje NDI-ja."
-
-#~ msgid "No device found yet. Turn your TV, projector or Chromecast on."
-#~ msgstr "Uređaj još nije pronađen. Uključite TV, projektor ili Chromecast."
-
-#~ msgid "Refresh"
-#~ msgstr "Osvježi"
-
-#~ msgid "Scan again"
-#~ msgstr "Ponovno skeniraj"
-
-#, fuzzy
-#~ msgid "Sound routed to BigNetScreen"
-#~ msgstr "O programu BigNetScreen"
-
-#~ msgid "Stop"
-#~ msgstr "Zaustavi"
-
-#~ msgid "item"
-#~ msgstr "stavka"
-
-#~ msgid "shows up in discovery only"
-#~ msgstr "prikazuje se samo u otkrivanju"
-
-#~ msgid "Can't find your device?"
-#~ msgstr "Ne možete pronaći svoj uređaj?"
-
-#~ msgid "Chromecast / AirPlay"
-#~ msgstr "Chromecast / AirPlay"
-
-#~ msgid "Chromecast / AirPlay only"
-#~ msgstr "Samo Chromecast / AirPlay"
-
-#~ msgid ""
-#~ "Chromecasts show up on their own. A TV or projector only appears while it "
-#~ "is in screen mirroring mode — on Fire TV, under Settings › Display and "
-#~ "Sounds › Display Mirroring."
-#~ msgstr ""
-#~ "Chromecastovi se pojavljuju sami. TV ili projektor pojavljuje se samo dok "
-#~ "je u načinu zrcaljenja zaslona — na Fire TV-u, pod Postavke › Zaslon i "
-#~ "zvuk › Zrcaljenje zaslona."
-
-#~ msgid "Excellent"
-#~ msgstr "Izvrsno"
-
-#~ msgid "Good"
-#~ msgstr "Dobro"
-
-#~ msgid "Keep every device on the same Wi-Fi network for the best results."
-#~ msgstr "Držite sve uređaje na istoj Wi-Fi mreži za najbolje rezultate."
-
-#~ msgid "Keep the receiver ready"
-#~ msgstr "Pripremite prijamnik"
-
-#~ msgid "Miracast unavailable"
-#~ msgstr "Miracast nije dostupan"
-
-#~ msgid "Refresh the device list and check that your receiver is turned on."
-#~ msgstr "Osvježite popis uređaja i provjerite je li prijamnik uključen."
-
-#~ msgid "Saved as you change them"
-#~ msgstr "Sprema se automatski pri promjeni"
-
-#~ msgid "Send whatever this computer is playing"
-#~ msgstr "Pošalji ono što ovo računalo reproducira"
-
-#~ msgid "Settings cannot be saved on this system."
-#~ msgstr "Postavke se ne mogu spremiti na ovom sustavu."
-
-#~ msgid ""
-#~ "Sound goes to the receiver and to this computer. Mute this computer if "
-#~ "you hear an echo."
-#~ msgstr ""
-#~ "Zvuk ide na prijamnik i na ovo računalo. Utišajte ovo računalo ako čujete "
-#~ "jeku."
-
-#~ msgid "Tips"
-#~ msgstr "Savjeti"
-
-#~ msgid "Weak signal"
-#~ msgstr "Slab signal"
-
-#~ msgid "instant response"
-#~ msgstr "trenutačan odgovor"
-
-#~ msgid "ms round trip"
-#~ msgstr "ms povratno putovanje"
-
-#~ msgid "Stop sharing your screen before sending files"
-#~ msgstr "Prestanite dijeliti zaslon prije slanja datoteka"

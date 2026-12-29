@@ -436,6 +436,10 @@ msgstr "麦克风音量"
 msgid "Miracast"
 msgstr "Miracast"
 
+#: crates/nd-gui/src/pages/mod.rs
+msgid "Miracast (LAN)"
+msgstr "Miracast（局域网）"
+
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Miracast (Wi-Fi Direct) does not work in the Flatpak build (it needs the "
@@ -459,15 +463,15 @@ msgstr ""
 "Miracast（Wi-Fi Direct）需要 Wi-Fi 适配器，但此电脑没有。通过网络投屏仍然可以"
 "使用。"
 
-#: crates/nd-gui/src/pages/settings.rs
-msgid "Miracast only"
-msgstr "仅 Miracast"
-
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Miracast (Wi-Fi Direct) unavailable: this Wi-Fi card does not support Wi-Fi "
 "Direct"
 msgstr "Miracast（Wi-Fi Direct）不可用：此 Wi-Fi 网卡不支持 Wi-Fi Direct"
+
+#: crates/nd-gui/src/pages/settings.rs
+msgid "Miracast only"
+msgstr "仅 Miracast"
 
 #: crates/nd-gui/src/pages/options.rs
 msgid "Mix your voice into what is sent"
@@ -497,11 +501,13 @@ msgstr "NDI 已安装"
 #: crates/nd-gui/src/app/dialogs.rs
 msgid ""
 "NDI needs a proprietary library that is not included with BigNetScreen. "
-"Install ndi-sdk from the AUR and the required build tools? Your system will "
-"ask for administrator authentication. Other sharing methods work without it."
+"Install ndi-sdk from the AUR, its build tools, and Avahi, the service that "
+"lets receivers find this computer? Your system will ask for administrator "
+"authentication. Other sharing methods work without it."
 msgstr ""
-"NDI 需要一个专有库，而 BigNetScreen 未附带该库。是否要从 AUR 安装 ndi-sdk 和"
-"所需的构建工具？系统会要求进行管理员身份验证。其他共享方式无需此库也能使用。"
+"NDI 需要一个专有库，而 BigNetScreen 未附带该库。是否要安装 AUR 中的 ndi-sdk、"
+"构建它所需的工具，以及让接收设备找到此电脑的服务 Avahi？系统会要求进行管理员"
+"身份验证。其他共享方式无需此库也能使用。"
 
 #: crates/nd-gui/src/app/dialogs.rs
 msgid ""
@@ -1041,307 +1047,3 @@ msgstr "{}：无法打开此文件夹。请检查您是否有读取权限。"
 #: crates/nd-gui/src/pages/media/library.rs
 msgid "{}: this is not a photo, video or music file that can be sent."
 msgstr "{}：这不是可以发送的照片、视频或音乐文件。"
-
-#: crates/nd-gui/src/pages/mod.rs
-msgid "Miracast (LAN)"
-msgstr "Miracast（局域网）"
-
-#~ msgid "Local network only (Chromecast, DLNA, AirPlay)"
-#~ msgstr "仅本地网络（Chromecast、DLNA、AirPlay）"
-
-#~ msgid "Preferred protocol"
-#~ msgstr "首选协议"
-
-#~ msgid "Got it"
-#~ msgstr "明白了"
-
-#~ msgid "Restart BigNetScreen to use NDI."
-#~ msgstr "重启 BigNetScreen 以使用 NDI。"
-
-#, fuzzy
-#~ msgid "Before sharing"
-#~ msgstr "停止发送"
-
-#~ msgid "Choose a device…"
-#~ msgstr "选择设备…"
-
-#~ msgid "Choose which device to send to."
-#~ msgstr "选择要发送到的设备。"
-
-#~ msgid "Nothing selected"
-#~ msgstr "未选择任何内容"
-
-#~ msgid "Send to"
-#~ msgstr "发送到"
-
-#~ msgid "Send to device"
-#~ msgstr "发送到设备"
-
-#~ msgid "24 FPS"
-#~ msgstr "24 FPS"
-
-#~ msgid "25 FPS"
-#~ msgstr "25 FPS"
-
-#~ msgid "30 FPS"
-#~ msgstr "30 帧/秒"
-
-#~ msgid "50 FPS"
-#~ msgstr "50 FPS"
-
-#~ msgid "60 FPS"
-#~ msgstr "60 帧/秒"
-
-#, fuzzy
-#~ msgid ""
-#~ "60 is smoother and costs about half as much again in bandwidth. Many "
-#~ "Chromecast models mirror at 30 and will hold it there."
-#~ msgstr "60 帧更流畅，但带宽消耗大约增加一半"
-
-#, fuzzy
-#~ msgid ""
-#~ "A ceiling: a smaller screen is sent as it is. Above 1080p is sent only if "
-#~ "the receiver accepts it — many Chromecast models mirror at 1080p and will "
-#~ "hold it there."
-#~ msgstr "限制：较小的屏幕会按原样发送。高于1080p时，并非所有接收器都能接受。"
-
-#~ msgid "All protocols"
-#~ msgstr "所有协议"
-
-#, fuzzy
-#~ msgid "All system audio"
-#~ msgstr "包含系统音频"
-
-#~ msgid "An extra desktop, just for this"
-#~ msgstr "仅为此会话添加的额外桌面"
-
-#~ msgid ""
-#~ "Aspect ratio is preserved. Miracast uses a supported mode within these "
-#~ "limits."
-#~ msgstr "宽高比保持不变。Miracast 会在此限制范围内使用受支持的模式。"
-
-#~ msgid "Back"
-#~ msgstr "返回"
-
-#~ msgid "Choose the device to send to."
-#~ msgstr "选择要发送到的设备。"
-
-#, fuzzy
-#~ msgid "Choose the sound to share"
-#~ msgstr "选择要发送到的设备。"
-
-#~ msgid ""
-#~ "Choose this computer in OBS or another NDI receiver. Uses the name and "
-#~ "audio options in Settings."
-#~ msgstr ""
-#~ "请在 OBS 或其他 NDI 接收端中选择此计算机。将使用设置中配置的名称和音频选"
-#~ "项。"
-
-#~ msgid "Connection"
-#~ msgstr "连接"
-
-#~ msgid "Find and connect to nearby wireless receivers."
-#~ msgstr "查找并连接到附近的无线接收器。"
-
-#, fuzzy
-#~ msgid ""
-#~ "For Miracast, open screen mirroring on the TV or projector, then refresh "
-#~ "the device list."
-#~ msgstr "连接前，请在电视或投影仪上启用屏幕镜像。"
-
-#~ msgid "Frame rate"
-#~ msgstr "帧率"
-
-#~ msgid "Home"
-#~ msgstr "主页"
-
-#~ msgid "Include system audio"
-#~ msgstr "包含系统音频"
-
-#~ msgid "Include the microphone"
-#~ msgstr "包含麦克风"
-
-#~ msgid "Media"
-#~ msgstr "媒体"
-
-#, fuzzy
-#~ msgid "Microphone off"
-#~ msgstr "麦克风音量"
-
-#~ msgid "Mirror screen"
-#~ msgstr "镜像屏幕"
-
-#, fuzzy
-#~ msgid "Network response"
-#~ msgstr "快速响应"
-
-#, fuzzy
-#~ msgid "No receivers match this filter"
-#~ msgstr "未找到接收设备"
-
-#~ msgid "One window only"
-#~ msgstr "仅一个窗口"
-
-#~ msgid "Pick files and choose where to play them."
-#~ msgstr "选择文件并指定播放位置。"
-
-#~ msgid "Protocol"
-#~ msgstr "协议"
-
-#~ msgid "Ready"
-#~ msgstr "就绪"
-
-#~ msgid "Receivers found"
-#~ msgstr "已找到接收设备"
-
-#~ msgid "Resolution limit"
-#~ msgstr "分辨率上限"
-
-#~ msgid "Screen"
-#~ msgstr "屏幕"
-
-#~ msgid "Send media"
-#~ msgstr "发送媒体"
-
-#~ msgid "Share your screen wirelessly"
-#~ msgstr "无线共享屏幕"
-
-#~ msgid ""
-#~ "Sharing a window opens your desktop’s own picker. Only visible windows "
-#~ "can be shared."
-#~ msgstr "共享窗口会打开您桌面的选择器。只有可见的窗口才能被共享。"
-
-#~ msgid "Status"
-#~ msgstr "状态"
-
-#~ msgid "Streaming at"
-#~ msgstr "流媒体传输于"
-
-#, fuzzy
-#~ msgid "System audio off"
-#~ msgstr "包含系统音频"
-
-#~ msgid "These apply to your next session."
-#~ msgstr "这些设置将在你下次会话时生效。"
-
-#~ msgid "What do you want to share?"
-#~ msgstr "您想要共享什么？"
-
-#, fuzzy
-#~ msgid "Where do you want to share?"
-#~ msgstr "您想要共享什么？"
-
-#~ msgid "Window"
-#~ msgstr "窗口"
-
-#~ msgid "not published yet"
-#~ msgstr "尚未发布"
-
-#~ msgid "{} device found"
-#~ msgid_plural "{} devices found"
-#~ msgstr[0] "{} 找到的设备"
-
-#, fuzzy
-#~ msgid "The receiver of your files"
-#~ msgstr "找到 {} 个接收端"
-
-#~ msgid "A new screen"
-#~ msgstr "新屏幕"
-
-#~ msgid "Connected to"
-#~ msgstr "已连接到"
-
-#~ msgid "Disconnect"
-#~ msgstr "断开连接"
-
-#~ msgid "Find compatible devices"
-#~ msgstr "查找兼容设备"
-
-#~ msgid "NDI unavailable. See the NDI setup guide."
-#~ msgstr "NDI 不可用。请参阅 NDI 设置指南。"
-
-#~ msgid "No device found yet. Turn your TV, projector or Chromecast on."
-#~ msgstr "尚未找到设备。请打开电视、投影仪或 Chromecast。"
-
-#~ msgid "Refresh"
-#~ msgstr "刷新"
-
-#~ msgid "Scan again"
-#~ msgstr "重新扫描"
-
-#, fuzzy
-#~ msgid "Sound routed to BigNetScreen"
-#~ msgstr "关于 BigNetScreen"
-
-#~ msgid "Stop"
-#~ msgstr "停止"
-
-#~ msgid "item"
-#~ msgstr "项"
-
-#~ msgid "shows up in discovery only"
-#~ msgstr "仅出现在发现中"
-
-#~ msgid "Can't find your device?"
-#~ msgstr "找不到设备？"
-
-#~ msgid "Chromecast / AirPlay"
-#~ msgstr "Chromecast / AirPlay"
-
-#~ msgid "Chromecast / AirPlay only"
-#~ msgstr "仅限 Chromecast / AirPlay"
-
-#~ msgid ""
-#~ "Chromecasts show up on their own. A TV or projector only appears while it "
-#~ "is in screen mirroring mode — on Fire TV, under Settings › Display and "
-#~ "Sounds › Display Mirroring."
-#~ msgstr ""
-#~ "Chromecast 会自动显示。电视或投影仪仅在屏幕镜像模式下出现——在 Fire TV 上，"
-#~ "位于“设置”›“显示和声音”›“显示镜像”下。"
-
-#~ msgid "Excellent"
-#~ msgstr "出色"
-
-#~ msgid "Good"
-#~ msgstr "良好"
-
-#~ msgid "Keep every device on the same Wi-Fi network for the best results."
-#~ msgstr "将所有设备保持在同一 Wi-Fi 网络中以获得最佳效果。"
-
-#~ msgid "Keep the receiver ready"
-#~ msgstr "准备好接收设备"
-
-#~ msgid "Miracast unavailable"
-#~ msgstr "Miracast 不可用"
-
-#~ msgid "Refresh the device list and check that your receiver is turned on."
-#~ msgstr "刷新设备列表，并检查接收设备是否已开启。"
-
-#~ msgid "Saved as you change them"
-#~ msgstr "随更改自动保存"
-
-#~ msgid "Send whatever this computer is playing"
-#~ msgstr "发送这台计算机正在播放的内容"
-
-#~ msgid "Settings cannot be saved on this system."
-#~ msgstr "此系统上无法保存设置。"
-
-#~ msgid ""
-#~ "Sound goes to the receiver and to this computer. Mute this computer if "
-#~ "you hear an echo."
-#~ msgstr "声音会同时传到接收设备和这台电脑。如果听到回声，请将这台电脑静音。"
-
-#~ msgid "Tips"
-#~ msgstr "提示"
-
-#~ msgid "Weak signal"
-#~ msgstr "信号弱"
-
-#~ msgid "instant response"
-#~ msgstr "即时响应"
-
-#~ msgid "ms round trip"
-#~ msgstr "毫秒往返"
-
-#~ msgid "Stop sharing your screen before sending files"
-#~ msgstr "发送文件前请先停止共享屏幕"

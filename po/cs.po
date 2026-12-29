@@ -450,6 +450,10 @@ msgstr "Hlasitost mikrofonu"
 msgid "Miracast"
 msgstr "Miracast"
 
+#: crates/nd-gui/src/pages/mod.rs
+msgid "Miracast (LAN)"
+msgstr "Miracast (LAN)"
+
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Miracast (Wi-Fi Direct) does not work in the Flatpak build (it needs the "
@@ -474,10 +478,6 @@ msgstr ""
 "Miracast (Wi-Fi Direct) vyžaduje adaptér Wi-Fi, který tento počítač nemá. "
 "Přenos po síti stále funguje."
 
-#: crates/nd-gui/src/pages/settings.rs
-msgid "Miracast only"
-msgstr "Pouze Miracast"
-
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Miracast (Wi-Fi Direct) unavailable: this Wi-Fi card does not support Wi-Fi "
@@ -485,6 +485,10 @@ msgid ""
 msgstr ""
 "Miracast (Wi-Fi Direct) není dostupný: tato Wi-Fi karta nepodporuje Wi-Fi "
 "Direct"
+
+#: crates/nd-gui/src/pages/settings.rs
+msgid "Miracast only"
+msgstr "Pouze Miracast"
 
 #: crates/nd-gui/src/pages/options.rs
 msgid "Mix your voice into what is sent"
@@ -514,13 +518,14 @@ msgstr "NDI je nainstalováno"
 #: crates/nd-gui/src/app/dialogs.rs
 msgid ""
 "NDI needs a proprietary library that is not included with BigNetScreen. "
-"Install ndi-sdk from the AUR and the required build tools? Your system will "
-"ask for administrator authentication. Other sharing methods work without it."
+"Install ndi-sdk from the AUR, its build tools, and Avahi, the service that "
+"lets receivers find this computer? Your system will ask for administrator "
+"authentication. Other sharing methods work without it."
 msgstr ""
 "NDI vyžaduje proprietární knihovnu, která není součástí BigNetScreen. Chcete "
-"nainstalovat ndi-sdk z AUR a potřebné nástroje pro sestavení? Systém vás "
-"požádá o ověření oprávnění správce. Ostatní způsoby sdílení fungují i bez "
-"této knihovny."
+"nainstalovat ndi-sdk z AUR, nástroje pro jeho sestavení a Avahi, službu, "
+"díky které přijímače najdou tento počítač? Systém vás požádá o ověření "
+"oprávnění správce. Ostatní způsoby sdílení fungují i bez této knihovny."
 
 #: crates/nd-gui/src/app/dialogs.rs
 msgid ""
@@ -1101,321 +1106,3 @@ msgstr ""
 #: crates/nd-gui/src/pages/media/library.rs
 msgid "{}: this is not a photo, video or music file that can be sent."
 msgstr "{}: toto není fotografie, video ani hudební soubor, který lze odeslat."
-
-#: crates/nd-gui/src/pages/mod.rs
-msgid "Miracast (LAN)"
-msgstr "Miracast (LAN)"
-
-#~ msgid "Local network only (Chromecast, DLNA, AirPlay)"
-#~ msgstr "Pouze místní síť (Chromecast, DLNA, AirPlay)"
-
-#~ msgid "Preferred protocol"
-#~ msgstr "Preferovaný protokol"
-
-#~ msgid "Got it"
-#~ msgstr "Rozumím"
-
-#~ msgid "Restart BigNetScreen to use NDI."
-#~ msgstr "Pro použití NDI restartujte BigNetScreen."
-
-#, fuzzy
-#~ msgid "Before sharing"
-#~ msgstr "Zastavit odesílání"
-
-#~ msgid "Choose a device…"
-#~ msgstr "Vyberte zařízení…"
-
-#~ msgid "Choose which device to send to."
-#~ msgstr "Vyberte, na které zařízení chcete odeslat."
-
-#~ msgid "Nothing selected"
-#~ msgstr "Nic není vybráno"
-
-#~ msgid "Send to"
-#~ msgstr "Odeslat do"
-
-#~ msgid "Send to device"
-#~ msgstr "Odeslat do zařízení"
-
-#~ msgid "24 FPS"
-#~ msgstr "24 FPS"
-
-#~ msgid "25 FPS"
-#~ msgstr "25 FPS"
-
-#~ msgid "30 FPS"
-#~ msgstr "30 FPS"
-
-#~ msgid "50 FPS"
-#~ msgstr "50 FPS"
-
-#~ msgid "60 FPS"
-#~ msgstr "60 FPS"
-
-#, fuzzy
-#~ msgid ""
-#~ "60 is smoother and costs about half as much again in bandwidth. Many "
-#~ "Chromecast models mirror at 30 and will hold it there."
-#~ msgstr "60 je plynulejší a stojí zhruba o polovinu více datového přenosu"
-
-#, fuzzy
-#~ msgid ""
-#~ "A ceiling: a smaller screen is sent as it is. Above 1080p is sent only if "
-#~ "the receiver accepts it — many Chromecast models mirror at 1080p and will "
-#~ "hold it there."
-#~ msgstr ""
-#~ "Limit: menší obrazovka se odesílá tak, jak je. Nad 1080p ji nemusí každý "
-#~ "přijímač akceptovat."
-
-#~ msgid "All protocols"
-#~ msgstr "Všechny protokoly"
-
-#, fuzzy
-#~ msgid "All system audio"
-#~ msgstr "Zahrnout systémový zvuk"
-
-#~ msgid "An extra desktop, just for this"
-#~ msgstr "Extra plocha pouze pro toto"
-
-#~ msgid ""
-#~ "Aspect ratio is preserved. Miracast uses a supported mode within these "
-#~ "limits."
-#~ msgstr ""
-#~ "Poměr stran se zachová. Miracast použije režim podporovaný v rámci těchto "
-#~ "limitů."
-
-#~ msgid "Back"
-#~ msgstr "Zpět"
-
-#~ msgid "Choose the device to send to."
-#~ msgstr "Zvolte zařízení, na které chcete posílat."
-
-#, fuzzy
-#~ msgid "Choose the sound to share"
-#~ msgstr "Zvolte zařízení, na které chcete posílat."
-
-#~ msgid ""
-#~ "Choose this computer in OBS or another NDI receiver. Uses the name and "
-#~ "audio options in Settings."
-#~ msgstr ""
-#~ "V OBS nebo jiném přijímači NDI vyberte tento počítač. Použije se název a "
-#~ "možnosti zvuku z nabídky Nastavení."
-
-#~ msgid "Connection"
-#~ msgstr "Připojení"
-
-#~ msgid "Find and connect to nearby wireless receivers."
-#~ msgstr "Vyhledat a připojit se k blízkým bezdrátovým přijímačům."
-
-#, fuzzy
-#~ msgid ""
-#~ "For Miracast, open screen mirroring on the TV or projector, then refresh "
-#~ "the device list."
-#~ msgstr ""
-#~ "Před připojením zapněte zrcadlení obrazovky na televizoru nebo projektoru."
-
-#~ msgid "Frame rate"
-#~ msgstr "Snímková frekvence"
-
-#~ msgid "Home"
-#~ msgstr "Domů"
-
-#~ msgid "Include system audio"
-#~ msgstr "Zahrnout systémový zvuk"
-
-#~ msgid "Include the microphone"
-#~ msgstr "Zahrnout mikrofon"
-
-#~ msgid "Media"
-#~ msgstr "Média"
-
-#, fuzzy
-#~ msgid "Microphone off"
-#~ msgstr "Hlasitost mikrofonu"
-
-#~ msgid "Mirror screen"
-#~ msgstr "Zrcadlit obrazovku"
-
-#, fuzzy
-#~ msgid "Network response"
-#~ msgstr "rychlá odezva"
-
-#, fuzzy
-#~ msgid "No receivers match this filter"
-#~ msgstr "Nebyli nalezeni žádní příjemci"
-
-#~ msgid "One window only"
-#~ msgstr "Pouze jedno okno"
-
-#~ msgid "Pick files and choose where to play them."
-#~ msgstr "Vyberte soubory a určete, kde se mají přehrát."
-
-#~ msgid "Protocol"
-#~ msgstr "Protokol"
-
-#~ msgid "Ready"
-#~ msgstr "Připraveno"
-
-#~ msgid "Receivers found"
-#~ msgstr "Nalezené přijímače"
-
-#~ msgid "Resolution limit"
-#~ msgstr "Maximální rozlišení"
-
-#~ msgid "Screen"
-#~ msgstr "Obrazovka"
-
-#~ msgid "Send media"
-#~ msgstr "Odeslat média"
-
-#~ msgid "Share your screen wirelessly"
-#~ msgstr "Sdílejte obrazovku bezdrátově"
-
-#~ msgid ""
-#~ "Sharing a window opens your desktop’s own picker. Only visible windows "
-#~ "can be shared."
-#~ msgstr ""
-#~ "Sdílení okna otevře vlastní výběr vaší pracovní plochy. Sdílet lze pouze "
-#~ "viditelná okna."
-
-#~ msgid "Status"
-#~ msgstr "Stav"
-
-#~ msgid "Streaming at"
-#~ msgstr "Streamování rychlostí"
-
-#, fuzzy
-#~ msgid "System audio off"
-#~ msgstr "Zahrnout systémový zvuk"
-
-#~ msgid "These apply to your next session."
-#~ msgstr "Tato nastavení platí pro vaše další připojení."
-
-#~ msgid "What do you want to share?"
-#~ msgstr "Co chcete sdílet?"
-
-#, fuzzy
-#~ msgid "Where do you want to share?"
-#~ msgstr "Co chcete sdílet?"
-
-#~ msgid "Window"
-#~ msgstr "Okno"
-
-#~ msgid "not published yet"
-#~ msgstr "zatím nezveřejněno"
-
-#~ msgid "{} device found"
-#~ msgid_plural "{} devices found"
-#~ msgstr[0] "Nalezeno {} zařízení"
-#~ msgstr[1] "{} nalezeno přístrojů"
-#~ msgstr[2] "{} nalezeno přístrojů"
-
-#, fuzzy
-#~ msgid "The receiver of your files"
-#~ msgstr "Nalezen {} přijímač"
-
-#~ msgid "A new screen"
-#~ msgstr "Nová obrazovka"
-
-#~ msgid "Connected to"
-#~ msgstr "Připojeno k"
-
-#~ msgid "Disconnect"
-#~ msgstr "Odpojit"
-
-#~ msgid "Find compatible devices"
-#~ msgstr "Vyhledat kompatibilní zařízení"
-
-#~ msgid "NDI unavailable. See the NDI setup guide."
-#~ msgstr "NDI není k dispozici. Viz průvodce nastavením NDI."
-
-#~ msgid "No device found yet. Turn your TV, projector or Chromecast on."
-#~ msgstr ""
-#~ "Zatím nebylo nalezeno žádné zařízení. Zapněte televizi, projektor nebo "
-#~ "Chromecast."
-
-#~ msgid "Refresh"
-#~ msgstr "Obnovit"
-
-#~ msgid "Scan again"
-#~ msgstr "Skenovat znovu"
-
-#, fuzzy
-#~ msgid "Sound routed to BigNetScreen"
-#~ msgstr "O aplikaci BigNetScreen"
-
-#~ msgid "Stop"
-#~ msgstr "Zastavit"
-
-#~ msgid "item"
-#~ msgstr "položka"
-
-#~ msgid "shows up in discovery only"
-#~ msgstr "se zobrazuje pouze při zjišťování"
-
-#~ msgid "Can't find your device?"
-#~ msgstr "Nemůžete najít své zařízení?"
-
-#~ msgid "Chromecast / AirPlay"
-#~ msgstr "Chromecast / AirPlay"
-
-#~ msgid "Chromecast / AirPlay only"
-#~ msgstr "Pouze Chromecast / AirPlay"
-
-#~ msgid ""
-#~ "Chromecasts show up on their own. A TV or projector only appears while it "
-#~ "is in screen mirroring mode — on Fire TV, under Settings › Display and "
-#~ "Sounds › Display Mirroring."
-#~ msgstr ""
-#~ "Chromecasty se zobrazí samy. Televize nebo projektor se zobrazí pouze v "
-#~ "režimu zrcadlení obrazovky — u Fire TV v nabídce Nastavení › Displej a "
-#~ "zvuky › Zrcadlení displeje."
-
-#~ msgid "Excellent"
-#~ msgstr "Výborné"
-
-#~ msgid "Good"
-#~ msgstr "Dobrá"
-
-#~ msgid "Keep every device on the same Wi-Fi network for the best results."
-#~ msgstr "Pro nejlepší výsledky mějte všechna zařízení ve stejné Wi-Fi síti."
-
-#~ msgid "Keep the receiver ready"
-#~ msgstr "Připravte přijímač"
-
-#~ msgid "Miracast unavailable"
-#~ msgstr "Miracast není dostupný"
-
-#~ msgid "Refresh the device list and check that your receiver is turned on."
-#~ msgstr "Obnovte seznam zařízení a zkontrolujte, zda je přijímač zapnutý."
-
-#~ msgid "Saved as you change them"
-#~ msgstr "Ukládá se podle toho, jak je měníte"
-
-#~ msgid "Send whatever this computer is playing"
-#~ msgstr "Odeslat, co tento počítač právě přehrává"
-
-#~ msgid "Settings cannot be saved on this system."
-#~ msgstr "Nastavení nelze v tomto systému uložit."
-
-#~ msgid ""
-#~ "Sound goes to the receiver and to this computer. Mute this computer if "
-#~ "you hear an echo."
-#~ msgstr ""
-#~ "Zvuk jde do přijímače i do tohoto počítače. Ztlumte tento počítač, pokud "
-#~ "slyšíte ozvěnu."
-
-#~ msgid "Tips"
-#~ msgstr "Tipy"
-
-#~ msgid "Weak signal"
-#~ msgstr "Slabý signál"
-
-#~ msgid "instant response"
-#~ msgstr "okamžitá odezva"
-
-#~ msgid "ms round trip"
-#~ msgstr "ms zpáteční cesta"
-
-#~ msgid "Stop sharing your screen before sending files"
-#~ msgstr "Než odešlete soubory, ukončete sdílení obrazovky"

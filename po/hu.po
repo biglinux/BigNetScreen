@@ -459,6 +459,10 @@ msgstr "Mikrofon hangereje"
 msgid "Miracast"
 msgstr "Miracast"
 
+#: crates/nd-gui/src/pages/mod.rs
+msgid "Miracast (LAN)"
+msgstr "Miracast (LAN)"
+
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Miracast (Wi-Fi Direct) does not work in the Flatpak build (it needs the "
@@ -484,10 +488,6 @@ msgstr ""
 "számítógépen nincs ilyen. A hálózaton keresztüli sugárzás továbbra is "
 "működik."
 
-#: crates/nd-gui/src/pages/settings.rs
-msgid "Miracast only"
-msgstr "Csak Miracast"
-
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Miracast (Wi-Fi Direct) unavailable: this Wi-Fi card does not support Wi-Fi "
@@ -495,6 +495,10 @@ msgid ""
 msgstr ""
 "A Miracast (Wi-Fi Direct) nem érhető el: ez a Wi-Fi kártya nem támogatja a "
 "Wi-Fi Directet"
+
+#: crates/nd-gui/src/pages/settings.rs
+msgid "Miracast only"
+msgstr "Csak Miracast"
 
 #: crates/nd-gui/src/pages/options.rs
 msgid "Mix your voice into what is sent"
@@ -526,13 +530,16 @@ msgstr "Az NDI telepítve"
 #: crates/nd-gui/src/app/dialogs.rs
 msgid ""
 "NDI needs a proprietary library that is not included with BigNetScreen. "
-"Install ndi-sdk from the AUR and the required build tools? Your system will "
-"ask for administrator authentication. Other sharing methods work without it."
+"Install ndi-sdk from the AUR, its build tools, and Avahi, the service that "
+"lets receivers find this computer? Your system will ask for administrator "
+"authentication. Other sharing methods work without it."
 msgstr ""
 "Az NDI működéséhez zárt forrású programkönyvtár szükséges, amelyet a "
 "BigNetScreen nem tartalmaz. Szeretné telepíteni az ndi-sdk csomagot az AUR-"
-"ból és a szükséges buildeszközöket? A rendszer rendszergazdai hitelesítést "
-"fog kérni. A többi megosztási mód e programkönyvtár nélkül is működik."
+"ból, az összeállításához szükséges eszközöket és az Avahit, azt a "
+"szolgáltatást, amellyel a fogadók megtalálják ezt a számítógépet? A rendszer "
+"rendszergazdai hitelesítést fog kérni. A többi megosztási mód e "
+"programkönyvtár nélkül is működik."
 
 #: crates/nd-gui/src/app/dialogs.rs
 msgid ""
@@ -1113,327 +1120,3 @@ msgstr ""
 #: crates/nd-gui/src/pages/media/library.rs
 msgid "{}: this is not a photo, video or music file that can be sent."
 msgstr "{}: ez nem elküldhető fénykép, videó vagy zenefájl."
-
-#: crates/nd-gui/src/pages/mod.rs
-msgid "Miracast (LAN)"
-msgstr "Miracast (LAN)"
-
-#~ msgid "Local network only (Chromecast, DLNA, AirPlay)"
-#~ msgstr "Csak helyi hálózat (Chromecast, DLNA, AirPlay)"
-
-#~ msgid "Preferred protocol"
-#~ msgstr "Előnyben részesített protokoll"
-
-#~ msgid "Got it"
-#~ msgstr "Értem"
-
-#~ msgid "Restart BigNetScreen to use NDI."
-#~ msgstr "Az NDI használatához indítsa újra a BigNetScreen alkalmazást."
-
-#, fuzzy
-#~ msgid "Before sharing"
-#~ msgstr "Küldés leállítása"
-
-#~ msgid "Choose a device…"
-#~ msgstr "Eszköz kiválasztása…"
-
-#~ msgid "Choose which device to send to."
-#~ msgstr "Válassza ki, melyik eszközre küldjön."
-
-#~ msgid "Nothing selected"
-#~ msgstr "Nincs kijelölve"
-
-#~ msgid "Send to"
-#~ msgstr "Küldés ide:"
-
-#~ msgid "Send to device"
-#~ msgstr "Küldés eszközre"
-
-#~ msgid "24 FPS"
-#~ msgstr "24 FPS"
-
-#~ msgid "25 FPS"
-#~ msgstr "25 FPS"
-
-#~ msgid "30 FPS"
-#~ msgstr "30 FPS"
-
-#~ msgid "50 FPS"
-#~ msgstr "50 FPS"
-
-#~ msgid "60 FPS"
-#~ msgstr "60 FPS"
-
-#, fuzzy
-#~ msgid ""
-#~ "60 is smoother and costs about half as much again in bandwidth. Many "
-#~ "Chromecast models mirror at 30 and will hold it there."
-#~ msgstr ""
-#~ "A 60 képkocka/mp simább, de körülbelül másfélszer nagyobb sávszélességet "
-#~ "igényel"
-
-#, fuzzy
-#~ msgid ""
-#~ "A ceiling: a smaller screen is sent as it is. Above 1080p is sent only if "
-#~ "the receiver accepts it — many Chromecast models mirror at 1080p and will "
-#~ "hold it there."
-#~ msgstr ""
-#~ "Felső határ: a kisebb képernyő úgy kerül elküldésre, ahogy van. 1080p "
-#~ "felett nem minden fogadó fogadja el."
-
-#~ msgid "All protocols"
-#~ msgstr "Minden protokoll"
-
-#, fuzzy
-#~ msgid "All system audio"
-#~ msgstr "Rendszerhang melléklete"
-
-#~ msgid "An extra desktop, just for this"
-#~ msgstr "Egy extra asztal, csak ehhez"
-
-#~ msgid ""
-#~ "Aspect ratio is preserved. Miracast uses a supported mode within these "
-#~ "limits."
-#~ msgstr ""
-#~ "A képarány megmarad. A Miracast az e korlátokon belül támogatott módot "
-#~ "használja."
-
-#~ msgid "Back"
-#~ msgstr "Vissza"
-
-#~ msgid "Choose the device to send to."
-#~ msgstr "Válassza ki a fogadóeszközt."
-
-#, fuzzy
-#~ msgid "Choose the sound to share"
-#~ msgstr "Válassza ki a fogadóeszközt."
-
-#~ msgid ""
-#~ "Choose this computer in OBS or another NDI receiver. Uses the name and "
-#~ "audio options in Settings."
-#~ msgstr ""
-#~ "Az OBS-ben vagy egy másik NDI-fogadóban válassza ki ezt a számítógépet. A "
-#~ "Beállításokban megadott nevet és hangbeállításokat használja."
-
-#~ msgid "Connection"
-#~ msgstr "Kapcsolat"
-
-#~ msgid "Find and connect to nearby wireless receivers."
-#~ msgstr ""
-#~ "Közeli vezeték nélküli fogadóeszközök keresése és csatlakozás hozzájuk."
-
-#, fuzzy
-#~ msgid ""
-#~ "For Miracast, open screen mirroring on the TV or projector, then refresh "
-#~ "the device list."
-#~ msgstr ""
-#~ "Csatlakozás előtt kapcsolja be a képernyőtükrözést a tévén vagy a "
-#~ "projektoron."
-
-#~ msgid "Frame rate"
-#~ msgstr "Képkockasebesség"
-
-#~ msgid "Home"
-#~ msgstr "Kezdőlap"
-
-#~ msgid "Include system audio"
-#~ msgstr "Rendszerhang melléklete"
-
-#~ msgid "Include the microphone"
-#~ msgstr "Mikrofon melléklete"
-
-#~ msgid "Media"
-#~ msgstr "Média"
-
-#, fuzzy
-#~ msgid "Microphone off"
-#~ msgstr "Mikrofon hangerő"
-
-#~ msgid "Mirror screen"
-#~ msgstr "Képernyő tükrözése"
-
-#, fuzzy
-#~ msgid "Network response"
-#~ msgstr "gyors válasz"
-
-#, fuzzy
-#~ msgid "No receivers match this filter"
-#~ msgstr "Nem található fogadó eszköz"
-
-#~ msgid "One window only"
-#~ msgstr "Csak egy ablak"
-
-#~ msgid "Pick files and choose where to play them."
-#~ msgstr "Válasszon fájlokat, és döntse el, hol játssza le azokat."
-
-#~ msgid "Protocol"
-#~ msgstr "Protokoll"
-
-#~ msgid "Ready"
-#~ msgstr "Kész"
-
-#~ msgid "Receivers found"
-#~ msgstr "Talált fogadóeszközök"
-
-#~ msgid "Resolution limit"
-#~ msgstr "Felbontási korlát"
-
-#~ msgid "Screen"
-#~ msgstr "Képernyő"
-
-#~ msgid "Send media"
-#~ msgstr "Média küldése"
-
-#~ msgid "Share your screen wirelessly"
-#~ msgstr "Oszd meg a képernyődet vezeték nélkül"
-
-#~ msgid ""
-#~ "Sharing a window opens your desktop’s own picker. Only visible windows "
-#~ "can be shared."
-#~ msgstr ""
-#~ "Az ablak megosztása megnyitja asztala saját választóját. Csak látható "
-#~ "ablakok oszthatók meg."
-
-#~ msgid "Status"
-#~ msgstr "Állapot"
-
-#~ msgid "Streaming at"
-#~ msgstr "Közvetítés a következővel:"
-
-#, fuzzy
-#~ msgid "System audio off"
-#~ msgstr "Rendszerhang melléklete"
-
-#~ msgid "These apply to your next session."
-#~ msgstr "Ezek a következő munkamenetedre vonatkoznak."
-
-#~ msgid "What do you want to share?"
-#~ msgstr "Mit szeretne megosztani?"
-
-#, fuzzy
-#~ msgid "Where do you want to share?"
-#~ msgstr "Mit szeretne megosztani?"
-
-#~ msgid "Window"
-#~ msgstr "Ablak"
-
-#~ msgid "not published yet"
-#~ msgstr "még nincs közzétéve"
-
-#~ msgid "{} device found"
-#~ msgid_plural "{} devices found"
-#~ msgstr[0] "{} eszköz található"
-#~ msgstr[1] "{} eszköz található"
-
-#, fuzzy
-#~ msgid "The receiver of your files"
-#~ msgstr "{} fogadó található"
-
-#~ msgid "A new screen"
-#~ msgstr "Új képernyő"
-
-#~ msgid "Connected to"
-#~ msgstr "Csatlakoztatva:"
-
-#~ msgid "Disconnect"
-#~ msgstr "Leválasztás"
-
-#~ msgid "Find compatible devices"
-#~ msgstr "Kompatibilis eszközök keresése"
-
-#~ msgid "NDI unavailable. See the NDI setup guide."
-#~ msgstr "Az NDI nem érhető el. Lásd az NDI beállítási útmutatóját."
-
-#~ msgid "No device found yet. Turn your TV, projector or Chromecast on."
-#~ msgstr ""
-#~ "Még nincs eszköz. Kapcsolja be a TV-t, a projektort vagy a Chromecastot."
-
-#~ msgid "Refresh"
-#~ msgstr "Frissítés"
-
-#~ msgid "Scan again"
-#~ msgstr "Újra vizsgálat"
-
-#, fuzzy
-#~ msgid "Sound routed to BigNetScreen"
-#~ msgstr "A BigNetScreen névjegye"
-
-#~ msgid "Stop"
-#~ msgstr "Leállítás"
-
-#~ msgid "item"
-#~ msgstr "elem"
-
-#~ msgid "shows up in discovery only"
-#~ msgstr "csak felderítésben jelenik meg"
-
-#~ msgid "Can't find your device?"
-#~ msgstr "Nem találja az eszközét?"
-
-#~ msgid "Chromecast / AirPlay"
-#~ msgstr "Chromecast / AirPlay"
-
-#~ msgid "Chromecast / AirPlay only"
-#~ msgstr "Csak Chromecast / AirPlay"
-
-#~ msgid ""
-#~ "Chromecasts show up on their own. A TV or projector only appears while it "
-#~ "is in screen mirroring mode — on Fire TV, under Settings › Display and "
-#~ "Sounds › Display Mirroring."
-#~ msgstr ""
-#~ "A Chromecast eszközök maguktól megjelennek. Egy TV vagy projektor csak "
-#~ "képernyőtükrözés módban jelenik meg – Fire TV-n a Beállítások › Kijelző "
-#~ "és hangok › Kijelző tükrözése menüpont alatt."
-
-#~ msgid "Excellent"
-#~ msgstr "Kiváló"
-
-#~ msgid "Good"
-#~ msgstr "Jó"
-
-#~ msgid "Keep every device on the same Wi-Fi network for the best results."
-#~ msgstr ""
-#~ "A legjobb eredmény érdekében tartsa az összes eszközt ugyanazon a Wi-Fi-"
-#~ "hálózaton."
-
-#~ msgid "Keep the receiver ready"
-#~ msgstr "Tartsa készenlétben a fogadóeszközt"
-
-#~ msgid "Miracast unavailable"
-#~ msgstr "A Miracast nem érhető el"
-
-#~ msgid "Refresh the device list and check that your receiver is turned on."
-#~ msgstr ""
-#~ "Frissítse az eszközlistát, és ellenőrizze, hogy a fogadóeszköz be van-e "
-#~ "kapcsolva."
-
-#~ msgid "Saved as you change them"
-#~ msgstr "Mentés a módosításokkal együtt"
-
-#~ msgid "Send whatever this computer is playing"
-#~ msgstr "A számítógépen éppen lejátszott tartalom küldése"
-
-#~ msgid "Settings cannot be saved on this system."
-#~ msgstr "A beállítások nem menthetők ezen a rendszeren."
-
-#~ msgid ""
-#~ "Sound goes to the receiver and to this computer. Mute this computer if "
-#~ "you hear an echo."
-#~ msgstr ""
-#~ "A hang a fogadóeszközre és erre a számítógépre is megy. Némítsd el ezt a "
-#~ "számítógépet, ha visszhangot hallasz."
-
-#~ msgid "Tips"
-#~ msgstr "Tippek"
-
-#~ msgid "Weak signal"
-#~ msgstr "Gyenge jel"
-
-#~ msgid "instant response"
-#~ msgstr "azonnali válasz"
-
-#~ msgid "ms round trip"
-#~ msgstr "ms oda-vissza"
-
-#~ msgid "Stop sharing your screen before sending files"
-#~ msgstr "Állítsd le a képernyőmegosztást a fájlok küldése előtt"
