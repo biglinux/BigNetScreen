@@ -6,7 +6,7 @@ Leve a tela do Linux para uma TV, um projetor ou um navegador na mesma rede.
 
 [English](README.md)
 
-- Espelhe a tela inteira, uma janela ou uma tela virtual num Chromecast, numa televisão Miracast ou DLNA, ou em qualquer navegador.
+- Espelhe a tela inteira, uma janela ou uma tela extra num Chromecast, numa televisão Miracast ou DLNA, ou em qualquer navegador.
 - Envie vídeos, músicas e fotos para um Chromecast ou uma televisão Miracast ou DLNA e controle a reprodução pela janela.
 - Continue compartilhando depois de fechar a janela: um serviço em segundo plano mantém a transmissão até você parar, e o computador não suspende sozinho enquanto isso, se a área de trabalho permitir.
 - Publique a tela por NDI para o OBS e outros programas de produção.
@@ -19,12 +19,12 @@ No BigLinux e em outras distribuições que o empacotam:
 sudo pacman -S bignetscreen
 ```
 
-Nas demais, compile a partir do código com o [guia de desenvolvimento](docs/development.md). O NDI precisa do runtime proprietário do NDI, instalado à parte; a [configuração do NDI](docs/ndi.md) explica como.
+Nas demais, [instale a partir do código](docs/development.md#install-from-source). O NDI precisa do runtime proprietário do NDI, instalado à parte; a [configuração do NDI](docs/ndi.md) explica como.
 
 ## Usar
 
 1. Abra o **BigNetScreen** e ponha o receptor no modo Cast ou de espelhamento de tela.
-2. Escolha a tela, uma janela ou uma tela virtual e pressione **Compartilhar** no receptor. Aprove o diálogo de captura da área de trabalho.
+2. Em **Compartilhar**, escolha a tela inteira, uma janela, uma tela extra ou arquivos. Depois pressione **Compartilhar** no receptor e aprove o diálogo de captura da área de trabalho, se ele abrir.
 3. Para um navegador, abra no aparelho que vai assistir o endereço ou o QR code que a janela mostra e digite o PIN.
 4. Pressione **Parar compartilhamento** antes de trocar de receptor. Fechar a janela não para o compartilhamento.
 
@@ -45,6 +45,7 @@ A codificação H.264 por hardware é usada quando o driver consegue produzir qu
 
 ### Limites
 
+- Receptores AirPlay aparecem na lista, mas não dá para compartilhar com eles.
 - Um Chromecast é lembrado pela chave de dispositivo que prova na primeira vez; essa primeira conexão não é conferida com a autoridade certificadora do Google.
 - A página do navegador, o PIN, as transmissões HTTP e o Miracast pela rede local não são criptografados. Compartilhe só em redes confiáveis e nunca exponha essas portas à Internet; o [modelo de segurança](SECURITY.md) traz os detalhes.
 
