@@ -3,6 +3,7 @@ use super::*;
 use nd_chromecast::media::MediaSession;
 use nd_core::media::{MediaKind, PlaybackStart, TrackChoice};
 use nd_core::sink::{SinkInfo, SinkKind, SinkState, SinkStatus};
+use nd_core::test_support::ran_alone;
 
 /// The smallest thing that satisfies `Sink`. `nd_core::dummy` keeps its own
 /// private, and the tests here ask it its name and what it is doing.
@@ -236,11 +237,11 @@ async fn calls_extend_the_service() {
     }
 }
 
-/// Uses the settings file of the HOME it runs in.
 #[tokio::test]
-#[ignore = "requires BNS_TEST_PRIVATE_BUS=1 and an isolated HOME"]
 async fn settings_saved_by_others_are_kept() {
-    assert_eq!(std::env::var("BNS_TEST_PRIVATE_BUS").as_deref(), Ok("1"));
+    if ran_alone("engine::tests::settings_saved_by_others_are_kept", &[]) {
+        return;
+    }
     let path = settings::path().unwrap();
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let mut engine = engine();
@@ -254,25 +255,12 @@ async fn settings_saved_by_others_are_kept() {
     engine.command(Command::ReloadSettings(reply)).await;
     reloaded.try_recv().unwrap().unwrap();
     assert_eq!(engine.settings.fps, 50);
-    std::fs::remove_file(&path).unwrap();
 }
 
-/// The defaults send sound, which the person may have turned off. In a
-/// process of its own: the settings are read once for all its tests.
+/// The defaults send sound, which the person may have turned off.
 #[tokio::test]
 async fn unread_settings_refuse_a_share() {
-    const CHILD: &str = "BNS_TEST_UNREAD_SETTINGS";
-    if std::env::var_os(CHILD).is_none() {
-        let home = std::env::temp_dir().join(format!("bns-unread-{}", std::process::id()));
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "engine::tests::unread_settings_refuse_a_share"])
-            .env(CHILD, "1")
-            .env("XDG_CONFIG_HOME", &home)
-            .output()
-            .unwrap();
-        std::fs::remove_dir_all(&home).unwrap();
-        let said = String::from_utf8_lossy(&child.stdout);
-        assert!(said.contains("1 passed"), "{said}");
+    if ran_alone("engine::tests::unread_settings_refuse_a_share", &[]) {
         return;
     }
     std::fs::create_dir_all(settings::path().unwrap()).unwrap();
@@ -321,25 +309,9 @@ async fn shutdown_waits_for_session_cleanup() {
     );
 }
 
-/// The store of identities is the one of the data folder it runs in, so it runs
-/// in a process of its own.
 #[tokio::test]
 async fn a_forgotten_identity_leaves_no_refusal() {
-    const CHILD: &str = "BNS_TEST_FORGET_IDENTITY";
-    if std::env::var_os(CHILD).is_none() {
-        let home = std::env::temp_dir().join(format!("bns-forget-{}", std::process::id()));
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "engine::tests::a_forgotten_identity_leaves_no_refusal",
-            ])
-            .env(CHILD, "1")
-            .env("XDG_DATA_HOME", &home)
-            .output()
-            .unwrap();
-        let said = String::from_utf8_lossy(&child.stdout);
-        assert!(said.contains("1 passed"), "{said}");
-        std::fs::remove_dir_all(&home).unwrap();
+    if ran_alone("engine::tests::a_forgotten_identity_leaves_no_refusal", &[]) {
         return;
     }
     use nd_chromecast::identity::check_and_remember;

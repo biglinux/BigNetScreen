@@ -210,6 +210,39 @@ mod tests {
         assert!(reused.is_err(), "{reused:?}");
     }
 
+    /// Runs this test's own program under each name, waiting to be let go.
+    #[test]
+    fn only_the_window_beside_the_service_is_the_window() {
+        const NAME: &str = "caller::tests::only_the_window_beside_the_service_is_the_window";
+        const WAITING: &str = "BNS_TEST_WAITING_CALLER";
+        if std::env::var_os(WAITING).is_some() {
+            std::io::stdin().read_line(&mut String::new()).unwrap();
+            return;
+        }
+        let tests = std::env::current_exe().unwrap();
+        let directory = tests.with_file_name(format!("callers-{}", std::process::id()));
+        std::fs::create_dir(&directory).unwrap();
+        let service = directory.join("bignetscreend");
+        let asked = [WINDOW_EXECUTABLE, "bignetscreenctl"].map(|name| {
+            let program = directory.join(name);
+            std::fs::hard_link(&tests, &program).unwrap();
+            let mut caller = std::process::Command::new(&program)
+                .args(["--exact", NAME])
+                .env(WAITING, "1")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let credentials = ConnectionCredentials::default().set_process_id(caller.id());
+            let requester = requester_from(Ok(credentials), Ok(service.clone()));
+            drop(caller.stdin.take());
+            caller.wait().unwrap();
+            requester
+        });
+        std::fs::remove_dir_all(&directory).unwrap();
+        assert_eq!(asked, [Requester::Window, Requester::Other]);
+    }
+
     #[tokio::test]
     #[ignore = "requires BNS_TEST_PRIVATE_BUS=1 and a private dbus-run-session"]
     async fn bus_pidfd_names_executable() {

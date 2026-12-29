@@ -161,23 +161,22 @@ mod tests {
         // Receivers appear and vanish the whole time a machine is idle; a
         // deadline restarted by every change would never expire.
         let (tx, rx) = watch::channel(idle_snapshot());
-        let churn = tokio::spawn(async move {
-            for n in 0..50u32 {
+        let churn = async {
+            for count in (0..3).cycle() {
                 tokio::time::sleep(Duration::from_millis(400)).await;
                 let mut snapshot = idle_snapshot();
-                snapshot.status = crate::wire::Status::found(n % 3);
-                if tx.send(snapshot).is_err() {
-                    return;
-                }
+                snapshot.status = crate::wire::Status::found(count);
+                tx.send_replace(snapshot);
             }
-        });
-        tokio::time::timeout(
-            Duration::from_secs(30),
+        };
+        let idle = tokio::time::timeout(
+            Duration::from_secs(11),
             idle_after(rx, Duration::from_secs(10)),
-        )
-        .await
-        .expect("an idle service must leave while discovery churns");
-        churn.abort();
+        );
+        tokio::select! {
+            left = idle => left.expect("an idle service must leave while discovery churns"),
+            () = churn => unreachable!("receivers come and go for ever"),
+        }
     }
 
     #[tokio::test(start_paused = true)]

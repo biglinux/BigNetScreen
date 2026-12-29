@@ -415,6 +415,7 @@ mod tests {
         let file_refusal = |engine: &Engine, id: &str, controlled| {
             engine.snapshots.borrow().file_refusal(id, controlled)
         };
+        nd_core::test_support::use_plain_settings();
         let mut engine = engine();
         for (id, kind) in [
             ("tv", SinkKind::Chromecast),
