@@ -1,6 +1,6 @@
 [package]
 name = "nd-chromecast"
-description = "Chromecast discovery over mDNS, the Cast control channel and the mirroring and HTTP streaming paths"
+description = "Discovery over mDNS, the Cast control channel, the mirroring and HTTP streaming paths, and the file queues of every receiver"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

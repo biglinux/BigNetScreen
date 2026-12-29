@@ -2,7 +2,7 @@
 
 How BigNetScreen shares to a Miracast (Wi-Fi Display) receiver, and the rules a change has to keep.
 
-`nd-net` finds receivers and forms the Wi-Fi Direct group through NetworkManager. `nd-wfd` negotiates over RTSP. `nd-core` captures, encodes and sends the picture. Validate a change with `cargo test --locked -p nd-core -p nd-net -p nd-wfd`, then with a receiver.
+`nd-net` finds receivers and forms the Wi-Fi Direct group through NetworkManager. `nd-wfd` negotiates over RTSP. `nd-core` captures, encodes and sends the picture, and `nd-chromecast` queues the files. Validate a change with `cargo test --locked -p nd-core -p nd-net -p nd-wfd -p nd-chromecast`, then with a receiver.
 
 A Miracast receiver is only a display: it decodes one H.264 mode it agreed to. A film or a song is decoded and encoded here, like a screen.
 
@@ -16,7 +16,7 @@ A Miracast receiver is only a display: it decodes one H.264 mode it agreed to. A
 | Ends by | Closing RTSP and removing the group | `STOP_PROJECTION`, from either side |
 | Encrypted | By the Wi-Fi link | No |
 
-This computer is the RTSP server in both, so a firewall that blocks TCP 7236 ends the share with no message from the receiver. `nd_net::firewall` opens the port in firewalld for the share alone. A connection from any other address is refused, because the one accepted becomes the target of the picture.
+This computer is the RTSP server in both, so a firewall that blocks TCP 7236 ends the share with no message from the receiver. `nd_net::firewall` opens the port in firewalld for the share alone. The connection accepted becomes the target of the picture, so only the address called may open it, or, over Wi-Fi Direct, one on the link.
 
 ## Find and join over Wi-Fi Direct
 
@@ -24,7 +24,7 @@ This computer is the RTSP server in both, so a firewall that blocks TCP 7236 end
 - Some receivers, the Fire TV among them, answer only a computer that announces itself as a source. NetworkManager announces it for a connection and not for a search, so `P2pDevice::open` sets `WFDIEs` on wpa_supplicant. Where D-Bus policy refuses that, those receivers may not appear.
 - Searching hops channels and slows the computer's own Wi-Fi. It lasts two minutes after discovery starts and stops while anything is shared (`nd_core::radio`).
 - Realtek drivers often drop the first group, so forming one is tried four times.
-- A receiver may join and never open RTSP. A new group usually cures it, so the session waits 20 seconds and forms another, up to three times, with the same capture: a new one would ask the person again.
+- A receiver may join and never open RTSP. A new group usually cures it, so the session waits 20 seconds and tries again, up to three groups in all, with the same capture: a new one would ask the person again.
 
 ## Negotiate over RTSP
 

@@ -40,15 +40,15 @@ mod tests {
     use super::parse_arp;
 
     const TABLE: &str = "IP address       HW type     Flags       HW address            Mask     Device\n\
-192.168.68.115   0x1         0x2         dc:a3:a2:08:73:2f     *        wlp2s0\n\
-10.42.0.215      0x1         0x2         56:44:a3:49:c2:ae     *        p2p-wlp2s0-0\n\
+192.168.68.115   0x1         0x2         02:00:00:00:00:02     *        wlp2s0\n\
+10.42.0.215      0x1         0x2         02:00:00:00:00:01     *        p2p-wlp2s0-0\n\
 10.42.0.99       0x1         0x0         00:00:00:00:00:00     *        p2p-wlp2s0-0\n";
 
     #[test]
     fn filters_peers_by_link() {
         // The machine is on its home network at the same time; a receiver
         // there is not a peer of the Wi-Fi Direct group.
-        assert_eq!(super::parse_arp(TABLE, "p2p-wlp2s0-0"), vec!["10.42.0.215"]);
+        assert_eq!(parse_arp(TABLE, "p2p-wlp2s0-0"), vec!["10.42.0.215"]);
         assert_eq!(parse_arp(TABLE, "wlp2s0"), vec!["192.168.68.115"]);
     }
 

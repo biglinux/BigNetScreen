@@ -25,12 +25,21 @@ A test that needs more than a plain process is ignored, with the reason in its a
 
 | Tests | What they need |
 | --- | --- |
-| `nd-service`: `caller`, `dbus`, `engine` and `tests/watch.rs` | A private session bus, `BNS_TEST_PRIVATE_BUS=1` and a `HOME` of their own |
+| `nd-service`: `caller`, `dbus`, `engine` and `tests/watch.rs` | A private session bus and a `HOME` of their own, one test at a time |
 | `nd-gui` | A private graphical session with its own D-Bus, one process per test |
 | `nd-core`: `virtual_sink`, `pipeline/source` | A running PipeWire; for the second, one without the virtual sound card |
 | `nd-core`: `pipeline/mirror` | GStreamer's NVIDIA plugins and an NVIDIA card |
 | `nd-ndi` | The NDI runtime and Avahi, or for one test their absence |
 | `nd-net`: `firewall` | A host without firewalld |
+
+The service tests take the bus name, so two on one bus fail. This runs them in order:
+
+```sh
+cargo test --locked -p nd-service --no-run
+CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup" HOME="$(mktemp -d)" \
+BNS_TEST_PRIVATE_BUS=1 dbus-run-session -- \
+cargo test --locked -p nd-service -- --ignored --test-threads=1
+```
 
 Never run the service, firewall or sound tests against the session or host you work on: they take the service's bus name over and change real rules and devices.
 
@@ -42,9 +51,11 @@ Never run the service, firewall or sound tests against the session or host you w
 
 ### Layout screenshots
 
-The layout harness draws each part of the window at each width through GTK's Broadway backend and captures it from a headless browser. Give both halves the same new, empty directory; the script needs the Python Playwright package.
+The layout harness draws each part of the window at each width through GTK's Broadway backend and captures it from a headless browser. Give both halves the same new, empty directory. The script waits 90 seconds for the pictures, so build the test first; it needs the Python Playwright package.
 
 ```sh
+cargo test -p nd-gui --locked --no-run
+dir=$(mktemp -d)
 gtk4-broadwayd -a 127.0.0.1 -p 19091 :91 &
 scripts/layout-screenshots.py "$dir" --browser /path/to/chromium &
 GDK_BACKEND=broadway BROADWAY_DISPLAY=:91 GSK_RENDERER=broadway GTK_A11Y=none \
@@ -65,7 +76,7 @@ Each example's header has its arguments. Those that take a receiver start and st
 | `nd-chromecast`: `cc_mirror` | Mirrors a test pattern or the screen to a Chromecast |
 | `nd-chromecast`: `cc_cast` | The same over the HTTP fallback |
 | `nd-chromecast`: `cc_stream_local` | Serves the HTTP stream on this computer, with no receiver |
-| `nd-dlna`: `dlna_probe` | Drives a DLNA television through one session, step by step |
+| `nd-dlna`: `dlna_probe` | Tries the control of the first DLNA television found, step by step |
 | `nd-webrtc`: `web_publish` | Publishes a test pattern to web browsers |
 | `nd-wfd`: `wfd_negotiate` | Connects over Wi-Fi Direct and prints what the receiver accepts |
 | `nd-wfd`: `wfd_cast` | A whole Miracast session over Wi-Fi Direct |

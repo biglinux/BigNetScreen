@@ -2,7 +2,7 @@
 
 How BigNetScreen shares to a DLNA television, and the rules a change has to keep.
 
-`nd-dlna` discovers renderers and controls playback. `nd-core` captures, encodes and serves the live MPEG-TS stream. Validate a change with `cargo test --locked -p nd-core -p nd-dlna`, then with a television.
+`nd-dlna` discovers renderers and controls playback. `nd-core` captures, encodes and serves the live MPEG-TS stream. `nd-chromecast` sends files to it. Validate a change with `cargo test --locked -p nd-core -p nd-dlna -p nd-chromecast`, then with a television.
 
 Every number measured here comes from one renderer, a Panasonic TX-75GX880 on Ethernet. Record the model and firmware when another one behaves differently.
 
@@ -81,6 +81,6 @@ When the remote pauses a file decoded here, the session sees `PAUSED_PLAYBACK` a
 cargo run -p nd-dlna --example dlna_probe
 ```
 
-It runs discovery, the description and each SOAP action in order and prints every answer. Start with it when a new television misbehaves.
+It searches, reads the description of the first renderer that answers, sends it `Stop`, `SetAVTransportURI` and `GetTransportInfo`, and prints every answer. What that renderer was playing stops. Nothing serves the address it sends, so error 716 there is normal; a timeout or another error is not. Start with it when a new television misbehaves.
 
 The DLNA guidelines are open to members only. The flag bits here are the ones `libdlna`, `GUPnP` and `dleyna` agree on. Serving a media library (`ContentDirectory`) is not implemented.
