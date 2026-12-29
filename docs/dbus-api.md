@@ -46,7 +46,7 @@ A refused call fails with one of these names, after `br.com.biglinux.BigNetScree
 | `IdentityChanged` | The receiver did not prove it is the device used before. |
 | `IdentityUnanswered` | A receiver used before did not answer in time. |
 
-A bad argument fails with `org.freedesktop.DBus.Error.InvalidArgs`. Any other failure is `org.freedesktop.DBus.Error.Failed` with its cause as the message.
+A bad argument fails with `org.freedesktop.DBus.Error.InvalidArgs`, and a call kept for the window with `org.freedesktop.DBus.Error.AccessDenied`. Any other failure is `org.freedesktop.DBus.Error.Failed` with its cause as the message.
 
 A share that starts and then fails answers the call first. Its cause, ending with the same texts, arrives in `Status.detail` and in the receiver's `detail`.
 
@@ -59,7 +59,6 @@ A share that starts and then fails answers the call first. Its cause, ending wit
 | `Rescan()` | Looks for receivers again. |
 | `SetAutoDiscovery(b on)` | Changes the person's setting. Do not change it to fill a list of receivers: call `Rescan`. |
 | `ReloadSettings()` | Reads the settings file again. |
-| `ForgetIdentity(s id)` | Forgets the device remembered for a Chromecast refused with `IdentityChanged`, so the next one that answers is trusted. Only the window may call it, after asking the person: that one may be [an impostor](../SECURITY.md#chromecast-identity). |
 | `Screens() → a(ss)` | The connector and description of each screen the window can name in `Cast`. Empty where the compositor does not stream screens directly. |
 | `Cast(s id, s source, a(ss) page_text)` | Shares `monitor`, `window` or `virtual`. |
 | `SendMedia(s target, as paths)` | Sends 1 to 1000 files, by absolute path. |
@@ -67,6 +66,8 @@ A share that starts and then fails answers the call first. Its cause, ending wit
 | `Stop()` | Ends whatever is shared, whoever started it. |
 
 Only the window casts without a dialog. For every other program the desktop asks the person what to share, every time, and the window alone may add a screen to the source (`monitor:DP-1`).
+
+The window also keeps `ForgetIdentity(s id)` to itself: it forgets the device remembered for a Chromecast refused with `IdentityChanged`, so the next one that answers is trusted, and that may be [an impostor](../SECURITY.md#chromecast-identity).
 
 `Cast` takes a receiver's id, `local:webrtc-publisher` for web browsers or `local:ndi-publisher` for NDI. `page_text` translates the page a web browser shows, by the keys of `nd_service::web_page_text`; it may be empty.
 
@@ -186,6 +187,8 @@ All are read-only and announce their changes.
 gdbus introspect --session --dest br.com.biglinux.BigNetScreen.Service \
   --object-path /br/com/biglinux/BigNetScreen
 gdbus monitor --session --dest br.com.biglinux.BigNetScreen.Service
+busctl --user get-property br.com.biglinux.BigNetScreen.Service \
+  /br/com/biglinux/BigNetScreen br.com.biglinux.BigNetScreen1 Status
 ```
 
-[Command line](command-line.md) describes `bignetscreenctl`, which covers all but the player methods.
+[Command line](command-line.md) describes `bignetscreenctl`, which does most of this from a terminal.

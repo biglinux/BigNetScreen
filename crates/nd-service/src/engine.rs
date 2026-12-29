@@ -258,7 +258,7 @@ struct Engine {
     stops: watch::Sender<()>,
     /// A receiver refused for proving another identity while files were sent
     /// to it, and why. Its row says so, like a refused screen does, until the
-    /// next attempt to it: that is where the person can trust it again.
+    /// person trusts it again there or tries it once more.
     refused: Option<(String, String)>,
     status: Status,
     events: mpsc::Sender<Event>,

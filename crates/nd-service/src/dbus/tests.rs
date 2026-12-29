@@ -55,7 +55,8 @@ struct PlayerCalls {
 }
 
 impl PlayerCalls {
-    /// The next command but the ones around reading files.
+    /// The next command but the ones around reading files and other programs
+    /// leaving the bus, which the engine passes over too.
     async fn next(&mut self) -> Command {
         loop {
             match self.incoming.recv().await.expect("the interface is up") {
@@ -64,6 +65,7 @@ impl PlayerCalls {
                     reply.send(watch::channel(()).1).expect("it waits");
                 }
                 Command::EndReading => self.reading -= 1,
+                Command::PlayerGone(sender) if sender != self.sender => {}
                 command => return command,
             }
         }
@@ -147,7 +149,6 @@ impl PlayerCalls {
     }
 }
 
-/// The test binary calls, and it is not the window.
 /// zbus copies the doc comments of the interface into its introspection, where
 /// XML refuses `--` inside a comment.
 #[test]
@@ -208,8 +209,8 @@ async fn other_programs_are_no_window() {
         );
         let refused = proxy.forget_identity("living-room").await.unwrap_err();
         assert!(
-            matches!(&refused, zbus::Error::MethodError(name, ..)
-                if name.as_str() == "org.freedesktop.DBus.Error.AccessDenied"),
+            matches!(&refused, zbus::Error::FDO(error)
+                if matches!(**error, zbus::fdo::Error::AccessDenied(_))),
             "{refused:?}"
         );
         proxy.cast("living-room", "monitor", &[]).await.unwrap();
@@ -365,7 +366,8 @@ async fn player_calls_use_caller_connection() {
         sender: client.unique_name().unwrap().to_string(),
     };
     let engine = tokio::spawn(calls.answer(subtitle.clone()));
-    tokio::time::timeout(Duration::from_secs(5), async {
+    // With an empty cache, GStreamer reads every plugin installed first.
+    tokio::time::timeout(Duration::from_secs(60), async {
         assert_eq!(proxy.player_api().await.unwrap(), 4);
         assert!(proxy.player_session().await.unwrap().id.is_empty());
         let file = [song.display().to_string()];

@@ -1,4 +1,5 @@
-//! Receiver discovery over mDNS, and streaming to Chromecast.
+//! Receiver discovery over mDNS, streaming to Chromecast, and the file queues
+//! of every receiver.
 //!
 //! [`MdnsProvider`] browses several service types with a single mdns-sd
 //! `ServiceDaemon`: one socket on 5353 and one copy of the multicast traffic,
@@ -424,6 +425,15 @@ mod tests {
             assert!(announced(name, "192.168.1.9", kind).is_none(), "{name:?}");
         }
         assert!(announced("TV", "169.254.1.2", kind).is_none());
+    }
+
+    #[test]
+    fn settled_refusal_leaves_the_receiver() {
+        let sink = announced("TV", "192.168.1.9", SinkKind::Chromecast).unwrap();
+        sink.status.fail("another device answered");
+        sink.clear_error();
+        let left = (sink.state(), sink.error_message());
+        assert_eq!(left, (SinkState::Disconnected, None));
     }
 
     #[tokio::test]

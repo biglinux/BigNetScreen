@@ -5,8 +5,8 @@
 //! window is the `bignetscreen` executable in the directory the service runs
 //! from. A caller that cannot be identified is not the window. [`crate::dbus`]
 //! asks this for each Cast, and `nd_capture::select_backend_for` makes the
-//! desktop portal ask the person for any other caller. SECURITY.md says what
-//! this does not protect from.
+//! desktop portal ask the person for any other caller. It also refuses
+//! `ForgetIdentity` to them. SECURITY.md says what this does not protect from.
 
 use std::ffi::OsStr;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd};

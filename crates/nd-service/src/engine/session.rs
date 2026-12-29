@@ -194,17 +194,17 @@ impl Engine {
     /// The only thing that clears a cast, so a client sees a session end only
     /// once the cast task has finished its teardown.
     pub(super) fn cast_finished(&mut self, outcome: Outcome) {
-        self.running = None;
+        let name = self.running.take().map(|ran| ran.sink.info().display_name);
         match outcome.error {
             Some(err) => {
-                tracing::warn!(%err, "cast session ended with an error");
+                tracing::warn!(name, %err, "cast session ended with an error");
                 self.status = Status::error(err);
             }
             None if outcome.ndi_runtime_unavailable => {
                 self.status = Status::of(StatusKind::NdiRuntimeMissing);
             }
             None => {
-                tracing::info!("cast session ended");
+                tracing::info!(name, "cast session ended");
                 self.status = Status::of(StatusKind::Idle);
                 self.refresh_status();
             }
@@ -406,7 +406,9 @@ impl Engine {
 mod tests {
     use super::*;
 
-    use crate::engine::tests::{casting, engine, photo, sending, sink, sink_of, start};
+    use crate::engine::tests::{
+        casting, engine, photo, sending, sink, sink_of, start, streaming_sink,
+    };
 
     #[tokio::test]
     async fn requests_refused_by_receiver_and_session() {
@@ -495,6 +497,21 @@ mod tests {
         .await
         .expect("cancelled file session must finish cleanup");
         assert!(!engine.status.is(StatusKind::Stopping));
+    }
+
+    #[test]
+    fn an_older_session_measures_nothing() {
+        let mut engine = engine();
+        casting(&mut engine, streaming_sink("a"));
+        engine.running.as_mut().unwrap().probing = true;
+        let probe = |engine: &Engine| {
+            let running = engine.running.as_ref().unwrap();
+            (running.probing, running.measured)
+        };
+        engine.event(Event::LinkMeasured(engine.sessions - 1, None));
+        assert_eq!(probe(&engine), (true, None));
+        engine.event(Event::LinkMeasured(engine.sessions, None));
+        assert_eq!(probe(&engine), (false, Some(None)));
     }
 
     #[tokio::test]

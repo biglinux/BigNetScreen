@@ -2,24 +2,25 @@ use super::session::Share;
 use super::*;
 use nd_chromecast::media::MediaSession;
 use nd_core::media::{MediaKind, PlaybackStart, TrackChoice};
-use nd_core::sink::{SinkInfo, SinkKind, SinkState};
+use nd_core::sink::{SinkInfo, SinkKind, SinkState, SinkStatus};
 
 /// The smallest thing that satisfies `Sink`. `nd_core::dummy` keeps its own
 /// private, and the tests here ask it its name and what it is doing.
-struct TestSink(String, SinkState, SinkKind);
+struct TestSink(SinkInfo, SinkStatus);
 
 #[async_trait::async_trait]
 impl Sink for TestSink {
     fn info(&self) -> SinkInfo {
-        SinkInfo {
-            id: self.0.clone(),
-            display_name: self.0.clone(),
-            kind: self.2,
-            address: None,
-        }
+        self.0.clone()
     }
     fn state(&self) -> SinkState {
-        self.1
+        self.1.state()
+    }
+    fn error_message(&self) -> Option<String> {
+        self.1.message()
+    }
+    fn clear_error(&self) {
+        self.1.clear_error();
     }
     async fn start_stream(&self, _: nd_core::capture::CaptureSource) -> nd_core::Result<()> {
         Ok(())
@@ -34,15 +35,23 @@ pub(super) fn sink(id: &str) -> Arc<dyn Sink> {
 }
 
 pub(super) fn sink_of(id: &str, kind: SinkKind) -> Arc<dyn Sink> {
-    Arc::new(TestSink(id.to_string(), SinkState::Disconnected, kind))
+    Arc::new(test_sink(id, kind))
+}
+
+fn test_sink(id: &str, kind: SinkKind) -> TestSink {
+    let info = SinkInfo {
+        id: id.into(),
+        display_name: id.into(),
+        kind,
+        address: None,
+    };
+    TestSink(info, SinkStatus::new())
 }
 
 pub(super) fn streaming_sink(id: &str) -> Arc<dyn Sink> {
-    Arc::new(TestSink(
-        id.to_string(),
-        SinkState::Streaming,
-        SinkKind::Dummy,
-    ))
+    let sink = test_sink(id, SinkKind::Dummy);
+    sink.1.set(SinkState::Streaming);
+    Arc::new(sink)
 }
 
 pub(super) fn engine() -> Engine {
@@ -285,17 +294,6 @@ async fn unread_settings_refuse_a_share() {
     assert!(engine.running.is_none());
 }
 
-#[test]
-fn an_older_session_measures_nothing() {
-    let mut engine = engine();
-    casting(&mut engine, streaming_sink("a"));
-    let measured = |engine: &Engine| engine.running.as_ref().unwrap().measured;
-    engine.event(Event::LinkMeasured(engine.sessions - 1, None));
-    assert_eq!(measured(&engine), None);
-    engine.event(Event::LinkMeasured(engine.sessions, None));
-    assert_eq!(measured(&engine), Some(None));
-}
-
 #[tokio::test(start_paused = true)]
 async fn shutdown_waits_for_session_cleanup() {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -339,16 +337,19 @@ async fn a_forgotten_identity_leaves_no_refusal() {
             .env("XDG_DATA_HOME", &home)
             .output()
             .unwrap();
-        std::fs::remove_dir_all(&home).unwrap();
         let said = String::from_utf8_lossy(&child.stdout);
         assert!(said.contains("1 passed"), "{said}");
+        std::fs::remove_dir_all(&home).unwrap();
         return;
     }
     use nd_chromecast::identity::check_and_remember;
     check_and_remember("tv", Some(b"old-device")).unwrap();
     let refusal = check_and_remember("tv", Some(b"new-device")).unwrap_err();
     let mut engine = engine();
-    engine.discovery_event(DiscoveryEvent::Added(sink("tv")));
+    // A refused screen leaves the error in the sink, refused files here.
+    let refused = test_sink("tv", SinkKind::Dummy);
+    refused.1.fail(refusal.to_string());
+    engine.discovery_event(DiscoveryEvent::Added(Arc::new(refused)));
     engine.refused = Some(("tv".into(), refusal.to_string()));
     engine.status = Status::error(refusal.to_string());
 

@@ -24,7 +24,9 @@ impl AppModel {
         F: FnOnce(ServiceProxy<'static>) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = zbus::Result<()>> + Send,
     {
-        self.call_then(sender, call, AppCmd::Done, AppCmd::Refused);
+        self.call_then(sender, call, AppCmd::Done, |err| {
+            AppCmd::Refused(err.to_string())
+        });
     }
 
     fn call_then<F, Fut>(
@@ -32,7 +34,7 @@ impl AppModel {
         sender: &ComponentSender<Self>,
         call: F,
         done: AppCmd,
-        refused: fn(String) -> AppCmd,
+        refused: fn(zbus::Error) -> AppCmd,
     ) where
         F: FnOnce(ServiceProxy<'static>) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = zbus::Result<()>> + Send,
@@ -43,7 +45,10 @@ impl AppModel {
         sender.oneshot_command(async move {
             match call(service).await {
                 Ok(()) => done,
-                Err(err) => refused(err.to_string()),
+                Err(err) => {
+                    tracing::warn!(%err, "the service refused");
+                    refused(err)
+                }
             }
         });
     }
@@ -66,7 +71,9 @@ impl AppModel {
             service.reload_settings().await?;
             call(service).await
         };
-        self.call_then(sender, start, AppCmd::Started, AppCmd::ShareRefused);
+        self.call_then(sender, start, AppCmd::Started, |err| {
+            AppCmd::ShareRefused(err.to_string())
+        });
     }
 
     pub(super) fn stop(&mut self, sender: &ComponentSender<Self>) {
@@ -87,7 +94,14 @@ impl AppModel {
             sender,
             |service| async move { service.forget_identity(&id).await },
             AppCmd::IdentityForgotten,
-            AppCmd::ForgetFailed,
+            |err| match &err {
+                // The service could not change its file. Anything else is the
+                // call's own failure.
+                zbus::Error::FDO(bus) if matches!(**bus, zbus::fdo::Error::Failed(_)) => {
+                    AppCmd::ForgetFailed(err.to_string())
+                }
+                _ => AppCmd::Refused(err.to_string()),
+            },
         );
     }
 
