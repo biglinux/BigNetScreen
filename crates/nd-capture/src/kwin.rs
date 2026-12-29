@@ -458,8 +458,9 @@ mod tests {
 
     #[tokio::test]
     async fn windows_are_refused() {
-        let backend = KWinBackend::new();
-        assert!(backend.start(SourceType::Window).await.is_err());
+        let refused = KWinBackend::new().start(SourceType::Window).await;
+        let refused = refused.unwrap_err().to_string();
+        assert!(refused.contains("does not stream windows"), "{refused}");
     }
 
     #[test]

@@ -701,5 +701,6 @@ mod tests {
         assert_eq!(found(42, past_u32).unwrap(), node(Some(4_294_967_419)));
         assert_eq!(found(42, None).unwrap(), node(None), "an older daemon");
         assert_eq!(found(43, past_u32).unwrap(), None, "not listed yet");
+        assert!(found(42, Some("x")).is_err());
     }
 }
