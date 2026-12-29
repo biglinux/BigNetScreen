@@ -242,17 +242,14 @@ fn friendly_name(name: &str) -> Vec<u8> {
     reason = "the longest value is a name, far below 64 KiB"
 )]
 fn message(command: u8, values: &[(u8, &[u8])]) -> Vec<u8> {
-    let mut message = vec![0, 0, PROTOCOL_VERSION, command];
+    let mut body = Vec::new();
     for (kind, value) in values {
-        message.push(*kind);
-        message.extend((value.len() as u16).to_be_bytes());
-        message.extend(*value);
+        body.push(*kind);
+        body.extend((value.len() as u16).to_be_bytes());
+        body.extend(*value);
     }
-    let length = message.len() as u16;
-    if let Some(size) = message.first_chunk_mut() {
-        *size = length.to_be_bytes();
-    }
-    message
+    let [high, low] = (body.len().saturating_add(4) as u16).to_be_bytes();
+    [&[high, low, PROTOCOL_VERSION, command], body.as_slice()].concat()
 }
 
 /// Reads the receiver's messages until one asks for the end.
