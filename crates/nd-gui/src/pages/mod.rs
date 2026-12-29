@@ -39,7 +39,7 @@ pub struct DeviceEntry {
     pub state: SinkState,
     /// The reason for a failure, when there is one.
     pub detail: String,
-    /// "1920 × 1080 · 60 Hz" while a session is running on this receiver.
+    /// "1920 × 1080 · 60 FPS" while a session is running on this receiver.
     ///
     /// What the two ends negotiated, so it is empty for a receiver that is
     /// merely available.
@@ -112,7 +112,7 @@ impl DeviceEntry {
     }
 }
 
-/// "1280 × 720 · 60 Hz", with the audience when the protocol can count it.
+/// "1280 × 720 · 60 FPS", with the audience when the protocol can count it.
 ///
 /// `receivers` is negative for the protocols that cannot tell, which is every
 /// one but NDI and the web page: on a point-to-point link "streaming" already
@@ -122,7 +122,7 @@ pub fn describe_mode(width: u32, height: u32, fps: u32, receivers: i32) -> Strin
     if width == 0 {
         return String::new();
     }
-    let mode = format!("{width} × {height} · {fps} Hz");
+    let mode = format!("{width} × {height} · {fps} FPS");
     match receivers {
         n if n < 0 => mode,
         0 => format!("{mode} · {}", tr!("No receivers yet")),
@@ -197,7 +197,7 @@ pub struct SessionInfo {
     pub kind: Option<SinkKind>,
     pub protocol: String,
     pub address: String,
-    /// "1920 × 1080 · 60 Hz", empty until the session negotiates it, or the
+    /// "1920 × 1080 · 60 FPS", empty until the session negotiates it, or the
     /// place in the queue of files.
     pub mode: String,
     /// What it is doing, above its name.

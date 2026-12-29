@@ -33,7 +33,7 @@ pub(super) fn describe_status(
         Some(StatusKind::Streaming) => {
             let line = if session.width > 0 {
                 format!(
-                    "{} · {} × {} · {} Hz",
+                    "{} · {} × {} · {} FPS",
                     status.display_name, session.width, session.height, session.fps
                 )
             } else {

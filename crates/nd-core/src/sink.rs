@@ -150,15 +150,6 @@ pub struct StreamLink {
     pub without_sound: bool,
 }
 
-impl StreamLink {
-    /// "1920 × 1080 · 60 Hz", for showing.
-    ///
-    /// The multiplication sign is the typographic one, not the letter x.
-    pub fn describe(&self) -> String {
-        format!("{} × {} · {} Hz", self.width, self.height, self.fps)
-    }
-}
-
 #[derive(Clone, Debug)]
 struct StatusInner {
     state: SinkState,
@@ -246,7 +237,7 @@ impl SinkStatus {
             guard.message = None;
         }
         // The negotiated mode describes a running session; kept past the end,
-        // "1920 × 1080 · 60 Hz" would stay on screen beside an idle receiver.
+        // "1920 × 1080 · 60 FPS" would stay on screen beside an idle receiver.
         if matches!(state, SinkState::Disconnected | SinkState::Error) {
             guard.link = None;
         }
