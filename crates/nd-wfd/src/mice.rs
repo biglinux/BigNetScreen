@@ -5,6 +5,16 @@
 //! the one Wi-Fi Direct carries ([`crate::rtsp`]). The PIN and the encryption
 //! that the protocol leaves optional are not offered.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 use std::net::SocketAddr;
 use std::pin::pin;
 use std::sync::Arc;
@@ -227,6 +237,10 @@ fn friendly_name(name: &str) -> Vec<u8> {
 
 /// A control message: its size, version and command, then each value after its
 /// type and length. Numbers go high byte first.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the longest value is a name, far below 64 KiB"
+)]
 fn message(command: u8, values: &[(u8, &[u8])]) -> Vec<u8> {
     let mut message = vec![0, 0, PROTOCOL_VERSION, command];
     for (kind, value) in values {
@@ -234,8 +248,10 @@ fn message(command: u8, values: &[(u8, &[u8])]) -> Vec<u8> {
         message.extend((value.len() as u16).to_be_bytes());
         message.extend(*value);
     }
-    let size = message.len() as u16;
-    message[..2].copy_from_slice(&size.to_be_bytes());
+    let length = message.len() as u16;
+    if let Some(size) = message.first_chunk_mut() {
+        *size = length.to_be_bytes();
+    }
     message
 }
 

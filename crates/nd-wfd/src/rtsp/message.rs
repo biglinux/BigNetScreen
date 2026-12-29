@@ -3,6 +3,16 @@
 //! Both peers send requests and responses on the same socket, so a message is
 //! read whole, bounded, and classified afterwards. Nothing here knows WFD.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -66,24 +76,22 @@ async fn bounded_line<R: AsyncBufReadExt + Unpin>(
     reader: &mut R,
     budget: &mut usize,
 ) -> Result<String> {
+    let too_large = || NdError::Protocol("RTSP headers too large".into());
     let mut line = Vec::new();
     loop {
         let bytes = reader.fill_buf().await.map_err(NdError::protocol)?;
-        if bytes.is_empty() {
+        let Some(part) = bytes.split_inclusive(|byte| *byte == b'\n').next() else {
             return Err(NdError::Protocol(
                 "RTSP connection closed during headers".into(),
             ));
-        }
-        let count = bytes
-            .iter()
-            .position(|b| *b == b'\n')
-            .map_or(bytes.len(), |n| n + 1);
-        if count > *budget || line.len() + count > MAX_LINE_BYTES {
-            return Err(NdError::Protocol("RTSP headers too large".into()));
-        }
-        line.extend_from_slice(&bytes[..count]);
-        *budget -= count;
+        };
+        let count = part.len();
+        *budget = budget.checked_sub(count).ok_or_else(too_large)?;
+        line.extend_from_slice(part);
         reader.consume(count);
+        if line.len() > MAX_LINE_BYTES {
+            return Err(too_large());
+        }
         if line.last() == Some(&b'\n') {
             return String::from_utf8(line).map_err(NdError::protocol);
         }
