@@ -1,6 +1,16 @@
 //! The HTTP side of the stream server: reading a request head within bounds,
 //! deciding what it may have, and the response headers for that.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 use std::net::IpAddr;
 use std::time::Duration;
 
@@ -12,6 +22,8 @@ use crate::{NdError, Result};
 
 /// Cap on a request's header size.
 const MAX_REQUEST_BYTES: usize = 8 * 1024;
+/// The byte past the cap is what tells a header that is too large.
+const REQUEST_READ_LIMIT: u64 = MAX_REQUEST_BYTES as u64 + 1;
 /// How long the client gets to finish sending the request.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// Pause after a failed accept: out of descriptors, it fails again at once.
@@ -175,26 +187,23 @@ fn token_char(b: u8) -> bool {
 /// [`NdError::Network`] when the head is late, cut short or too large, and
 /// [`NdError::Protocol`] when it is not HTTP.
 pub async fn read_request<R: AsyncRead + Unpin>(stream: &mut R) -> Result<String> {
-    let deadline = tokio::time::Instant::now() + REQUEST_TIMEOUT;
+    let mut stream = stream.take(REQUEST_READ_LIMIT);
     let mut buffer = Vec::with_capacity(1024);
-    let mut chunk = [0u8; 512];
-    loop {
-        let read = tokio::time::timeout_at(deadline, stream.read(&mut chunk))
-            .await
-            .map_err(|_| NdError::Network("the client did not finish the request in time".into()))?
-            .map_err(NdError::network)?;
-        if read == 0 {
-            return Err(NdError::Network("incomplete HTTP headers".into()));
+    let head = async {
+        while !buffer.windows(4).any(|w| w == b"\r\n\r\n") {
+            let read = stream.read_buf(&mut buffer).await;
+            if read.map_err(NdError::network)? == 0 {
+                return Err(NdError::Network("incomplete HTTP headers".into()));
+            }
+            if buffer.len() > MAX_REQUEST_BYTES {
+                return Err(NdError::Network("HTTP request too large".into()));
+            }
         }
-        buffer.extend_from_slice(&chunk[..read]);
-        // Checked before the delimiter, so an oversized last chunk is refused.
-        if buffer.len() > MAX_REQUEST_BYTES {
-            return Err(NdError::Network("HTTP request too large".into()));
-        }
-        if buffer.windows(4).any(|w| w == b"\r\n\r\n") {
-            break;
-        }
-    }
+        Ok(())
+    };
+    tokio::time::timeout(REQUEST_TIMEOUT, head)
+        .await
+        .map_err(|_| NdError::Network("the client did not finish the request in time".into()))??;
     // Bytes that are not UTF-8 stay non-ASCII, which `request_line` takes only
     // in a header's value (RFC 9110, 5.5).
     let request = String::from_utf8_lossy_owned(buffer);

@@ -7,10 +7,14 @@
 //! fragments instead and gives `None`, for a reader that goes through the
 //! whole file.
 
-#![deny(
-    clippy::arithmetic_side_effects,
-    clippy::cast_possible_truncation,
-    clippy::indexing_slicing
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
 )]
 
 use std::collections::HashSet;
