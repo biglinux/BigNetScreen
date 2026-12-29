@@ -1,11 +1,9 @@
 //! GStreamer pipeline construction for every transmission path.
 //!
 //! The protocol crates ask this module for a `gst-launch` description and
-//! build it with [`build_pipeline`]; capture, scaling, encoding and queueing
-//! are decided here once instead of in each protocol. Latency is mostly a
-//! property of the description: short queues, an encoder told to add no delay
-//! (no lookahead, no B-frames, CBR) whichever element it is, and a pipeline
-//! latency that is applied rather than only declared.
+//! build it with [`build_pipeline`]. Capture, scaling, encoding and queuing are
+//! decided here for all of them: short queues, an encoder with no lookahead and
+//! no B-frames, and a pipeline latency that is applied.
 //!
 //! - `source`: where frames and sound come from (PipeWire, a file, a pattern).
 //! - `scale`: sizing the picture and reading back what was negotiated.
@@ -78,10 +76,10 @@ pub use wfd::{
     WFD_VIDEO_PID, WfdTransport, pace_rtp, wfd_pipeline_description,
 };
 
-/// The memoised result of `gst::init()`.
+/// The result of `gst::init()`, kept for every later call.
 static GST_INIT: OnceLock<std::result::Result<(), String>> = OnceLock::new();
 
-/// Initialises GStreamer exactly once per process.
+/// Initializes GStreamer exactly once per process.
 ///
 /// # Errors
 ///
@@ -283,7 +281,7 @@ fn forward_bus_message(
 
 /// Spreads a changed latency over the pipeline, which a bin does not do by
 /// itself. Hardware encoders often learn their delay from the first caps,
-/// after PLAYING, and the synchronised sinks would drop every frame as late.
+/// after PLAYING, and the synchronized sinks would drop every frame as late.
 /// It runs off the streaming thread, one thread for a burst of messages.
 fn recalculate_latency(pipeline: gst::Pipeline, recalculating: &Arc<AtomicBool>) {
     if recalculating.swap(true, Ordering::AcqRel) {
@@ -487,9 +485,8 @@ mod tests {
 
     #[test]
     fn profile_carries_cabac_setting() {
-        // Constrained baseline forbids CABAC, so the two must never be set
-        // apart: a "high" profile encoded without CABAC would throw away most
-        // of what raising it was for, and nothing would report the mistake.
+        // Constrained baseline forbids CABAC, and High without it loses most of
+        // what it was chosen for.
         for encoder in [
             H264Encoder::X264,
             H264Encoder::VaH264,
@@ -509,8 +506,7 @@ mod tests {
             }
         }
 
-        // Miracast pins the profile itself: the Wi-Fi Display specification
-        // requires it, so it is not the caller's to raise.
+        // The Wi-Fi Display specification requires this profile.
         let high = StreamConfig {
             profile: H264Profile::High,
             ..Default::default()
@@ -536,9 +532,8 @@ mod tests {
 
     #[test]
     fn h264_paths_share_capture_stage() {
-        // The three H.264 paths differ in what they do with the result (Cast
-        // mirroring sends access units, Cast HTTP and Miracast mux) and not in
-        // how the picture reaches the encoder, so they share that stage.
+        // The three H.264 paths share the stage that brings the picture to the
+        // encoder.
         let cfg = StreamConfig {
             width: 1920,
             height: 1080,
@@ -565,9 +560,8 @@ mod tests {
             assert!(desc.contains("cudaupload ! nvh264enc"), "{desc}");
             assert!(desc.contains("capsfilter name=scale-caps"), "{desc}");
         }
-        // What differs: Wi-Fi Display agreed one mode with the sink in M3/M4.
-        // Nothing was promised on either Cast path, so the capture's own size
-        // stands there.
+        // Wi-Fi Display agreed one mode with the sink in M3/M4. Cast promised
+        // nothing, so the capture's own size stands.
         assert!(wfd.contains("width=1920,height=1080"), "{wfd}");
         for desc in [&mirror, &http] {
             assert!(
@@ -577,10 +571,8 @@ mod tests {
         }
     }
 
-    /// Validates the descriptions against GStreamer's real parser: it catches
-    /// syntax errors and non-existent properties at test time rather than in
-    /// front of the user. Encoders/muxers missing from the machine are
-    /// tolerated.
+    /// Parses every description with GStreamer. Encoders and muxers missing
+    /// from the machine are tolerated.
     #[test]
     fn descriptions_parse_in_gstreamer() {
         if init().is_err() {
@@ -606,8 +598,8 @@ mod tests {
             ] {
                 if let Err(err) = gst::parse::launch(&desc) {
                     let msg = err.to_string();
-                    // "no element" = a plugin missing from the test machine,
-                    // not our error. Anything else is a bug in the description.
+                    // "no element" is a plugin missing from the test machine;
+                    // anything else is a fault in the description.
                     assert!(
                         msg.contains("no element") || msg.contains("elemento"),
                         "{enc:?}: {msg}\n{desc}"

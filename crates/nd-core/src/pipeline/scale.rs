@@ -1,11 +1,11 @@
-//! Sizing the picture for the receiver, and reading back the size the
-//! pipeline really settled on.
+//! Sizing the picture for the receiver, and reading back the size the pipeline
+//! settled on.
 //!
-//! Every H.264 path runs the same `videorate ! scale ! capsfilter` stage,
-//! built by [`StreamConfig::convert_scale`]. The portal announces sizes in the
-//! compositor's coordinate space, so where nothing was promised to the
-//! receiver the capsfilter takes a range and the true size is only known once
-//! caps are negotiated ([`negotiated_video_size`]).
+//! Every H.264 path runs the same `videorate ! scale ! capsfilter` stage, built
+//! by [`StreamConfig::convert_scale`]. The portal announces sizes in the
+//! compositor's coordinate space, so where nothing was promised to the receiver
+//! the capsfilter takes a range and the true size is known only once caps are
+//! negotiated ([`negotiated_video_size`]).
 
 use std::time::Duration;
 
@@ -22,16 +22,15 @@ pub const SCALE_CAPS: &str = "scale-caps";
 /// What size to encode at: a size the receiver agreed to, or a ceiling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VideoTarget {
-    /// Encode at exactly this, for a link that agreed on a mode and refuses
+    /// Encode at this size, for a link that agreed on a mode and refuses
     /// anything else: Miracast's negotiated mode, or a Cast receiver whose
     /// ANSWER declares a decoder smaller than the screen.
     Exact((u32, u32)),
-    /// Encode at whatever the capture is, up to this ceiling.
+    /// Encode at the capture's size, up to this ceiling, for a link that
+    /// promised nothing.
     ///
-    /// For every link that promised nothing. The portal announces a size in
-    /// the compositor's coordinate space, which under fractional scaling is
-    /// not the pixel size delivered; pinning it would resample every frame,
-    /// where a range lets the scaler stand aside.
+    /// Under fractional scaling the size the portal announces is not the pixel
+    /// size delivered; pinning it would resample every frame.
     UpTo((u32, u32)),
 }
 
@@ -54,19 +53,19 @@ impl VideoTarget {
 
 /// The longest input gap `videorate` will fill with repeats, in nanoseconds.
 ///
-/// Well above the capture keepalive, so ordinary jitter is still smoothed.
-/// A longer gap is a stalled capture, and every repeat of it would pay a
-/// full-size scale and colour conversion to show nothing new.
+/// Well above the capture keepalive, so ordinary jitter is still smoothed. A
+/// longer gap is a stalled capture, and every repeat of it would pay a
+/// full-size scale and color conversion to show nothing new.
 const MAX_DUPLICATION_NS: u64 = 500_000_000;
 
 /// How often a pipeline is asked for its picture size until it has one.
 const SIZE_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
-/// The size the encoder will really be fed, once the pipeline has negotiated.
+/// The size the encoder is fed, once the pipeline has negotiated.
 ///
-/// The Cast OFFER carries this size, and nothing earlier knows it: the portal
-/// announces a compositor-space size, and a second PipeWire stream cannot
-/// look up the portal's node. `None` until the caps are negotiated.
+/// The Cast OFFER carries it, and nothing earlier knows it: the portal
+/// announces a compositor-space size, and a second PipeWire stream cannot look
+/// up the portal's node. `None` until the caps are negotiated.
 pub fn negotiated_video_size(pipeline: &gst::Pipeline) -> Option<(u32, u32)> {
     pipeline
         .by_name(SCALE_CAPS)?
@@ -116,7 +115,7 @@ pub fn pin_video_size(pipeline: &gst::Pipeline, cfg: &StreamConfig) -> Result<()
     Ok(())
 }
 
-/// The size PipeWire is really delivering, from the capture's own pad.
+/// The size PipeWire delivers, from the capture's own pad.
 ///
 /// When it equals [`negotiated_video_size`], the scaler is a passthrough.
 pub fn delivered_capture_size(pipeline: &gst::Pipeline) -> Option<(u32, u32)> {
@@ -144,13 +143,11 @@ impl StreamConfig {
     pub(super) fn convert_scale(&self, target: VideoTarget) -> String {
         let fmt = self.encoder.accepted_formats();
         let fps = self.fps;
-        // `videorate` turns the compositor's variable cadence into a fixed
-        // one, which is what lets the Cast sender map each encoded frame
-        // through its segment; without it (`drop-only=true`, or skipping it
-        // for `nvh264enc`) frames arrive with no valid running time and the
-        // receiver shows black. It is also the costliest element in the path,
-        // holding each frame until the next. Removing that cost needs the
-        // mapping fixed first.
+        // `videorate` gives the compositor's variable cadence a fixed rate,
+        // which the Cast sender needs to map each encoded frame through its
+        // segment; without it frames arrive with no valid running time and the
+        // receiver shows black. It holds each frame until the next, the largest
+        // delay in the path.
         let rate = format!("videorate max-duplication-time={MAX_DUPLICATION_NS}");
         // `add-borders` is off by default on `vapostproc`, unlike `videoscale`;
         // without it a 16:10 screen is stretched on a 16:9 panel.
@@ -301,10 +298,10 @@ mod tests {
             )
             .expect("one frame");
         let frame = sample.buffer().unwrap().map_readable().unwrap();
-        // Top-left: inside the upper bar. Centre: the white picture.
+        // Top left is inside the upper bar; the center is the white picture.
         assert!(frame[..3].iter().all(|&c| c < 24), "bar {:?}", &frame[..3]);
-        let centre = (90 * 320 + 160) * 3;
-        assert!(frame[centre..centre + 3].iter().all(|&c| c > 200));
+        let center = (90 * 320 + 160) * 3;
+        assert!(frame[center..center + 3].iter().all(|&c| c > 200));
     }
 
     #[test]
@@ -317,9 +314,7 @@ mod tests {
 
     #[test]
     fn every_encoder_keeps_cadence_element() {
-        // Without `videorate` the Cast sender cannot map an encoded frame
-        // through its segment and the receiver shows black. Its holding delay
-        // is the price of that.
+        // Without `videorate` the Cast receiver shows black.
         for encoder in [
             H264Encoder::NvH264,
             H264Encoder::X264,
@@ -389,7 +384,7 @@ mod tests {
                 && desc.contains("width=[2,2560,2],height=[2,1440,2]"),
             "{desc}"
         );
-        // The portal's numbers must not reach the scaler at all.
+        // The portal's size does not reach the scaler.
         assert!(!desc.contains("width=2326"), "{desc}");
         assert!(!desc.contains("height=1308"), "{desc}");
     }

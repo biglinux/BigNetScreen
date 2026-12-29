@@ -12,10 +12,9 @@ pub const MIRROR_VIDEO_SINK: &str = "mirror-video";
 /// The same, for the audio track.
 pub const MIRROR_AUDIO_SINK: &str = "mirror-audio";
 
-/// The Cast mirroring pipeline, ending in one `appsink` per track.
+/// The Cast mirroring pipeline, ending in one `appsink` per track, with no
+/// muxer:
 ///
-/// No muxer and no receiver-side player, which is what spares this path the
-/// Default Media Receiver's seconds of prebuffering:
 /// - H.264 byte-stream access units with SPS and PPS at every IDR, so the
 ///   receiver can join;
 /// - Opus audio, which the mirroring receiver expects;
@@ -23,8 +22,8 @@ pub const MIRROR_AUDIO_SINK: &str = "mirror-audio";
 /// - an audio `appsink` holding eight 10 ms frames, enough to absorb thread
 ///   scheduling without audible delay.
 ///
-/// `ceiling` is the largest picture the person is willing to send; below it
-/// the capture reaches the encoder at its own size.
+/// `ceiling` is the largest picture the person is willing to send; below it the
+/// capture reaches the encoder at its own size.
 pub fn mirror_pipeline_description(
     cfg: &StreamConfig,
     source: &VideoSource,
@@ -68,9 +67,7 @@ mod tests {
 
     #[test]
     fn mirror_pipeline_has_no_muxer() {
-        // Cast Streaming receives access units; any muxer here would be extra
-        // buffering, and the receiver would not know what to do with the
-        // container.
+        // The receiver takes access units and knows no container.
         let cfg = StreamConfig::default();
         let desc = mirror_pipeline_description(&cfg, &VideoSource::Test, CHROMECAST_MAX_RESOLUTION);
         for muxer in ["matroskamux", "mp4mux", "mpegtsmux", "webmmux"] {
@@ -161,7 +158,7 @@ mod tests {
         };
         let desc = mirror_pipeline_description(&nv, &VideoSource::Test, (2560, 1440));
         assert!(desc.contains("cudaupload ! nvh264enc"), "{desc}");
-        // And no other encoder grows a CUDA upload it cannot use.
+        // No other encoder takes a CUDA upload.
         for encoder in [
             H264Encoder::X264,
             H264Encoder::VaH264,
@@ -176,8 +173,8 @@ mod tests {
         }
     }
 
-    /// The real string, built and linked: the one check that catches a
-    /// misspelled element or a caps field the encoder will not take.
+    /// Builds and links the description, which catches a misspelled element or
+    /// a caps field the encoder will not take.
     #[test]
     #[ignore = "needs GStreamer's NVIDIA plugins (cudaupload, nvh264enc)"]
     fn the_cuda_description_builds() {

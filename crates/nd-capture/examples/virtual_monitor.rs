@@ -8,7 +8,7 @@
 //! receiver shows a second screen instead of duplicating the laptop's. It goes
 //! through whatever [`nd_capture::select_backend_for`] picks here (Mutter on
 //! GNOME, `zkde_screencast_unstable_v1` on KWin, the portal otherwise), so the
-//! size below is also the check that the chosen backend honours a size at all.
+//! size below is also the check that the chosen backend honors a size at all.
 //!
 //! The backend can succeed on D-Bus and still produce a node that never emits
 //! a frame, so the example also counts the frames that come out.
@@ -21,7 +21,7 @@ use nd_core::capture::{CaptureSource, SourceType};
 use nd_core::pipeline::{self, PipelineEvent, PipelineEvents};
 
 /// `VM_MODE=1280x720` asks for a monitor of a different size than the one
-/// the pipeline requests. That is what tells "the compositor honoured the
+/// the pipeline requests. That is what tells "the compositor honored the
 /// size we asked for" apart from "PipeWire negotiated the pipeline's size
 /// and the two happened to match".
 fn monitor_mode() -> Option<(u32, u32)> {
