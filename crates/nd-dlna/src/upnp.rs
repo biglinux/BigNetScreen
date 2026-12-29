@@ -1,7 +1,8 @@
 //! Talking to a UPnP device: fetching its description and invoking SOAP.
 //!
-//! The HTTP client is hand-written: the conversation is a `GET` for each
-//! description and SOAP `POST`s of roughly 600 bytes.
+//! The HTTP client is hand-written: hyper would send `SOAPAction` as
+//! `Soapaction` or in lower case, and a device that compares header names byte
+//! for byte would not find it.
 //!
 //! Everything parsed here comes from a device on the network, and its name is
 //! shown in the window. Sizes are capped before reading, the name goes through

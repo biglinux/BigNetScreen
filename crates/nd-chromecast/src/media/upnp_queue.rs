@@ -11,7 +11,7 @@ use tokio::time::Instant;
 
 use nd_core::media::{MediaCommand, MediaSource, PlaybackStart, PlaybackState, seek_target};
 use nd_core::{NdError, Result};
-use nd_dlna::avtransport::{self, TransportState};
+use nd_dlna::avtransport::{self, FileItem, TransportState};
 use nd_dlna::renderer::Renderer;
 
 use super::{MediaItem, Queue, Shared, next_command};
@@ -114,17 +114,17 @@ async fn hand_over(
     let volume = tv.volume().await;
     // A renderer holding something else may refuse a new URI.
     let _ = avtransport::stop(control).await;
-    avtransport::set_file(
-        control,
-        &url,
-        &file.title(),
-        upnp_class(file.kind),
-        file.content_type,
-        file.size,
+    let item = FileItem {
+        url: &url,
+        title: &file.title(),
+        class: upnp_class(file.kind),
+        content_type: file.content_type,
+        size: file.size,
         duration,
-    )
-    .await
-    .map_err(|err| refused(err, file))?;
+    };
+    avtransport::set_file(control, &item)
+        .await
+        .map_err(|err| refused(err, file))?;
 
     let playback = PlaybackState {
         can_pause: true,

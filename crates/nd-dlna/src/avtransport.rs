@@ -120,44 +120,39 @@ pub async fn pause(control: &Service) -> Result<()> {
 pub const FILE_FEATURES: &str =
     "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000";
 
+/// A file as its item description names it.
+pub struct FileItem<'a> {
+    pub url: &'a str,
+    pub title: &'a str,
+    /// The UPnP class, such as `object.item.audioItem.musicTrack`.
+    pub class: &'a str,
+    /// One of those the renderer's `GetProtocolInfo` lists: it decides from
+    /// this whether it can play the item at all.
+    pub content_type: &'a str,
+    /// In bytes; zero when unknown.
+    pub size: u64,
+    /// In seconds.
+    pub duration: Option<f64>,
+}
+
 /// Hands the renderer a file it fetches and plays itself.
-///
-/// `class` is the UPnP class (`object.item.audioItem.musicTrack`), and
-/// `content_type` must be one the renderer's `GetProtocolInfo` lists: it
-/// decides from the metadata whether it can play the item at all.
 ///
 /// # Errors
 ///
 /// The renderer was not reached, answered late or refused.
-pub async fn set_file(
-    control: &Service,
-    url: &str,
-    title: &str,
-    class: &str,
-    content_type: &str,
-    size: u64,
-    duration: Option<f64>,
-) -> Result<()> {
-    let metadata = file_didl(url, title, class, content_type, size, duration);
-    set_av_transport_uri(control, url, &metadata).await
+pub async fn set_file(control: &Service, item: &FileItem<'_>) -> Result<()> {
+    set_av_transport_uri(control, item.url, &file_didl(item)).await
 }
 
 /// The item description for [`set_file`], unescaped like [`stream_didl`].
-fn file_didl(
-    url: &str,
-    title: &str,
-    class: &str,
-    content_type: &str,
-    size: u64,
-    duration: Option<f64>,
-) -> String {
+fn file_didl(item: &FileItem<'_>) -> String {
     // Without a duration a Panasonic plays the item but reports it as
     // 0:00:00 long and 0:00:00 in, for as long as it plays.
     let mut attributes = String::new();
-    if size > 0 {
-        attributes.push_str(&format!(" size=\"{size}\""));
+    if item.size > 0 {
+        attributes.push_str(&format!(" size=\"{}\"", item.size));
     }
-    if let Some(duration) = duration {
+    if let Some(duration) = item.duration {
         attributes.push_str(&format!(" duration=\"{}.000\"", clock(duration)));
     }
     format!(
@@ -169,10 +164,10 @@ fn file_didl(
          <upnp:class>{class}</upnp:class>\
          <res protocolInfo=\"http-get:*:{content_type}:{FILE_FEATURES}\"{attributes}>{url}</res>\
          </item></DIDL-Lite>",
-        title = xml::escape(title),
-        class = xml::escape(class),
-        content_type = xml::escape(content_type),
-        url = xml::escape(url),
+        title = xml::escape(item.title),
+        class = xml::escape(item.class),
+        content_type = xml::escape(item.content_type),
+        url = xml::escape(item.url),
     )
 }
 
@@ -329,14 +324,14 @@ mod tests {
 
     #[test]
     fn file_item_escapes_every_value() {
-        let didl = file_didl(
-            "http://x/a?b&c",
-            "Tom & Jerry",
-            "object.item\"><x>",
-            "audio/x\"><y>",
-            0,
-            None,
-        );
+        let didl = file_didl(&FileItem {
+            url: "http://x/a?b&c",
+            title: "Tom & Jerry",
+            class: "object.item\"><x>",
+            content_type: "audio/x\"><y>",
+            size: 0,
+            duration: None,
+        });
         assert!(!didl.contains("<x>") && !didl.contains("<y>"), "{didl}");
         assert!(didl.contains("Tom &amp; Jerry"), "{didl}");
         assert!(didl.contains(">http://x/a?b&amp;c</res>"), "{didl}");
