@@ -26,8 +26,6 @@
 /repo/
 /build-aux/flatpak/*-sources.json
 
-# Verification and source-package output
-.gate-state/
-/dist/
+# Python
 __pycache__/
 *.pyc
