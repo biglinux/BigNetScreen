@@ -205,12 +205,11 @@ impl BufferDrain {
                 return;
             }
         };
-        self.lag.observe(&status);
-        let entry = MediaEntry::first(&status);
-        if entry.and_then(MediaEntry::player_state) == Some("PAUSED") {
+        let Some(stalled) = self.lag.observe(&status) else {
             return;
-        }
-        if self.lag.stalled {
+        };
+        let entry = MediaEntry::first(&status);
+        if stalled {
             self.controller.on_stall();
         } else {
             self.controller.on_stable();
@@ -290,8 +289,6 @@ struct LagMeter {
     samples: std::collections::VecDeque<f64>,
     /// The last sample (instant, position), for detecting stalls.
     previous: Option<(std::time::Instant, f64)>,
-    /// Whether the receiver had stopped advancing at the last observation.
-    stalled: bool,
 }
 
 impl LagMeter {
@@ -300,7 +297,6 @@ impl LagMeter {
             started: None,
             samples: std::collections::VecDeque::new(),
             previous: None,
-            stalled: false,
         }
     }
 
@@ -311,34 +307,26 @@ impl LagMeter {
         }
     }
 
-    /// Records a sample from a `MEDIA_STATUS`, if it carries a playback
-    /// position.
-    fn observe(&mut self, payload: &Value) {
-        let entry = MediaEntry::first(payload);
-        let Some(current) = entry.and_then(MediaEntry::current_time) else {
-            return;
-        };
+    /// Records the playback position of a `MEDIA_STATUS` and tells whether the
+    /// receiver had stopped advancing since the last one. `None` when there is
+    /// no position to judge.
+    fn observe(&mut self, payload: &Value) -> Option<bool> {
+        let entry = MediaEntry::first(payload)?;
         // Paused on the television's remote: standing still is no stall.
-        if entry.and_then(MediaEntry::player_state) == Some("PAUSED") {
+        if entry.player_state() == Some("PAUSED") {
             self.previous = None;
-            self.stalled = false;
-            return;
+            return None;
         }
-        // While it is buffering, `currentTime` stands still and the arithmetic
-        // means nothing yet.
-        if current <= 0.0 {
-            return;
-        }
-        let Some(started) = self.started else {
-            return;
-        };
+        // Zero until the receiver has buffered enough to start.
+        let current = entry.current_time().filter(|position| *position > 0.0)?;
+        let started = self.started?;
         let elapsed = started.elapsed().as_secs_f64();
         let lag = elapsed - current;
 
         // A stall = the position advanced far less than the clock. That is the
         // sign the buffer emptied and the receiver paused to refill.
         let now = std::time::Instant::now();
-        self.stalled = match self.previous {
+        let stalled = match self.previous {
             Some((then, before)) => {
                 let wall = now.duration_since(then).as_secs_f64();
                 let played = current - before;
@@ -352,6 +340,7 @@ impl LagMeter {
         }
         self.samples.push_back(lag);
         tracing::debug!(delay_s = lag, position_s = current, "receiver delay");
+        Some(stalled)
     }
 
     /// The most recent measured sample.
@@ -551,14 +540,14 @@ mod tests {
                 .unwrap(),
         );
         // First sample: with no earlier reference, there is no stall.
-        meter.observe(&json!({"status": [{"currentTime": 8.0}]}));
-        assert!(!meter.stalled);
+        let first = meter.observe(&json!({"status": [{"currentTime": 8.0}]}));
+        assert_eq!(first, Some(false));
 
         // A second sample right after, with the position essentially still:
         // the buffer ran dry.
         std::thread::sleep(Duration::from_millis(600));
-        meter.observe(&json!({"status": [{"currentTime": 8.05}]}));
-        assert!(meter.stalled, "a stalled position should register a stall");
+        let second = meter.observe(&json!({"status": [{"currentTime": 8.05}]}));
+        assert_eq!(second, Some(true));
     }
 
     #[test]
@@ -656,6 +645,28 @@ mod tests {
         assert!(rates.is_empty(), "{rates:?}");
         assert!(drain.controller.enabled);
         assert_eq!((drain.controller.target, drain.controller.stalls), (0.9, 0));
+    }
+
+    #[tokio::test]
+    async fn reply_without_a_position_repeats_no_stall() {
+        let receiver = TestReceiver::start("drain-no-position", |_| {
+            Some(json!({"type": "MEDIA_STATUS", "status": []}))
+        })
+        .await;
+        let connected = receiver.open(crate::cast::DEFAULT_MEDIA_RECEIVER).await;
+        let ago = |seconds| {
+            std::time::Instant::now()
+                .checked_sub(Duration::from_secs(seconds))
+                .unwrap()
+        };
+        let mut drain = BufferDrain::new();
+        drain.lag.start(ago(20));
+        drain.lag.previous = Some((ago(2), 8.0));
+        drain.observe(&json!({"type": "MEDIA_STATUS", "status": [{
+            "mediaSessionId": 7, "currentTime": 8.0, "playerState": "PLAYING",
+        }]}));
+        drain.probe(&connected, ago(20)).await;
+        assert_eq!(drain.controller.stalls, 0);
     }
 
     /// The receiver may have applied the rate it did not confirm.
