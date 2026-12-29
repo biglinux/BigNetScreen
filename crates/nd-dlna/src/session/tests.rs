@@ -6,7 +6,6 @@ use nd_core::media::{MediaCommand, PlaybackStart};
 use nd_core::settings::Settings;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::time::Instant;
 
 use crate::fake_renderer::{answer, next_request, read_request};
 use crate::upnp::{Endpoint, tag_text};
@@ -22,12 +21,20 @@ fn av_transport(listener: &TcpListener) -> Service {
     .unwrap()
 }
 
+async fn file_server() -> StreamServer {
+    StreamServer::bind(std::net::Ipv4Addr::LOCALHOST.into(), DLNA_FILE_MEDIA)
+        .await
+        .unwrap()
+}
+
 fn live_pattern() -> gst::Pipeline {
     pipeline::init().unwrap();
-    gst::parse::launch("videotestsrc is-live=true ! fakesink")
-        .unwrap()
-        .downcast::<gst::Pipeline>()
-        .unwrap()
+    gst::parse::launch(&format!(
+        "videotestsrc is-live=true ! fakesink name={TS_HTTP_SINK_NAME}"
+    ))
+    .unwrap()
+    .downcast::<gst::Pipeline>()
+    .unwrap()
 }
 
 /// A film, a fake renderer to play it on and the settings that make neither
@@ -394,7 +401,6 @@ async fn take_hand_over(listener: &TcpListener, state: &str) -> BufReader<TcpStr
 /// have left the file paused.
 #[tokio::test]
 async fn remote_pause_holds_the_file() {
-    use std::sync::atomic::{AtomicBool, Ordering};
     const POLLS: [(&str, bool); 6] = [
         ("PLAYING", false),
         ("PAUSED_PLAYBACK", false),
@@ -408,26 +414,19 @@ async fn remote_pause_holds_the_file() {
     file.set_state(gst::State::Playing).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let control = av_transport(&listener);
-    let paused_here = AtomicBool::new(false);
-    let resumed = AtomicBool::new(false);
-    let commanding = AtomicBool::new(false);
+    let server = file_server().await;
+    let status = SinkStatus::new();
+    let transmission = Transmission::new(&server, &file, &control, &status).unwrap();
+    transmission.flags.commanding.store(false, Ordering::SeqCst);
     let renderer = async {
         for (state, held) in POLLS {
             let (mut socket, ..) = next_request(&listener).await;
             assert_eq!(heading_for_pause(&file), held, "before answering {state}");
-            assert_eq!(paused_here.load(Ordering::SeqCst), held);
+            assert_eq!(transmission.flags.paused.load(Ordering::SeqCst), held);
             answer(&mut socket, "200 OK", &transport_state(state)).await;
         }
     };
-    let polling = until_renderer_stops(
-        &control,
-        &paused_here,
-        &resumed,
-        &commanding,
-        &file,
-        true,
-        Duration::from_millis(50),
-    );
+    let polling = transmission.until_renderer_stops(Duration::from_millis(50));
     tokio::time::timeout(Duration::from_secs(10), async {
         tokio::join!(polling, renderer)
     })
@@ -776,10 +775,8 @@ async fn picture_start_leaves_worker_free() {
 
 #[tokio::test]
 async fn downscale_retunes_backlog_bound() {
-    use gst::prelude::*;
-
     // Started for 1080p, the stream turns out to be 320x240.
-    let mut cfg = StreamConfig {
+    let cfg = StreamConfig {
         width: 1920,
         height: 1080,
         ..Default::default()
@@ -797,14 +794,14 @@ async fn downscale_retunes_backlog_bound() {
     gst_pipeline.set_state(gst::State::Playing).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let control = av_transport(&listener);
+    let server = file_server().await;
     let status = SinkStatus::new();
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while !adopt_negotiated_size(&gst_pipeline, &mut cfg, &control, &status) {
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-    })
-    .await
-    .expect("the picture size must be negotiated");
+    let transmission = Transmission::new(&server, &gst_pipeline, &control, &status).unwrap();
+    transmission.flags.started.store(true, Ordering::SeqCst);
+    let adopted = transmission.adopt_negotiated_size(cfg);
+    tokio::time::timeout(Duration::from_secs(10), adopted)
+        .await
+        .expect("the picture size must be negotiated");
 
     let mux_bitrate = gst_pipeline
         .by_name(pipeline::MUX_NAME)
