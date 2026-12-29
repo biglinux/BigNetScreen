@@ -5,6 +5,16 @@
 //! and RTP port. M4 names exactly one bit of one table back. The tables are
 //! the Wi-Fi Display 1.1 specification's; a bit's meaning is its index.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 /// A WFD resolution table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResolutionTable {
@@ -27,8 +37,13 @@ pub struct WfdMode {
 
 impl WfdMode {
     fn pixels(&self) -> u64 {
-        u64::from(self.width) * u64::from(self.height)
+        area(self.width, self.height)
     }
+}
+
+/// `width` times `height`, which always fits.
+fn area(width: u32, height: u32) -> u64 {
+    u64::from(width).saturating_mul(u64::from(height))
 }
 
 /// The CEA table (bit → mode). Source: Wi-Fi Display 1.1 spec, table 5-9.
@@ -111,16 +126,19 @@ pub const MAX_SOURCE_SIZE: (u32, u32) = {
     widest(HH_MODES, width, height)
 };
 
-const fn widest(modes: &[(u32, u32, u32, bool)], mut width: u32, mut height: u32) -> (u32, u32) {
-    let mut index = 0;
-    while index < modes.len() {
-        if modes[index].0 > width {
-            width = modes[index].0;
+const fn widest(
+    mut modes: &[(u32, u32, u32, bool)],
+    mut width: u32,
+    mut height: u32,
+) -> (u32, u32) {
+    while let [(mode_width, mode_height, ..), rest @ ..] = modes {
+        if *mode_width > width {
+            width = *mode_width;
         }
-        if modes[index].1 > height {
-            height = modes[index].1;
+        if *mode_height > height {
+            height = *mode_height;
         }
-        index += 1;
+        modes = rest;
     }
     (width, height)
 }
@@ -130,9 +148,8 @@ fn decode_table(
     table: ResolutionTable,
     modes: &[(u32, u32, u32, bool)],
 ) -> Vec<WfdMode> {
-    modes
-        .iter()
-        .enumerate()
+    (0u8..)
+        .zip(modes)
         .filter(|(index, _)| bitmap & (1u32 << index) != 0)
         .map(|(index, (width, height, fps, interlaced))| WfdMode {
             width: *width,
@@ -140,7 +157,7 @@ fn decode_table(
             fps: *fps,
             interlaced: *interlaced,
             table,
-            index: index as u8,
+            index,
         })
         .collect()
 }
@@ -241,9 +258,10 @@ impl SinkCaps {
 
         pool.into_iter().min_by_key(|m| {
             // |m.width / m.height - src_w / src_h| in thousandths, in integers.
-            let cross =
-                (i64::from(m.width) * i64::from(src_h)) - (i64::from(src_w) * i64::from(m.height));
-            let aspect_diff = cross.abs() * 1000 / (i64::from(m.height) * i64::from(src_h));
+            let cross = area(m.width, src_h).abs_diff(area(src_w, m.height));
+            let aspect_diff = cross
+                .saturating_mul(1000)
+                .checked_div(area(m.height, src_h));
             (
                 aspect_diff,
                 std::cmp::Reverse(m.pixels()),
@@ -264,26 +282,26 @@ pub fn parse_video_formats(value: &str) -> SinkCaps {
     };
 
     let fields: Vec<&str> = value.split_whitespace().collect();
-    if fields.len() < 7 {
+    let [native, _, profile, level, cea, vesa, hh, ..] = *fields else {
         tracing::warn!(?value, "wfd_video_formats with too few fields");
         return caps;
-    }
+    };
 
-    caps.profile = u8::from_str_radix(fields[2], 16).unwrap_or(0x01);
-    caps.level = u8::from_str_radix(fields[3], 16).unwrap_or(0x02);
+    caps.profile = u8::from_str_radix(profile, 16).unwrap_or(0x01);
+    caps.level = u8::from_str_radix(level, 16).unwrap_or(0x02);
 
     // `00` is CEA 640x480p60, the mode every sink must support and the value
     // the specification asks of a source in M4: it says nothing about the
     // panel, and as an aspect target it would pick 4:3 for a 16:9 screen.
-    if let Ok(native) = u8::from_str_radix(fields[0], 16)
+    if let Ok(native) = u8::from_str_radix(native, 16)
         && native != 0
     {
         caps.native = mode_from_native(native);
     }
 
-    let cea = u32::from_str_radix(fields[4], 16).unwrap_or(0);
-    let vesa = u32::from_str_radix(fields[5], 16).unwrap_or(0);
-    let hh = u32::from_str_radix(fields[6], 16).unwrap_or(0);
+    let cea = u32::from_str_radix(cea, 16).unwrap_or(0);
+    let vesa = u32::from_str_radix(vesa, 16).unwrap_or(0);
+    let hh = u32::from_str_radix(hh, 16).unwrap_or(0);
 
     caps.modes
         .extend(decode_table(cea, ResolutionTable::Cea, CEA_MODES));
@@ -297,21 +315,21 @@ pub fn parse_video_formats(value: &str) -> SinkCaps {
 
 /// Decodes the `native` field: index in the high 5 bits, table in the low 3.
 pub fn mode_from_native(native: u8) -> Option<WfdMode> {
-    let index = (native >> 3) as usize;
+    let index = native >> 3;
     let (table, modes) = match native & 0b111 {
         0 => (ResolutionTable::Cea, CEA_MODES),
         1 => (ResolutionTable::Vesa, VESA_MODES),
         2 => (ResolutionTable::Handheld, HH_MODES),
         _ => return None,
     };
-    let (width, height, fps, interlaced) = *modes.get(index)?;
+    let (width, height, fps, interlaced) = *modes.get(usize::from(index))?;
     Some(WfdMode {
         width,
         height,
         fps,
         interlaced,
         table,
-        index: index as u8,
+        index,
     })
 }
 
@@ -323,8 +341,8 @@ pub(crate) fn m4_video_formats(mode: &WfdMode, profile: u8, level: u8) -> String
         ResolutionTable::Vesa => (0, bit, 0),
         ResolutionTable::Handheld => (0, 0, bit),
     };
-    // The mode's index (5 bits) and its table (3 bits). The specification asks a
-    // source for `00`; the receivers this was tried with take the chosen mode.
+    // The mode's index (5 bits) and its table (3 bits), where the specification
+    // asks a source for `00`: see docs/miracast.md.
     let native = (mode.index << 3) | (mode.table as u8);
     // We only advertise Constrained Baseline, which is what the pipeline produces.
     let profile = if profile & 0x01 != 0 { 0x01 } else { profile };

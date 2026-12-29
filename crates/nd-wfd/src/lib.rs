@@ -443,6 +443,9 @@ pub mod cast {
                 tracing::warn!(%err, "could not tell whether the Wi-Fi radio is shared");
                 true
             });
+        if *cancel.borrow() {
+            return Ok(());
+        }
         // Bound to the link's address, but under Linux's weak host model a
         // host on the LAN can reach it too, so `serve` checks each peer.
         let listener = listen(IpAddr::V4(link.ip)).await?;
@@ -531,9 +534,6 @@ pub mod cast {
         status: &SinkStatus,
         mut cancel: tokio::sync::watch::Receiver<bool>,
     ) -> Result<()> {
-        if *cancel.borrow() {
-            return Ok(());
-        }
         status.set(SinkState::WaitSocket);
         let our_ip = IpAddr::V4(link.ip);
         tracing::info!(%our_ip, "RTSP/WFD server listening; waiting for the sink");

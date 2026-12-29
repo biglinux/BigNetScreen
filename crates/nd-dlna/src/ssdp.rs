@@ -3,6 +3,16 @@
 //! with a `LOCATION` pointing at its description. `avahi-browse` shows mDNS
 //! services only, never a DLNA television.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -194,8 +204,8 @@ async fn search_on(
 ) -> Result<Vec<Announcement>> {
     let mut sockets = send_search(addresses, target).await?;
     let mut found: Vec<Announcement> = Vec::new();
-    let deadline = Instant::now() + LISTEN;
-    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+    let started = Instant::now();
+    while let Some(remaining) = LISTEN.checked_sub(started.elapsed()) {
         if sockets.is_empty() {
             break;
         }
@@ -204,8 +214,9 @@ async fn search_on(
                 let mut buffer = [0u8; MAX_REPLY_BYTES];
                 let (read, sender) = socket.recv_from(&mut buffer).await?;
                 Ok::<_, std::io::Error>(
-                    std::str::from_utf8(&buffer[..read])
-                        .ok()
+                    buffer
+                        .get(..read)
+                        .and_then(|reply| std::str::from_utf8(reply).ok())
                         .and_then(parse_reply)
                         .filter(|announcement| describes_itself(announcement, sender)),
                 )
@@ -320,7 +331,11 @@ fn take_silent(known: &mut Known, found: &[Announcement]) -> Vec<String> {
     known
         .extract_if(|usn, (_, misses)| {
             let answered = found.iter().any(|announcement| &announcement.usn == usn);
-            *misses = if answered { 0 } else { *misses + 1 };
+            *misses = if answered {
+                0
+            } else {
+                misses.saturating_add(1)
+            };
             *misses >= MISSES_BEFORE_REMOVAL
         })
         .map(|(_, (sink, _))| sink.info().id)
@@ -575,16 +590,30 @@ mod tests {
     fn cut_reply_never_aims_elsewhere() {
         let sender = "192.168.1.59:1900".parse().unwrap();
         let reply = "HTTP/1.1 200 OK\r\nUSN: uuid:x\r\n\
-            LOCATION: http://192.168.1.59:55000/dmr/ddd.xml\r\n\r\n";
-        let accepted: Vec<_> = (0..reply.len())
+            LOCATION: http://192.168.1.59:55/d.xml\r\n\r\n";
+        let (own, elsewhere): (Vec<_>, Vec<_>) = (0..reply.len())
             .filter_map(|end| parse_reply(&reply[..end]))
-            .filter(|announcement| describes_itself(announcement, sender))
-            .collect();
-        assert!(!accepted.is_empty());
-        for announcement in accepted {
-            let location = Endpoint::parse(&announcement.location).unwrap();
-            assert_eq!(location.addr.ip(), sender.ip(), "{announcement:?}");
-        }
+            .partition(|announcement| describes_itself(announcement, sender));
+        let locations = |announcements: Vec<Announcement>| {
+            let mut locations: Vec<_> = announcements.into_iter().map(|a| a.location).collect();
+            locations.dedup();
+            locations
+        };
+        assert_eq!(locations(elsewhere), ["http://192.168.1.5"]);
+        assert_eq!(
+            locations(own),
+            [
+                "http://192.168.1.59",
+                "http://192.168.1.59:5",
+                "http://192.168.1.59:55",
+                "http://192.168.1.59:55/",
+                "http://192.168.1.59:55/d",
+                "http://192.168.1.59:55/d.",
+                "http://192.168.1.59:55/d.x",
+                "http://192.168.1.59:55/d.xm",
+                "http://192.168.1.59:55/d.xml",
+            ]
+        );
     }
 
     #[test]
