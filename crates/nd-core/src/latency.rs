@@ -1,47 +1,33 @@
 //! Choosing between a quick response and smooth playback.
 //!
-//! These two cannot both be had, and it is worth being precise about why: the
-//! pointer travels inside the same frames as the video. Buffering delays
-//! everything by the same amount, so any promise of "smooth film *and* an
-//! instant pointer" in one picture is false.
-//!
-//! What buffering does and does not fix matters just as much:
-//!
-//! - it absorbs variance in arrival (frames landing 10 ms apart and then
-//!   80 ms apart), and that is what makes playback look smooth;
-//! - it does nothing for lack of capacity. When the encoder or the network
-//!   cannot keep up, the buffer drains and refills, and the result is the delay
-//!   *and* the stutter.
-//!
-//! So this is a choice, made by the person watching, not something to be
-//! guessed at:
+//! The pointer travels in the same frames as the video, so buffering delays both
+//! by the same amount. A buffer absorbs variance in arrival (frames landing 10 ms
+//! apart and then 80 ms apart). It does not make up for an encoder or a network
+//! that cannot keep up: it drains and refills, which adds delay and still
+//! stutters. So the person chooses:
 //!
 //! | Profile | Delay | Suited to |
 //! | --- | --- | --- |
 //! | [`Profile::Responsive`] | the minimum the pipeline sustains | using the computer on the big screen |
 //! | [`Profile::Film`] | a few hundred ms | anything you only watch |
 //!
-//! It applies to every protocol, with a different knob for each: the pipeline
-//! latency, held by the RTP sink, on Miracast; the negotiated `targetDelay` on
-//! Cast mirroring; and leaving the receiver's own buffer alone on the Cast HTTP
-//! path.
+//! Each protocol has its own knob: the pipeline latency, held by the RTP sink, on
+//! Miracast; the negotiated `targetDelay` on Cast mirroring; and the receiver's
+//! own buffer, left alone, on the Cast HTTP path.
 //!
-//! The knobs are not equally strong. On Miracast the buffering happens here
-//! and the delay is ours to set. On Cast the packets leave as soon as they are
-//! encoded, so the only lever is `targetDelay`, a request the receiver may
-//! clamp or ignore: film mode against a Chromecast can change nothing. The
-//! negotiation logs the delay it asked for.
+//! On Miracast the buffering happens here and the delay is certain. On Cast the
+//! packets leave as soon as they are encoded and `targetDelay` is a request the
+//! receiver may clamp or ignore, so film mode can change nothing. The negotiation
+//! logs the delay it asked for.
 
-/// What to favour when delay and smoothness pull in opposite directions.
+/// What to favor when delay and smoothness pull in opposite directions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Profile {
-    /// As little delay as the receiver will agree to hold.
+    /// As little delay as the receiver will agree to hold. A busy network or an
+    /// impatient receiver stutters.
     ///
     /// Only the Cast paths can go below [`Profile::Responsive`]: on Miracast
-    /// the buffering is ours and responsive already asks for the pipeline's own
-    /// minimum, so there is nothing left to give up. A busy network or an
-    /// impatient receiver stutters, which is why it is offered rather than
-    /// assumed.
+    /// that one already asks for the pipeline's own minimum.
     Low,
     /// The lowest delay the pipeline can sustain.
     #[default]
@@ -51,10 +37,9 @@ pub enum Profile {
     Film,
 }
 
-/// Extra buffering asked of the pipeline in [`Profile::Film`].
-///
-/// Enough to ride out ordinary Wi-Fi variance; short enough that dragging a
-/// window onto the extra screen still feels connected to the hand doing it.
+/// Extra buffering asked of the pipeline in [`Profile::Film`]: enough for
+/// ordinary Wi-Fi variance, and short enough to drag a window on the extra
+/// screen.
 pub const FILM_PIPELINE_LATENCY_MS: u64 = 400;
 
 /// The playout delay asked of a Cast receiver in [`Profile::Film`].
@@ -79,11 +64,9 @@ pub fn is_film() -> bool {
     current() == Profile::Film
 }
 
-/// The playout delay to ask a Cast receiver for, given the profile.
-///
-/// The only knob where [`Profile::Low`] differs from [`Profile::Responsive`]:
-/// everywhere else responsive already asks for the minimum, and there is
-/// nothing below a minimum to offer.
+/// The playout delay to ask a Cast receiver for, given the profile. The only
+/// knob where [`Profile::Low`] differs from [`Profile::Responsive`], which asks
+/// for the minimum everywhere else.
 pub fn cast_playout_delay_ms(responsive: u32) -> u32 {
     match current() {
         Profile::Low => LOW_PLAYOUT_DELAY_MS,

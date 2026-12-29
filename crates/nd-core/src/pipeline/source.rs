@@ -2,7 +2,7 @@
 //! fragments that end in raw video or raw audio.
 //!
 //! The PipeWire capture must target exactly the node the portal or Mutter
-//! authorised (see `crate::capture`); a file replaces the capture with a
+//! authorized (see `crate::capture`); a file replaces the capture with a
 //! decoder whose audio and video branches share one `decodebin`.
 
 use std::os::fd::RawFd;
@@ -79,14 +79,10 @@ pub const SQUARE_PIXELS: &str = "capsfilter caps=\"video/x-raw(ANY),pixel-aspect
 /// How long `pipewiresrc` waits before resending the last frame, in ms.
 ///
 /// A compositor repaints only what changed, so on a still screen this is the
-/// frame rate: one frame at 30 Hz keeps the encoder fed and a typed character
-/// on the receiver within a frame, at the price of duplicates a P-frame codes
-/// in a few bytes.
+/// frame rate. One frame at 30 FPS keeps the encoder fed and shows a typed
+/// character within a frame, and a P-frame codes a duplicate in a few bytes.
 ///
-/// `BIGNETSCREEN_CAPTURE_KEEPALIVE_MS` overrides it within 1..=5000. A resent
-/// frame carries the clock's timestamp where a real one keeps the
-/// compositor's, so comparing values while typing tells a timestamp problem
-/// from a compositor that sends no damage.
+/// `BIGNETSCREEN_CAPTURE_KEEPALIVE_MS` overrides it within 1..=5000.
 const CAPTURE_KEEPALIVE_MS: u32 = 33;
 
 fn capture_keepalive_ms() -> u32 {
@@ -102,7 +98,7 @@ fn capture_keepalive_ms() -> u32 {
 pub enum VideoSource {
     /// The PipeWire stream handed over by the portal or Mutter.
     ///
-    /// `fd` is the portal's PipeWire remote, which holds only the authorised
+    /// `fd` is the portal's PipeWire remote, which holds only the authorized
     /// node (required under Flatpak); Mutter's node lives in the session's own
     /// daemon and has no `fd`. See [`Self::description`] for how the node is
     /// targeted.
@@ -116,11 +112,10 @@ pub enum VideoSource {
         /// The smallest buffer pool to accept from the producer.
         ///
         /// `None` leaves `pipewiresrc`'s default of one, and the producer
-        /// settles anywhere in the range it offers (KWin: two to four, decided
-        /// once per stream). A small pool starves the compositor, which can only
-        /// paint into a buffer given back while `videorate` holds one. Set it
-        /// only where the producer's range is known: asking for more than it
-        /// offers fails the allocation instead of being clamped.
+        /// settles anywhere in its range, once per stream. A small pool starves
+        /// the compositor, which paints only into a buffer given back while
+        /// `videorate` holds one. A request above the range fails the
+        /// allocation, so this is set only where the range is known.
         min_buffers: Option<u32>,
     },
     /// A media file or URL played to the receiver in place of the screen.
@@ -146,10 +141,9 @@ pub enum VideoSource {
 }
 
 impl VideoSource {
-    /// Is this local or online media, rather than a captured desktop?
-    ///
-    /// A capture arrives at the pace of what it captures; a file arrives as
-    /// fast as it can be read, so it is paced and its queues never drop data.
+    /// Whether this is a file or a URL. A capture arrives at the pace of what
+    /// it captures; a file arrives as fast as it can be read, so it is paced
+    /// and its queues never drop data.
     pub fn is_media(&self) -> bool {
         matches!(self, VideoSource::Media { .. })
     }
@@ -209,15 +203,14 @@ pub(super) fn hold_to_virtual_card(pipeline: &gst::Pipeline) {
     });
 }
 
-/// `pipewiresrc` on exactly the node the capture session authorised.
+/// `pipewiresrc` on exactly the node the capture session authorized.
 ///
-/// No caps are forced on the producer. `pipewiresrc` defaults `autoconnect` to
-/// true, and when the authorised node could not satisfy forced caps it went
-/// looking for another video peer and streamed the laptop's webcam. Turning
-/// `autoconnect` off is not the fix either: the element then never connects.
-/// `node.dont-fallback` is for a node gone before the capture starts (a screen
-/// unplugged while the receiver connects), whose place the session manager
-/// would also give to the webcam.
+/// No caps are forced on the producer: `autoconnect` is on by default, and when
+/// the authorized node could not satisfy forced caps the element found another
+/// video peer and streamed the webcam. With `autoconnect` off it never
+/// connects. `node.dont-fallback` covers a node gone before the capture starts
+/// (a screen unplugged while the receiver connects), whose place the session
+/// manager would also give to the webcam.
 fn pipewire_description(
     fd: Option<RawFd>,
     node_id: u32,
@@ -329,18 +322,13 @@ fn skipped_tracks(count: u32, caps: &str) -> String {
 /// Where the streamed programme's audio comes from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AudioSource {
-    /// Synthesised silence.
-    ///
-    /// Required on WFD: the sink declares an audio and video session and
-    /// discards a programme that arrives with video alone.
+    /// Synthesized silence. WFD requires a sound track: the sink discards a
+    /// program that arrives with video alone.
     Silence,
     /// System audio: an output's *monitor*, that is, what is playing through
     /// it. Which output is [`Monitor`].
     System(Monitor),
     /// The microphone alone, at the given gain (`1.0` = as captured).
-    ///
-    /// For narrating over what is on screen without sending the computer's own
-    /// sound back through the receiver's speakers.
     Mic { volume: f64 },
     /// The computer's sound and the microphone, mixed.
     SystemAndMic { monitor: Monitor, volume: f64 },
@@ -388,11 +376,9 @@ impl AudioSource {
         Self::for_settings(&crate::settings::current())
     }
 
-    /// The source the person asked for, or the closest thing this machine can
-    /// actually produce.
-    ///
-    /// Silence when `pulsesrc` is missing or both switches are off: the audio
-    /// branch always exists, because WFD discards a video-only programme.
+    /// The source the person asked for, or the closest this machine can
+    /// produce. Silence when `pulsesrc` is missing or both switches are off,
+    /// because WFD discards a program with video alone.
     pub fn for_settings(settings: &crate::settings::Settings) -> Self {
         if init().is_err() || gst::ElementFactory::find("pulsesrc").is_none() {
             tracing::info!("no `pulsesrc`; the cast will go without audio");
@@ -454,10 +440,10 @@ impl AudioSource {
                 buffer = audio_buffer_property()
             ),
             // A film without sound and every photo leave the decoder's audio
-            // unlinked, and a muxer would wait forever for that track; the
-            // mixed-in silence keeps the branch producing. Not
-            // `ignore-inactive-pads`: before any pad has data, it ends the mix.
-            // No track: no branch for the file's sound, the silence alone.
+            // unlinked, and a muxer would wait forever for that track, so
+            // silence is mixed in. `ignore-inactive-pads` would end the mix
+            // before any pad has data. Without a track there is only the
+            // silence.
             AudioSource::MediaFile { track } => {
                 let file_sound = match track {
                     Some(place) => format!(
@@ -606,11 +592,10 @@ mod tests {
 
     #[test]
     fn capture_source_has_no_forced_caps() {
-        // A privacy contract. `pipewiresrc` defaults `autoconnect` to true:
-        // when forced caps left the authorised node unable to negotiate, it
-        // found another video peer and streamed the webcam. The portal's `fd`
-        // holds only the authorised node, but the Mutter path has no `fd` and
-        // shares the session daemon with the camera.
+        // Privacy: with forced caps, `pipewiresrc` found another video peer and
+        // streamed the webcam. The portal's `fd` holds only the authorized
+        // node, but the Mutter path has no `fd` and shares the session daemon
+        // with the camera.
         let desc = VideoSource::PipeWire {
             fd: None,
             node_id: 42,

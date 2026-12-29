@@ -1,12 +1,7 @@
-//! Finding DLNA renderers with SSDP.
-//!
-//! SSDP is UPnP's discovery half: an `M-SEARCH` to the multicast group
+//! Finding DLNA renderers with SSDP: an `M-SEARCH` goes to the multicast group
 //! `239.255.255.250:1900`, and every device that matches answers by unicast
-//! with a `LOCATION` pointing at its description.
-//!
-//! The Chromecast and AirPlay providers use mDNS instead. `avahi-browse` cannot
-//! see a DLNA television, so a network that looks empty to it may be full of
-//! renderers.
+//! with a `LOCATION` pointing at its description. `avahi-browse` shows mDNS
+//! services only, never a DLNA television.
 
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -26,10 +21,8 @@ use nd_net::p2p::{LanAddress, LanAddresses, Reach};
 use crate::DlnaSink;
 use crate::upnp::Endpoint;
 
-/// The device type worth answering: something that can be played to.
-///
-/// A television usually also announces `MediaServer`, which offers its own
-/// content in the opposite direction.
+/// The device type searched for. A television usually also announces
+/// `MediaServer`, which offers its own content.
 const MEDIA_RENDERER: &str = "urn:schemas-upnp-org:device:MediaRenderer:1";
 
 /// How long a device may wait before answering, in seconds. It staggers
@@ -40,10 +33,8 @@ const MX: u32 = 3;
 const LISTEN: Duration = Duration::from_secs(5);
 /// Gap between sweeps.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(20);
-/// Sweeps a device may miss before it is reported gone.
-///
-/// Two, not one: a single lost UDP datagram is ordinary, and dropping a
-/// television off the list because of it makes the list flicker.
+/// Sweeps a device may miss before it is reported gone: losing one UDP datagram
+/// is ordinary.
 const MISSES_BEFORE_REMOVAL: u32 = 2;
 /// A reply is a few hundred bytes; anything larger is not an SSDP reply.
 const MAX_REPLY_BYTES: usize = 2048;
@@ -59,10 +50,8 @@ pub struct Announcement {
     pub location: String,
 }
 
-/// Pulls `USN` and `LOCATION` out of a reply, if it is one worth having.
-///
-/// Header names are matched case-insensitively because devices genuinely
-/// disagree on the spelling.
+/// Pulls `USN` and `LOCATION` out of a reply, if it is a renderer's. Devices
+/// disagree on the case of header names.
 pub(crate) fn parse_reply(reply: &str) -> Option<Announcement> {
     let mut lines = reply.split("\r\n");
     if !lines.next()?.starts_with("HTTP/1.1 200") {
@@ -100,11 +89,9 @@ pub(crate) fn parse_reply(reply: &str) -> Option<Announcement> {
 
 /// Whether the reply's `LOCATION` is on the host that sent it.
 ///
-/// Discovery fetches every description it hears of, unprompted. A reply
-/// naming another address would make any host on the network, or anything
-/// able to spoof a datagram, aim that fetch at a third machine or at a
-/// loopback service here. A renderer describes itself from the address it
-/// answers from.
+/// Discovery fetches every description it hears of. A reply naming another
+/// address would let any host on the network aim that fetch at a third machine
+/// or at a loopback service here.
 fn describes_itself(announcement: &Announcement, sender: SocketAddr) -> bool {
     Endpoint::parse(&announcement.location)
         .is_some_and(|location| location.addr.ip() == sender.ip())

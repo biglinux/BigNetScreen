@@ -1,11 +1,10 @@
 //! The H.264 encoder element and the properties each one needs.
 //!
 //! Every encoder is told the same things (no lookahead, no B-frames, CBR, an
-//! access-unit delimiter) in its own vocabulary and units. `x264enc`,
+//! access-unit delimiter) by its own property names and units: `x264enc`,
 //! `vah264enc`, `vaapih264enc` and `nvh264enc` take `bitrate` in kbit/s and
-//! `openh264enc` in bit/s, which is why each builds its own description in
-//! [`H264Encoder::encoder_description`] rather than sharing one format string.
-//! Which encoder a machine runs is `encoder_selection`'s question.
+//! `openh264enc` in bit/s. `encoder_selection` decides which one a machine
+//! runs.
 
 use gst::prelude::*;
 use gstreamer as gst;
@@ -45,11 +44,8 @@ pub const PIPELINE_LATENCY_AUTO: u64 = 0;
 /// latency spikes after scene changes.
 pub const OPENH264_PIPELINE_LATENCY_MS: u64 = 500;
 
-/// The H.264 feature set a path's receiver is known to decode.
-///
-/// One decision with two consequences, the profile written into the caps and
-/// whether the encoder may use CABAC, so it is one value rather than two that
-/// can disagree.
+/// The H.264 feature set a path's receiver is known to decode. It sets both the
+/// profile in the caps and whether the encoder may use CABAC.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum H264Profile {
     /// No CABAC, no 8x8 transform. Required by the Wi-Fi Display profile, and
@@ -78,12 +74,10 @@ impl H264Profile {
 
 /// The H.264 encoders a session may run, hardware first.
 ///
-/// `vulkanh264enc` (GStreamer 1.28) is left out on purpose. It holds four
-/// frames before emitting one whatever `num-ref-frames` and `b-frames` say,
-/// and it takes only NV12 `VulkanImage`s, while `vulkancolorconvert` crashed
-/// the process converting the capture's BGRx on the card. A crash is not a
-/// failure `working_encoder` can step past: it ends the service and everyone's
-/// session. Worth adding once both the delay and the crash are gone.
+/// `vulkanh264enc` (GStreamer 1.28) is left out: it holds four frames before
+/// emitting one whatever `num-ref-frames` and `b-frames` say, and
+/// `vulkancolorconvert`, which it needs for the capture's BGRx, crashed the
+/// process. `working_encoder` cannot step past a crash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum H264Encoder {
     /// `vah264enc`, from the `va` plugin: the first choice on Intel and AMD.
@@ -96,7 +90,7 @@ pub enum H264Encoder {
     V4l2H264,
     /// `x264enc` software, `tune=zerolatency`.
     X264,
-    /// `openh264enc` in software (a last resort; permissive licence).
+    /// `openh264enc` in software (a last resort; permissive license).
     OpenH264,
 }
 
@@ -156,12 +150,10 @@ impl H264Encoder {
 
     /// Every raw format this encoder takes, as a caps list.
     ///
-    /// A list lets negotiation settle on whatever the capture already is and
-    /// leave the converter a passthrough: NVENC converts the portal's BGRA on
-    /// the card while encoding, so asking for NV12 first only adds a CPU pass
-    /// over every frame. Only NVENC's list has been verified; the others keep
-    /// their single format, because a wrong list shows up as a receiver that
-    /// gets nothing.
+    /// With a list the converter passes the capture's own format through: NVENC
+    /// converts the portal's BGRA on the card while encoding. Only NVENC's list
+    /// has been verified; the others keep one format, because with a wrong list
+    /// the receiver gets nothing.
     pub fn accepted_formats(self) -> &'static str {
         match self {
             H264Encoder::NvH264 => "{ BGRA, BGRx, RGBA, RGBx, NV12 }",
@@ -182,9 +174,9 @@ impl H264Encoder {
     pub fn encoder_description(self, cfg: &StreamConfig) -> String {
         let kbps = cfg.scaled_bitrate_kbps();
         // A GOP of `0` asks for no schedule: key frames come when the receiver
-        // asks. Each encoder spells that differently, and only NVENC and x264
-        // were verified; the rest keep a ten-second distance, because a driver
-        // that reads `0` as "every frame is an I-frame" would ruin the session.
+        // asks. Only NVENC and x264 were verified; the rest keep a ten-second
+        // distance, because a driver that reads `0` as "every frame is an
+        // I-frame" would ruin the session.
         let gop = match (cfg.gop(), self) {
             (0, H264Encoder::NvH264) => "-1".to_string(),
             (0, H264Encoder::X264) => "0".to_string(),
@@ -232,10 +224,9 @@ impl H264Encoder {
                  max-bframes=0 refs=1 num-slices=1 quality-level=7 cabac={cabac} aud=true"
             ),
             // NVENC takes the buffer in kbit, and its default holds a whole
-            // second (see `StreamConfig::vbv_frames`). The property is
-            // "conditionally available" on this element, so it is written only
-            // when a path asks for it: a GPU without it would fail to build, and
-            // a path that never needed the limit would lose its encoder.
+            // second (see `StreamConfig::vbv_frames`). A GPU without this
+            // "conditionally available" property would fail to build, so it is
+            // written only for a path that asks for it.
             H264Encoder::NvH264 => {
                 let vbv = match cfg.vbv_frames {
                     0 => String::new(),
@@ -349,12 +340,10 @@ mod tests {
 
     #[test]
     fn key_frames_on_request_only() {
-        // A periodic IDR bounds recovery where the receiver cannot ask, as on
-        // the MPEG-TS over HTTP paths. Cast can: it sends a picture loss
-        // indication and the sender answers, and NACK repairs loss before
-        // that. A scheduled IDR on top makes the picture pulse: each IDR is a
-        // whole picture inside a rate-control budget a few frames wide, so it
-        // lands softer than its neighbors.
+        // A periodic IDR bounds recovery where the receiver cannot ask for one,
+        // as on MPEG-TS over HTTP. A Cast receiver asks, and each scheduled
+        // IDR, a whole picture in a budget a few frames wide, is softer than
+        // its neighbors, so the picture would pulse.
         let direct = StreamConfig {
             fps: 60,
             ..Default::default()
@@ -459,7 +448,7 @@ mod tests {
     #[test]
     fn openh264_bitrate_is_bits_per_second() {
         // `openh264enc` measures bitrate in bit/s; fed kbit/s, the software
-        // fallback sends 10 kbit/s of unrecognisable picture.
+        // fallback sends 10 kbit/s of unrecognizable picture.
         let cfg = StreamConfig {
             encoder: H264Encoder::OpenH264,
             ..Default::default()

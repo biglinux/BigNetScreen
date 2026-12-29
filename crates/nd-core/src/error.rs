@@ -18,11 +18,6 @@ pub enum NdError {
     Capture(String),
 
     /// Sound server failure (`pactl`, the virtual card).
-    ///
-    /// Its own domain because the prefix is what the person reads: a sound
-    /// server that refused is neither a capture failure nor an unsupported
-    /// feature, and labelling it as either sends them looking in the wrong
-    /// place.
     #[error("audio: {0}")]
     Audio(String),
 
@@ -41,11 +36,9 @@ pub enum NdError {
     /// The receiver joined (or was paired with) and then never opened the
     /// connection back.
     ///
-    /// Its own variant because it is the one failure worth retrying: a
-    /// Miracast receiver that pairs and goes quiet almost always accepts a
-    /// freshly formed group. It carries the capture back so that retrying does
-    /// not put a second permission dialog in front of someone who already
-    /// agreed to the first.
+    /// A Miracast receiver that does this almost always accepts a new group, so
+    /// the session tries again. The error carries the capture back, since
+    /// opening another one would show the permission dialog again.
     // The field is `capture`, not `source`: `thiserror` reads a field called
     // `source` as the underlying error and demands it implement `Error`.
     #[error("protocol: {reason}")]

@@ -1,9 +1,5 @@
-//! The provider abstraction: discovering receivers on the network.
-//!
-//! Every protocol has its own provider (Chromecast over mDNS, WFD-P2P over
-//! NetworkManager, WFD-MICE over mDNS). The aggregator
-//! [`crate::meta::MetaProvider`] merges them all into a single observable
-//! stream.
+//! Discovering receivers on the network. Every protocol has its own
+//! [`Provider`], and [`crate::meta::MetaProvider`] merges them into one stream.
 
 use std::sync::Arc;
 
@@ -28,19 +24,15 @@ pub mod id {
     pub const MDNS: &str = "mdns";
 }
 
-/// A discovery event emitted by a provider.
-///
-/// The provider variants make failures visible, so the person can tell "there
+/// A discovery event emitted by a provider. The provider variants tell "there
 /// is no receiver on this network" from "Miracast never started".
 #[derive(Clone)]
 pub enum DiscoveryEvent {
     /// A new receiver showed up.
     Added(Arc<dyn Sink>),
-    /// An already known receiver had its data refreshed (name, IP).
-    ///
-    /// Kept apart from `Added` so the UI updates the existing row instead of
-    /// replacing the instance: swapping the `Arc` mid-session would lose the
-    /// connection state.
+    /// An already known receiver had its data refreshed (name, IP). The
+    /// interface updates the row it has: another `Arc` in the middle of a
+    /// session would lose the connection state.
     Updated(Arc<dyn Sink>),
     /// A receiver went away (identified by `SinkInfo::id`).
     Removed(String),
