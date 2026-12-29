@@ -1,11 +1,23 @@
-//! Media files written by the tests of this crate and, through the
-//! `test-media` feature, by those of the protocol crates.
+//! Media files and settings for the tests of this crate and, through the
+//! `test-media` feature, for those of the protocol crates.
 
 use std::path::Path;
 
 use gstreamer::{self as gst, prelude::*};
 
 use crate::pipeline::{self, PipelineGuard};
+
+/// Puts in force settings that need neither this computer's sound nor its GPU,
+/// whatever the person who runs the tests chose. They stay: the tests of one
+/// process share them.
+pub fn use_plain_settings() {
+    crate::settings::set_in_memory(&crate::settings::Settings {
+        system_audio: false,
+        microphone: false,
+        hardware_encoding: false,
+        ..Default::default()
+    });
+}
 
 /// Runs `description`, a pipeline that writes a file, to its end.
 ///

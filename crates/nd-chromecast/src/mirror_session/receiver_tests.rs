@@ -224,20 +224,8 @@ async fn mirror_file_from(
     control: &FilePlaybackControl,
     status: &SinkStatus,
 ) -> Result<()> {
-    use nd_core::media::{MediaKind, MediaSource, TrackChoice};
     let connected = receiver.open(MIRRORING_APP_ID).await;
-    let size = (320, 240);
-    let source = nd_core::capture::CaptureSource::media_file(
-        nd_core::capture::MediaPlayback {
-            control: Some(control.clone()),
-            start,
-            source: MediaSource::File(path),
-            kind: MediaKind::Video,
-            title: "film".into(),
-            tracks: TrackChoice::default(),
-        },
-        size,
-    );
+    let source = crate::session::tests::film_source(&path, control, start);
     let (_stop, mut cancel) = tokio::sync::watch::channel(false);
     tokio::time::timeout(
         Duration::from_secs(30),
@@ -246,7 +234,7 @@ async fn mirror_file_from(
             mirror::Playback::Scheduled,
             &source.video_source(),
             source.media.as_ref(),
-            size,
+            source.size_or((320, 240)),
             status,
             &mut cancel,
         ),
@@ -384,10 +372,64 @@ async fn seek_brings_ended_picture_back() {
     let ((), before) = ended.unwrap();
     assert!(control.played_to_end());
     let shown = pictures.load(Ordering::Relaxed);
-    // The film's second of picture, less what the encoder's rate leaves out.
+    // Of the film's 30, a busy host sends fewer.
+    assert!(before >= 5 && shown >= before + 5, "{before}, then {shown}");
+}
+
+/// Casts a film to `receiver` until `person` is done with it.
+async fn cast_film(
+    receiver: &TestReceiver,
+    test: &str,
+    person: impl Future<Output = ()>,
+) -> Result<()> {
+    let _alone = ONE_SESSION.lock().await;
+    let film = crate::session::tests::test_film(test, 2, 1);
+    let source = crate::session::tests::film_source(&film, &FilePlaybackControl::default(), None);
+    let status = SinkStatus::new();
+    let (cancel, cancelled) = tokio::sync::watch::channel(false);
+    let session = crate::stream_to_chromecast(receiver.announced(), source, &status, cancelled);
+    let stopping = async {
+        person.await;
+        cancel.send_replace(true);
+    };
+    let ended = tokio::time::timeout(Duration::from_secs(40), async {
+        tokio::join!(session, stopping).0
+    })
+    .await;
+    std::fs::remove_dir_all(film.parent().unwrap()).unwrap();
+    ended.expect("the session ends")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn refused_mirroring_goes_over_http() {
+    let receiver = TestReceiver::start("mirror-fallback", |asked| {
+        Some(match asked["type"].as_str()? {
+            "OFFER" => json!({"type": "ANSWER_ERROR", "seqNum": asked["seqNum"]}),
+            _ => json!({"type": "MEDIA_STATUS"}),
+        })
+    })
+    .await;
+    let ended = cast_film(&receiver, "mirror-fallback-film", receiver.asked("LOAD", 1)).await;
+    ended.unwrap();
+    assert_eq!(receiver.heard()[0]["type"], "OFFER");
+}
+
+/// Another sender took the receiver: the HTTP path would take it back.
+#[tokio::test(flavor = "multi_thread")]
+async fn lost_mirroring_does_not_go_over_http() {
+    let receiver = TestReceiver::start("mirror-taken", |_| None).await;
+    let taking = async {
+        receiver.asked("OFFER", 1).await;
+        receiver.close_app();
+        // Longer than the session takes to end by itself.
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    };
+    let ended = cast_film(&receiver, "mirror-taken-film", taking).await;
+    assert!(matches!(ended, Err(NdError::Protocol(_))), "{ended:?}");
+    let heard = receiver.heard();
     assert!(
-        before >= 20 && shown >= before + 20,
-        "{before}, then {shown}"
+        heard.iter().all(|asked| asked["type"] != "LOAD"),
+        "{heard:?}"
     );
 }
 

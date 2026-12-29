@@ -524,30 +524,4 @@ mod tests {
         // a queue takes for the file's own fault.
         assert!(matches!(missing, NdError::Encoder(_)), "{missing:?}");
     }
-
-    #[test]
-    fn http_fallback_on_negotiation_failure_only() {
-        // The HTTP path costs seconds of delay, so it is taken only when the
-        // device has no mirroring support.
-        assert!(is_unsupported(&NdError::Unsupported(
-            "the receiver refused to start app 0F5096E8: NOT_FOUND".into()
-        )));
-        assert!(is_unsupported(&NdError::Unsupported(
-            "the receiver refused the mirroring offer: {}".into()
-        )));
-        assert!(is_unsupported(&NdError::Unsupported(
-            "the receiver accepted no usable stream".into()
-        )));
-
-        // A network or pipeline failure mid-session must not restart over
-        // HTTP: that would trade one problem for another, at twice the delay.
-        assert!(!is_unsupported(&NdError::Network(
-            "connection dropped".into()
-        )));
-        assert!(!is_unsupported(&NdError::Gst("the encoder failed".into())));
-        assert!(!is_unsupported(&NdError::Protocol(
-            "the receiver stopped responding".into()
-        )));
-        assert!(!is_unsupported(&NdError::Cancelled));
-    }
 }

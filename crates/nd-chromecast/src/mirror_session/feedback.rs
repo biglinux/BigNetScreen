@@ -238,6 +238,35 @@ mod tests {
         assert_eq!(signals.receiver_alive.load(Ordering::Relaxed), 1);
     }
 
+    #[test]
+    fn receiver_reports_reach_the_named_link() {
+        let (mut routes, video, audio) = routes();
+        let (video_link, audio_link) = (Arc::<Mutex<Link>>::default(), Arc::default());
+        let _video = routes.add_track(video, Arc::default(), video_link.clone());
+        let _audio = routes.add_track(audio, Arc::default(), Arc::clone(&audio_link));
+        let ntp = 0x0123_4567_89AB_CDEF;
+        let sent = Instant::now().checked_sub(std::time::Duration::from_millis(40));
+        for link in [&video_link, &audio_link] {
+            link.lock().unwrap().report_sent(ntp, sent.unwrap());
+        }
+        // RFC 3550, 6.4.2: one report block, of a report held for no time.
+        let mut report = vec![0x81, 201, 0, 7];
+        report.extend(VIDEO_RECEIVER.to_be_bytes());
+        report.extend(video.to_be_bytes());
+        report.extend([0; 12]);
+        report.extend(0x4567_89AB_u32.to_be_bytes());
+        report.extend([0; 4]);
+        routes.route(&report, &signals());
+        routes.route(&feedback(VIDEO_RECEIVER, video, 255, None), &signals());
+
+        let (video_link, audio_link) = (video_link.lock().unwrap(), audio_link.lock().unwrap());
+        let round_trip = video_link.round_trip().unwrap();
+        assert!(round_trip.as_millis() >= 40, "{round_trip:?}");
+        assert_eq!(video_link.receiver_delay_ms(), Some(150));
+        assert_eq!(audio_link.round_trip(), None);
+        assert_eq!(audio_link.receiver_delay_ms(), None);
+    }
+
     /// Reordered on the way: older than what the window already knows.
     #[test]
     fn stale_feedback_changes_nothing() {

@@ -420,6 +420,7 @@ mod tests {
         for good in ["Living Room", "S\u{e3}o Jos\u{e9} \u{1f4fa}"] {
             let sink = announced(good, "192.168.1.9", kind).unwrap();
             assert_eq!(sink.info().id, format!("{good}.{CHROMECAST_SERVICE}"));
+            assert_eq!(sink.info().display_name, "TV", "what it calls itself");
         }
         for name in ["a\0b", "a\nb", "a\u{7f}b", "a\u{85}b"] {
             assert!(announced(name, "192.168.1.9", kind).is_none(), "{name:?}");

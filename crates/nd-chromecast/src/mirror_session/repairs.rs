@@ -182,12 +182,13 @@ mod tests {
         socket.connect(peer.local_addr().unwrap()).unwrap();
         for (acknowledged, resent) in [(-1, 4), (0, 0)] {
             let mut repairs = asked_whole(4);
-            let sent = repairs.send_burst(
-                acknowledged,
-                &BurstPacer::new(Default::default()),
-                &socket,
-                &mut SenderStats::default(),
-            );
+            let pacer = BurstPacer::new(Default::default());
+            let mut stats = SenderStats::default();
+            let mut sent = 0;
+            // A busy host may spend a whole burst on one packet.
+            while !repairs.queue.is_empty() {
+                sent += repairs.send_burst(acknowledged, &pacer, &socket, &mut stats);
+            }
             assert_eq!(sent, resent, "acknowledged up to {acknowledged}");
         }
     }

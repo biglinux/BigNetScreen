@@ -591,6 +591,31 @@ mod tests {
         finished(&session).await;
     }
 
+    #[tokio::test]
+    async fn photos_change_by_themselves() {
+        let receiver = TestReceiver::start("photos", |_| Some(status(1, "PAUSED", None))).await;
+        let folder = crate::identity::test_store("photos-folder");
+        std::fs::create_dir_all(&folder).unwrap();
+        let photos = ["a.jpg", "b.jpg"].map(|name| {
+            let photo = folder.join(name);
+            std::fs::write(&photo, b"photo").unwrap();
+            MediaItem::File(MediaFile::inspect(&photo).unwrap())
+        });
+        let session = start(&receiver, "photos", photos.into());
+        published(&session, |status| status.playback.duration.is_some()).await;
+        for shown in [1, 2] {
+            receiver.asked("LOAD", shown).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert_eq!(asked_loads(&receiver).len(), shown);
+            assert!(!session.is_finished());
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(PHOTO_SECONDS)).await;
+            tokio::time::resume();
+        }
+        assert_eq!(finished(&session).await.error, None);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     /// Refused at LOAD, failed once loaded, and one that plays.
     #[tokio::test]
     async fn unplayable_items_are_skipped() {
@@ -734,6 +759,55 @@ mod tests {
         heard
     }
 
+    /// A queue whose first film has subtitles that take `reading` to read.
+    fn subtitled_queue<'a>(
+        connected: &'a ConnectedApp,
+        server: &'a FileServer,
+        shared: &'a Shared,
+        commands: mpsc::Receiver<MediaCommand>,
+        reading: Duration,
+    ) -> CastQueue<'a> {
+        CastQueue {
+            connected,
+            server: Some(server),
+            shared,
+            sender_name: "test",
+            commands,
+            start: None,
+            subtitles: Some(PendingSubtitles {
+                style: nd_core::subtitles::SubtitleStyle::default(),
+                reading: tokio::spawn(async move {
+                    tokio::time::sleep(reading).await;
+                    Ok("WEBVTT".to_string())
+                }),
+                cancel: Arc::default(),
+            }),
+        }
+    }
+
+    #[tokio::test]
+    async fn receiver_is_given_the_subtitles() {
+        let receiver =
+            TestReceiver::start("subtitles-taken", |_| Some(status(1, "PLAYING", None))).await;
+        let (folder, film, server) = served_film("subtitles-taken-film").await;
+        let connected = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
+        let shared = Shared::default();
+        let (_commands, commands) = mpsc::channel(1);
+        let queue = subtitled_queue(&connected, &server, &shared, commands, Duration::ZERO)
+            .play(vec![MediaItem::File(film)]);
+        tokio::select! {
+            _ = queue => panic!("the film still plays"),
+            () = receiver.asked("LOAD", 1) => {}
+        }
+        let load = &asked_loads(&receiver)[0];
+        let track = &load["media"]["tracks"][0];
+        assert_eq!(load["activeTrackIds"], json!([track["trackId"]]));
+        let address = track["trackContentId"].as_str().unwrap();
+        let served = crate::file_server::tests::get(address).await;
+        assert!(served.ends_with(b"\r\n\r\nWEBVTT"), "{served:?}");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     /// Drops the film `later` than its second LOAD, and ends the one played
     /// after that.
     async fn drop_then_finish(receiver: &TestReceiver, later: Duration) {
@@ -770,23 +844,8 @@ mod tests {
         let connected = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
         let shared = Shared::default();
         let (_commands, commands) = mpsc::channel(1);
-        let queue = CastQueue {
-            connected: &connected,
-            server: Some(&server),
-            shared: &shared,
-            sender_name: "test",
-            commands,
-            start: None,
-            subtitles: Some(PendingSubtitles {
-                style: nd_core::subtitles::SubtitleStyle::default(),
-                reading: tokio::spawn(async move {
-                    tokio::time::sleep(reading).await;
-                    Ok("WEBVTT".to_string())
-                }),
-                cancel: Arc::default(),
-            }),
-        }
-        .play(vec![MediaItem::File(film)]);
+        let queue = subtitled_queue(&connected, &server, &shared, commands, reading)
+            .play(vec![MediaItem::File(film)]);
         let viewer = drop_then_finish(&receiver, later);
         tokio::pin!(queue, viewer);
         let held = tokio::select! {
@@ -799,7 +858,7 @@ mod tests {
     }
 
     /// Later than the first LOAD waits for them.
-    const LATE: Duration = Duration::from_millis(1200);
+    const LATE: Duration = SUBTITLES_GRACE.saturating_add(Duration::from_millis(500));
 
     #[tokio::test]
     async fn refused_subtitles_leave_the_film() {

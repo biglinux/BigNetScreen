@@ -120,6 +120,16 @@ impl AckWindow {
 }
 
 #[cfg(test)]
+impl AckWindow {
+    /// Makes every unacknowledged frame `by` older.
+    pub(crate) fn age(&mut self, by: Duration) {
+        for sent in &mut self.unacked_sent {
+            *sent = sent.checked_sub(by).unwrap();
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

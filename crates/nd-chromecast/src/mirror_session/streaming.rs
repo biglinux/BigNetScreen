@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 use gst::prelude::*;
 use gstreamer as gst;
 
+use nd_core::latency::{self, Profile};
 use nd_core::media::FilePlaybackControl;
 use nd_core::pacing::BurstPacer;
 use nd_core::pipeline::{self, MIRROR_AUDIO_SINK, MIRROR_VIDEO_SINK, StreamConfig};
@@ -177,10 +178,13 @@ fn clock_origin(gst_pipeline: &gst::Pipeline) -> (SystemTime, gst::ClockTime) {
 
 /// The low-latency profile on Chromium, whose clock the picture is moved
 /// against (see [`timestamps::LOW_LATENCY_TIMESTAMP_SLIP`]).
-fn keep_low_latency(sender: &mut StreamSender, session: &Negotiated, playback: mirror::Playback) {
-    if playback != mirror::Playback::Chromium
-        || nd_core::latency::current() != nd_core::latency::Profile::Low
-    {
+fn keep_low_latency(
+    sender: &mut StreamSender,
+    session: &Negotiated,
+    playback: mirror::Playback,
+    profile: Profile,
+) {
+    if playback != mirror::Playback::Chromium || profile != Profile::Low {
         return;
     }
     sender.report_every_frame = true;
@@ -236,7 +240,7 @@ fn start_workers(
             sender.capture_start = Some(running);
         }
         let video = sender.is_video().then(|| {
-            keep_low_latency(&mut sender, session, playback);
+            keep_low_latency(&mut sender, session, playback, latency::current());
             video_control(cfg, &gst_pipeline, session, playback, playout_delay_ms)
         });
         let name = format!("cast-{}", sender.label());
@@ -394,6 +398,31 @@ mod tests {
         assert!(ended.is_some(), "the sound stalled the pipeline");
     }
 
+    /// The slip would move the picture ahead of a sound that is sent.
+    #[test]
+    fn low_latency_moves_a_silent_picture_on_chromium() {
+        use super::super::sender::tests::track_sender;
+        use crate::mirror::Playback::{Chromium, Scheduled};
+        let target = SocketAddr::from((Ipv4Addr::LOCALHOST, 9));
+        let slip = timestamps::LOW_LATENCY_TIMESTAMP_SLIP;
+        for (playback, profile, sound, reports, slips) in [
+            (Chromium, Profile::Low, false, true, slip),
+            (Chromium, Profile::Low, true, true, Duration::ZERO),
+            (Chromium, Profile::Responsive, false, false, Duration::ZERO),
+            (Scheduled, Profile::Low, false, false, Duration::ZERO),
+        ] {
+            let accepted: &[u32] = if sound { &[2, 4] } else { &[2] };
+            let session = Negotiated::accepting(&MirrorConfig::default(), target, accepted);
+            let (mut sender, ..) = track_sender(true);
+            keep_low_latency(&mut sender, &session, playback, profile);
+            assert_eq!(
+                (sender.report_every_frame, sender.slip.target),
+                (reports, slips),
+                "{playback:?}, {profile:?}, sound: {sound}"
+            );
+        }
+    }
+
     /// The pipeline ends before the receiver has shown all of it.
     #[tokio::test]
     async fn end_of_stream_awaits_tracks() {
@@ -424,6 +453,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn rtcp_thread_is_joined_on_stop() {
+        nd_core::test_media::use_plain_settings();
         let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
         let cfg = StreamConfig {
             width: 320,

@@ -480,9 +480,42 @@ async fn serve_remuxed(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    /// The host and port of `url`, and the rest after the slash.
+    fn split_url(url: &str) -> (String, String) {
+        let (authority, target) = url
+            .strip_prefix("http://")
+            .unwrap()
+            .split_once('/')
+            .unwrap();
+        (authority.into(), target.into())
+    }
+
+    /// The answer to a GET of `url`: its head and body.
+    pub(crate) async fn get(url: &str) -> Vec<u8> {
+        let (authority, target) = split_url(url);
+        let request = format!("GET /{target} HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        answer(&authority, &request).await
+    }
+
+    async fn answer(authority: &str, request: &str) -> Vec<u8> {
+        let mut client = TcpStream::connect(authority).await.unwrap();
+        client.write_all(request.as_bytes()).await.unwrap();
+        let mut answer = Vec::new();
+        // Of a segment too, which is cut first.
+        tokio::time::timeout(Duration::from_secs(20), client.read_to_end(&mut answer))
+            .await
+            .expect("the connection closes")
+            .unwrap();
+        answer
+    }
+
+    async fn fetch(authority: &str, request: &str) -> String {
+        String::from_utf8(answer(authority, request).await).unwrap()
+    }
 
     async fn fixture(bytes: &[u8], label: &str) -> (FileServer, String, String, PathBuf) {
         let path = std::env::temp_dir().join(format!("nd-http-{}-{label}.mp4", std::process::id()));
@@ -495,13 +528,8 @@ mod tests {
         )
         .await
         .unwrap();
-        let url = server.url(0);
-        let (authority, target) = url
-            .strip_prefix("http://")
-            .unwrap()
-            .split_once('/')
-            .unwrap();
-        (server, authority.into(), target.into(), path)
+        let (authority, target) = split_url(&server.url(0));
+        (server, authority, target, path)
     }
 
     /// The subtitles answer only once published, with the token, and to any
@@ -560,30 +588,11 @@ mod tests {
     #[tokio::test]
     async fn empty_file_has_zero_content_length() {
         let (_server, authority, target, path) = fixture(b"", "empty").await;
-        let mut client = TcpStream::connect(authority).await.unwrap();
-        client
-            .write_all(format!("GET /{target} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes())
-            .await
-            .unwrap();
-        let mut response = String::new();
-        tokio::time::timeout(Duration::from_secs(2), client.read_to_string(&mut response))
-            .await
-            .unwrap()
-            .unwrap();
+        let request = format!("GET /{target} HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        let response = fetch(&authority, &request).await;
         assert!(response.contains("Content-Length: 0\r\n"), "{response}");
         assert!(response.ends_with("\r\n\r\n"));
         std::fs::remove_file(path).unwrap();
-    }
-
-    async fn fetch(authority: &str, request: &str) -> String {
-        let mut client = TcpStream::connect(authority).await.unwrap();
-        client.write_all(request.as_bytes()).await.unwrap();
-        let mut response = String::new();
-        tokio::time::timeout(Duration::from_secs(2), client.read_to_string(&mut response))
-            .await
-            .unwrap()
-            .unwrap();
-        response
     }
 
     #[tokio::test]
@@ -736,45 +745,50 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
+    /// The receiver's player fetches both from its own web origin.
     #[tokio::test]
-    async fn segments_refuse_other_methods() {
-        use gstreamer::prelude::*;
-        nd_core::pipeline::init().unwrap();
+    async fn film_goes_as_a_playlist_and_its_segments() {
         let folder = crate::identity::test_store("segments");
         std::fs::create_dir_all(&folder).unwrap();
         let film = folder.join("film.mkv");
-        let writer = gstreamer::parse::launch(&format!(
+        nd_core::test_media::write(&format!(
             "videotestsrc num-buffers=150 \
              ! video/x-raw,width=160,height=120,framerate=25/1,format=I420 \
              ! x264enc key-int-max=50 ! h264parse ! matroskamux ! filesink location=\"{}\"",
             film.display()
-        ))
-        .unwrap();
-        writer.set_state(gstreamer::State::Playing).unwrap();
-        writer
-            .bus()
-            .unwrap()
-            .timed_pop_filtered(
-                gstreamer::ClockTime::from_seconds(20),
-                &[gstreamer::MessageType::Eos],
-            )
-            .expect("the film is written");
-        writer.set_state(gstreamer::State::Null).unwrap();
+        ));
         let film = MediaFile::inspect(&film).unwrap().check_streams();
-        assert!(film.remux.is_some(), "the film goes as segments");
         let server = FileServer::start("127.0.0.1".parse().unwrap(), 0, vec![film])
             .await
             .unwrap();
-        let url = server.url(0);
-        let (authority, playlist) = url
-            .strip_prefix("http://")
-            .unwrap()
-            .split_once('/')
-            .unwrap();
-        for part in [playlist, &playlist.replace("index.m3u8", "0.ts")] {
-            let request = format!("POST /{part} HTTP/1.1\r\nHost: localhost\r\n\r\n");
-            let answer = fetch(authority, &request).await;
-            assert!(answer.starts_with("HTTP/1.1 405 "), "{part}: {answer}");
+        let playlist = server.url(0);
+        let segment = playlist.replace("index.m3u8", "0.ts");
+        for (part, content_type, start) in [
+            (&playlist, "application/x-mpegURL", &b"#EXTM3U\n"[..]),
+            (&segment, "video/mp2t", b"\x47"),
+        ] {
+            let served = get(part).await;
+            let head_end = served
+                .windows(4)
+                .position(|end| end == b"\r\n\r\n")
+                .unwrap()
+                + 4;
+            let (head, body) = served.split_at(head_end);
+            let head = String::from_utf8_lossy(head);
+            assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{part}: {head}");
+            for header in [
+                format!("Content-Type: {content_type}\r\n"),
+                format!("Content-Length: {}\r\n", body.len()),
+                "Access-Control-Allow-Origin: *\r\n".into(),
+            ] {
+                assert!(head.contains(&header), "{part}: {head}");
+            }
+            assert!(body.starts_with(start), "{part}");
+
+            let (authority, target) = split_url(part);
+            let request = format!("POST /{target} HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            let refused = fetch(&authority, &request).await;
+            assert!(refused.starts_with("HTTP/1.1 405 "), "{part}: {refused}");
         }
         std::fs::remove_dir_all(folder).unwrap();
     }
@@ -792,12 +806,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let url = server.url(0);
-        let (authority, target) = url
-            .strip_prefix("http://")
-            .unwrap()
-            .split_once('/')
-            .unwrap();
+        let (authority, target) = split_url(&server.url(0));
         let mut client = TcpStream::connect(authority).await.unwrap();
         let _ = client
             .write_all(format!("GET /{target} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes())

@@ -809,6 +809,23 @@ mod tests {
         }
     }
 
+    /// The one failure a session answers with its HTTP path.
+    #[test]
+    fn receiver_without_the_app_is_unsupported() {
+        let refused = json!({"type": "LAUNCH_ERROR", "reason": "NOT_FOUND"});
+        let elsewhere = json!({"type": "RECEIVER_STATUS", "status": {"applications": [
+            {"appId": "other", "transportId": "transport", "sessionId": "session"},
+        ]}});
+        let nothing = json!({"type": "RECEIVER_STATUS", "status": {}});
+        for reply in [refused, elsewhere, nothing] {
+            let launched = LaunchedApp::from_launch_reply(&reply, "app");
+            assert!(
+                matches!(launched, Err(NdError::Unsupported(_))),
+                "{reply}: {launched:?}"
+            );
+        }
+    }
+
     #[test]
     fn stop_confirmation_is_scoped() {
         let stopped = json!({"type":"RECEIVER_STATUS", "status":{"applications":[]}});

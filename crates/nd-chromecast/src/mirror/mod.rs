@@ -523,18 +523,23 @@ mod tests {
     }
 
     #[test]
-    fn aes_keys_are_unique_hex() {
-        let (payload, _) = build_offer(&MirrorConfig::default(), 1).unwrap();
-        let streams = payload["offer"]["supportedStreams"].as_array().unwrap();
-        for stream in streams {
-            for field in ["aesKey", "aesIvMask"] {
-                let value = stream[field].as_str().unwrap();
-                assert_eq!(value.len(), 32, "{field} must be 16 bytes in hex");
-                assert!(value.chars().all(|c| c.is_ascii_hexdigit()), "{value}");
+    fn receiver_is_told_what_each_stream_uses() {
+        let (payload, offer) = build_offer(&MirrorConfig::default(), 1).unwrap();
+        let listed = payload["offer"]["supportedStreams"].as_array().unwrap();
+        assert_eq!(listed.len(), offer.streams.len());
+        for (listed, kept) in listed.iter().zip(&offer.streams) {
+            assert_eq!(listed["index"], kept.index);
+            assert_eq!(listed["ssrc"], kept.ssrc);
+            assert_eq!(listed["rtpPayloadType"], kept.payload_type);
+            for (field, bytes) in [
+                ("aesKey", &kept.keys.key),
+                ("aesIvMask", &kept.keys.iv_mask),
+            ] {
+                let written: String = bytes.iter().map(|byte| format!("{byte:02X}")).collect();
+                assert_eq!(listed[field], written, "{field}");
             }
         }
-        // Video and audio must not share a key.
-        assert_ne!(streams[0]["aesKey"], streams[1]["aesKey"]);
+        assert_ne!(offer.streams[0].keys.key, offer.streams[1].keys.key);
     }
 
     #[test]
