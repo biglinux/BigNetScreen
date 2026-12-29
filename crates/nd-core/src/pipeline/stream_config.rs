@@ -353,7 +353,7 @@ mod tests {
         // exceeding them is not ours to decide. The preference is set here so
         // the result does not depend on the settings of the machine running
         // the tests.
-        let _lock = crate::latency::exclusive();
+        let _lock = crate::settings::tests::exclusive();
         let restore = crate::settings::current();
 
         let mut chosen = restore.clone();
@@ -435,12 +435,12 @@ mod tests {
         };
         let quick = StreamConfig::default();
 
-        let _lock = crate::latency::exclusive();
-        crate::latency::set(crate::latency::Profile::Responsive);
+        let _lock = crate::settings::tests::exclusive();
+        crate::settings::tests::choose_latency(crate::latency::Profile::Responsive);
         let quick_responsive = quick.latency_ms();
         let spiky_responsive = spiky.latency_ms();
 
-        crate::latency::set(crate::latency::Profile::Film);
+        crate::settings::tests::choose_latency(crate::latency::Profile::Film);
         assert!(
             quick.latency_ms() > quick_responsive,
             "film mode has to add buffering"
@@ -449,7 +449,7 @@ mod tests {
             spiky.latency_ms() >= spiky_responsive,
             "and never take away what an encoder already needs"
         );
-        crate::latency::set(crate::latency::Profile::Responsive);
+        crate::settings::tests::choose_latency(crate::latency::Profile::Responsive);
     }
 
     #[test]

@@ -5,7 +5,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: bignetscreen 0.1.0\n"
-"Report-Msgid-Bugs-To: https://github.com/big-comm/BigNetScreen/issues\n"
+"Report-Msgid-Bugs-To: https://github.com/biglinux/BigNetScreen/issues\n"
 "POT-Creation-Date: 2026-09-19 16:52-0300\n"
 "PO-Revision-Date: 2026-08-17 22:27-0300\n"
 "Last-Translator: BigCommunity <contato@communitybig.org>\n"

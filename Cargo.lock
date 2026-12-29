@@ -1320,7 +1320,7 @@ checksum = "956787520e75e9bd233246045d19f42fb73242759cc57fba9611d940ae96d4b0"
 
 [[package]]
 name = "nd-capture"
-version = "0.1.4"
+version = "1.0.0"
 dependencies = [
  "ashpd",
  "async-trait",
@@ -1339,7 +1339,7 @@ dependencies = [
 
 [[package]]
 name = "nd-chromecast"
-version = "0.1.4"
+version = "1.0.0"
 dependencies = [
  "aes",
  "async-trait",
@@ -1365,7 +1365,7 @@ dependencies = [
 
 [[package]]
 name = "nd-core"
-version = "0.1.4"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "big-os-kit",
@@ -1381,7 +1381,7 @@ dependencies = [
 
 [[package]]
 name = "nd-dlna"
-version = "0.1.4"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -1395,7 +1395,7 @@ dependencies = [
 
 [[package]]
 name = "nd-gui"
-version = "0.1.4"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "big-gtk-kit",
@@ -1423,7 +1423,7 @@ dependencies = [
 
 [[package]]
 name = "nd-ndi"
-version = "0.1.4"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -1436,19 +1436,18 @@ dependencies = [
 
 [[package]]
 name = "nd-net"
-version = "0.1.4"
+version = "1.0.0"
 dependencies = [
  "futures",
  "nd-core",
  "tokio",
  "tracing",
- "tracing-subscriber",
  "zbus",
 ]
 
 [[package]]
 name = "nd-service"
-version = "0.1.4"
+version = "1.0.0"
 dependencies = [
  "ashpd",
  "async-trait",
@@ -1470,7 +1469,7 @@ dependencies = [
 
 [[package]]
 name = "nd-webrtc"
-version = "0.1.4"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1489,7 +1488,7 @@ dependencies = [
 
 [[package]]
 name = "nd-wfd"
-version = "0.1.4"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "futures",

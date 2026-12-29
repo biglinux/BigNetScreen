@@ -14,6 +14,8 @@
 //! - `stream_config`: one session's parameters and the stages derived from them.
 //! - `wfd`, `mirror`, `ts_http`: the complete descriptions for Miracast RTP,
 //!   Cast mirroring access units, and MPEG-TS over HTTP for Cast and DLNA.
+//! - `file_tracks`: ending the silence and the drawn picture a file is sent with.
+//! - `mux_start`: holding the muxer until it knows every track.
 //! - `running`: starting and stopping a pipeline that several threads hold.
 //! - `diagnostics`: probes that count and time buffers in a running pipeline.
 
@@ -21,7 +23,9 @@ mod decode_buffer;
 mod diagnostics;
 mod encoder;
 mod encoder_selection;
+mod file_tracks;
 mod mirror;
+mod mux_start;
 mod running;
 mod scale;
 mod source;
@@ -29,7 +33,7 @@ mod stream_config;
 mod ts_http;
 mod wfd;
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use gst::prelude::*;
@@ -48,6 +52,7 @@ pub use encoder_selection::{
     probe_encoders, working_encoder,
 };
 pub use mirror::{MIRROR_AUDIO_SINK, MIRROR_VIDEO_SINK, mirror_pipeline_description};
+pub use mux_start::MUX_NAME;
 pub(crate) use running::change_state;
 pub use running::{PipelineGuard, play, stop};
 pub use scale::{
@@ -59,6 +64,7 @@ pub use source::{
     FILE_SUBTITLE_PARSER_NAME, FILE_SUBTITLES_NAME, FILE_VOLUME_NAME, Monitor, SQUARE_PIXELS,
     VideoSource,
 };
+pub(crate) use source::{FILE_AUDIO_SYNC_NAME, FILE_PHOTO_NAME, FILE_VIDEO_SYNC_NAME};
 pub use stream_config::{
     AUDIO_QUEUE_BUFFERS, AUDIO_QUEUE_MS, MIRROR_AUDIO_QUEUE_BUFFERS, MIRROR_AUDIO_QUEUE_MS,
     PACED_VBV_FRAMES, StreamConfig, VIDEO_QUEUE_BUFFERS, VIDEO_QUEUE_MS,
@@ -101,9 +107,6 @@ pub enum PipelineEvent {
     Eos,
 }
 
-/// How long the picture of a share waits for its sound to begin.
-const SOUND_LIMIT_SECONDS: u32 = 10;
-
 /// The next error on `bus`, as one of reading `path`, and the element it
 /// came from.
 pub(crate) fn file_error(
@@ -118,187 +121,8 @@ pub(crate) fn file_error(
     Some((NdError::Gst(text), message.src().cloned()))
 }
 
-/// Takes the branch from `queue` to the file mixer out of `pipeline` and
-/// releases its mixer input. An input nothing feeds would never end, and a
-/// seek through the mixer would wait on it for a flush that never comes.
-fn drop_unfed_sound(pipeline: &gst::Pipeline, queue: &gst::Element) {
-    let mut branch = Vec::new();
-    let mut element = queue.clone();
-    let mixer_input = loop {
-        let Some(peer) = element.static_pad("src").and_then(|pad| pad.peer()) else {
-            return;
-        };
-        let Some(next) = peer.parent_element() else {
-            return;
-        };
-        branch.push(element);
-        if next.name() == FILE_MIXER_NAME {
-            break (next, peer);
-        }
-        element = next;
-    };
-    let (mixer, input) = mixer_input;
-    if let Some(last) = branch.last().and_then(|e| e.static_pad("src"))
-        && let Err(err) = last.unlink(&input)
-    {
-        tracing::warn!(%err, "the unfed sound branch stays linked to the mixer");
-        return;
-    }
-    mixer.release_request_pad(&input);
-    for element in branch {
-        // Or the pipeline's own change of state could set it running again.
-        element.set_locked_state(true);
-        if let Err(err) = element.set_state(gst::State::Null) {
-            tracing::warn!(%err, element = %element.name(), "an unfed sound element did not stop");
-        }
-        if let Err(err) = pipeline.remove(&element) {
-            tracing::warn!(%err, element = %element.name(), "an unfed sound element stays in the pipeline");
-        }
-    }
-}
-
 /// The channel through which bus events reach the caller.
 pub type PipelineEvents = futures::channel::mpsc::Receiver<PipelineEvent>;
-
-/// Ends the synthetic tracks of a file once every decoded track has ended.
-///
-/// A file's silence (`file-silence`) and drawn picture (`file-picture`) are
-/// live sources that never end by themselves; without this a song or a film
-/// with no audio track would never reach end of stream. A decoded file with no
-/// audio leaves `file-audio-queue` unlinked, and its branch leaves the mixer
-/// ([`drop_unfed_sound`]). A photo is held on screen by `imagefreeze` and
-/// never ends.
-fn finish_file_sources(pipeline: &gst::Pipeline) {
-    let Some(decoder) = pipeline.by_name(FILE_DECODER_NAME) else {
-        return;
-    };
-    if let Some(queue) = pipeline.by_name(FILE_AUDIO_QUEUE_NAME) {
-        let weak = queue.downgrade();
-        decoder.connect_no_more_pads(move |decoder| {
-            if let Some(queue) = weak.upgrade()
-                && queue.static_pad("sink").is_some_and(|pad| !pad.is_linked())
-                && let Some(pipeline) = decoder.parent().and_downcast::<gst::Pipeline>()
-            {
-                // Before the decoder is ready, so that a seek finds it gone.
-                drop_unfed_sound(&pipeline, &queue);
-            }
-        });
-    }
-    if pipeline.by_name("file-photo").is_some() {
-        return;
-    }
-    let remaining = Arc::new(AtomicUsize::new(0));
-    let weak = pipeline.downgrade();
-    decoder.connect_pad_added(move |_, pad| {
-        remaining.fetch_add(1, Ordering::SeqCst);
-        let remaining = remaining.clone();
-        let weak = weak.clone();
-        let ended = AtomicBool::new(false);
-        pad.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, move |_, info| {
-            if info
-                .event()
-                .is_some_and(|event| event.type_() == gst::EventType::Eos)
-                && !ended.swap(true, Ordering::SeqCst)
-                && remaining.fetch_sub(1, Ordering::SeqCst) == 1
-                && let Some(pipeline) = weak.upgrade()
-            {
-                pipeline.call_async(|pipeline| {
-                    for name in ["file-silence", "file-picture"] {
-                        if let Some(source) = pipeline.by_name(name) {
-                            source.send_event(gst::event::Eos::new());
-                        }
-                    }
-                });
-            }
-            gst::PadProbeReturn::Ok
-        });
-    });
-}
-
-/// Holds the tracks at the transport-stream muxer (`mux`) until every track
-/// has caps there, so its first program table lists them all.
-///
-/// Every multiplexed path needs it (DLNA, the Cast fallback, Miracast): a
-/// file's tracks are decoded at their own pace, and a 60 Hz screen's picture
-/// reaches the muxer before its sound. A picture whose sound does not come
-/// within `sound_limit` seconds of playing ends the pipeline with an error.
-fn start_mux_with_every_track(pipeline: &gst::Pipeline, sound_limit: u32) {
-    let Some(mux) = pipeline.by_name("mux") else {
-        return;
-    };
-    let held = Arc::new(Mutex::new(Vec::new()));
-    let waiting = Arc::new(AtomicBool::new(false));
-    for pad in mux.sink_pads() {
-        let release = held.clone();
-        let waiting = waiting.clone();
-        let mux = mux.downgrade();
-        let id = pad.add_probe(
-            gst::PadProbeType::BLOCK | gst::PadProbeType::BUFFER | gst::PadProbeType::BUFFER_LIST,
-            move |pad, _| {
-                let Some(mux) = mux.upgrade() else {
-                    return gst::PadProbeReturn::Ok;
-                };
-                if !has_every_track(&mux) {
-                    if is_picture(pad) && !waiting.swap(true, Ordering::Relaxed) {
-                        report_missing_sound(&mux, sound_limit);
-                    }
-                    return gst::PadProbeReturn::Ok;
-                }
-                let held: Vec<(gst::glib::WeakRef<gst::Pad>, gst::PadProbeId)> =
-                    std::mem::take(&mut *release.lock().unwrap_or_else(PoisonError::into_inner));
-                for (other, id) in held {
-                    if let Some(other) = other.upgrade()
-                        && &other != pad
-                    {
-                        other.remove_probe(id);
-                    }
-                }
-                gst::PadProbeReturn::Remove
-            },
-        );
-        if let Some(id) = id {
-            held.lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push((pad.downgrade(), id));
-        }
-    }
-}
-
-fn has_every_track(mux: &gst::Element) -> bool {
-    mux.sink_pads().iter().all(|pad| pad.has_current_caps())
-}
-
-fn is_picture(pad: &gst::Pad) -> bool {
-    pad.current_caps()
-        .and_then(|caps| Some(caps.structure(0)?.name().starts_with("video/")))
-        .unwrap_or(false)
-}
-
-/// Posts an error on `mux` once it has played `seconds` without its sound
-/// track. Paused time does not count: a live sound source gives nothing then.
-fn report_missing_sound(mux: &gst::Element, seconds: u32) {
-    let clock = gst::SystemClock::obtain();
-    let next = clock.new_single_shot_id(clock.time() + gst::ClockTime::SECOND);
-    let mux = mux.downgrade();
-    let scheduled = next.wait_async(move |_, _, _| {
-        let Some(mux) = mux.upgrade().filter(|mux| !has_every_track(mux)) else {
-            return;
-        };
-        let left = seconds - u32::from(mux.current_state() == gst::State::Playing);
-        if left > 0 {
-            report_missing_sound(&mux, left);
-        } else {
-            gst::element_error!(
-                mux,
-                gst::StreamError::Failed,
-                ("the sound source of this share gives no sound")
-            );
-        }
-    });
-    if let Err(err) = scheduled {
-        tracing::warn!(%err, "a missing sound source would go unnoticed");
-    }
-}
 
 /// Builds a pipeline from a `gst-launch` description, applies the latency,
 /// installs the diagnostics and leaves it in READY.
@@ -360,8 +184,8 @@ pub fn build_configured_pipeline(
         instrument_latency(&pipeline);
     }
     source::hold_to_virtual_card(&pipeline);
-    finish_file_sources(&pipeline);
-    start_mux_with_every_track(&pipeline, SOUND_LIMIT_SECONDS);
+    file_tracks::finish_file_sources(&pipeline);
+    mux_start::start_mux_with_every_track(&pipeline, mux_start::SOUND_LIMIT_SECONDS);
 
     // Bounded: a pipeline nobody drains must not grow without limit, and
     // `try_send` drops what does not fit rather than block a streaming thread.
@@ -502,113 +326,7 @@ mod tests {
     use super::source::quoted;
     use super::*;
     use std::net::{IpAddr, Ipv4Addr};
-
-    #[test]
-    fn silent_sound_source_is_reported() {
-        init().unwrap();
-        let guard = PipelineGuard::new(
-            gst::parse::launch(
-                "mpegtsmux name=mux ! fakesink \
-                 videotestsrc is-live=true ! video/x-raw,width=320,height=240 \
-                 ! x264enc tune=zerolatency speed-preset=ultrafast ! h264parse ! mux. \
-                 audiotestsrc is-live=true ! valve drop=true ! avenc_aac ! aacparse ! mux.",
-            )
-            .unwrap()
-            .downcast::<gst::Pipeline>()
-            .unwrap(),
-        );
-        let pipeline = guard.pipeline();
-        start_mux_with_every_track(pipeline, 1);
-        let bus = pipeline.bus().unwrap();
-        let next_error = |seconds| {
-            bus.timed_pop_filtered(
-                gst::ClockTime::from_seconds(seconds),
-                &[gst::MessageType::Error],
-            )
-        };
-        pipeline.set_state(gst::State::Paused).unwrap();
-        assert!(next_error(2).is_none(), "nothing plays while paused");
-        pipeline.set_state(gst::State::Playing).unwrap();
-        let error = next_error(5).expect("the picture would wait for ever");
-        assert_eq!(
-            error.src(),
-            pipeline.by_name("mux").as_ref().map(|m| m.upcast_ref())
-        );
-    }
-
-    /// Freed while its queue still runs, a branch takes the process with it.
-    #[test]
-    fn unfed_sound_stays_stopped() {
-        init().unwrap();
-        let pipeline = gst::parse::launch(&format!(
-            "audiotestsrc is-live=true ! audiomixer name={FILE_MIXER_NAME} ! fakesink \
-             queue name={FILE_AUDIO_QUEUE_NAME} ! audioconvert ! {FILE_MIXER_NAME}."
-        ))
-        .unwrap()
-        .downcast::<gst::Pipeline>()
-        .unwrap();
-        let queue = pipeline.by_name(FILE_AUDIO_QUEUE_NAME).unwrap();
-        let stopping = queue.clone();
-        let (stops, stopped) = std::sync::mpsc::channel();
-        pipeline.bus().unwrap().set_sync_handler(move |_, message| {
-            // The queue holds its state lock here: the pipeline's own change
-            // reaches it meanwhile.
-            if let gst::MessageView::StateChanged(change) = message.view()
-                && message.src() == Some(stopping.upcast_ref())
-                && change.current() < change.old()
-            {
-                let _ = stops.send(());
-                std::thread::sleep(std::time::Duration::from_millis(200));
-            }
-            gst::BusSyncReply::Drop
-        });
-        pipeline.set_state(gst::State::Paused).unwrap();
-        std::thread::scope(|scope| {
-            scope.spawn(|| drop_unfed_sound(&pipeline, &queue));
-            stopped.recv().unwrap();
-            pipeline.set_state(gst::State::Playing).unwrap();
-        });
-        let (_, state, _) = queue.state(gst::ClockTime::from_seconds(5));
-        // Before the check: a queue freed running ends the test run.
-        let _ = queue.set_state(gst::State::Null);
-        stop(&pipeline);
-        assert_eq!(state, gst::State::Null);
-        assert!(queue.parent().is_none());
-    }
-
-    /// A mixer with an input nothing feeds refuses a seek.
-    #[test]
-    fn unfed_sound_leaves_before_preroll() {
-        init().unwrap();
-        let path = std::env::temp_dir().join(format!("nd-unfed-{}.mkv", std::process::id()));
-        crate::pipeline::write_test_media(&format!(
-            "videotestsrc num-buffers=10 ! video/x-raw,width=64,height=48 ! matroskamux \
-             ! filesink location={}",
-            quoted(&path)
-        ));
-        let pipeline = gst::parse::launch(&format!(
-            "filesrc location={} ! decodebin name={FILE_DECODER_NAME} \
-             {FILE_DECODER_NAME}. ! queue ! fakesink \
-             audiotestsrc is-live=true ! audiomixer name={FILE_MIXER_NAME} ! fakesink \
-             queue name={FILE_AUDIO_QUEUE_NAME} ! audioconvert ! {FILE_MIXER_NAME}.",
-            quoted(&path)
-        ))
-        .unwrap()
-        .downcast::<gst::Pipeline>()
-        .unwrap();
-        let _guard = PipelineGuard::new(pipeline.clone());
-        finish_file_sources(&pipeline);
-        let queue = pipeline.by_name(FILE_AUDIO_QUEUE_NAME).unwrap();
-        let (ready, known) = std::sync::mpsc::channel();
-        pipeline
-            .by_name(FILE_DECODER_NAME)
-            .unwrap()
-            .connect_no_more_pads(move |_| ready.send(queue.parent().is_none()).unwrap());
-        pipeline.set_state(gst::State::Paused).unwrap();
-        let gone = known.recv_timeout(std::time::Duration::from_secs(20));
-        std::fs::remove_file(path).unwrap();
-        assert_eq!(gone, Ok(true));
-    }
+    use std::sync::atomic::AtomicUsize;
 
     #[tokio::test]
     async fn finite_music_ends_synthetic_tracks() {

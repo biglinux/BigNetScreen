@@ -3,7 +3,7 @@
 //! The stream ends in `multisocketsink`; `crate::stream_server` writes the
 //! HTTP headers and then hands it the receiver's socket by name.
 
-use super::{StreamConfig, VideoSource, VideoTarget};
+use super::{MUX_NAME, StreamConfig, VideoSource, VideoTarget};
 
 /// How `multisocketsink` positions a client that has just connected.
 ///
@@ -90,7 +90,7 @@ pub fn ts_http_pipeline_description(
         "{src} ! {convert} ! {vqueue} ! \
          {enc} ! h264parse config-interval=-1 ! \
          video/x-h264,stream-format=byte-stream,alignment=au ! \
-         mpegtsmux name=mux alignment={alignment}{padding} ! \
+         mpegtsmux name={MUX_NAME} alignment={alignment}{padding} ! \
          queue max-size-buffers=0 max-size-bytes=0 max-size-time=50000000 silent=true ! \
          multisocketsink name={sink} sync=false async=false blocksize=8192 \
          burst-format=buffers {sink_policy} \
@@ -104,7 +104,7 @@ pub fn ts_http_pipeline_description(
         vqueue = cfg.video_queue(source),
         enc = cfg.encoder_stage(),
         sink = TS_HTTP_SINK_NAME,
-        audio = cfg.audio_branch(source, "mux."),
+        audio = cfg.audio_branch(source, &format!("{MUX_NAME}.")),
     )
 }
 
@@ -252,7 +252,7 @@ mod tests {
             .field("stream-format", "byte-stream")
             .field("alignment", "au")
             .build();
-        let mux = guard.pipeline().by_name("mux").unwrap();
+        let mux = guard.pipeline().by_name(MUX_NAME).unwrap();
         assert!(
             mux.sink_pads()
                 .iter()

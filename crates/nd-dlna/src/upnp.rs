@@ -605,6 +605,20 @@ mod tests {
         assert!(matches!(err, NdError::Protocol(_)), "{err}");
     }
 
+    #[tokio::test]
+    async fn framed_reply_is_whole_or_refused() {
+        for reply in [
+            "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n<ok/>",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n<ok/>\r\n0\r\n",
+        ] {
+            assert!(read_response(&mut reply.as_bytes()).await.is_ok());
+            for end in 0..reply.len() {
+                let cut = &reply[..end];
+                assert!(read_response(&mut cut.as_bytes()).await.is_err(), "{cut:?}");
+            }
+        }
+    }
+
     /// Trimmed from the real Panasonic 75GX880 at `/dmr/ddd.xml`.
     const PANASONIC: &str = r#"<?xml version="1.0"?>
 <root xmlns="urn:schemas-upnp-org:device-1-0"><device>
@@ -851,7 +865,11 @@ mod tests {
             None
         );
         assert_eq!(tag_text("", "friendlyName"), None);
-        assert_eq!(found("<service><serviceType>x", "AVTransport"), None);
+        let whole = found(PANASONIC, "AVTransport");
+        for end in 0..PANASONIC.len() {
+            let cut = found(&PANASONIC[..end], "AVTransport");
+            assert!(cut.is_none() || cut == whole, "{end}: {cut:?}");
+        }
     }
 
     #[test]

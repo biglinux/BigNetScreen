@@ -11,7 +11,7 @@ use std::sync::Arc;
 use gst::prelude::*;
 use gstreamer as gst;
 
-use super::{H264Profile, PACED_VBV_FRAMES, StreamConfig, VideoSource, VideoTarget};
+use super::{H264Profile, MUX_NAME, PACED_VBV_FRAMES, StreamConfig, VideoSource, VideoTarget};
 use crate::pacing::BurstPacer;
 use crate::{NdError, Result};
 
@@ -178,8 +178,8 @@ pub fn wfd_pipeline_description(
         "rtpbin name=rtpbin rtp-profile=avp \
          {src} ! {convert} ! {vqueue} ! \
          {enc} ! video/x-h264,profile=constrained-baseline ! \
-         h264parse config-interval=-1 ! mux.sink_{video_pid} \
-         mpegtsmux name=mux alignment=7 ! \
+         h264parse config-interval=-1 ! {MUX_NAME}.sink_{video_pid} \
+         mpegtsmux name={MUX_NAME} alignment=7 ! \
          queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 silent=true ! \
          rtpmp2tpay ssrc=1 perfect-rtptime=false timestamp-offset=0 seqnum-offset=0 ! \
          rtpbin.send_rtp_sink_0 \
@@ -199,7 +199,7 @@ pub fn wfd_pipeline_description(
         port = transport.rtp_port,
         local = transport.local_rtp_port,
         audio = if transport.sound {
-            cfg.audio_branch(source, &format!("mux.sink_{WFD_AUDIO_PID}"))
+            cfg.audio_branch(source, &format!("{MUX_NAME}.sink_{WFD_AUDIO_PID}"))
         } else {
             String::new()
         },
@@ -366,10 +366,10 @@ mod tests {
         // A send-only `rtpbin` has no jitter buffer, so the only place the
         // film profile's buffering can happen on this side is a sink that
         // waits for the pipeline latency before sending.
-        let _lock = crate::latency::exclusive();
-        crate::latency::set(crate::latency::Profile::Film);
+        let _lock = crate::settings::tests::exclusive();
+        crate::settings::tests::choose_latency(crate::latency::Profile::Film);
         let film = wfd_desc(&StreamConfig::default());
-        crate::latency::set(crate::latency::Profile::Responsive);
+        crate::settings::tests::choose_latency(crate::latency::Profile::Responsive);
         let responsive = wfd_desc(&StreamConfig::default());
         let rtp_sink = format!("port=19000 bind-port={LOCAL_RTP_PORT} sync=");
         assert!(film.contains(&format!("{rtp_sink}true")), "{film}");

@@ -550,6 +550,16 @@ mod tests {
     }
 
     #[test]
+    fn cut_reply_never_aims_elsewhere() {
+        let sender = "192.168.1.59:1900".parse().unwrap();
+        for end in 0..REPLY.len() {
+            if let Some(announcement) = parse_reply(&REPLY[..end]) {
+                assert!(describes_itself(&announcement, sender), "{announcement:?}");
+            }
+        }
+    }
+
+    #[test]
     fn unusable_ids_are_refused() {
         let reply = |usn: &str| {
             format!("HTTP/1.1 200 OK\r\nLOCATION: http://10.0.0.5/d.xml\r\nUSN: {usn}\r\n\r\n")

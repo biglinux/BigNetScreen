@@ -7,9 +7,9 @@
 //!    changes what leaves the machine: the encoder's resolution and frame rate,
 //!    the audio branch, which receivers are listed, the port the receiver
 //!    connects back to. Nothing is stored just because a mock-up drew a switch.
-//! 2. It is global, like [`crate::latency`]. A preference describes what
-//!    the person wants of the application, not a property of one stream, and
-//!    the sessions that read it are started deep inside the protocol crates.
+//! 2. It is global. A preference describes what the person wants of the
+//!    application, not a property of one stream, and the sessions that read it
+//!    are started deep inside the protocol crates.
 //!
 //! The file is `~/.config/bignetscreen/settings.conf`, `key = value`, one per
 //! line. Hand-written rather than serde: it is a dozen scalars, the format has
@@ -504,26 +504,23 @@ fn save(path: &Path, loaded: &Loaded) -> std::io::Result<()> {
     crate::persistence::write_private(path, text.as_bytes())
 }
 
-fn current_loaded() -> Loaded {
+fn load_current() -> Loaded {
+    path().map_or_else(Loaded::default, |path| load(&path))
+}
+
+/// What `read` takes of the settings in force, reading the file on first use.
+pub(crate) fn in_force<T>(read: impl FnOnce(&Settings) -> T) -> T {
     if let Some(loaded) = CURRENT
         .read()
         .unwrap_or_else(PoisonError::into_inner)
         .as_ref()
     {
-        return loaded.clone();
+        return read(&loaded.settings);
     }
     // Read under the lock, so a change made meanwhile is not replaced by what
     // the file held before it.
     let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
-    current.get_or_insert_with(load_current).clone()
-}
-
-/// The file as it is, with the latency profile, which the pipeline reads from
-/// a module of its own, brought in step.
-fn load_current() -> Loaded {
-    let loaded = path().map_or_else(Loaded::default, |path| load(&path));
-    crate::latency::set(loaded.settings.latency);
-    loaded
+    read(&current.get_or_insert_with(load_current).settings)
 }
 
 /// The settings in force, reading the file on first use.
@@ -531,16 +528,16 @@ fn load_current() -> Loaded {
 /// A file that exists but cannot be read gives the defaults for this run, and
 /// [`persist`] refuses to write over it until a [`reload`] reads it.
 pub fn current() -> Settings {
-    current_loaded().settings
+    in_force(Settings::clone)
 }
 
 /// Re-reads the file, discarding whatever this process had cached.
 ///
 /// [`current`] answers from the cache and never looks at the disk again, which
 /// suits a process that owns its preferences. The session service is told
-/// when the window changed them, and reloads with this, latency profile
-/// included. A file that cannot be read leaves the settings in force as they
-/// are: the defaults send sound the person may have turned off.
+/// when the window changed them, and reloads with this. A file that cannot be
+/// read leaves the settings in force as they are: the defaults send sound the
+/// person may have turned off.
 ///
 /// # Errors
 ///
@@ -552,7 +549,6 @@ pub fn reload() -> std::io::Result<Settings> {
         (Some(in_force), Some(path)) => unless_unreadable(load(&path), in_force),
         _ => load_current(),
     };
-    crate::latency::set(loaded.settings.latency);
     current.insert(loaded).chosen()
 }
 
@@ -568,7 +564,6 @@ pub fn refresh() -> Settings {
         (Some(in_force), Some(path)) => refreshed(in_force, &path),
         _ => load_current(),
     };
-    crate::latency::set(loaded.settings.latency);
     current.insert(loaded).settings.clone()
 }
 
@@ -602,18 +597,14 @@ fn unless_unreadable(file: Loaded, in_force: Loaded) -> Loaded {
 /// others.
 pub fn set_in_memory(settings: &Settings) {
     let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
-    let loaded = current.get_or_insert_with(load_current);
-    loaded.choose(settings);
-    crate::latency::set(settings.latency);
+    current.get_or_insert_with(load_current).choose(settings);
 }
 
 /// [`set_in_memory`] with the defaults, which also replace a value of these
 /// settings that was not understood.
 pub fn restore_defaults() {
     let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
-    let loaded = current.get_or_insert_with(load_current);
-    loaded.restore();
-    crate::latency::set(loaded.settings.latency);
+    current.get_or_insert_with(load_current).restore();
 }
 
 /// Saves the latest in-memory settings, writing only when some are unsaved,
@@ -649,4 +640,4 @@ pub fn persist() -> std::io::Result<Settings> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

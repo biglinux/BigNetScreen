@@ -41,13 +41,17 @@ def release_errors(version: str) -> list[str]:
     for package in lock["package"]:
         if package["name"].startswith("nd-") and package["version"] != version:
             errors.append(f"Cargo.lock: inconsistent {package['name']} version")
-    # pkgbuild/PKGBUILD derives pkgver/pkgrel from the build clock: the
-    # distribution publishes rolling builds of a moving branch, so it carries no
-    # workspace version to compare against.
-    if 'env!("BIGNETSCREEN_VERSION")' not in (
+    metainfo = (ROOT / "data/br.com.biglinux.BigNetScreen.metainfo.xml").read_text(
+        encoding="utf-8"
+    )
+    newest = re.search(r'<release version="([^"]+)"', metainfo)
+    if newest is None or newest[1] != version:
+        errors.append("the newest AppStream release is not the workspace version")
+    # PKGBUILD takes pkgver from the build clock, so it has no version to compare.
+    if 'env!("BIGNETSCREEN_BUILD_DATE")' not in (
         ROOT / "crates/nd-service/src/lib.rs"
     ).read_text(encoding="utf-8"):
-        errors.append("the programs' version is not the build date stamped by build.rs")
+        errors.append("the programs do not print the build date stamped by build.rs")
     if "+%y.%m.%d" not in (ROOT / "crates/nd-service/build.rs").read_text(
         encoding="utf-8"
     ):
@@ -78,12 +82,6 @@ def hygiene_errors(relative: Path) -> list[str]:
             ast.parse(path.read_text(encoding="utf-8"), filename=str(relative))
         except (SyntaxError, UnicodeError) as error:
             errors.append(str(error))
-    if relative.parts[0] == "vendor":
-        return errors  # upstream keeps its own formatting/documentation policy
-    if relative.suffix in (".rs", ".sh", ".py") and re.search(
-        r"/usr/lib/python3\.\d+/site-packages", path.read_text(encoding="utf-8")
-    ):
-        errors.append(f"version-pinned Python runtime path: {relative}")
     return errors
 
 

@@ -691,7 +691,7 @@ mod tests {
             state: SinkState::Error,
             detail: format!(
                 "protocol: changed: {}",
-                nd_chromecast::identity::IDENTITY_CHANGED
+                nd_service::wire::Refusal::IdentityChanged.text()
             ),
             mode: String::new(),
             blocked: None,

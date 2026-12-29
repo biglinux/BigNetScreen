@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use gstreamer::{self as gst, prelude::*};
 
 use super::{MediaCommand, PlaybackStart, PlaybackState};
+use crate::pipeline::{FILE_AUDIO_SYNC_NAME, FILE_PHOTO_NAME, FILE_VIDEO_SYNC_NAME};
 
 /// `seconds + offset`, clamped to `0..=duration`; `None` for a non-finite
 /// position or offset.
@@ -52,9 +53,7 @@ fn played_position(pipeline: &gst::Pipeline) -> Option<gst::ClockTime> {
 }
 
 /// The elements that let the file's own picture and sound out on time.
-const FILE_SYNCS: [&str; 2] = ["file-video-sync", "file-audio-sync"];
-/// What repeats a photo's picture.
-const FILE_PHOTO: &str = "file-photo";
+const FILE_SYNCS: [&str; 2] = [FILE_VIDEO_SYNC_NAME, FILE_AUDIO_SYNC_NAME];
 
 /// Weak access to a file pipeline; never keeps a stopped session alive.
 #[derive(Clone, Debug, Default)]
@@ -149,7 +148,7 @@ impl FilePlaybackControl {
         self.began.store(false, Ordering::Relaxed);
         for output in FILE_SYNCS
             .iter()
-            .chain([&FILE_PHOTO])
+            .chain([&FILE_PHOTO_NAME])
             .filter_map(|name| pipeline.by_name(name)?.static_pad("src"))
         {
             let began = self.began.clone();

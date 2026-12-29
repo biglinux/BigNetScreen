@@ -6,8 +6,8 @@ pkgdesc="Share your screen over Chromecast, Miracast, DLNA, NDI and WebRTC"
 pkgver=$(date -d "@$SOURCE_DATE_EPOCH" +%y.%m.%d)
 pkgrel=$(date -d "@$SOURCE_DATE_EPOCH" +%H%M)
 arch=('x86_64')
-url="https://github.com/big-comm/BigNetScreen"
-license=('GPL-3.0-or-later')
+url="https://github.com/biglinux/BigNetScreen"
+license=('GPL-3.0-or-later' 'MPL-2.0')  # MPL-2.0: the NDI plugin linked in
 
 depends=(
   'gtk4>=4.22'
@@ -26,10 +26,10 @@ depends=(
   'gst-plugin-rswebrtc' # whepserversink: sharing with web browsers
   'xdg-desktop-portal'
   'libpulse'            # pactl: the virtual sound output
-  'avahi'               # NDI discovery
 )
 optdepends=(
-  'libndi: optional proprietary NDI runtime (ndi-sdk in the AUR)'
+  'libndi: NDI publishing, proprietary (ndi-sdk in the AUR)'
+  'avahi: lets NDI receivers find this computer'
   'networkmanager: Miracast discovery and connection (Wi-Fi Direct)'
   'firewalld: automatically opens RTSP port 7236 for a Miracast receiver'
   'intel-media-driver: VA-API hardware encoding on Intel GPUs'
@@ -41,15 +41,9 @@ optdepends=(
 # the gettext functions come from glibc.
 makedepends=('rust' 'cargo' 'gettext')
 
-# `makepkg` enables link-time optimisation for C globally, which appends
-# `-flto=auto` to CFLAGS. That reaches the C and assembly that `ring` (the
-# cryptography behind the Cast channel's TLS) compiles through its build
-# script: with LTO those objects hold GCC bitcode instead of machine code,
-# rustc bundles them into the crate's rlib, and the final link (lld, without
-# GCC's LTO plugin) fails with every `ring_core_*` symbol undefined.
-#
-# Nothing is lost by turning it off: Cargo does its own LTO for the Rust code,
-# which is all but a few hundred kilobytes of this package.
+# With makepkg's LTO, the C that `ring` compiles holds GCC bitcode, which lld
+# cannot link: every `ring_core_*` symbol is undefined. Cargo still optimizes
+# the Rust code across crates.
 options=(!lto)
 
 # Built in place from the checkout that holds this file, as it stands: no
@@ -57,8 +51,6 @@ options=(!lto)
 _root() {
   cd "$startdir/.." && pwd -P
 }
-
-install=pkgbuild.install
 
 prepare() {
   cd "$(_root)" || return 1
@@ -84,6 +76,7 @@ package() {
   export RUSTUP_TOOLCHAIN=stable
   make DESTDIR="$pkgdir" PREFIX=/usr install
   install -Dm644 COPYING "$pkgdir/usr/share/licenses/$pkgname/COPYING"
-  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 vendor/gst-plugin-ndi/LICENSE-MPL-2.0 \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MPL-2.0"
   install -Dm644 docs/ndi.md "$pkgdir/usr/share/doc/$pkgname/ndi.md"
 }

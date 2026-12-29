@@ -10,7 +10,7 @@ use nd_core::capture::SourceType;
 use nd_core::sink::{Sink, SinkKind};
 
 use super::{Engine, Event, LINK_PROBE_INTERVAL, read_settings};
-use crate::wire::{Status, StatusKind, refusal};
+use crate::wire::{Refusal, Status, StatusKind};
 
 impl Engine {
     pub(super) fn begin_cast(
@@ -22,7 +22,7 @@ impl Engine {
         page_text: Vec<(String, String)>,
     ) -> Result<(), String> {
         if self.active_cast.is_some() || self.media_session.is_some() {
-            return Err(refusal::STREAM_RUNNING.into());
+            return Err(Refusal::StreamRunning.into());
         }
         // From the file, every time. The engine's own copy is left for
         // `apply_settings`, which acts on what differs.
@@ -71,9 +71,9 @@ impl Engine {
         page_text: &[(String, String)],
     ) -> Result<Arc<dyn Sink>, String> {
         match id {
-            nd_ndi::ID if !nd_ndi::available() => Err(refusal::NDI_UNAVAILABLE.into()),
+            nd_ndi::ID if !nd_ndi::available() => Err(Refusal::NdiUnavailable.into()),
             nd_ndi::ID => Ok(Arc::new(nd_ndi::NdiPublisher::new(name))),
-            nd_webrtc::ID if !nd_webrtc::available() => Err(refusal::WEBRTC_UNAVAILABLE.into()),
+            nd_webrtc::ID if !nd_webrtc::available() => Err(Refusal::WebRtcUnavailable.into()),
             nd_webrtc::ID => Ok(Arc::new(nd_webrtc::WebRtcPublisher::new(
                 name.clone(),
                 nd_core::pipeline::GpuDriver::detect(),
@@ -105,19 +105,18 @@ impl Engine {
     }
 
     fn castable_receiver(&self, id: &str) -> Result<Arc<dyn Sink>, String> {
-        let sink = self.registry.get(id).ok_or(refusal::UNKNOWN_RECEIVER)?;
+        let sink = self.registry.get(id).ok_or(Refusal::UnknownReceiver)?;
         if !sink.info().kind.is_castable() {
-            return Err(refusal::NOT_CASTABLE.into());
+            return Err(Refusal::NotCastable.into());
         }
         Ok(sink.clone())
     }
 
     /// Starts sending files to the receiver a client chose.
     ///
-    /// The two protocols do genuinely different things here: a Chromecast is
-    /// given a URL and plays the file itself, so this computer only serves
-    /// bytes; a Miracast receiver is a screen and nothing else, so the file
-    /// is decoded here and streamed as the picture.
+    /// A Chromecast or a DLNA television plays the file itself from a URL this
+    /// computer serves. A Miracast receiver only shows a picture, so the file
+    /// is decoded here and streamed.
     pub(super) fn send_media(
         &mut self,
         target: String,
@@ -128,11 +127,11 @@ impl Engine {
         // Sending files and mirroring the screen are two things the receiver
         // cannot do at once.
         if self.active_cast.is_some() || self.media_session.is_some() {
-            return Err(refusal::STREAM_RUNNING.into());
+            return Err(Refusal::StreamRunning.into());
         }
         let sink_info = sink.info();
         if start.is_some() && !sink_info.kind.takes_player_controls() {
-            return Err(refusal::NO_PLAYER_CONTROLS.into());
+            return Err(Refusal::NoPlayerControls.into());
         }
         let settings = read_settings()?;
         self.refused.take_if(|(refused, _)| *refused == target);
@@ -146,7 +145,7 @@ impl Engine {
             MediaItem::Url { .. } => true,
         });
         if sink_info.kind == SinkKind::Chromecast && fetchable {
-            let endpoint = sink.control_endpoint().ok_or(refusal::UNKNOWN_RECEIVER)?;
+            let endpoint = sink.control_endpoint().ok_or(Refusal::UnknownReceiver)?;
             let session = MediaSession::start(
                 endpoint,
                 sink_info.id,
@@ -203,7 +202,7 @@ impl Engine {
         self.probing = false;
         match status.error {
             Some(error) => {
-                if nd_chromecast::identity::refused_for_identity(&error)
+                if Refusal::of(&error) == Some(Refusal::IdentityChanged)
                     && let Some(target) = target
                 {
                     self.refused = Some((target.info().id, error.clone()));
@@ -217,11 +216,9 @@ impl Engine {
         }
     }
 
-    /// Measures the link, at most one probe at a time.
-    ///
-    /// Only while something is streaming, and only when the protocol has said
-    /// where the receiver is: a Miracast receiver is announced by MAC and has
-    /// no address at all until the Wi-Fi Direct group exists.
+    /// Measures the link, at most one probe at a time, while something is
+    /// streaming. A Miracast receiver has no address until its Wi-Fi Direct
+    /// group forms.
     pub(super) fn measure_link(&mut self) {
         if self.probing {
             return;
@@ -238,9 +235,7 @@ impl Engine {
         let generation = self.operation_generation;
         let events = self.events.clone();
         tokio::spawn(async move {
-            // Spaced out rather than run on every poll: the poll keeps the list
-            // fresh, and opening a connection to the receiver two and a half
-            // times a second would be rude to its firmware.
+            // Spaced out: each measurement opens a connection to the receiver.
             tokio::time::sleep(LINK_PROBE_INTERVAL).await;
             let _ = events
                 .send(Event::LinkMeasured(
@@ -262,7 +257,6 @@ mod tests {
 
     use crate::engine::MediaOwner;
     use crate::engine::tests::{engine, sink_of};
-    use crate::wire::refusal;
 
     fn photo() -> MediaItem {
         MediaItem::File(MediaFile {
@@ -296,8 +290,8 @@ mod tests {
             engine.begin_cast(id.into(), SourceType::Monitor, None, requester, Vec::new())
         };
         for (id, why) in [
-            ("gone", refusal::UNKNOWN_RECEIVER),
-            ("airplay", refusal::NOT_CASTABLE),
+            ("gone", Refusal::UnknownReceiver),
+            ("airplay", Refusal::NotCastable),
         ] {
             assert_eq!(cast(&mut engine, id), Err(why.into()));
             let files = engine.send_media(id.into(), vec![photo()], None);
@@ -309,7 +303,7 @@ mod tests {
         assert_eq!(file_refusal(&engine, "miracast", false), None);
         assert_eq!(
             file_refusal(&engine, "miracast", true),
-            Some(refusal::NO_PLAYER_CONTROLS)
+            Some(Refusal::NoPlayerControls)
         );
         let start = nd_core::media::PlaybackStart {
             seconds: 0.0,
@@ -319,18 +313,18 @@ mod tests {
             height: 0,
         };
         let player = engine.send_media("miracast".into(), vec![photo()], Some(start));
-        assert_eq!(player, Err(refusal::NO_PLAYER_CONTROLS.into()));
+        assert_eq!(player, Err(Refusal::NoPlayerControls.into()));
         assert!(engine.active_cast.is_none() && engine.media_session.is_none());
 
         engine.active_cast = Some("tv".into());
         engine.active_sink = Some(sink_of("tv", SinkKind::Chromecast));
         engine.publish();
-        let running = Err(refusal::STREAM_RUNNING.to_string());
+        let running = Err(Refusal::StreamRunning.into());
         assert_eq!(cast(&mut engine, "tv"), running);
         assert_eq!(engine.send_media("tv".into(), vec![photo()], None), running);
         assert_eq!(
             file_refusal(&engine, "tv", false),
-            Some(refusal::STREAM_RUNNING)
+            Some(Refusal::StreamRunning)
         );
     }
 

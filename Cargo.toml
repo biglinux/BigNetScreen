@@ -21,11 +21,11 @@ exclude = ["vendor/gst-plugin-ndi", "vendor/relm4"]
 relm4 = { path = "vendor/relm4" }
 
 [workspace.package]
-version = "0.1.4"
+version = "1.0.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 authors = ["Tales A. Mendonça", "BigCommunity"]
-repository = "https://github.com/big-comm/BigNetScreen"
+repository = "https://github.com/biglinux/BigNetScreen"
 rust-version = "1.100.0"
 publish = false
 

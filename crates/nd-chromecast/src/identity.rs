@@ -18,17 +18,12 @@ use std::path::{Path, PathBuf};
 
 use nd_core::{NdError, Result};
 
-/// The token the interface turns into a sentence (`describe_refusal`).
+/// How the refusal of a receiver that proved another identity ends.
 pub const IDENTITY_CHANGED: &str = "receiver-identity-changed";
 
 /// How the refusal of a receiver that has a remembered key and did not answer
 /// in time ends: nothing says it is another device.
 pub const IDENTITY_UNANSWERED: &str = "the receiver did not answer in time, try again";
-
-/// Whether `error` is the refusal of a receiver that proved another identity.
-pub fn refused_for_identity(error: &str) -> bool {
-    error.ends_with(IDENTITY_CHANGED)
-}
 
 /// Receivers remembered; past this the oldest are forgotten.
 const MAX_REMEMBERED: usize = 256;

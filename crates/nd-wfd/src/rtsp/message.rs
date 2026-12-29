@@ -247,7 +247,12 @@ mod tests {
             "x".repeat(1024 * 1024)
         );
         assert!(parse(&large).await.is_err());
-        assert!(parse("OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n").await.is_err());
+        let whole = "SET_PARAMETER * RTSP/1.0\r\nCSeq: 1\r\nContent-Length: 5\r\n\r\nhello";
+        assert!(parse(whole).await.is_ok());
+        for end in 0..whole.len() {
+            let cut = &whole[..end];
+            assert!(parse(cut).await.is_err(), "{cut:?}");
+        }
         assert!(
             parse("OPTIONS * RTSP/1.0\r\nContent-Length: invalid\r\n\r\n")
                 .await

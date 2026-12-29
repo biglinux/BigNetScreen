@@ -537,12 +537,18 @@ mod tests {
 
     #[test]
     fn the_film_profile_disables_draining() {
-        let restore = nd_core::latency::current();
-        nd_core::latency::set(nd_core::latency::Profile::Film);
+        let restore = nd_core::settings::current();
+        let choose = |latency| {
+            nd_core::settings::set_in_memory(&nd_core::settings::Settings {
+                latency,
+                ..restore.clone()
+            });
+        };
+        choose(nd_core::latency::Profile::Film);
         assert!(!DrainController::new().enabled);
-        nd_core::latency::set(nd_core::latency::Profile::Responsive);
+        choose(nd_core::latency::Profile::Responsive);
         assert!(DrainController::new().enabled);
-        nd_core::latency::set(restore);
+        nd_core::settings::set_in_memory(&restore);
     }
 
     #[test]

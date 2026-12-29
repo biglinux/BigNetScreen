@@ -156,12 +156,14 @@ impl ActiveSession {
 /// Backend based on `org.gnome.Mutter.ScreenCast`.
 pub struct MutterBackend {
     active: Mutex<Option<ActiveSession>>,
-    /// The desired resolution for the virtual monitor.
-    virtual_size: Mutex<(u32, u32)>,
-    /// The cursor mode to request (see [`MutterBackend::set_cursor_mode`]).
-    cursor_mode: Mutex<u32>,
-    /// A specific connector to capture, instead of the primary monitor.
-    monitor_connector: Mutex<Option<String>>,
+    /// The size of a virtual monitor. The one the receiver negotiated saves a
+    /// `videoscale` on every frame.
+    pub virtual_size: (u32, u32),
+    /// 0 hides the pointer, 1 embeds it and 2 sends it apart; `cursor_probe`
+    /// compares the first two.
+    pub cursor_mode: u32,
+    /// The connector to capture, or the primary monitor's.
+    pub monitor_connector: Option<String>,
     /// The desktop arrangement as it was before the virtual monitor appeared.
     ///
     /// Kept so it can be restored: Mutter regenerates a default layout every
@@ -174,37 +176,15 @@ impl MutterBackend {
     pub fn new() -> Self {
         Self {
             active: Mutex::new(None),
-            virtual_size: Mutex::new((1920, 1080)),
-            cursor_mode: Mutex::new(CURSOR_MODE_EMBEDDED),
-            monitor_connector: Mutex::new(None),
+            virtual_size: (1920, 1080),
+            cursor_mode: CURSOR_MODE_EMBEDDED,
+            monitor_connector: None,
             layout: Mutex::new(None),
         }
     }
 
-    /// Captures a specific connector instead of the primary monitor.
-    pub async fn set_monitor_connector(&self, connector: Option<String>) {
-        *self.monitor_connector.lock().await = connector;
-    }
-
-    /// Overrides the cursor mode (0 hidden, 1 embedded, 2 metadata).
-    ///
-    /// Exists for the `cursor_probe` diagnostic, which captures the same frame
-    /// with the cursor off and on and compares the bytes: identical frames mean
-    /// the compositor is not drawing it, which no amount of reading can settle.
-    pub async fn set_cursor_mode(&self, mode: u32) {
-        *self.cursor_mode.lock().await = mode;
-    }
-
-    /// Sets the virtual monitor's resolution before [`CaptureBackend::start`].
-    ///
-    /// Creating the screen at the resolution the sink negotiated avoids a
-    /// `videoscale` on the hot path.
-    pub async fn set_virtual_size(&self, width: u32, height: u32) {
-        *self.virtual_size.lock().await = (width, height);
-    }
-
-    async fn recording_properties(&self) -> HashMap<&'static str, Variant<'static>> {
-        HashMap::from([("cursor-mode", Variant::from(*self.cursor_mode.lock().await))])
+    fn recording_properties(&self) -> HashMap<&'static str, Variant<'static>> {
+        HashMap::from([("cursor-mode", Variant::from(self.cursor_mode))])
     }
 
     /// `RecordVirtual` properties for a screen of `size`.
@@ -212,7 +192,7 @@ impl MutterBackend {
         &self,
         size: (u32, u32),
     ) -> HashMap<&'static str, Variant<'static>> {
-        let mut properties = self.recording_properties().await;
+        let mut properties = self.recording_properties();
         // `is-platform` makes the new screen part of the desktop layout, an
         // extension windows can be dragged onto, rather than a detached stream.
         properties.insert("is-platform", Variant::from(true));
@@ -237,7 +217,7 @@ impl MutterBackend {
         connector: &str,
     ) -> Result<(OwnedObjectPath, StreamNode)> {
         let (session_path, session) = create_session(conn).await?;
-        let properties = self.recording_properties().await;
+        let properties = self.recording_properties();
         let recorded = async {
             let stream_path = session
                 .record_monitor(connector, properties)
@@ -268,7 +248,7 @@ impl MutterBackend {
     /// Everything opened is recorded in `active` and `layout` as it happens,
     /// so a failure part-way is undone by [`CaptureBackend::stop`].
     async fn open_virtual(&self, conn: Connection) -> Result<CaptureSource> {
-        let size = *self.virtual_size.lock().await;
+        let size = self.virtual_size;
         // Taken before the monitor set changes: Mutter regenerates a default
         // layout the moment the virtual monitor appears, and that default
         // replaces the user's chosen scale and refresh mode.
@@ -341,8 +321,7 @@ impl MutterBackend {
             return self.open_virtual(conn).await;
         }
 
-        let chosen = self.monitor_connector.lock().await.clone();
-        let connector = match chosen {
+        let connector = match self.monitor_connector.clone() {
             Some(chosen) => chosen,
             None => crate::display_config::primary_connector(&conn)
                 .await

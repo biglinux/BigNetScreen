@@ -129,7 +129,7 @@ def header(version: str, stamp: str) -> list[str]:
         'msgid ""',
         'msgstr ""',
         f'"Project-Id-Version: bignetscreen {version}\\n"',
-        '"Report-Msgid-Bugs-To: https://github.com/big-comm/BigNetScreen/issues\\n"',
+        '"Report-Msgid-Bugs-To: https://github.com/biglinux/BigNetScreen/issues\\n"',
         f'"POT-Creation-Date: {stamp}\\n"',
         '"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\\n"',
         '"Last-Translator: BigCommunity <contato@communitybig.org>\\n"',

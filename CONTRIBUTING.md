@@ -18,7 +18,7 @@ Run targeted tests first, then the [required gates](docs/testing.md). Include th
 - Cast teardown is targeted STOP, confirmation, application CLOSE, platform CLOSE. The heartbeat stays live during STOP, cleanup errors are kept, another sender's session is never stopped, and the runtime stays alive until cleanup ends.
 - WFD PIDs, H.264 constraints and keepalives stay on the WFD path; Cast profile and bitrate choices do not apply there.
 - GStreamer bitrate units and mutable properties vary by encoder. Check the official docs and test negotiated caps, not pipeline-string substrings. Static receiver limits are not congestion control.
-- Network input, queued work, retained logs and allocations have explicit bounds. HTTP tokens, PINs and stream URLs are secrets and stay out of logs. Current Cast identity/TLS limitations are documented in [SECURITY.md](SECURITY.md).
+- Network input, queued work, retained logs and allocations have explicit bounds. HTTP tokens, PINs and stream URLs are secrets and stay out of logs. [SECURITY.md](SECURITY.md) has the limits of the Cast identity check.
 
 ## Code
 
@@ -38,4 +38,11 @@ Describe the problem, the fix, risks and rollback, tests run, and any remaining 
 
 ## Releasing
 
-Only maintainers tag a release or call a build stable. Before that, every [gate](docs/testing.md) passes in a complete environment, with skipped hardware, display and advisory checks listed; the receiver and compositor matrix in the same guide is run, including sustained sessions and repeated Cast reconnection; and the native package, and the Flatpak if it is advertised, is installed, upgraded and removed on the target distribution. `bignetscreen --version` prints the build date, the newest AppStream release names the workspace version, and the source archive holds every tracked file, `vendor/` included, and no build output. Release notes separate fixes from measurements, list the hardware actually tested and state the remaining limitations.
+Only maintainers tag a release. Before the tag:
+
+1. Every [gate](docs/testing.md#gates) passes, with each skipped check listed.
+2. The [hardware matrix](docs/testing.md#hardware-matrix) is run on the commit to be tagged.
+3. The package is installed, upgraded and removed on the target distribution ([packaging](docs/packaging.md)).
+4. The workspace version and the newest AppStream release are the version being tagged, dated the day of the tag.
+
+The AppStream entry holds the release notes, and the GitHub release repeats them with the hardware tested and the known limits.

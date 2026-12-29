@@ -1,8 +1,5 @@
-//! The session service.
-//!
-//! Started by D-Bus when a client asks for it, and gone again a few minutes
-//! after the last thing it was doing finished. Run it by hand to watch it
-//! work; `--foreground` only changes whether it exits when idle.
+//! The session service: D-Bus starts it for a client, and it leaves a few
+//! minutes after its last work ends. `--foreground` keeps it running.
 
 use futures::StreamExt;
 use nd_service::dbus::{Calls, idle_after};
@@ -40,10 +37,8 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Invocation, String> {
     Ok(Invocation::Serve { foreground })
 }
 
-/// How long to stay after the last session ends.
-///
-/// Long enough that closing a window and opening it again does not pay for a
-/// fresh start; short enough that a forgotten service is not a resident cost.
+/// How long to stay after the last session ends. Closing a window and opening
+/// it again within it costs no fresh start.
 const IDLE_GRACE: Duration = Duration::from_secs(180);
 
 /// How long the process waits, once done, for files still being read: a read

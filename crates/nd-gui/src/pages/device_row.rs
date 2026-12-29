@@ -1,6 +1,7 @@
 //! One receiver as a list row, with the action it offers.
 
 use nd_core::sink::SinkState;
+use nd_service::wire::Refusal;
 use relm4::adw::{self, prelude::*};
 use relm4::factory::{DynamicIndex, FactoryComponent, FactorySender, FactoryVecDeque};
 use relm4::gtk;
@@ -127,7 +128,7 @@ enum RowAction {
 
 /// The receiver was refused for proving another identity.
 pub fn identity_refused(entry: &DeviceEntry) -> bool {
-    entry.state == SinkState::Error && nd_chromecast::identity::refused_for_identity(&entry.detail)
+    entry.state == SinkState::Error && Refusal::of(&entry.detail) == Some(Refusal::IdentityChanged)
 }
 
 impl DeviceRow {

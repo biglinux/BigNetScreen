@@ -19,7 +19,7 @@ Runtime plugins vary by transport: base/good/bad/ugly/libav, PipeWire capture, a
 The window is a D-Bus client of the session service, `bignetscreend`. An installed package lets D-Bus start the service on demand; a checkout does not install that activation file, so start the service yourself first:
 
 ```sh
-git clone https://github.com/big-comm/BigNetScreen.git
+git clone https://github.com/biglinux/BigNetScreen.git
 cd BigNetScreen
 cargo run --locked -p nd-service --bin bignetscreend -- --foreground
 ```

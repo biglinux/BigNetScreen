@@ -5,7 +5,7 @@ use nd_core::settings::Settings;
 use nd_core::sink::SinkState;
 
 use super::Engine;
-use crate::wire::{self, Issue, Media, Receiver, Session, Status, StatusKind, refusal};
+use crate::wire::{self, Issue, Media, Receiver, Refusal, Session, Status, StatusKind};
 
 /// Everything a client needs to draw, in one value.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,15 +57,13 @@ impl Snapshot {
 
     /// Why files for `target` would be refused as things stand, from a player
     /// when `controlled`.
-    pub(crate) fn file_refusal(&self, target: &str, controlled: bool) -> Option<&'static str> {
+    pub(crate) fn file_refusal(&self, target: &str, controlled: bool) -> Option<Refusal> {
         match self.receivers.iter().find(|receiver| receiver.id == target) {
-            None => Some(refusal::UNKNOWN_RECEIVER),
-            Some(receiver) if !receiver.castable => Some(refusal::NOT_CASTABLE),
-            Some(_) if !self.session.is_idle() || self.media.active => {
-                Some(refusal::STREAM_RUNNING)
-            }
+            None => Some(Refusal::UnknownReceiver),
+            Some(receiver) if !receiver.castable => Some(Refusal::NotCastable),
+            Some(_) if !self.session.is_idle() || self.media.active => Some(Refusal::StreamRunning),
             Some(receiver) if controlled && !takes_player_controls(receiver) => {
-                Some(refusal::NO_PLAYER_CONTROLS)
+                Some(Refusal::NoPlayerControls)
             }
             Some(_) => None,
         }
@@ -206,10 +204,7 @@ mod tests {
         engine.registry.insert("a".into(), sink("a"));
         engine.registry.insert("b".into(), sink("b"));
         engine.order = vec!["a".into(), "b".into()];
-        let why = format!(
-            "protocol: changed: {}",
-            nd_chromecast::identity::IDENTITY_CHANGED
-        );
+        let why = format!("protocol: changed: {}", Refusal::IdentityChanged.text());
         engine.refused = Some(("a".into(), why.clone()));
         engine.publish();
         let receivers = snapshots.borrow().receivers.clone();

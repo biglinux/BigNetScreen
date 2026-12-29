@@ -9,11 +9,10 @@ fn screen_named_by_window_only() {
     assert!(check_screen_request(Requester::Window, Some("DP-1")).is_ok());
     assert!(check_screen_request(Requester::Window, None).is_ok());
     assert!(check_screen_request(Requester::Other, None).is_ok());
-    assert!(matches!(
+    assert_eq!(
         check_screen_request(Requester::Other, Some("DP-1")),
-        Err(zbus::fdo::Error::NotSupported(reason))
-            if reason == crate::wire::refusal::SCREEN_NEEDS_WINDOW
-    ));
+        Err(Refusal::ScreenNeedsWindow)
+    );
 }
 
 /// Bounds from the D-Bus contract: an absolute seek is a finite position
@@ -343,6 +342,29 @@ impl PlayerCalls {
 }
 
 /// The test binary calls, and it is not the window.
+/// zbus copies the doc comments of the interface into its introspection, where
+/// XML refuses `--` inside a comment.
+#[test]
+fn introspection_comments_are_valid_xml() {
+    let service = Service {
+        engine: engine::Handle {
+            commands: mpsc::channel(1).0,
+            snapshots: watch::channel(idle_snapshot()).1,
+        },
+    };
+    let mut xml = String::new();
+    zbus::object_server::Interface::introspect_to_writer(&service, &mut xml, 0);
+    let comments: Vec<&str> = xml
+        .split("<!--")
+        .skip(1)
+        .map(|rest| rest.split_once("-->").expect("a closed comment").0)
+        .collect();
+    assert!(!comments.is_empty());
+    for comment in comments {
+        assert!(!comment.contains("--"), "{comment}");
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires BNS_TEST_PRIVATE_BUS=1 and a private dbus-run-session"]
 async fn other_program_cast_asks_desktop() {
@@ -370,14 +392,15 @@ async fn other_program_cast_asks_desktop() {
     });
     tokio::time::timeout(Duration::from_secs(5), async {
         let refused = proxy
-            .cast("living-room", "screen:DP-1", &[])
+            .cast("living-room", "monitor:DP-1", &[])
             .await
             .unwrap_err();
         assert!(
-            matches!(&refused, zbus::Error::FDO(error) if matches!(**error, zbus::fdo::Error::NotSupported(_))),
+            matches!(&refused, zbus::Error::MethodError(name, ..)
+                if name.as_str() == Refusal::ScreenNeedsWindow.error_name()),
             "{refused:?}"
         );
-        proxy.cast("living-room", "screen", &[]).await.unwrap();
+        proxy.cast("living-room", "monitor", &[]).await.unwrap();
         engine.await.unwrap();
     })
     .await
@@ -505,8 +528,11 @@ async fn refuse_bad_starts(proxy: &ServiceProxy<'_>, file: &[String]) {
         assert!(start((0, -1, ""), style).await.is_err(), "{key}");
     }
     let unknown = proxy.start_player("bedroom", file, FILE_START).await;
-    let reason = crate::wire::refusal::UNKNOWN_RECEIVER;
-    assert!(unknown.is_err_and(|err| err.to_string().contains(reason)));
+    let Err(zbus::Error::MethodError(name, Some(message), _)) = unknown else {
+        panic!("expected a refusal, got {unknown:?}");
+    };
+    assert_eq!(name.as_str(), Refusal::UnknownReceiver.error_name());
+    assert_eq!(Refusal::of(&message), Some(Refusal::UnknownReceiver));
 }
 
 #[tokio::test]

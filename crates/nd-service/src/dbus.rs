@@ -1,13 +1,11 @@
-//! The D-Bus face of the service, and the proxy its clients use.
+//! The service's D-Bus interface, and the proxy its clients use.
 //!
-//! D-Bus and not a socket of our own: it is what a panel applet already
-//! speaks, from QML or JavaScript, with no library from us; it gives us
-//! start-on-demand for free, so nothing runs while nothing is sharing; and
-//! `zbus` is already in this tree for the portal and NetworkManager.
+//! Any language on the desktop can call it without a library of ours, and the
+//! bus starts the service when a call arrives. `docs/dbus-api.md` documents the
+//! interface for those clients.
 //!
-//! Preferences live in the file `nd_core::settings` owns. A client
-//! that changes them writes the file and calls [`ServiceProxy::reload_settings`],
-//! which is one method instead of a second copy of every field.
+//! Preferences stay in the file [`nd_core::settings`] owns: a client writes it
+//! and calls [`ServiceProxy::reload_settings`].
 
 use std::collections::HashMap;
 
@@ -21,13 +19,74 @@ use nd_core::media::{MediaCommand, PlaybackStart, Subtitle, TrackChoice};
 use nd_core::subtitles::{MAX_SUBTITLE_BYTES, StyleValue, SubtitleStyle};
 
 use crate::engine::{self, Command};
-use crate::wire::{Issue, Media, PlayerSession, Receiver, Session, Status};
+use crate::wire::{Issue, Media, PlayerSession, Receiver, Refusal, Session, Status};
 use crate::{BUS_NAME, OBJECT_PATH};
 
 /// The interface name. The trailing `1` is the version, as D-Bus convention
 /// has it: a second incompatible shape becomes `…BigNetScreen2` and both can
 /// be served at once while clients catch up.
 pub const INTERFACE: &str = "br.com.biglinux.BigNetScreen1";
+
+/// Why a call failed: a [`Refusal`] under its own error name, anything else
+/// under a standard one.
+#[derive(Debug)]
+enum CallError {
+    Refused(Refusal, String),
+    Bus(zbus::fdo::Error),
+}
+
+impl CallError {
+    /// The engine's `reason`, which may end with a refusal.
+    fn from_engine(reason: String) -> Self {
+        match Refusal::of(&reason) {
+            Some(refusal) => Self::Refused(refusal, reason),
+            None => Self::Bus(zbus::fdo::Error::Failed(reason)),
+        }
+    }
+}
+
+impl From<Refusal> for CallError {
+    fn from(refusal: Refusal) -> Self {
+        Self::Refused(refusal, refusal.into())
+    }
+}
+
+impl From<zbus::fdo::Error> for CallError {
+    fn from(error: zbus::fdo::Error) -> Self {
+        Self::Bus(error)
+    }
+}
+
+impl From<zbus::Error> for CallError {
+    fn from(error: zbus::Error) -> Self {
+        Self::Bus(error.into())
+    }
+}
+
+impl zbus::DBusError for CallError {
+    fn create_reply(&self, call: &zbus::message::Header<'_>) -> zbus::Result<zbus::Message> {
+        match self {
+            Self::Refused(_, reason) => zbus::Message::error(call, self.name()).build(reason),
+            Self::Bus(error) => error.create_reply(call),
+        }
+    }
+
+    fn name(&self) -> zbus::names::ErrorName<'_> {
+        match self {
+            Self::Refused(refusal, _) => {
+                zbus::names::ErrorName::from_static_str_unchecked(refusal.error_name())
+            }
+            Self::Bus(error) => error.name(),
+        }
+    }
+
+    fn description(&self) -> Option<&str> {
+        match self {
+            Self::Refused(_, reason) => Some(reason),
+            Self::Bus(error) => error.description(),
+        }
+    }
+}
 
 /// How many files one call reads at once, for a long list to be ready in the
 /// time a caller waits.
@@ -155,11 +214,9 @@ async fn subtitle_path(path: String) -> zbus::fdo::Result<std::path::PathBuf> {
 
 /// Only the window may name a screen: any other caller captures through the
 /// portal, which asks the person and cannot be told one.
-fn check_screen_request(requester: Requester, screen: Option<&str>) -> zbus::fdo::Result<()> {
+fn check_screen_request(requester: Requester, screen: Option<&str>) -> Result<(), Refusal> {
     if requester == Requester::Other && screen.is_some() {
-        return Err(zbus::fdo::Error::NotSupported(
-            crate::wire::refusal::SCREEN_NEEDS_WINDOW.into(),
-        ));
+        return Err(Refusal::ScreenNeedsWindow);
     }
     Ok(())
 }
@@ -195,32 +252,27 @@ impl Service {
         &self,
         target: &str,
         controlled: bool,
-        send: impl AsyncFnOnce(tokio::sync::watch::Receiver<()>) -> zbus::fdo::Result<T>,
-    ) -> zbus::fdo::Result<T> {
-        let (reply, answer) = tokio::sync::oneshot::channel();
-        self.engine
-            .send(Command::StartReading(reply))
+        send: impl AsyncFnOnce(tokio::sync::watch::Receiver<()>) -> Result<T, CallError>,
+    ) -> Result<T, CallError> {
+        let mut stops = self
+            .engine
+            .ask(Command::StartReading)
             .await
-            .map_err(zbus::fdo::Error::Failed)?;
-        let mut stops = answer
-            .await
-            .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?;
+            .map_err(CallError::from_engine)?;
         let unstopped = stops.clone();
         let refusal = self.engine.snapshot().file_refusal(target, controlled);
         let sent = match refusal {
-            Some(why) => Err(zbus::fdo::Error::Failed(why.into())),
+            Some(refusal) => Err(refusal.into()),
             None => tokio::select! {
                 biased;
-                Ok(()) = stops.changed() => {
-                    Err(zbus::fdo::Error::Failed(crate::wire::refusal::STOPPED_READING.into()))
-                }
+                Ok(()) = stops.changed() => Err(Refusal::StoppedReading.into()),
                 sent = send(unstopped) => sent,
             },
         };
         self.engine
             .send(Command::EndReading)
             .await
-            .map_err(zbus::fdo::Error::Failed)?;
+            .map_err(CallError::from_engine)?;
         sent
     }
 
@@ -232,14 +284,14 @@ impl Service {
         stops: Option<tokio::sync::watch::Receiver<()>>,
         header: zbus::message::Header<'_>,
         connection: &zbus::Connection,
-    ) -> zbus::fdo::Result<String> {
+    ) -> Result<String, CallError> {
         let sender = header
             .sender()
             .ok_or_else(|| zbus::fdo::Error::AccessDenied("missing sender".into()))?
             .to_string();
-        let (reply, answer) = tokio::sync::oneshot::channel();
-        self.engine
-            .send(Command::StartPlayer {
+        let id = self
+            .engine
+            .ask(|reply| Command::StartPlayer {
                 sender: sender.clone(),
                 target: target.into(),
                 files,
@@ -248,11 +300,8 @@ impl Service {
                 reply,
             })
             .await
-            .map_err(zbus::fdo::Error::Failed)?;
-        let id = answer
-            .await
-            .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?
-            .map_err(zbus::fdo::Error::Failed)?;
+            .flatten()
+            .map_err(CallError::from_engine)?;
         // The caller may disappear during file inspection, before the engine
         // records ownership. Close that gap after the start acknowledgement.
         let bus = zbus::fdo::DBusProxy::new(connection).await?;
@@ -264,8 +313,8 @@ impl Service {
             self.engine
                 .send(Command::PlayerGone(sender))
                 .await
-                .map_err(zbus::fdo::Error::Failed)?;
-            return Err(zbus::fdo::Error::Failed(
+                .map_err(CallError::from_engine)?;
+            return Err(CallError::from_engine(
                 "player disconnected while starting".into(),
             ));
         }
@@ -276,20 +325,22 @@ impl Service {
 #[zbus::interface(name = "br.com.biglinux.BigNetScreen1")]
 impl Service {
     /// Keeps discovery available while an interactive client is open.
-    async fn keep_alive(&self) -> zbus::fdo::Result<()> {
+    async fn keep_alive(&self) -> Result<(), CallError> {
         self.engine
             .send(Command::KeepAlive)
             .await
-            .map_err(zbus::fdo::Error::Failed)
+            .map_err(CallError::from_engine)
     }
+
     /// Exits as soon as nothing is being shared, at once when idle, so the
     /// next call activates a fresh process. A runtime installed since this one
-    /// started (NDI) loads only in a new process; `--foreground` ignores this.
-    async fn restart_when_idle(&self) -> zbus::fdo::Result<()> {
+    /// started (NDI) loads only in a new process. A service started by hand in
+    /// the foreground ignores this.
+    async fn restart_when_idle(&self) -> Result<(), CallError> {
         self.engine
             .send(Command::RestartWhenIdle)
             .await
-            .map_err(zbus::fdo::Error::Failed)
+            .map_err(CallError::from_engine)
     }
 
     /// Starts sharing to a receiver.
@@ -307,7 +358,7 @@ impl Service {
         page_text: Vec<(String, String)>,
         #[zbus(header)] header: zbus::message::Header<'_>,
         #[zbus(connection)] connection: &zbus::Connection,
-    ) -> zbus::fdo::Result<()> {
+    ) -> Result<(), CallError> {
         let (source, screen) = crate::wire::source_from_arg(source)
             .ok_or_else(|| zbus::fdo::Error::InvalidArgs(format!("unknown source `{source}`")))?;
         let requester = crate::caller::requester(&header, connection).await;
@@ -315,7 +366,7 @@ impl Service {
         self.engine
             .cast(id.to_string(), source, screen, requester, page_text)
             .await
-            .map_err(zbus::fdo::Error::Failed)
+            .map_err(CallError::from_engine)
     }
 
     /// The screens a `monitor` cast can name, as (connector, description).
@@ -331,54 +382,46 @@ impl Service {
     }
 
     /// Ends whatever is running: the stream, the file sending, or both.
-    async fn stop(&self) -> zbus::fdo::Result<()> {
+    async fn stop(&self) -> Result<(), CallError> {
         self.engine
             .send(Command::Stop)
             .await
-            .map_err(zbus::fdo::Error::Failed)
+            .map_err(CallError::from_engine)
     }
 
-    async fn rescan(&self) -> zbus::fdo::Result<()> {
+    async fn rescan(&self) -> Result<(), CallError> {
         self.engine
             .send(Command::Rescan)
             .await
-            .map_err(zbus::fdo::Error::Failed)
+            .map_err(CallError::from_engine)
     }
 
-    async fn set_auto_discovery(&self, on: bool) -> zbus::fdo::Result<()> {
-        let (reply, result) = tokio::sync::oneshot::channel();
+    async fn set_auto_discovery(&self, on: bool) -> Result<(), CallError> {
         self.engine
-            .send(Command::SetAutoDiscovery(on, reply))
+            .ask(|reply| Command::SetAutoDiscovery(on, reply))
             .await
-            .map_err(zbus::fdo::Error::Failed)?;
-        result
-            .await
-            .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?
-            .map_err(zbus::fdo::Error::Failed)
+            .flatten()
+            .map_err(CallError::from_engine)
     }
 
     /// Re-reads the preferences file and applies what changed.
-    async fn reload_settings(&self) -> zbus::fdo::Result<()> {
-        let (reply, result) = tokio::sync::oneshot::channel();
+    async fn reload_settings(&self) -> Result<(), CallError> {
         self.engine
-            .send(Command::ReloadSettings(reply))
+            .ask(Command::ReloadSettings)
             .await
-            .map_err(zbus::fdo::Error::Failed)?;
-        result
-            .await
-            .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?
-            .map_err(zbus::fdo::Error::Failed)
+            .flatten()
+            .map_err(CallError::from_engine)
     }
 
     /// Sends files to a receiver. Paths are read here, so a caller does not
     /// have to know which of them this receiver can play.
-    async fn send_media(&self, target: &str, paths: Vec<String>) -> zbus::fdo::Result<()> {
+    async fn send_media(&self, target: &str, paths: Vec<String>) -> Result<(), CallError> {
         self.with_files(target, false, async |stops| {
             let files = inspect_media(paths).await?;
             self.engine
                 .send_media(target.to_string(), files, stops)
                 .await
-                .map_err(zbus::fdo::Error::Failed)
+                .map_err(CallError::from_engine)
         })
         .await
     }
@@ -391,17 +434,13 @@ impl Service {
         command: &str,
         argument: f64,
         path: &str,
-    ) -> zbus::fdo::Result<()> {
+    ) -> Result<(), CallError> {
         let command = media_command(command, argument, path)?;
-        let (reply, answer) = tokio::sync::oneshot::channel();
         self.engine
-            .send(Command::ControlMedia(command, reply))
+            .ask(|reply| Command::ControlMedia(command, reply))
             .await
-            .map_err(zbus::fdo::Error::Failed)?;
-        answer
-            .await
-            .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?
-            .map_err(zbus::fdo::Error::Failed)
+            .flatten()
+            .map_err(CallError::from_engine)
     }
 
     /// Starts only while idle and returns a session id unique across restarts,
@@ -413,7 +452,7 @@ impl Service {
         start: (f64, bool, f64, bool, u32),
         #[zbus(header)] header: zbus::message::Header<'_>,
         #[zbus(connection)] connection: &zbus::Connection,
-    ) -> zbus::fdo::Result<String> {
+    ) -> Result<String, CallError> {
         self.start_player_with_tracks(
             target,
             paths,
@@ -442,7 +481,7 @@ impl Service {
         subtitle_style: HashMap<String, zbus::OwnedVariant>,
         #[zbus(header)] header: zbus::message::Header<'_>,
         #[zbus(connection)] connection: &zbus::Connection,
-    ) -> zbus::fdo::Result<String> {
+    ) -> Result<String, CallError> {
         let start = playback_start(start)?;
         let subtitle_style = self::subtitle_style(&subtitle_style)?;
         self.with_files(target, true, async |stops| {
@@ -495,7 +534,7 @@ impl Service {
         start: (f64, bool, f64, bool, u32),
         #[zbus(header)] header: zbus::message::Header<'_>,
         #[zbus(connection)] connection: &zbus::Connection,
-    ) -> zbus::fdo::Result<String> {
+    ) -> Result<String, CallError> {
         let item = MediaItem::url(uri, content_type, title, audio)
             .map_err(|err| zbus::fdo::Error::InvalidArgs(err.to_string()))?;
         self.start_items(
@@ -518,7 +557,7 @@ impl Service {
         argument: f64,
         path: &str,
         #[zbus(header)] header: zbus::message::Header<'_>,
-    ) -> zbus::fdo::Result<()> {
+    ) -> Result<(), CallError> {
         let sender = header
             .sender()
             .ok_or_else(|| zbus::fdo::Error::AccessDenied("missing sender".into()))?
@@ -528,20 +567,16 @@ impl Service {
         } else {
             Some(media_command(command, argument, path)?)
         };
-        let (reply, answer) = tokio::sync::oneshot::channel();
         self.engine
-            .send(Command::ControlPlayer {
+            .ask(|reply| Command::ControlPlayer {
                 sender,
                 id: id.into(),
                 command,
                 reply,
             })
             .await
-            .map_err(zbus::fdo::Error::Failed)?;
-        answer
-            .await
-            .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?
-            .map_err(zbus::fdo::Error::Failed)
+            .flatten()
+            .map_err(CallError::from_engine)
     }
 
     #[zbus(property)]
@@ -674,9 +709,6 @@ pub trait Service {
 }
 
 /// Serves the interface on the session bus until the process ends.
-///
-/// Claiming the name is what makes D-Bus activation work: a client calls the
-/// name, the bus starts this, and the call lands on the object below.
 ///
 /// # Errors
 ///
@@ -812,9 +844,7 @@ async fn forward_disconnects(
     Ok(())
 }
 
-/// A property is only useful to an applet if it says when it changed.
-/// Everything published comes from one snapshot, so one task watching it
-/// emits every notification there is.
+/// A client redraws only on a property's change signal.
 async fn emit_property_changes(connection: &zbus::Connection) -> zbus::Result<()> {
     let emitter = connection
         .object_server()
@@ -860,13 +890,11 @@ async fn emit_property_changes(connection: &zbus::Connection) -> zbus::Result<()
     Ok(())
 }
 
-/// Returns once the service has had nothing to do for `grace`, or at once
-/// when idle after a client asked for a restart.
+/// Returns once the service has had nothing to do for `grace`, or at once when
+/// idle after a client asked for a restart.
 ///
-/// This is what keeps "start on demand" from meaning "start once and stay
-/// forever". Sessions and explicit client keepalives extend its lifetime.
-/// Discovery updates do not: receivers can keep appearing while no client
-/// needs the service, and resetting the deadline for each update prevents exit.
+/// Sessions and a client's keepalive extend its stay. Receivers appearing do
+/// not: on a busy network they would keep it running for nobody.
 pub async fn idle_after(
     mut snapshots: tokio::sync::watch::Receiver<engine::Snapshot>,
     grace: std::time::Duration,

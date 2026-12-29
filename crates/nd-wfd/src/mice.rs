@@ -292,8 +292,9 @@ mod tests {
         assert!(ends(&stop).await);
         assert!(ends(&[other.clone(), stop.clone()].concat()).await);
         assert!(!ends(&other).await);
-        assert!(!ends(&[]).await, "closed");
-        assert!(!ends(&stop[..stop.len() - 1]).await, "cut short");
+        for end in 0..stop.len() {
+            assert!(!ends(&stop[..end]).await, "cut after {end} bytes");
+        }
         assert!(!ends(&[0, 0, 1, 2]).await, "smaller than its own header");
     }
 
