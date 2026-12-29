@@ -25,7 +25,7 @@ version = "0.1.4"
 edition = "2024"
 license = "GPL-3.0-or-later"
 authors = ["Tales A. Mendonça", "BigCommunity"]
-repository = "https://github.com/big-comm/BigNetScreen"
+repository = "https://github.com/biglinux/BigNetScreen"
 rust-version = "1.100.0"
 publish = false
 

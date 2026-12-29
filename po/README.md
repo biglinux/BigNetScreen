@@ -51,7 +51,4 @@ BIGNETSCREEN_LOCALEDIR=./build/locale cargo run -p nd-gui
 2. **Relative source references.** Run `./po/update-pot.sh` once before
    committing; it strips absolute paths.
 
-The archived C project shipped 28 languages, but **none of its strings could be
-reused**: a `msgcomm` between the two catalogues finds zero msgids in common,
-because the rewrite words its interface differently. New languages start from
-`po/bignetscreen.pot`.
+New languages start from `po/bignetscreen.pot`.
