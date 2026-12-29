@@ -619,6 +619,12 @@ mod tests {
         for value in ["", "garbage", "00 00", "zz zz zz zz zz zz zz"] {
             assert!(parse_video_formats(value).modes.is_empty(), "{value}");
         }
+        for end in 0..M3_BODY.len() {
+            let caps = parse_caps(&M3_BODY[..end]);
+            if let Some(mode) = caps.best_mode_for((1920, 1200), (1920, 1080)) {
+                assert!(mode.width <= 1920 && mode.height <= 1080, "{mode:?}");
+            }
+        }
     }
 
     #[test]
