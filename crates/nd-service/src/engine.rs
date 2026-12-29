@@ -1,16 +1,13 @@
-//! The session, with nobody watching.
+//! What goes on when no window is open: the receivers found, the running
+//! stream, the files being sent and the preferences the next session obeys.
 //!
-//! Everything that outlives a window: the receivers discovery has found, the
-//! running stream, the files being sent, and the preferences the next session
-//! will obey. Closing the window stops drawing and nothing else.
+//! - `discovery` finds receivers.
+//! - `session` starts and clears casts and file sessions.
+//! - `snapshot` builds what clients see, which [`crate::dbus`] exports.
 //!
-//! `discovery` finds receivers, `session` starts and reaps casts and file
-//! sessions, `snapshot` builds what clients see; `crate::dbus` exports it.
-//!
-//! It runs as one task that owns its state outright. Callers send a
-//! [`Command`]; the state is published as a [`Snapshot`] on a `watch` channel.
-//! No locks are handed out: a client that could hold the state while it renders
-//! could also hold it while a receiver disconnects.
+//! One task owns the state. Callers send it a [`Command`] and read a
+//! [`Snapshot`] from a `watch` channel, so no client can hold a lock while a
+//! receiver disconnects.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -45,10 +42,8 @@ const SEARCH_ONCE_FOR: Duration = Duration::from_secs(120);
 const SOUND_CARD_FAILED: &str = "could not change the virtual sound card";
 /// How often receiver state is re-read and republished.
 const STATE_POLL: Duration = Duration::from_millis(400);
-/// How long between measurements of the link.
-///
-/// Long enough to be unnoticeable to the receiver, short enough that the
-/// reading reflects a Wi-Fi that has just got worse.
+/// How long between measurements of the link: a Wi-Fi that got worse shows, and
+/// the receiver does not notice.
 const LINK_PROBE_INTERVAL: Duration = Duration::from_secs(3);
 /// How long the service, on its way out, waits for firewalld, which gives up
 /// on its password dialog after 60 seconds.
@@ -347,10 +342,8 @@ impl Engine {
                 _ = poll.tick(), if self.active_cast.is_some() || self.media_session.is_some() || self.audio_pending => {
                     self.reap_finished_media();
                     self.measure_link();
-                    // A session's progress raises no event of its own. Without
-                    // this the status would only catch up when discovery
-                    // chatters, and SSDP speaks only when something changed,
-                    // so a DLNA session could read "connecting" for minutes.
+                    // A session's progress raises no event, and discovery can
+                    // be silent for minutes.
                     self.refresh_status();
                 }
             }
@@ -364,12 +357,9 @@ impl Engine {
         commands.close();
         while commands.try_recv().is_ok() {}
         self.finish_shutdown(&mut event_rx).await;
-        // The card goes with the service: left behind, a sink that discards
-        // everything stays on the output list, and whoever picked it, or a
-        // session manager that fell back to it, has a computer with no sound.
-        // The next start puts it back (`reconcile_audio`, and every cast that
-        // needs it), and the session manager remembers by name what was routed
-        // to it, so the routing survives the gap.
+        // Left behind, the card discards the sound of whoever picked it as
+        // output. The next start puts it back (`reconcile_audio`), and the
+        // session manager restores by name what was routed to it.
         if let Err(err) = nd_core::virtual_sink::remove().await {
             tracing::warn!(%err, "could not remove the virtual sound card on the way out");
         }
@@ -671,13 +661,8 @@ impl Engine {
         ) {
             return;
         }
-        // A running session outranks the receiver count: "3 receivers found"
-        // while one of them is on the wall is true and useless.
-        //
-        // Which of the two it is comes from the sink, not from the mere
-        // existence of one. Reporting "streaming" the moment a cast is
-        // requested says the screen is on the wall before any receiver has
-        // fetched a byte of it.
+        // A running session outranks the receiver count, and only its sink
+        // knows whether the receiver has started to show it.
         if self
             .media_session
             .as_ref()
@@ -730,15 +715,10 @@ impl Engine {
             self.refresh_status();
             return;
         }
-        // Cancelling is enough. The cast task owns the orderly teardown (STOP
-        // for the session, CLOSE for both virtual connections, then the
-        // socket) and it reports back with `CastFinished`, which is
-        // what clears the session here.
-        //
-        // Calling `stop_stream` here as well would race the task: whichever
-        // closed the writer first could leave the other's STOP unsent, and a
-        // receiver that never got a STOP keeps the session and refuses the
-        // next connection.
+        // The cast task tears the session down and reports `CastFinished`. A
+        // second `stop_stream` from here could close the channel before the
+        // task's STOP goes out, and the receiver would keep the session and
+        // refuse the next one.
         tracing::info!(id = ?self.active_cast, "stopping: cancelling the capture");
         self.status = Status::of(StatusKind::Stopping);
     }

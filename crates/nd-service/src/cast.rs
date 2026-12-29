@@ -52,13 +52,9 @@ pub async fn run(
         return Outcome::ok();
     }
 
-    // The card is normally already there, put up when the switch was turned
-    // on. This covers the switch having been set in a previous run of the
-    // service, or the sound server having been restarted since.
-    //
-    // Failing here ends the cast rather than falling back. Asking to send
-    // only what was routed to the card and being given the whole computer's
-    // sound instead would send notifications or a private call off the machine.
+    // The card may be gone since the switch was turned on: the sound server
+    // restarted, or the switch dates from an earlier run. Without it the cast
+    // ends, because the whole computer's sound could carry a private call.
     let settings = nd_core::settings::current();
     if settings.system_audio
         && settings.virtual_audio
@@ -136,10 +132,8 @@ async fn stream_until_cancelled(
         result = &mut playing => return result.map_err(|e| e.to_string()),
         _ = cancel.changed() => {}
     }
-    // Not discarded: this is the receiver confirming it let the session go.
-    // When it fails the device is still holding the old session and the next
-    // connection will be refused, which is worth saying at the time rather
-    // than leaving somebody to discover it two attempts later.
+    // Reported: the receiver still holds the old session, so it refuses the
+    // next one.
     if let Err(err) = sink.stop_stream().await {
         tracing::warn!(%err, "the receiver did not confirm the session ended");
     }

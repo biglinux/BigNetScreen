@@ -186,10 +186,8 @@ fn mdns_services(protocol: Protocol) -> Vec<ServiceKind> {
 async fn run_discovery(events: mpsc::Sender<Event>, generation: u64, protocol: Protocol) {
     let mut providers: Vec<Arc<dyn Provider>> = Vec::new();
 
-    // A preference for one protocol is honoured by not starting the other.
-    // Filtering the list afterwards would leave the radio scanning for Wi-Fi
-    // Direct peers during a Cast session, which is the contention the
-    // preference exists to avoid.
+    // Hiding the others from the list would leave the radio scanning for Wi-Fi
+    // Direct peers during a Cast session.
     match MdnsProvider::new(mdns_services(protocol)) {
         Ok(provider) => providers.push(Arc::new(provider)),
         Err(err) => {

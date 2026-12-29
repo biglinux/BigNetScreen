@@ -1,23 +1,12 @@
-//! What crosses D-Bus.
+//! The types that cross D-Bus.
 //!
-//! These mirror the types in `nd_core::sink` rather than deriving from them.
-//! Two reasons, and both would bite later:
+//! They mirror those of `nd_core::sink`, which stays free of `zbus`. D-Bus has
+//! no enums, so kinds and states cross as strings that a client can read
+//! without a table.
 //!
-//! - D-Bus has no enums. `SinkKind` and `SinkState` have to become something,
-//!   and a string an applet can read in QML or JavaScript is worth more than a
-//!   number it has to keep a table for.
-//! - Deriving on the originals would push `zbus` into `nd-core`, which
-//!   every crate depends on and none of the others speak D-Bus.
-//!
-//! ## No translated text crosses this boundary
-//!
-//! The service has no locale of its own worth trusting: it may be started by
-//! D-Bus activation with a bare environment, and its clients (the window, the
-//! command line, a panel applet) can each be running under a different one.
-//! So the service reports *what is happening* and every client writes the
-//! sentence itself. That is why [`Status`] is a shape and not a string, and why
-//! the one free-text field left, [`Issue::reason`], carries text that was
-//! already produced outside any interface.
+//! No translated text crosses: the service reports what is happening
+//! ([`Status`]) and each client writes the sentence in its own language.
+//! [`Issue::reason`] is the exception, with text a device or a library wrote.
 
 use serde::{Deserialize, Serialize};
 use zbus::{OwnedVariant, Type, Variant};
@@ -120,21 +109,15 @@ impl Session {
     }
 }
 
-/// A protocol that could not start, and why.
-///
-/// `reason` is the one string the service passes through: it is produced by the
-/// provider that failed, not by an interface, and no client can reconstruct it.
+/// A protocol that could not start, with the reason its provider gave.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type, Variant, OwnedVariant)]
 pub struct Issue {
     pub provider: String,
     pub reason: String,
 }
 
-/// What the service is doing, for a client to put into words.
-///
-/// The `kind` is the discriminant; the other fields carry whatever that kind
-/// needs. A struct rather than a D-Bus variant because every client language
-/// can read a struct, and only some can take a variant apart.
+/// What the service is doing, for a client to put into words: `kind` says
+/// which, and the other fields carry what that kind needs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type, Variant, OwnedVariant)]
 pub struct Status {
     /// A [`StatusKind`] name.
@@ -551,9 +534,7 @@ mod tests {
 
     #[test]
     fn every_kind_and_state_is_named() {
-        // A name added to the enum and forgotten here would reach an applet as
-        // a string it has no branch for, so the mapping is exhaustive by
-        // construction (no `_` arm) and this checks the names stay distinct.
+        // A name missing here would reach a client as an unknown kind.
         let kinds = [
             SinkKind::Ndi,
             SinkKind::WebRtc,

@@ -1,13 +1,11 @@
-//! The D-Bus face of the service, and the proxy its clients use.
+//! The service's D-Bus interface, and the proxy its clients use.
 //!
-//! D-Bus and not a socket of our own: it is what a panel applet already
-//! speaks, from QML or JavaScript, with no library from us; it gives us
-//! start-on-demand for free, so nothing runs while nothing is sharing; and
-//! `zbus` is already in this tree for the portal and NetworkManager.
+//! Any language on the desktop can call it without a library of ours, and the
+//! bus starts the service when a call arrives. `docs/dbus-api.md` documents the
+//! interface for those clients.
 //!
-//! Preferences live in the file `nd_core::settings` owns. A client
-//! that changes them writes the file and calls [`ServiceProxy::reload_settings`],
-//! which is one method instead of a second copy of every field.
+//! Preferences stay in the file [`nd_core::settings`] owns: a client writes it
+//! and calls [`ServiceProxy::reload_settings`].
 
 use std::collections::HashMap;
 
@@ -712,9 +710,6 @@ pub trait Service {
 
 /// Serves the interface on the session bus until the process ends.
 ///
-/// Claiming the name is what makes D-Bus activation work: a client calls the
-/// name, the bus starts this, and the call lands on the object below.
-///
 /// # Errors
 ///
 /// The session bus is unreachable or another process keeps the name.
@@ -849,9 +844,7 @@ async fn forward_disconnects(
     Ok(())
 }
 
-/// A property is only useful to an applet if it says when it changed.
-/// Everything published comes from one snapshot, so one task watching it
-/// emits every notification there is.
+/// A client redraws only on a property's change signal.
 async fn emit_property_changes(connection: &zbus::Connection) -> zbus::Result<()> {
     let emitter = connection
         .object_server()
@@ -897,13 +890,11 @@ async fn emit_property_changes(connection: &zbus::Connection) -> zbus::Result<()
     Ok(())
 }
 
-/// Returns once the service has had nothing to do for `grace`, or at once
-/// when idle after a client asked for a restart.
+/// Returns once the service has had nothing to do for `grace`, or at once when
+/// idle after a client asked for a restart.
 ///
-/// This is what keeps "start on demand" from meaning "start once and stay
-/// forever". Sessions and explicit client keepalives extend its lifetime.
-/// Discovery updates do not: receivers can keep appearing while no client
-/// needs the service, and resetting the deadline for each update prevents exit.
+/// Sessions and a client's keepalive extend its stay. Receivers appearing do
+/// not: on a busy network they would keep it running for nobody.
 pub async fn idle_after(
     mut snapshots: tokio::sync::watch::Receiver<engine::Snapshot>,
     grace: std::time::Duration,

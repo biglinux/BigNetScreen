@@ -1,11 +1,8 @@
-//! The command line client.
+//! The command-line client.
 //!
-//! Every word of it goes through the same D-Bus interface a panel applet would
-//! use, so the interface is exercised without the window.
-//!
-//! Calling any command starts the service if it is not running (D-Bus
-//! activation), so `bignetscreenctl cast …` from a keyboard shortcut works on a
-//! machine where nothing of ours is running yet.
+//! It uses the D-Bus interface every other client has. A call starts the
+//! service when it is not running, so a keyboard shortcut can run
+//! `bignetscreenctl cast …` at any time.
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -362,9 +359,6 @@ async fn read_status(service: &ServiceProxy<'_>) -> Result<String, Failure> {
 }
 
 /// The status in one line.
-///
-/// The service reports a shape, never a sentence: it has no locale worth
-/// trusting and its clients may each have a different one.
 fn describe(status: &Status, session: &Session) -> String {
     let line = match status.kind() {
         Some(StatusKind::Searching) => "searching for receivers".to_string(),

@@ -114,10 +114,9 @@ impl Engine {
 
     /// Starts sending files to the receiver a client chose.
     ///
-    /// The two protocols do genuinely different things here: a Chromecast is
-    /// given a URL and plays the file itself, so this computer only serves
-    /// bytes; a Miracast receiver is a screen and nothing else, so the file
-    /// is decoded here and streamed as the picture.
+    /// A Chromecast or a DLNA television plays the file itself from a URL this
+    /// computer serves. A Miracast receiver only shows a picture, so the file
+    /// is decoded here and streamed.
     pub(super) fn send_media(
         &mut self,
         target: String,
@@ -217,11 +216,9 @@ impl Engine {
         }
     }
 
-    /// Measures the link, at most one probe at a time.
-    ///
-    /// Only while something is streaming, and only when the protocol has said
-    /// where the receiver is: a Miracast receiver is announced by MAC and has
-    /// no address at all until the Wi-Fi Direct group exists.
+    /// Measures the link, at most one probe at a time, while something is
+    /// streaming. A Miracast receiver has no address until its Wi-Fi Direct
+    /// group forms.
     pub(super) fn measure_link(&mut self) {
         if self.probing {
             return;
@@ -238,9 +235,7 @@ impl Engine {
         let generation = self.operation_generation;
         let events = self.events.clone();
         tokio::spawn(async move {
-            // Spaced out rather than run on every poll: the poll keeps the list
-            // fresh, and opening a connection to the receiver two and a half
-            // times a second would be rude to its firmware.
+            // Spaced out: each measurement opens a connection to the receiver.
             tokio::time::sleep(LINK_PROBE_INTERVAL).await;
             let _ = events
                 .send(Event::LinkMeasured(
