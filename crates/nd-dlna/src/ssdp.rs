@@ -306,24 +306,25 @@ async fn sweep(
     if events.send(ready).await.is_err() {
         return false;
     }
-    let mut gone = Vec::new();
-    for (usn, (sink, misses)) in known.iter_mut() {
-        if found.iter().any(|a| &a.usn == usn) {
-            *misses = 0;
-            continue;
-        }
-        *misses += 1;
-        if *misses >= MISSES_BEFORE_REMOVAL {
-            gone.push((usn.clone(), sink.info().id));
-        }
-    }
-    for (usn, id) in gone {
-        known.remove(&usn);
+    for id in take_silent(known, &found) {
         if events.send(DiscoveryEvent::Removed(id)).await.is_err() {
             return false;
         }
     }
     true
+}
+
+/// Counts a sweep that `found` these against the renderers listed, and takes
+/// out those silent for too long, whose receiver ids it returns.
+fn take_silent(known: &mut Known, found: &[Announcement]) -> Vec<String> {
+    known
+        .extract_if(|usn, (_, misses)| {
+            let answered = found.iter().any(|announcement| &announcement.usn == usn);
+            *misses = if answered { 0 } else { *misses + 1 };
+            *misses >= MISSES_BEFORE_REMOVAL
+        })
+        .map(|(_, (sink, _))| sink.info().id)
+        .collect()
 }
 
 /// Describes each renderer as its reply arrives, skipping those already
@@ -374,6 +375,7 @@ async fn describe_announced(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fake_renderer::{answer, next_request};
 
     /// The real reply from a Panasonic 75GX880.
     const REPLY: &str = "HTTP/1.1 200 OK\r\n\
@@ -444,7 +446,7 @@ mod tests {
             )
             .await
         });
-        let first = tokio::time::timeout(Duration::from_secs(1), events.recv())
+        let first = tokio::time::timeout(LISTEN / 2, events.recv())
             .await
             .unwrap()
             .unwrap();
@@ -480,51 +482,86 @@ mod tests {
         assert!(found.is_empty(), "{found:?}");
     }
 
-    #[tokio::test]
-    async fn new_renderers_stop_at_cap() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    /// The address of a renderer that describes itself at any path.
+    async fn describing_renderer() -> SocketAddr {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let location = format!("http://{}/dmr.xml", listener.local_addr().unwrap());
-        let device = tokio::spawn(async move {
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
             let description = "<root><device><serviceList><service>\
                 <serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>\
                 <controlURL>/control</controlURL></service></serviceList></device></root>";
             loop {
-                let (mut socket, _) = listener.accept().await.unwrap();
-                let mut request = Vec::new();
-                let mut chunk = [0; 1024];
-                while !request.ends_with(b"\r\n\r\n") {
-                    let read = socket.read(&mut chunk).await.unwrap();
-                    assert!(read > 0, "request ended early");
-                    request.extend_from_slice(&chunk[..read]);
-                }
-                let reply = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{description}",
-                    description.len()
-                );
-                socket.write_all(reply.as_bytes()).await.unwrap();
+                let (mut socket, ..) = next_request(&listener).await;
+                answer(&mut socket, "200 OK", description).await;
             }
         });
-        let announce = |usn: &str| Announcement {
+        address
+    }
+
+    fn announcement(usn: &str, renderer: SocketAddr, path: &str) -> Announcement {
+        Announcement {
             usn: usn.into(),
-            location: location.clone(),
-        };
-        let filler = Arc::new(DlnaSink::describe(&announce("uuid:filler")).await.unwrap());
+            location: format!("http://{renderer}/{path}"),
+        }
+    }
+
+    /// What is reported once `announcement` is the only reply of a sweep.
+    async fn report(announcement: Announcement, known: &mut Known) -> Option<DiscoveryEvent> {
+        let (deliver, announcements) = mpsc::channel(1);
+        deliver.send(announcement).await.unwrap();
+        drop(deliver);
+        let (events, mut heard) = mpsc::channel(1);
+        assert!(describe_announced(announcements, known, &events).await);
+        drop(events);
+        heard.recv().await
+    }
+
+    #[tokio::test]
+    async fn new_renderers_stop_at_cap() {
+        let renderer = describing_renderer().await;
+        let filler = announcement("uuid:filler", renderer, "dmr.xml");
+        let filler = Arc::new(DlnaSink::describe(&filler).await.unwrap());
         let mut known: Known = (1..nd_core::provider::MAX_RECEIVERS)
             .map(|index| (format!("uuid:{index}"), (filler.clone(), 0)))
             .collect();
         for (usn, listed) in [("uuid:last", true), ("uuid:over", false)] {
-            let (deliver, announcements) = mpsc::channel(1);
-            deliver.send(announce(usn)).await.unwrap();
-            drop(deliver);
-            let (events, mut heard) = mpsc::channel(1);
-            assert!(describe_announced(announcements, &mut known, &events).await);
-            drop(events);
-            assert_eq!(heard.recv().await.is_some(), listed, "{usn} event");
+            let event = report(announcement(usn, renderer, "dmr.xml"), &mut known).await;
+            assert_eq!(event.is_some(), listed, "{usn} event");
             assert_eq!(known.contains_key(usn), listed, "{usn} kept");
         }
         assert_eq!(known.len(), nd_core::provider::MAX_RECEIVERS);
-        device.abort();
+    }
+
+    #[tokio::test]
+    async fn moved_renderer_is_updated() {
+        let renderer = describing_renderer().await;
+        let mut known = Known::new();
+        let first = report(announcement("uuid:tv", renderer, "dmr.xml"), &mut known).await;
+        assert!(matches!(first, Some(DiscoveryEvent::Added(_))), "{first:?}");
+        let again = report(announcement("uuid:tv", renderer, "dmr.xml"), &mut known).await;
+        assert!(again.is_none(), "{again:?}");
+        let moved = report(announcement("uuid:tv", renderer, "new.xml"), &mut known).await;
+        assert!(
+            matches!(moved, Some(DiscoveryEvent::Updated(_))),
+            "{moved:?}"
+        );
+        assert!(known["uuid:tv"].0.location().ends_with("/new.xml"));
+    }
+
+    #[tokio::test]
+    async fn renderer_leaves_after_two_silent_sweeps() {
+        let renderer = describing_renderer().await;
+        let television = announcement("uuid:tv", renderer, "dmr.xml");
+        let mut known = Known::new();
+        report(television.clone(), &mut known).await;
+        let id = known["uuid:tv"].0.info().id;
+        let silence: &[Announcement] = &[];
+        let answered = std::slice::from_ref(&television);
+        for (sweep, found) in [silence, answered, silence].into_iter().enumerate() {
+            assert!(take_silent(&mut known, found).is_empty(), "sweep {sweep}");
+        }
+        assert_eq!(take_silent(&mut known, silence), [id]);
+        assert!(known.is_empty());
     }
 
     #[test]
@@ -537,10 +574,16 @@ mod tests {
     #[test]
     fn cut_reply_never_aims_elsewhere() {
         let sender = "192.168.1.59:1900".parse().unwrap();
-        for end in 0..REPLY.len() {
-            if let Some(announcement) = parse_reply(&REPLY[..end]) {
-                assert!(describes_itself(&announcement, sender), "{announcement:?}");
-            }
+        let reply = "HTTP/1.1 200 OK\r\nUSN: uuid:x\r\n\
+            LOCATION: http://192.168.1.59:55000/dmr/ddd.xml\r\n\r\n";
+        let accepted: Vec<_> = (0..reply.len())
+            .filter_map(|end| parse_reply(&reply[..end]))
+            .filter(|announcement| describes_itself(announcement, sender))
+            .collect();
+        assert!(!accepted.is_empty());
+        for announcement in accepted {
+            let location = Endpoint::parse(&announcement.location).unwrap();
+            assert_eq!(location.addr.ip(), sender.ip(), "{announcement:?}");
         }
     }
 

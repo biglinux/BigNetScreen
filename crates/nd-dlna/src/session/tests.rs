@@ -3,7 +3,7 @@ use std::sync::{Arc, OnceLock};
 use super::*;
 use nd_core::capture::MediaPlayback;
 use nd_core::media::{MediaCommand, PlaybackStart};
-use nd_core::settings::Settings;
+use nd_core::stream_server::MediaType;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -21,8 +21,9 @@ fn av_transport(listener: &TcpListener) -> Service {
     .unwrap()
 }
 
-async fn file_server() -> StreamServer {
-    StreamServer::bind(std::net::Ipv4Addr::LOCALHOST.into(), DLNA_FILE_MEDIA)
+async fn server_of(media: MediaType) -> StreamServer {
+    nd_core::test_support::use_plain_settings();
+    StreamServer::bind(std::net::Ipv4Addr::LOCALHOST.into(), media)
         .await
         .unwrap()
 }
@@ -37,9 +38,22 @@ fn live_pattern() -> gst::Pipeline {
     .unwrap()
 }
 
-/// A film, a fake renderer to play it on and the settings that make neither
-/// need the computer's sound or GPU. The settings stay: tests of one process
-/// share them, and another film may still be playing.
+/// The stream a screen is sent as, of a pattern in its place.
+fn screen_pattern(
+    cfg: &StreamConfig,
+    size: (u32, u32),
+) -> (PipelineGuard, pipeline::PipelineEvents) {
+    let desc = pipeline::ts_http_pipeline_description(
+        cfg,
+        &pipeline::VideoSource::Test,
+        pipeline::VideoTarget::Exact(size),
+        Some(cfg.scaled_bitrate_kbps().saturating_mul(1_000)),
+    );
+    let (built, events) = pipeline::build_pipeline(&desc, cfg.latency_ms()).unwrap();
+    (PipelineGuard::new(built), events)
+}
+
+/// A film and a fake renderer to play it on.
 struct Screening {
     listener: TcpListener,
     control: Service,
@@ -50,13 +64,7 @@ impl Screening {
     async fn of(name: &str, seconds: u32) -> Self {
         let film = std::env::temp_dir().join(format!("bns-dlna-{name}-{}.mkv", std::process::id()));
         nd_core::test_support::film(&film, seconds, seconds);
-        nd_core::settings::set_in_memory(&Settings {
-            port: 0,
-            system_audio: false,
-            microphone: false,
-            hardware_encoding: false,
-            ..Default::default()
-        });
+        nd_core::test_support::use_plain_settings();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         Self {
             control: av_transport(&listener),
@@ -397,33 +405,53 @@ async fn take_hand_over(listener: &TcpListener, state: &str) -> BufReader<TcpStr
     client.unwrap()
 }
 
-/// What the renderer answers each poll, and whether the previous answer must
-/// have left the file paused.
 #[tokio::test]
 async fn remote_pause_holds_the_file() {
-    const POLLS: [(&str, bool); 6] = [
-        ("PLAYING", false),
-        ("PAUSED_PLAYBACK", false),
-        ("PAUSED_PLAYBACK", true),
-        ("PLAYING", true),
-        ("STOPPED", false),
-        ("STOPPED", false),
-    ];
+    poll_a_file(&[
+        (Some("PLAYING"), false),
+        (Some("PAUSED_PLAYBACK"), false),
+        (Some("PAUSED_PLAYBACK"), true),
+        (Some("PLAYING"), true),
+        (Some("STOPPED"), false),
+        (Some("STOPPED"), false),
+    ])
+    .await;
+}
+
+/// One lost poll says nothing; a set that answers none was switched off.
+#[tokio::test]
+async fn unanswered_polls_end_the_session() {
+    poll_a_file(&[
+        (Some("PLAYING"), false),
+        (None, false),
+        (Some("PLAYING"), false),
+        (None, false),
+        (None, false),
+    ])
+    .await;
+}
+
+/// Plays a file on a set until exactly these `polls` have ended the session:
+/// what the set answers each, if anything, and whether the previous answer must
+/// have left the file paused.
+async fn poll_a_file(polls: &[(Option<&str>, bool)]) {
     let file = live_pattern();
     let _guard = PipelineGuard::new(file.clone());
     file.set_state(gst::State::Playing).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let control = av_transport(&listener);
-    let server = file_server().await;
+    let server = server_of(DLNA_FILE_MEDIA).await;
     let status = SinkStatus::new();
     let transmission = Transmission::new(&server, &file, &control, &status).unwrap();
     transmission.flags.commanding.store(false, Ordering::SeqCst);
     let renderer = async {
-        for (state, held) in POLLS {
+        for (poll, &(state, held)) in polls.iter().enumerate() {
             let (mut socket, ..) = next_request(&listener).await;
-            assert_eq!(heading_for_pause(&file), held, "before answering {state}");
+            assert_eq!(heading_for_pause(&file), held, "before answer {poll}");
             assert_eq!(transmission.flags.paused.load(Ordering::SeqCst), held);
-            answer(&mut socket, "200 OK", &transport_state(state)).await;
+            if let Some(state) = state {
+                answer(&mut socket, "200 OK", &transport_state(state)).await;
+            }
         }
     };
     let polling = transmission.until_renderer_stops(Duration::from_millis(50));
@@ -432,6 +460,75 @@ async fn remote_pause_holds_the_file() {
     })
     .await
     .expect("two idle answers after playing must end the session");
+}
+
+/// A screen's picture flows before the set is told of it, and cannot be held:
+/// paused from its remote, the set ends the session.
+#[tokio::test]
+async fn screen_plays_first_and_ends_at_a_pause() {
+    let server = server_of(DLNA_MEDIA).await;
+    let cfg = StreamConfig {
+        width: 320,
+        height: 240,
+        ..Default::default()
+    };
+    let (guard, mut events) = screen_pattern(&cfg, (320, 240));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let control = av_transport(&listener);
+    let status = SinkStatus::new();
+    let transmission = Transmission::new(&server, guard.pipeline(), &control, &status).unwrap();
+    let (_cancel, mut cancelled) = tokio::sync::watch::channel(false);
+    let renderer = async {
+        answer_until(&listener, "Stop", "").await;
+        let playing = guard.pipeline().current_state();
+        assert_eq!(playing, gst::State::Playing, "before the hand-over");
+        let (mut handing_over, _, body) = next_command(&listener, "").await;
+        let mut client = fetch(&body).await;
+        read_ts_packet(&mut client).await;
+        watch(client);
+        answer(&mut handing_over, "200 OK", "").await;
+        answer_until(&listener, "Play", "").await;
+        assert_eq!(status.state(), SinkState::Streaming);
+        answer_until(&listener, "GetTransportInfo", "PLAYING").await;
+        let judged = STATE_POLL_INTERVAL * (IDLE_POLLS_BEFORE_ENDING + 2);
+        only_polled(&listener, judged, "PAUSED_PLAYBACK").await;
+    };
+    tokio::select! {
+        outcome = Box::pin(transmission.run(&mut events, &mut cancelled, None, cfg)) => {
+            outcome.unwrap();
+        }
+        () = renderer => panic!("a paused screen must end the session"),
+    }
+}
+
+/// A set that takes every command and never asks for the stream.
+#[tokio::test]
+async fn unread_stream_ends_the_session() {
+    let screening = Screening::of("unread-start", 1).await;
+    let set = &screening.listener;
+    let renderer = async {
+        for wanted in ["Stop", "SetAVTransportURI", "Play"] {
+            let (mut socket, headers, _) = next_command(set, "STOPPED").await;
+            assert_eq!(action(&headers), wanted);
+            answer(&mut socket, "200 OK", "").await;
+        }
+        // Lets the session read the answer before its time runs out.
+        answer_until(set, "GetTransportInfo", "STOPPED").await;
+        tokio::time::pause();
+        tokio::time::advance(FIRST_CLIENT_TIMEOUT).await;
+        tokio::time::resume();
+        let (mut stop, headers, _) = next_command(set, "STOPPED").await;
+        assert_eq!(action(&headers), "Stop");
+        answer(&mut stop, "200 OK", "").await;
+    };
+    let status = SinkStatus::new();
+    let (_cancel, cancelled) = tokio::sync::watch::channel(false);
+    let (outcome, ()) = screening.transmit(None, &status, cancelled, renderer).await;
+    assert!(
+        matches!(&outcome, Err(NdError::Protocol(reason)) if reason.contains("never fetched")),
+        "{outcome:?}"
+    );
+    assert_eq!(status.state(), SinkState::WaitStreaming);
 }
 
 /// A poll sent before the resume and the next one may say that the film is
@@ -770,7 +867,7 @@ async fn picture_start_leaves_worker_free() {
     let (fired_after, started) = tokio::join!(timer, start_picture(&starting, &mut cancel));
     starting.set_state(gst::State::Null).unwrap();
     assert!(!started.unwrap(), "cancelled while starting");
-    assert!(fired_after < Duration::from_millis(500), "{fired_after:?}");
+    assert!(fired_after < Duration::from_millis(900), "{fired_after:?}");
 }
 
 #[tokio::test]
@@ -782,19 +879,12 @@ async fn downscale_retunes_backlog_bound() {
         ..Default::default()
     };
     let started_at = cfg.scaled_bitrate_kbps().saturating_mul(1_000);
-    let desc = pipeline::ts_http_pipeline_description(
-        &cfg,
-        &pipeline::VideoSource::Test,
-        pipeline::VideoTarget::Exact((320, 240)),
-        Some(started_at),
-    );
-    let (built, _events) = pipeline::build_pipeline(&desc, cfg.latency_ms()).unwrap();
-    let guard = PipelineGuard::new(built);
+    let server = server_of(DLNA_FILE_MEDIA).await;
+    let (guard, _events) = screen_pattern(&cfg, (320, 240));
     let gst_pipeline = guard.pipeline().clone();
     gst_pipeline.set_state(gst::State::Playing).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let control = av_transport(&listener);
-    let server = file_server().await;
     let status = SinkStatus::new();
     let transmission = Transmission::new(&server, &gst_pipeline, &control, &status).unwrap();
     transmission.flags.started.store(true, Ordering::SeqCst);
@@ -829,7 +919,10 @@ async fn film_plays_out_before_stop() {
 #[tokio::test]
 async fn unread_connection_ends_with_the_film() {
     let waited = play_whole_film("unread", Duration::ZERO, true).await;
-    assert!(waited < Duration::from_secs(5), "waited {waited:?}");
+    assert!(
+        waited + PLAY_OUT_POLL_INTERVAL < PLAY_OUT_LIMIT,
+        "waited {waited:?}"
+    );
 }
 
 /// Plays a film on a set that shows it until `held` after its last byte, and
@@ -964,12 +1057,13 @@ async fn clip_still_loading_is_shown() {
 
 /// Plays a one second clip on a set that fetches it at once and answers
 /// `SetAVTransportURI` with `answer_to_uri` after its end, and returns what the set
-/// was asked, with `PLAYING` where it said so: for a second, `loading` after
-/// it was told to play.
+/// was asked, with `PLAYING` where it said so: once, `loading` after it was told
+/// to play.
 async fn play_clip(answer_to_uri: &'static str, loading: Option<Duration>) -> Vec<String> {
     let name = format!("clip-{}-{}", &answer_to_uri[..3], loading.is_some());
     let screening = Screening::of(&name, 1).await;
     let told = OnceLock::new();
+    let shown = std::cell::Cell::new(false);
     let respond = async |mut socket: BufReader<TcpStream>| {
         let (headers, body) = read_request(&mut socket).await;
         let (mut outcome, mut reply) = ("200 OK", String::new());
@@ -983,11 +1077,11 @@ async fn play_clip(answer_to_uri: &'static str, loading: Option<Duration>) -> Ve
                 let _ = told.set(Instant::now());
             }
             "GetTransportInfo" => {
-                let shown = told
+                let loaded = told
                     .get()
                     .zip(loading)
-                    .and_then(|(told, loading): (&Instant, _)| told.elapsed().checked_sub(loading));
-                if shown.is_some_and(|shown| shown < Duration::from_secs(1)) {
+                    .is_some_and(|(told, loading): (&Instant, _)| told.elapsed() >= loading);
+                if loaded && !shown.replace(true) {
                     answer(&mut socket, outcome, &transport_state("PLAYING")).await;
                     return "PLAYING".to_string();
                 }

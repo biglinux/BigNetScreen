@@ -453,6 +453,7 @@ fn is_standard_service(service_type: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fake_renderer::{answer, next_request};
 
     #[tokio::test]
     async fn reply_framed_by_content_length() {
@@ -753,40 +754,21 @@ mod tests {
         let service_type = "urn:schemas-upnp-org:service:AVTransport:3";
         let service = Service::from_parts(&url, service_type, "AVTransport").unwrap();
         let device = async {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut request = Vec::new();
-            let mut chunk = [0; 4096];
-            while !String::from_utf8_lossy(&request).contains("</s:Envelope>") {
-                let read = tokio::io::AsyncReadExt::read(&mut socket, &mut chunk)
-                    .await
-                    .unwrap();
-                assert!(read > 0, "request ended early");
-                request.extend_from_slice(&chunk[..read]);
-            }
-            let body = "<ok/>";
-            tokio::io::AsyncWriteExt::write_all(
-                &mut socket,
-                format!(
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
-                    body.len()
-                )
-                .as_bytes(),
-            )
-            .await
-            .unwrap();
-            String::from_utf8(request).unwrap()
+            let (mut socket, headers, body) = next_request(&listener).await;
+            answer(&mut socket, "200 OK", "<ok/>").await;
+            (headers, body)
         };
-        let (request, response) =
+        let ((headers, body), response) =
             tokio::join!(device, soap(&service, "Play", "<InstanceID>0</InstanceID>"));
         assert_eq!(response.unwrap(), "<ok/>");
         // UDA 2.0 §3.1.1: the header and the namespace name the same version.
         assert!(
-            request.contains(&format!("SOAPAction: \"{service_type}#Play\"\r\n")),
-            "{request}"
+            headers.contains(&format!("SOAPAction: \"{service_type}#Play\"\r\n")),
+            "{headers}"
         );
         assert!(
-            request.contains(&format!("<u:Play xmlns:u=\"{service_type}\">")),
-            "{request}"
+            body.contains(&format!("<u:Play xmlns:u=\"{service_type}\">")),
+            "{body}"
         );
     }
 
