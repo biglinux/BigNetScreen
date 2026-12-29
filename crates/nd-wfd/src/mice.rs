@@ -327,6 +327,7 @@ mod tests {
             },
             (1920, 1080),
         );
+        nd_core::test_support::use_plain_settings();
         let status = SinkStatus::new();
         let (cancel, cancelled) = watch::channel(false);
         let both = async {
@@ -365,6 +366,28 @@ mod tests {
             .await
             .unwrap();
         }
+    }
+
+    /// Whoever connects gets the screen, so it must be the receiver called.
+    #[tokio::test]
+    async fn another_host_is_not_the_receiver() {
+        project_to(async |mut control, rtsp, cancel| {
+            let stranger = tokio::net::TcpSocket::new_v4().unwrap();
+            stranger.bind(([127, 0, 0, 2], 0).into()).unwrap();
+            let mut stranger = stranger.connect(rtsp).await.unwrap();
+            let mut sent = Vec::new();
+            let closed = stranger.read_to_end(&mut sent).await;
+            assert!(closed.is_err() || sent.is_empty(), "spoke to a stranger");
+
+            let mut session = TcpStream::connect(rtsp).await.unwrap();
+            let mut request = [0; 7];
+            session.read_exact(&mut request).await.unwrap();
+            assert_eq!(&request, b"OPTIONS");
+            cancel.send_replace(true);
+            assert_eq!(hear(&mut control).await, STOP_PROJECTION);
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]

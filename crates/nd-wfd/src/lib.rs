@@ -443,7 +443,19 @@ pub mod cast {
                 tracing::warn!(%err, "could not tell whether the Wi-Fi radio is shared");
                 true
             });
-        serve(link, &interface, shared_radio, source, status, cancel).await
+        // Bound to the link's address, but under Linux's weak host model a
+        // host on the LAN can reach it too, so `serve` checks each peer.
+        let listener = listen(IpAddr::V4(link.ip)).await?;
+        serve(
+            &listener,
+            link,
+            &interface,
+            shared_radio,
+            source,
+            status,
+            cancel,
+        )
+        .await
     }
 
     /// Whether a connection from `peer` came over the Wi-Fi Direct link: its
@@ -511,6 +523,7 @@ pub mod cast {
     }
 
     async fn serve(
+        listener: &TcpListener,
         link: LinkAddress,
         interface: &str,
         shared_radio: bool,
@@ -523,16 +536,13 @@ pub mod cast {
         }
         status.set(SinkState::WaitSocket);
         let our_ip = IpAddr::V4(link.ip);
-        // Bound to the link's address, but under Linux's weak host model a
-        // host on the LAN can reach it too, so each peer is checked below.
-        let listener = listen(our_ip).await?;
         tracing::info!(%our_ip, "RTSP/WFD server listening; waiting for the sink");
 
         let over_the_link = |ip| is_link_peer(ip, link, &nd_net::p2p::peers_on_link(interface));
         let accepted = tokio::select! {
             accepted = tokio::time::timeout(
                 ACCEPT_TIMEOUT,
-                accept(&listener, over_the_link),
+                accept(listener, over_the_link),
             ) => accepted,
             _ = cancel.changed() => return Ok(()),
         };
@@ -584,15 +594,13 @@ pub mod cast {
         use std::net::Ipv4Addr;
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-        #[tokio::test]
-        async fn stranger_never_takes_the_sinks_place() {
-            let link = LinkAddress {
-                ip: Ipv4Addr::LOCALHOST,
-                prefix: 32,
-            };
-            let status = SinkStatus::new();
-            let (_stop, cancel) = tokio::sync::watch::channel(false);
-            let source = CaptureSource::media_file(
+        const LOOPBACK: LinkAddress = LinkAddress {
+            ip: Ipv4Addr::LOCALHOST,
+            prefix: 32,
+        };
+
+        fn film() -> CaptureSource {
+            CaptureSource::media_file(
                 nd_core::capture::MediaPlayback {
                     control: None,
                     start: None,
@@ -602,20 +610,55 @@ pub mod cast {
                     tracks: Default::default(),
                 },
                 (1920, 1080),
+            )
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn absent_sink_gives_the_capture_back() {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let status = SinkStatus::new();
+            let (_stop, cancel) = tokio::sync::watch::channel(false);
+            let begun = tokio::time::Instant::now();
+            let served = serve(
+                &listener,
+                LOOPBACK,
+                "nd-no-link",
+                false,
+                film(),
+                &status,
+                cancel,
+            )
+            .await;
+            assert_eq!(begun.elapsed().as_secs(), ACCEPT_TIMEOUT.as_secs());
+            assert!(
+                matches!(&served, Err(NdError::SinkNeverConnected { capture, .. }) if capture.media.is_some()),
+                "{served:?}"
             );
-            let served = serve(link, "nd-no-link", false, source, &status, cancel);
+        }
+
+        #[tokio::test]
+        async fn stranger_never_takes_the_sinks_place() {
+            nd_core::test_support::use_plain_settings();
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let status = SinkStatus::new();
+            let (_stop, cancel) = tokio::sync::watch::channel(false);
+            let served = serve(
+                &listener,
+                LOOPBACK,
+                "nd-no-link",
+                false,
+                film(),
+                &status,
+                cancel,
+            );
             let connect = async |from: [u8; 4]| {
                 let socket = tokio::net::TcpSocket::new_v4()?;
                 socket.bind((from, 0).into())?;
-                socket.connect(([127, 0, 0, 1], RTSP_PORT).into()).await
+                socket.connect(address).await
             };
             let sinks = async {
-                let mut stranger = loop {
-                    match connect([127, 0, 0, 2]).await {
-                        Ok(stream) => break stream,
-                        Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
-                    }
-                };
+                let mut stranger = connect([127, 0, 0, 2]).await.unwrap();
                 let mut sent = Vec::new();
                 let closed = stranger.read_to_end(&mut sent).await;
                 assert!(closed.is_err() || sent.is_empty(), "spoke to a stranger");
@@ -632,8 +675,6 @@ pub mod cast {
                 sink.read_to_end(&mut sent).await.unwrap();
                 Ok(())
             };
-            // Another program holding the port ends the test instead of leaving
-            // the sinks knocking.
             tokio::try_join!(served, sinks).unwrap();
         }
 

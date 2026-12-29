@@ -410,6 +410,32 @@ pub(super) mod tests {
         assert!(session.on_request(&play).is_err(), "PLAY before M4");
     }
 
+    /// A sink may ask for the stream on another port than it named in M3.
+    #[test]
+    fn setup_has_the_last_word_on_the_port() {
+        let mut session = Negotiation {
+            format: Some(FORMAT),
+            sink_rtp_port: 19000,
+            ..Default::default()
+        };
+        let mut setup = message("SETUP rtsp://192.0.2.1/wfd1.0/streamid=0 RTSP/1.0", 5);
+        setup.headers.insert(
+            "transport".into(),
+            "RTP/AVP/UDP;unicast;client_port=19002-19003".into(),
+        );
+        assert_eq!(session.on_request(&setup).unwrap(), Next::Continue);
+        let answer = &session.outbox[0];
+        assert!(
+            answer.contains(";client_port=19002-19003;server_port=16384-16385;"),
+            "{answer}"
+        );
+        let play = message("PLAY rtsp://localhost/wfd1.0 RTSP/1.0", 6);
+        assert_eq!(
+            session.on_request(&play).unwrap(),
+            Next::Stream(FORMAT, 19002)
+        );
+    }
+
     #[test]
     fn capabilities_are_asked_once() {
         let mut session = Negotiation::default();

@@ -323,7 +323,8 @@ pub(crate) fn m4_video_formats(mode: &WfdMode, profile: u8, level: u8) -> String
         ResolutionTable::Vesa => (0, bit, 0),
         ResolutionTable::Handheld => (0, 0, bit),
     };
-    // `native` = the mode's index (5 bits) + the table (3 bits).
+    // The mode's index (5 bits) and its table (3 bits). The specification asks a
+    // source for `00`; the receivers this was tried with take the chosen mode.
     let native = (mode.index << 3) | (mode.table as u8);
     // We only advertise Constrained Baseline, which is what the pipeline produces.
     let profile = if profile & 0x01 != 0 { 0x01 } else { profile };
@@ -380,14 +381,11 @@ mod tests {
 
     #[test]
     fn advertised_modes_fit_the_ceiling() {
-        // A mode larger than MAX_SOURCE_SIZE would be scaled on every frame.
-        for modes in [CEA_MODES, VESA_MODES, HH_MODES] {
-            for (width, height, _, _) in modes {
-                assert!(
-                    *width <= MAX_SOURCE_SIZE.0 && *height <= MAX_SOURCE_SIZE.1,
-                    "{width}x{height} is outside {MAX_SOURCE_SIZE:?}"
-                );
-            }
+        // A larger screen would be scaled on every frame, a smaller ceiling
+        // would leave the 16:10 modes unused.
+        assert_eq!(MAX_SOURCE_SIZE, (1920, 1200));
+        for (width, height, ..) in [CEA_MODES, VESA_MODES, HH_MODES].concat() {
+            assert!(width <= 1920 && height <= 1200, "{width}x{height}");
         }
     }
 
@@ -459,7 +457,7 @@ mod tests {
         let mode = caps
             .best_mode_for((1920, 1080), (1280, 720))
             .expect("some mode");
-        assert!(mode.width <= 1280 && mode.height <= 720, "{mode:?}");
+        assert_eq!((mode.width, mode.height, mode.fps), (1280, 720, 60));
     }
 
     #[test]
@@ -513,9 +511,11 @@ mod tests {
     }
 
     #[test]
-    fn source_size_zero_falls_back_gracefully() {
-        let caps = parse_caps(M3_BODY);
-        assert!(caps.best_mode_for((0, 0), (1920, 1080)).is_some());
+    fn unknown_source_size_takes_the_largest_mode() {
+        let mut caps = parse_caps(M3_BODY);
+        caps.native = None;
+        let mode = caps.best_mode_for((0, 0), (1920, 1080)).expect("some mode");
+        assert_eq!((mode.width, mode.height, mode.fps), (1920, 1080, 60));
     }
 
     #[test]
@@ -560,39 +560,30 @@ mod tests {
 
     #[test]
     fn m4_encodes_exactly_one_mode() {
-        let mode = WfdMode {
-            width: 1280,
-            height: 720,
+        let mode = |width, height, table, index| WfdMode {
+            width,
+            height,
             fps: 60,
             interlaced: false,
-            table: ResolutionTable::Cea,
-            index: 6,
+            table,
+            index,
         };
-        let value = m4_video_formats(&mode, 0x01, 0x02);
-        let fields: Vec<&str> = value.split_whitespace().collect();
-        let cea = u32::from_str_radix(fields[4], 16).unwrap();
-        assert_eq!(cea, 1 << 6, "only the chosen mode's bit");
-        assert_eq!(u32::from_str_radix(fields[5], 16).unwrap(), 0, "VESA empty");
-        assert_eq!(u32::from_str_radix(fields[6], 16).unwrap(), 0, "HH empty");
-        // `native` = index<<3 | table.
-        assert_eq!(u8::from_str_radix(fields[0], 16).unwrap(), 6 << 3);
-    }
-
-    #[test]
-    fn m4_marks_vesa_table() {
-        let mode = WfdMode {
-            width: 1280,
-            height: 800,
-            fps: 60,
-            interlaced: false,
-            table: ResolutionTable::Vesa,
-            index: 9,
-        };
-        let value = m4_video_formats(&mode, 0x01, 0x02);
-        let fields: Vec<&str> = value.split_whitespace().collect();
-        assert_eq!(u32::from_str_radix(fields[4], 16).unwrap(), 0);
-        assert_eq!(u32::from_str_radix(fields[5], 16).unwrap(), 1 << 9);
-        assert_eq!(u8::from_str_radix(fields[0], 16).unwrap(), (9 << 3) | 1);
+        for (mode, formats) in [
+            (
+                mode(1280, 720, ResolutionTable::Cea, 6),
+                "30 00 01 02 00000040 00000000 00000000 00 0000 0000 00 none none",
+            ),
+            (
+                mode(1280, 800, ResolutionTable::Vesa, 9),
+                "49 00 01 02 00000000 00000200 00000000 00 0000 0000 00 none none",
+            ),
+            (
+                mode(960, 540, ResolutionTable::Handheld, 9),
+                "4a 00 01 02 00000000 00000000 00000200 00 0000 0000 00 none none",
+            ),
+        ] {
+            assert_eq!(m4_video_formats(&mode, 0x01, 0x02), formats, "{mode:?}");
+        }
     }
 
     #[test]
