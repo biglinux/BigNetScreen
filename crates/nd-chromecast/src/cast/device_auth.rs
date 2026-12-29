@@ -6,6 +6,16 @@
 //! remembers on first use. Together they recognize a receiver seen before;
 //! they do not prove the first one was genuine (see `SECURITY.md`).
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 use std::sync::Arc;
 
 use prost::Message as _;

@@ -22,7 +22,7 @@ Run targeted tests first, then the [required gates](docs/testing.md). Include th
 
 ## Code
 
-Keep the core GUI-free and put shared policy in the owning crate rather than in UI or backend constants. Propagate useful errors and update tests with behavior. New `unsafe` needs a `SAFETY` comment and a test; a new dependency must solve a demonstrated problem that the standard library does not. Comments explain why a workaround exists, its source and when it can go.
+Keep the core GUI-free and put shared policy in the owning crate rather than in UI or backend constants. Propagate useful errors and update tests with behavior. A module that parses bytes from the network or from a media file denies indexing, unchecked arithmetic, truncating casts and string slices in its header, as `crates/nd-chromecast/src/rtcp.rs` does. New `unsafe` needs a `SAFETY` comment and a test; a new dependency must solve a demonstrated problem that the standard library does not. Comments explain why a workaround exists, its source and when it can go.
 
 `vendor/gst-plugin-ndi` and `vendor/relm4` are tracked source with local patches; keep their licenses and patch notes with them.
 

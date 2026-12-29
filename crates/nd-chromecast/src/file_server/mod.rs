@@ -8,6 +8,16 @@
 //! receiver's address is answered, and the URL names an index into the
 //! session's list, never a path.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 mod media_file;
 mod request;
 
@@ -307,26 +317,28 @@ async fn serve_file(
         );
         return write_bounded(stream, header.as_bytes()).await;
     };
-    write_bounded(stream, response_head(file, range, total).as_bytes()).await?;
+    let length = range.map_or(total, |(start, end)| {
+        end.saturating_sub(start).saturating_add(1)
+    });
+    write_bounded(stream, response_head(file, range, length, total).as_bytes()).await?;
     // A HEAD asks what the file is, not for the file. Some firmware sends one
     // before deciding whether it can play the item.
     if method == "HEAD" {
         return Ok(());
     }
     let start = range.map_or(0, |(start, _)| start);
-    let length = range.map_or(total, |(start, end)| end - start + 1);
     send_bytes(&mut handle, stream, start, length, stalled).await
 }
 
-/// The status line and headers for the whole file or one range of it.
-fn response_head(file: &MediaFile, range: Option<(u64, u64)>, total: u64) -> String {
-    let (status, length, content_range) = match range {
+/// The status line and headers for the `length` bytes of the whole file, or of
+/// one range of it.
+fn response_head(file: &MediaFile, range: Option<(u64, u64)>, length: u64, total: u64) -> String {
+    let (status, content_range) = match range {
         Some((start, end)) => (
             "206 Partial Content",
-            end - start + 1,
             format!("Content-Range: bytes {start}-{end}/{total}\r\n"),
         ),
-        None => ("200 OK", total, String::new()),
+        None => ("200 OK", String::new()),
     };
     format!(
         "HTTP/1.1 {status}\r\n\
@@ -354,12 +366,12 @@ async fn send_bytes(
         .seek(std::io::SeekFrom::Start(start))
         .await
         .map_err(|e| NdError::Network(e.to_string()))?;
-    let mut remaining = length;
-    let mut buffer = vec![0u8; CHUNK];
-    while remaining > 0 {
-        let want = remaining.min(CHUNK as u64) as usize;
-        let read = handle
-            .read(&mut buffer[..want])
+    let mut content = handle.take(length);
+    let mut buffer = Vec::with_capacity(CHUNK);
+    while content.limit() > 0 {
+        buffer.clear();
+        let read = content
+            .read_buf(&mut buffer)
             .await
             .map_err(|e| NdError::Network(e.to_string()))?;
         if read == 0 {
@@ -367,11 +379,10 @@ async fn send_bytes(
                 "file truncated during HTTP transfer".into(),
             ));
         }
-        if let Err(err) = write_media(stream, &buffer[..read], stalled).await {
+        if let Err(err) = write_media(stream, &buffer, stalled).await {
             tracing::debug!(%err, "the receiver stopped the transfer");
             break;
         }
-        remaining -= read as u64;
     }
     Ok(())
 }

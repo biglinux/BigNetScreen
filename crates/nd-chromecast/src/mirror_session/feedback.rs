@@ -7,6 +7,16 @@
 //! requests ask the video thread for a key frame. Accepted Cast feedback and
 //! picture-loss requests are also the receiver's sign of life.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 use std::collections::HashMap;
 use std::net::UdpSocket;
 use std::sync::atomic::Ordering;
@@ -20,7 +30,7 @@ use super::worker::SessionSignals;
 use crate::flow::AckWindow;
 use crate::link::Link;
 use crate::mirror::Negotiated;
-use crate::rtcp::{CastFeedback, Nack, parse_cast_feedbacks, picture_loss_for, report_block_for};
+use crate::rtcp::{CastFeedback, CompoundPacket, Nack};
 
 /// NACK batches a track's inbox holds; the receiver repeats what is dropped.
 const NACK_INBOX: usize = 64;
@@ -91,9 +101,12 @@ impl FeedbackRoutes {
     /// Applies one datagram. Malformed or foreign packets change nothing.
     fn route(&self, packet: &[u8], signals: &SessionSignals) {
         let arrival = Instant::now();
+        let Some(packet) = CompoundPacket::parse(packet) else {
+            return;
+        };
         for (sender_ssrc, track) in &self.tracks {
             if let Some(receiver_ssrc) = self.receiver_ssrcs.get(sender_ssrc)
-                && let Some(block) = report_block_for(packet, *receiver_ssrc, *sender_ssrc)
+                && let Some(block) = packet.report_block_for(*receiver_ssrc, *sender_ssrc)
             {
                 track
                     .link
@@ -104,12 +117,12 @@ impl FeedbackRoutes {
         }
         if let Some(sender_ssrc) = self.video_ssrc
             && let Some(receiver_ssrc) = self.receiver_ssrcs.get(&sender_ssrc)
-            && picture_loss_for(packet, *receiver_ssrc, sender_ssrc)
+            && packet.picture_loss_for(*receiver_ssrc, sender_ssrc)
         {
             signals.key_frame_wanted.store(true, Ordering::Relaxed);
             signals.receiver_alive.fetch_add(1, Ordering::Relaxed);
         }
-        for feedback in parse_cast_feedbacks(packet) {
+        for feedback in packet.into_feedbacks() {
             self.apply(feedback, arrival, signals);
         }
     }
@@ -167,8 +180,10 @@ pub(super) fn spawn_reader(
         .spawn(move || {
             let mut buf = [0u8; 65_536];
             while !signals.stop.load(Ordering::Acquire) {
-                if let Ok(size) = socket.recv(&mut buf) {
-                    routes.route(&buf[..size], &signals);
+                if let Ok(size) = socket.recv(&mut buf)
+                    && let Some(datagram) = buf.get(..size)
+                {
+                    routes.route(datagram, &signals);
                 }
             }
         })

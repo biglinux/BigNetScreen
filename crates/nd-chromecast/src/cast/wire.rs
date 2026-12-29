@@ -4,6 +4,16 @@
 //! The channel in [`super`] reads and writes only through these functions, so
 //! the size cap applies to every message in both directions.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 use prost::Message as _;
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -86,10 +96,7 @@ impl CastMessage {
             .ok()
             .filter(|_| body.len() <= MAX_MESSAGE_BYTES)
             .ok_or_else(|| NdError::Protocol("Cast message too large".into()))?;
-        let mut frame = Vec::with_capacity(4 + body.len());
-        frame.extend_from_slice(&length.to_be_bytes());
-        frame.extend_from_slice(&body);
-        Ok(frame)
+        Ok([length.to_be_bytes().as_slice(), &body].concat())
     }
 }
 
