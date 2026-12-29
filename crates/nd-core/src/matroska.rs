@@ -6,14 +6,11 @@
 //! a track of a thousand lines is a thousand small reads of a file of
 //! gigabytes. A file whose Cues do not list what is asked gives `None`.
 
-#![cfg_attr(
-    not(test),
-    deny(
-        clippy::arithmetic_side_effects,
-        clippy::cast_possible_truncation,
-        clippy::indexing_slicing,
-        clippy::string_slice
-    )
+#![deny(
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation,
+    clippy::indexing_slicing,
+    clippy::string_slice
 )]
 
 use std::collections::BTreeMap;
