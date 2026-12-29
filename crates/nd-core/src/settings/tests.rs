@@ -1,5 +1,22 @@
 use super::*;
 
+/// Serializes the tests that change the settings in force, which are one per
+/// process. They are loaded before the lock is handed out, so a test that reads
+/// them without it never loads the file in the middle of another.
+pub(crate) fn exclusive() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    let guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    current();
+    guard
+}
+
+pub(crate) fn choose_latency(latency: crate::latency::Profile) {
+    set_in_memory(&Settings {
+        latency,
+        ..current()
+    });
+}
+
 fn read(text: &str) -> Settings {
     Settings::from_file(text).0
 }
@@ -9,7 +26,7 @@ fn reload_bypasses_the_cache() {
     // The service's whole relationship with the preferences file. The
     // sentinel is a name no file on any machine holds, so the assertion
     // holds whatever the person running the tests has configured.
-    let _lock = crate::latency::exclusive();
+    let _lock = exclusive();
     let restore = current();
     const SENTINEL: &str = "cache-only-never-written-to-any-file";
     set_in_memory(&Settings {
@@ -351,7 +368,7 @@ fn name_writes_no_other_key() {
 
 #[test]
 fn change_keeps_unread_file_protected() {
-    let _exclusive = crate::latency::exclusive();
+    let _exclusive = exclusive();
     let restore = CURRENT.read().unwrap().clone();
     *CURRENT.write().unwrap() = Some(Loaded {
         settings: Settings::default(),
@@ -359,8 +376,7 @@ fn change_keeps_unread_file_protected() {
         ..Default::default()
     });
     set_in_memory(&Settings::default());
-    let kept = current_loaded();
-    *CURRENT.write().unwrap() = restore;
+    let kept = std::mem::replace(&mut *CURRENT.write().unwrap(), restore).unwrap();
     assert_eq!(kept.read_error, Some(std::io::ErrorKind::PermissionDenied));
     assert!(kept.unsaved, "restored defaults still go to the file");
 }

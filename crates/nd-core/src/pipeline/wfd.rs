@@ -366,10 +366,10 @@ mod tests {
         // A send-only `rtpbin` has no jitter buffer, so the only place the
         // film profile's buffering can happen on this side is a sink that
         // waits for the pipeline latency before sending.
-        let _lock = crate::latency::exclusive();
-        crate::latency::set(crate::latency::Profile::Film);
+        let _lock = crate::settings::tests::exclusive();
+        crate::settings::tests::choose_latency(crate::latency::Profile::Film);
         let film = wfd_desc(&StreamConfig::default());
-        crate::latency::set(crate::latency::Profile::Responsive);
+        crate::settings::tests::choose_latency(crate::latency::Profile::Responsive);
         let responsive = wfd_desc(&StreamConfig::default());
         let rtp_sink = format!("port=19000 bind-port={LOCAL_RTP_PORT} sync=");
         assert!(film.contains(&format!("{rtp_sink}true")), "{film}");

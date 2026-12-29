@@ -32,8 +32,6 @@
 //! clamp or ignore: film mode against a Chromecast can change nothing. The
 //! negotiation logs the delay it asked for.
 
-use std::sync::atomic::{AtomicU8, Ordering};
-
 /// What to favour when delay and smoothness pull in opposite directions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Profile {
@@ -71,28 +69,9 @@ pub const FILM_PLAYOUT_DELAY_MS: u32 = 400;
 /// of zero and ends the session.
 pub const LOW_PLAYOUT_DELAY_MS: u32 = 5;
 
-static PROFILE: AtomicU8 = AtomicU8::new(0);
-
-/// Sets the profile for the whole process. The interface calls this.
-pub fn set(profile: Profile) {
-    PROFILE.store(
-        match profile {
-            Profile::Responsive => 0,
-            Profile::Film => 1,
-            Profile::Low => 2,
-        },
-        Ordering::Relaxed,
-    );
-    tracing::info!(?profile, "latency profile");
-}
-
 /// The profile in force.
 pub fn current() -> Profile {
-    match PROFILE.load(Ordering::Relaxed) {
-        1 => Profile::Film,
-        2 => Profile::Low,
-        _ => Profile::Responsive,
-    }
+    crate::settings::in_force(|settings| settings.latency)
 }
 
 /// Is buffered playback in force?
@@ -113,21 +92,6 @@ pub fn cast_playout_delay_ms(responsive: u32) -> u32 {
     }
 }
 
-/// Serializes the tests that change the profile or the settings that set it.
-///
-/// The profile is process-wide (it describes what the person is doing, not a
-/// property of one stream), and loading the settings file overwrites it with
-/// whatever the machine running the tests has configured. The settings are
-/// loaded before the lock is handed out, so a test that reads them without the
-/// lock finds them cached and never loads the file in the middle of another.
-#[cfg(test)]
-pub(crate) fn exclusive() -> std::sync::MutexGuard<'static, ()> {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    crate::settings::current();
-    guard
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,15 +99,6 @@ mod tests {
     #[test]
     fn default_is_responsive() {
         assert_eq!(Profile::default(), Profile::Responsive);
-    }
-
-    #[test]
-    fn film_switch_toggles() {
-        let _lock = exclusive();
-        set(Profile::Film);
-        assert!(is_film());
-        set(Profile::Responsive);
-        assert!(!is_film());
     }
 
     #[test]

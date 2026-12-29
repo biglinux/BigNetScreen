@@ -439,7 +439,7 @@ fn settled(pipeline: &gst::Pipeline) {
 #[test]
 fn mirrored_transport_survives_pause_and_seek() {
     // The sender's latency follows the global profile.
-    let _lock = crate::latency::exclusive();
+    let _lock = crate::settings::tests::exclusive();
     let (path, source) = film("transport-playback", 600);
     let receiver = ts_receiver();
     let _receiver_guard = PipelineGuard::new(receiver.clone());
