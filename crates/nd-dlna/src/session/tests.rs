@@ -22,38 +22,6 @@ fn av_transport(listener: &TcpListener) -> Service {
     .unwrap()
 }
 
-/// A 320x240 VP8 and Vorbis film of `seconds`, written for this test.
-fn test_film(name: &str, seconds: u32) -> std::path::PathBuf {
-    pipeline::init().unwrap();
-    let path = std::env::temp_dir().join(format!("bns-dlna-{name}-{}.webm", std::process::id()));
-    let fixture = gst::parse::launch(&format!(
-        "webmmux name=mux ! filesink location=\"{}\" \
-         videotestsrc num-buffers={} ! video/x-raw,width=320,height=240,framerate=30/1 \
-         ! vp8enc deadline=1 ! mux. \
-         audiotestsrc num-buffers={} ! audio/x-raw,rate=48000 ! vorbisenc ! mux.",
-        path.display(),
-        seconds * 30,
-        // audiotestsrc sends 1024 samples per buffer.
-        seconds * 48_000 / 1024 + 1,
-    ))
-    .unwrap()
-    .downcast::<gst::Pipeline>()
-    .unwrap();
-    let guard = PipelineGuard::new(fixture.clone());
-    fixture.set_state(gst::State::Playing).unwrap();
-    let message = fixture
-        .bus()
-        .unwrap()
-        .timed_pop_filtered(
-            gst::ClockTime::from_seconds(20),
-            &[gst::MessageType::Eos, gst::MessageType::Error],
-        )
-        .unwrap();
-    assert_eq!(message.type_(), gst::MessageType::Eos, "{message:?}");
-    drop(guard);
-    path
-}
-
 fn live_pattern() -> gst::Pipeline {
     pipeline::init().unwrap();
     gst::parse::launch("videotestsrc is-live=true ! fakesink")
@@ -73,7 +41,8 @@ struct Screening {
 
 impl Screening {
     async fn of(name: &str, seconds: u32) -> Self {
-        let film = test_film(name, seconds);
+        let film = std::env::temp_dir().join(format!("bns-dlna-{name}-{}.mkv", std::process::id()));
+        nd_core::test_media::film(&film, seconds, seconds);
         nd_core::settings::set_in_memory(&Settings {
             port: 0,
             system_audio: false,

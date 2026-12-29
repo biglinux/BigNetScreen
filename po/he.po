@@ -438,6 +438,10 @@ msgstr "עוצמת מיקרופון"
 msgid "Miracast"
 msgstr "Miracast"
 
+#: crates/nd-gui/src/pages/mod.rs
+msgid "Miracast (LAN)"
+msgstr "Miracast (LAN)"
+
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Miracast (Wi-Fi Direct) does not work in the Flatpak build (it needs the "
@@ -461,16 +465,16 @@ msgstr ""
 "Miracast (Wi-Fi Direct) דורש מתאם Wi‑Fi, ולמחשב זה אין כזה. שידור דרך הרשת "
 "עדיין פועל."
 
-#: crates/nd-gui/src/pages/settings.rs
-msgid "Miracast only"
-msgstr "Miracast בלבד"
-
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Miracast (Wi-Fi Direct) unavailable: this Wi-Fi card does not support Wi-Fi "
 "Direct"
 msgstr ""
 "Miracast (Wi-Fi Direct) אינו זמין: כרטיס ה-Wi-Fi הזה אינו תומך ב-Wi-Fi Direct"
+
+#: crates/nd-gui/src/pages/settings.rs
+msgid "Miracast only"
+msgstr "Miracast בלבד"
 
 #: crates/nd-gui/src/pages/options.rs
 msgid "Mix your voice into what is sent"
@@ -500,12 +504,13 @@ msgstr "NDI הותקן"
 #: crates/nd-gui/src/app/dialogs.rs
 msgid ""
 "NDI needs a proprietary library that is not included with BigNetScreen. "
-"Install ndi-sdk from the AUR and the required build tools? Your system will "
-"ask for administrator authentication. Other sharing methods work without it."
+"Install ndi-sdk from the AUR, its build tools, and Avahi, the service that "
+"lets receivers find this computer? Your system will ask for administrator "
+"authentication. Other sharing methods work without it."
 msgstr ""
-"NDI זקוק לספרייה קניינית שאינה כלולה ב‑BigNetScreen. להתקין את ndi-sdk מ‑AUR "
-"ואת כלי הבנייה הנדרשים? המערכת תבקש אימות מנהל מערכת. שיטות שיתוף אחרות "
-"פועלות גם ללא הספרייה הזאת."
+"NDI זקוק לספרייה קניינית שאינה כלולה ב‑BigNetScreen. להתקין את ndi-sdk "
+"מ‑AUR, את הכלים לבנייתו ואת Avahi, השירות שמאפשר למקלטים למצוא את המחשב הזה? "
+"המערכת תבקש אימות מנהל מערכת. שיטות שיתוף אחרות פועלות גם ללא הספרייה הזאת."
 
 #: crates/nd-gui/src/app/dialogs.rs
 msgid ""
@@ -1057,309 +1062,3 @@ msgstr "{}: לא ניתן היה לפתוח את התיקייה הזאת. ודא
 #: crates/nd-gui/src/pages/media/library.rs
 msgid "{}: this is not a photo, video or music file that can be sent."
 msgstr "{}: זה אינו קובץ תמונה, סרטון או מוזיקה שניתן לשלוח."
-
-#: crates/nd-gui/src/pages/mod.rs
-msgid "Miracast (LAN)"
-msgstr "Miracast (LAN)"
-
-#~ msgid "Local network only (Chromecast, DLNA, AirPlay)"
-#~ msgstr "רשת מקומית בלבד (Chromecast, DLNA, AirPlay)"
-
-#~ msgid "Preferred protocol"
-#~ msgstr "פרוטוקול מועדף"
-
-#~ msgid "Got it"
-#~ msgstr "הבנתי"
-
-#~ msgid "Restart BigNetScreen to use NDI."
-#~ msgstr "הפעל מחדש את BigNetScreen כדי להשתמש ב‑NDI."
-
-#, fuzzy
-#~ msgid "Before sharing"
-#~ msgstr "הפסק שליחה"
-
-#~ msgid "Choose a device…"
-#~ msgstr "בחר התקן…"
-
-#~ msgid "Choose which device to send to."
-#~ msgstr "בחר לאיזה מכשיר לשלוח."
-
-#~ msgid "Nothing selected"
-#~ msgstr "לא נבחר דבר"
-
-#~ msgid "Send to"
-#~ msgstr "שליחה אל"
-
-#~ msgid "Send to device"
-#~ msgstr "שליחה למכשיר"
-
-#~ msgid "24 FPS"
-#~ msgstr "24 FPS"
-
-#~ msgid "25 FPS"
-#~ msgstr "25 FPS"
-
-#~ msgid "30 FPS"
-#~ msgstr "30 FPS"
-
-#~ msgid "50 FPS"
-#~ msgstr "50 FPS"
-
-#~ msgid "60 FPS"
-#~ msgstr "60 FPS"
-
-#, fuzzy
-#~ msgid ""
-#~ "60 is smoother and costs about half as much again in bandwidth. Many "
-#~ "Chromecast models mirror at 30 and will hold it there."
-#~ msgstr "60 חלק יותר ועולה בערך חצי יותר ברוחב פס"
-
-#, fuzzy
-#~ msgid ""
-#~ "A ceiling: a smaller screen is sent as it is. Above 1080p is sent only if "
-#~ "the receiver accepts it — many Chromecast models mirror at 1080p and will "
-#~ "hold it there."
-#~ msgstr "תקרה: מסך קטן יותר נשלח כפי שהוא. מעל 1080p לא כל מקלט יקבל אותו."
-
-#~ msgid "All protocols"
-#~ msgstr "כל הפרוטוקולים"
-
-#, fuzzy
-#~ msgid "All system audio"
-#~ msgstr "כלול שמע מערכת"
-
-#~ msgid "An extra desktop, just for this"
-#~ msgstr "שולחן עבודה נוסף, רק בשביל זה"
-
-#~ msgid ""
-#~ "Aspect ratio is preserved. Miracast uses a supported mode within these "
-#~ "limits."
-#~ msgstr "יחס הגובה-רוחב נשמר. Miracast משתמש במצב נתמך במסגרת המגבלות האלה."
-
-#~ msgid "Back"
-#~ msgstr "חזרה"
-
-#~ msgid "Choose the device to send to."
-#~ msgstr "בחר את המכשיר שאליו לשלוח."
-
-#, fuzzy
-#~ msgid "Choose the sound to share"
-#~ msgstr "בחר את המכשיר שאליו לשלוח."
-
-#~ msgid ""
-#~ "Choose this computer in OBS or another NDI receiver. Uses the name and "
-#~ "audio options in Settings."
-#~ msgstr ""
-#~ "בחר במחשב זה ב-OBS או בכל מקלט NDI אחר. נעשה שימוש בשם ובאפשרויות השמע "
-#~ "שבהגדרות."
-
-#~ msgid "Connection"
-#~ msgstr "חיבור"
-
-#~ msgid "Find and connect to nearby wireless receivers."
-#~ msgstr "איתור וחיבור למקלטים אלחוטיים בקרבת מקום."
-
-#, fuzzy
-#~ msgid ""
-#~ "For Miracast, open screen mirroring on the TV or projector, then refresh "
-#~ "the device list."
-#~ msgstr "הפעילו שיקוף מסך בטלוויזיה או במקרן לפני ההתחברות."
-
-#~ msgid "Frame rate"
-#~ msgstr "קצב פריימים"
-
-#~ msgid "Home"
-#~ msgstr "בית"
-
-#~ msgid "Include system audio"
-#~ msgstr "כלול שמע מערכת"
-
-#~ msgid "Include the microphone"
-#~ msgstr "כלול מיקרופון"
-
-#~ msgid "Media"
-#~ msgstr "מדיה"
-
-#, fuzzy
-#~ msgid "Microphone off"
-#~ msgstr "עוצמת מיקרופון"
-
-#~ msgid "Mirror screen"
-#~ msgstr "שיקוף מסך"
-
-#, fuzzy
-#~ msgid "Network response"
-#~ msgstr "תגובה מהירה"
-
-#, fuzzy
-#~ msgid "No receivers match this filter"
-#~ msgstr "לא נמצאו מקלטים"
-
-#~ msgid "One window only"
-#~ msgstr "חלון אחד בלבד"
-
-#~ msgid "Pick files and choose where to play them."
-#~ msgstr "בחר קבצים ובחר היכן לנגן אותם."
-
-#~ msgid "Protocol"
-#~ msgstr "פרוטוקול"
-
-#~ msgid "Ready"
-#~ msgstr "מוכן"
-
-#~ msgid "Receivers found"
-#~ msgstr "נמצאו מקלטים"
-
-#~ msgid "Resolution limit"
-#~ msgstr "מגבלת רזולוציה"
-
-#~ msgid "Screen"
-#~ msgstr "מסך"
-
-#~ msgid "Send media"
-#~ msgstr "שליחת מדיה"
-
-#~ msgid "Share your screen wirelessly"
-#~ msgstr "שתף את המסך שלך באופן אלחוטי"
-
-#~ msgid ""
-#~ "Sharing a window opens your desktop’s own picker. Only visible windows "
-#~ "can be shared."
-#~ msgstr ""
-#~ "שיתוף חלון פותח את הבורר של שולחן העבודה. רק חלונות גלויים ניתנים לשיתוף."
-
-#~ msgid "Status"
-#~ msgstr "מצב"
-
-#~ msgid "Streaming at"
-#~ msgstr "הזרמה ב"
-
-#, fuzzy
-#~ msgid "System audio off"
-#~ msgstr "כלול שמע מערכת"
-
-#~ msgid "These apply to your next session."
-#~ msgstr "אלה יחולו על הפגישה הבאה שלך."
-
-#~ msgid "What do you want to share?"
-#~ msgstr "מה תרצה לשתף?"
-
-#, fuzzy
-#~ msgid "Where do you want to share?"
-#~ msgstr "מה תרצה לשתף?"
-
-#~ msgid "Window"
-#~ msgstr "חלון"
-
-#~ msgid "not published yet"
-#~ msgstr "עדיין לא פורסם"
-
-#~ msgid "{} device found"
-#~ msgid_plural "{} devices found"
-#~ msgstr[0] "{} נמצא מכשיר אחד"
-#~ msgstr[1] "{} התקנים נמצאו"
-
-#, fuzzy
-#~ msgid "The receiver of your files"
-#~ msgstr "נמצא {} מקלט"
-
-#~ msgid "A new screen"
-#~ msgstr "מסך חדש"
-
-#~ msgid "Connected to"
-#~ msgstr "מחובר אל"
-
-#~ msgid "Disconnect"
-#~ msgstr "התנתק"
-
-#~ msgid "Find compatible devices"
-#~ msgstr "חיפוש מכשירים תואמים"
-
-#~ msgid "NDI unavailable. See the NDI setup guide."
-#~ msgstr "NDI אינו זמין. עיינו במדריך ההגדרה של NDI."
-
-#~ msgid "No device found yet. Turn your TV, projector or Chromecast on."
-#~ msgstr "עדיין לא נמצא מכשיר. הפעל את הטלוויזיה, המקרן או ה-Chromecast."
-
-#~ msgid "Refresh"
-#~ msgstr "רענון"
-
-#~ msgid "Scan again"
-#~ msgstr "סריקה שוב"
-
-#, fuzzy
-#~ msgid "Sound routed to BigNetScreen"
-#~ msgstr "אודות BigNetScreen"
-
-#~ msgid "Stop"
-#~ msgstr "עצור"
-
-#~ msgid "item"
-#~ msgstr "פריט"
-
-#~ msgid "shows up in discovery only"
-#~ msgstr "מופיע רק בגילוי"
-
-#~ msgid "Can't find your device?"
-#~ msgstr "לא מוצאים את המכשיר?"
-
-#~ msgid "Chromecast / AirPlay"
-#~ msgstr "Chromecast / AirPlay"
-
-#~ msgid "Chromecast / AirPlay only"
-#~ msgstr "Chromecast / AirPlay בלבד"
-
-#~ msgid ""
-#~ "Chromecasts show up on their own. A TV or projector only appears while it "
-#~ "is in screen mirroring mode — on Fire TV, under Settings › Display and "
-#~ "Sounds › Display Mirroring."
-#~ msgstr ""
-#~ "מכשירי Chromecast מופיעים מעצמם. טלוויזיה או מקרן מופיעים רק במצב שיקוף "
-#~ "מסך — ב-Fire TV, תחת הגדרות › תצוגה וצליל › שיקוף תצוגה."
-
-#~ msgid "Excellent"
-#~ msgstr "מצוין"
-
-#~ msgid "Good"
-#~ msgstr "טוב"
-
-#~ msgid "Keep every device on the same Wi-Fi network for the best results."
-#~ msgstr "השאר את כל המכשירים על אותה רשת Wi-Fi לתוצאות המיטביות."
-
-#~ msgid "Keep the receiver ready"
-#~ msgstr "הכינו את המקלט"
-
-#~ msgid "Miracast unavailable"
-#~ msgstr "Miracast אינו זמין"
-
-#~ msgid "Refresh the device list and check that your receiver is turned on."
-#~ msgstr "רעננו את רשימת המכשירים ובדקו שהמקלט מופעל."
-
-#~ msgid "Saved as you change them"
-#~ msgstr "נשמר אוטומטית בעת שינוי"
-
-#~ msgid "Send whatever this computer is playing"
-#~ msgstr "שליחת כל מה שמתנגן במחשב זה"
-
-#~ msgid "Settings cannot be saved on this system."
-#~ msgstr "לא ניתן לשמור הגדרות במערכת זו."
-
-#~ msgid ""
-#~ "Sound goes to the receiver and to this computer. Mute this computer if "
-#~ "you hear an echo."
-#~ msgstr "הסאונד מגיע למקלט ולמחשב זה. השתק מחשב זה אם אתה שומע הד."
-
-#~ msgid "Tips"
-#~ msgstr "טיפים"
-
-#~ msgid "Weak signal"
-#~ msgstr "אות חלש"
-
-#~ msgid "instant response"
-#~ msgstr "תגובה מיידית"
-
-#~ msgid "ms round trip"
-#~ msgstr "ms זמן הקפה"
-
-#~ msgid "Stop sharing your screen before sending files"
-#~ msgstr "הפסק לשתף את המסך שלך לפני שליחת קבצים"

@@ -458,6 +458,10 @@ msgstr "Volume del microfono"
 msgid "Miracast"
 msgstr "Miracast"
 
+#: crates/nd-gui/src/pages/mod.rs
+msgid "Miracast (LAN)"
+msgstr "Miracast (LAN)"
+
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Miracast (Wi-Fi Direct) does not work in the Flatpak build (it needs the "
@@ -482,10 +486,6 @@ msgstr ""
 "Miracast (Wi-Fi Direct) richiede un adattatore Wi-Fi e questo computer non "
 "ne ha. La trasmissione tramite rete funziona comunque."
 
-#: crates/nd-gui/src/pages/settings.rs
-msgid "Miracast only"
-msgstr "Solo Miracast"
-
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Miracast (Wi-Fi Direct) unavailable: this Wi-Fi card does not support Wi-Fi "
@@ -493,6 +493,10 @@ msgid ""
 msgstr ""
 "Miracast (Wi-Fi Direct) non disponibile: questa scheda Wi-Fi non supporta Wi-"
 "Fi Direct"
+
+#: crates/nd-gui/src/pages/settings.rs
+msgid "Miracast only"
+msgstr "Solo Miracast"
 
 #: crates/nd-gui/src/pages/options.rs
 msgid "Mix your voice into what is sent"
@@ -523,12 +527,14 @@ msgstr "NDI installato"
 #: crates/nd-gui/src/app/dialogs.rs
 msgid ""
 "NDI needs a proprietary library that is not included with BigNetScreen. "
-"Install ndi-sdk from the AUR and the required build tools? Your system will "
-"ask for administrator authentication. Other sharing methods work without it."
+"Install ndi-sdk from the AUR, its build tools, and Avahi, the service that "
+"lets receivers find this computer? Your system will ask for administrator "
+"authentication. Other sharing methods work without it."
 msgstr ""
 "NDI richiede una libreria proprietaria non inclusa in BigNetScreen. Vuoi "
-"installare ndi-sdk dall’AUR e gli strumenti di compilazione necessari? Il "
-"sistema chiederà l’autenticazione di un amministratore. Gli altri metodi di "
+"installare ndi-sdk dall’AUR, gli strumenti per compilarlo e Avahi, il "
+"servizio che permette ai ricevitori di trovare questo computer? Il sistema "
+"chiederà l’autenticazione di un amministratore. Gli altri metodi di "
 "condivisione funzionano anche senza questa libreria."
 
 #: crates/nd-gui/src/app/dialogs.rs
@@ -1111,324 +1117,3 @@ msgstr ""
 #: crates/nd-gui/src/pages/media/library.rs
 msgid "{}: this is not a photo, video or music file that can be sent."
 msgstr "{}: non è una foto, un video o un file musicale che si possa inviare."
-
-#: crates/nd-gui/src/pages/mod.rs
-msgid "Miracast (LAN)"
-msgstr "Miracast (LAN)"
-
-#~ msgid "Local network only (Chromecast, DLNA, AirPlay)"
-#~ msgstr "Solo rete locale (Chromecast, DLNA, AirPlay)"
-
-#~ msgid "Preferred protocol"
-#~ msgstr "Protocollo preferito"
-
-#~ msgid "Got it"
-#~ msgstr "Ho capito"
-
-#~ msgid "Restart BigNetScreen to use NDI."
-#~ msgstr "Riavvia BigNetScreen per usare NDI."
-
-#, fuzzy
-#~ msgid "Before sharing"
-#~ msgstr "Interrompi invio"
-
-#~ msgid "Choose a device…"
-#~ msgstr "Scegli un dispositivo…"
-
-#~ msgid "Choose which device to send to."
-#~ msgstr "Scegli a quale dispositivo inviare."
-
-#~ msgid "Nothing selected"
-#~ msgstr "Niente selezionato"
-
-#~ msgid "Send to"
-#~ msgstr "Invia a"
-
-#~ msgid "Send to device"
-#~ msgstr "Invia al dispositivo"
-
-#~ msgid "24 FPS"
-#~ msgstr "24 FPS"
-
-#~ msgid "25 FPS"
-#~ msgstr "25 FPS"
-
-#~ msgid "30 FPS"
-#~ msgstr "30 FPS"
-
-#~ msgid "50 FPS"
-#~ msgstr "50 FPS"
-
-#~ msgid "60 FPS"
-#~ msgstr "60 FPS"
-
-#, fuzzy
-#~ msgid ""
-#~ "60 is smoother and costs about half as much again in bandwidth. Many "
-#~ "Chromecast models mirror at 30 and will hold it there."
-#~ msgstr "60 è più fluido e costa circa la metà in più di larghezza di banda"
-
-#, fuzzy
-#~ msgid ""
-#~ "A ceiling: a smaller screen is sent as it is. Above 1080p is sent only if "
-#~ "the receiver accepts it — many Chromecast models mirror at 1080p and will "
-#~ "hold it there."
-#~ msgstr ""
-#~ "Limite: uno schermo più piccolo viene inviato così com'è. Sopra i 1080p "
-#~ "non tutti i ricevitori lo accettano."
-
-#~ msgid "All protocols"
-#~ msgstr "Tutti i protocolli"
-
-#, fuzzy
-#~ msgid "All system audio"
-#~ msgstr "Includi audio di sistema"
-
-#~ msgid "An extra desktop, just for this"
-#~ msgstr "Un desktop aggiuntivo, solo per questo"
-
-#~ msgid ""
-#~ "Aspect ratio is preserved. Miracast uses a supported mode within these "
-#~ "limits."
-#~ msgstr ""
-#~ "Le proporzioni vengono mantenute. Miracast usa una modalità supportata "
-#~ "entro questi limiti."
-
-#~ msgid "Back"
-#~ msgstr "Indietro"
-
-#~ msgid "Choose the device to send to."
-#~ msgstr "Scegli il dispositivo a cui inviare."
-
-#, fuzzy
-#~ msgid "Choose the sound to share"
-#~ msgstr "Scegli il dispositivo a cui inviare."
-
-#~ msgid ""
-#~ "Choose this computer in OBS or another NDI receiver. Uses the name and "
-#~ "audio options in Settings."
-#~ msgstr ""
-#~ "Seleziona questo computer in OBS o in un altro ricevitore NDI. Vengono "
-#~ "usati il nome e le opzioni audio delle Impostazioni."
-
-#~ msgid "Connection"
-#~ msgstr "Connessione"
-
-#~ msgid "Find and connect to nearby wireless receivers."
-#~ msgstr "Trova e connettiti ai ricevitori wireless nelle vicinanze."
-
-#, fuzzy
-#~ msgid ""
-#~ "For Miracast, open screen mirroring on the TV or projector, then refresh "
-#~ "the device list."
-#~ msgstr ""
-#~ "Attiva il mirroring dello schermo sulla TV o sul proiettore prima di "
-#~ "connetterti."
-
-#~ msgid "Frame rate"
-#~ msgstr "Frequenza fotogrammi"
-
-#~ msgid "Home"
-#~ msgstr "Home"
-
-#~ msgid "Include system audio"
-#~ msgstr "Includi audio di sistema"
-
-#~ msgid "Include the microphone"
-#~ msgstr "Includi il microfono"
-
-#~ msgid "Media"
-#~ msgstr "Multimedia"
-
-#, fuzzy
-#~ msgid "Microphone off"
-#~ msgstr "Volume del microfono"
-
-#~ msgid "Mirror screen"
-#~ msgstr "Specchia lo schermo"
-
-#, fuzzy
-#~ msgid "Network response"
-#~ msgstr "risposta rapida"
-
-#, fuzzy
-#~ msgid "No receivers match this filter"
-#~ msgstr "Nessun ricevitore trovato"
-
-#~ msgid "One window only"
-#~ msgstr "Solo una finestra"
-
-#~ msgid "Pick files and choose where to play them."
-#~ msgstr "Scegli i file e indica dove riprodurli."
-
-#~ msgid "Protocol"
-#~ msgstr "Protocollo"
-
-#~ msgid "Ready"
-#~ msgstr "Pronto"
-
-#~ msgid "Receivers found"
-#~ msgstr "Ricevitori trovati"
-
-#~ msgid "Resolution limit"
-#~ msgstr "Risoluzione massima"
-
-#~ msgid "Screen"
-#~ msgstr "Schermo"
-
-#~ msgid "Send media"
-#~ msgstr "Invia contenuti multimediali"
-
-#~ msgid "Share your screen wirelessly"
-#~ msgstr "Condividi lo schermo in wireless"
-
-#~ msgid ""
-#~ "Sharing a window opens your desktop’s own picker. Only visible windows "
-#~ "can be shared."
-#~ msgstr ""
-#~ "La condivisione di una finestra apre il selettore del desktop. È "
-#~ "possibile condividere solo le finestre visibili."
-
-#~ msgid "Status"
-#~ msgstr "Stato"
-
-#~ msgid "Streaming at"
-#~ msgstr "Streaming a"
-
-#, fuzzy
-#~ msgid "System audio off"
-#~ msgstr "Includi audio di sistema"
-
-#~ msgid "These apply to your next session."
-#~ msgstr "Questi valgono per la prossima sessione."
-
-#~ msgid "What do you want to share?"
-#~ msgstr "Cosa vuoi condividere?"
-
-#, fuzzy
-#~ msgid "Where do you want to share?"
-#~ msgstr "Cosa vuoi condividere?"
-
-#~ msgid "Window"
-#~ msgstr "Finestra"
-
-#~ msgid "not published yet"
-#~ msgstr "non ancora pubblicato"
-
-#~ msgid "{} device found"
-#~ msgid_plural "{} devices found"
-#~ msgstr[0] "{} dispositivo trovato"
-#~ msgstr[1] "{} dispositivi trovati"
-
-#, fuzzy
-#~ msgid "The receiver of your files"
-#~ msgstr "{} ricevitore trovato"
-
-#~ msgid "A new screen"
-#~ msgstr "Un nuovo schermo"
-
-#~ msgid "Connected to"
-#~ msgstr "Connesso a"
-
-#~ msgid "Disconnect"
-#~ msgstr "Disconnetti"
-
-#~ msgid "Find compatible devices"
-#~ msgstr "Cerca dispositivi compatibili"
-
-#~ msgid "NDI unavailable. See the NDI setup guide."
-#~ msgstr ""
-#~ "NDI non è disponibile. Consulta la guida alla configurazione di NDI."
-
-#~ msgid "No device found yet. Turn your TV, projector or Chromecast on."
-#~ msgstr ""
-#~ "Nessun dispositivo trovato. Accendi la TV, il proiettore o Chromecast."
-
-#~ msgid "Refresh"
-#~ msgstr "Aggiorna"
-
-#~ msgid "Scan again"
-#~ msgstr "Scansiona di nuovo"
-
-#, fuzzy
-#~ msgid "Sound routed to BigNetScreen"
-#~ msgstr "Informazioni su BigNetScreen"
-
-#~ msgid "Stop"
-#~ msgstr "Interrompi"
-
-#~ msgid "item"
-#~ msgstr "elemento"
-
-#~ msgid "shows up in discovery only"
-#~ msgstr "compare solo nella scoperta"
-
-#~ msgid "Can't find your device?"
-#~ msgstr "Non trovi il tuo dispositivo?"
-
-#~ msgid "Chromecast / AirPlay"
-#~ msgstr "Chromecast / AirPlay"
-
-#~ msgid "Chromecast / AirPlay only"
-#~ msgstr "Solo Chromecast / AirPlay"
-
-#~ msgid ""
-#~ "Chromecasts show up on their own. A TV or projector only appears while it "
-#~ "is in screen mirroring mode — on Fire TV, under Settings › Display and "
-#~ "Sounds › Display Mirroring."
-#~ msgstr ""
-#~ "I Chromecast compaiono da soli. Una TV o un proiettore appare solo mentre "
-#~ "è in modalità mirroring dello schermo — su Fire TV, in Impostazioni › "
-#~ "Display e suoni › Mirroring dello schermo."
-
-#~ msgid "Excellent"
-#~ msgstr "Ottimo"
-
-#~ msgid "Good"
-#~ msgstr "Buona"
-
-#~ msgid "Keep every device on the same Wi-Fi network for the best results."
-#~ msgstr ""
-#~ "Tieni tutti i dispositivi sulla stessa rete Wi-Fi per ottenere risultati "
-#~ "migliori."
-
-#~ msgid "Keep the receiver ready"
-#~ msgstr "Tieni pronto il ricevitore"
-
-#~ msgid "Miracast unavailable"
-#~ msgstr "Miracast non disponibile"
-
-#~ msgid "Refresh the device list and check that your receiver is turned on."
-#~ msgstr ""
-#~ "Aggiorna l’elenco dei dispositivi e verifica che il ricevitore sia acceso."
-
-#~ msgid "Saved as you change them"
-#~ msgstr "Salvato mentre le modifichi"
-
-#~ msgid "Send whatever this computer is playing"
-#~ msgstr "Invia ciò che questo computer sta riproducendo"
-
-#~ msgid "Settings cannot be saved on this system."
-#~ msgstr "Impossibile salvare le impostazioni su questo sistema."
-
-#~ msgid ""
-#~ "Sound goes to the receiver and to this computer. Mute this computer if "
-#~ "you hear an echo."
-#~ msgstr ""
-#~ "L'audio va al ricevitore e a questo computer. Disattiva l'audio di questo "
-#~ "computer se senti un'eco."
-
-#~ msgid "Tips"
-#~ msgstr "Suggerimenti"
-
-#~ msgid "Weak signal"
-#~ msgstr "Segnale debole"
-
-#~ msgid "instant response"
-#~ msgstr "risposta immediata"
-
-#~ msgid "ms round trip"
-#~ msgstr "ms di andata e ritorno"
-
-#~ msgid "Stop sharing your screen before sending files"
-#~ msgstr "Interrompi la condivisione dello schermo prima di inviare file"

@@ -24,7 +24,7 @@ nd-ndi.workspace = true
 nd-webrtc.workspace = true
 nd-service.workspace = true
 # The window talks to the session service over the bus.
-zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "tracing"] }
+zbus.workspace = true
 nd-net.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

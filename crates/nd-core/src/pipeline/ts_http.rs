@@ -51,15 +51,15 @@ const MAX_BACKLOG_BYTES: i64 = 33_554_432;
 /// Builds an H.264 + AAC transport stream for a receiver that fetches it over
 /// HTTP: the Cast fallback and every DLNA renderer.
 ///
-/// MPEG-TS is a supported Cast container and the one DLNA profile family a
-/// television is certain to have. Short mux and queue batches bound what the
-/// sender holds; the receiver may still prebuffer seconds.
+/// MPEG-TS is a supported Cast container and the one DLNA profile family every
+/// television has. Short mux and queue batches bound what the sender holds; the
+/// receiver may still prebuffer seconds.
 ///
 /// `mux_bitrate_bps` pads the multiplex with null packets to a constant rate;
-/// `None`, for Cast, sends only real data. A DLNA renderer needs the padding:
-/// some prebuffer a fixed number of bytes, so a stream that compresses well
-/// arrives seconds late. Padding to the encoder's target removes most of that
-/// delay without spending the network on more null packets.
+/// `None`, for Cast, sends only real data. Some DLNA renderers prebuffer a
+/// fixed number of bytes, so without padding a stream that compresses well
+/// arrives seconds late. The encoder's target is enough padding to remove most
+/// of that delay.
 pub fn ts_http_pipeline_description(
     cfg: &StreamConfig,
     source: &VideoSource,
@@ -102,7 +102,7 @@ pub fn ts_http_pipeline_description(
         src = source.description(),
         convert = cfg.convert_scale(target),
         vqueue = cfg.video_queue(source),
-        enc = cfg.encoder_stage(false),
+        enc = cfg.encoder_stage(),
         sink = TS_HTTP_SINK_NAME,
         audio = cfg.audio_branch(source, &format!("{MUX_NAME}.")),
     )

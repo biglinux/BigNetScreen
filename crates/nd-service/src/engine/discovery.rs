@@ -211,7 +211,7 @@ async fn run_discovery(events: mpsc::Sender<Event>, generation: u64, protocol: P
     if matches!(protocol, Protocol::Auto | Protocol::Miracast) {
         providers.push(Arc::new(WfdP2pProvider));
     }
-    if std::env::var_os("NETWORK_DISPLAYS_DUMMY").is_some() {
+    if nd_core::overrides::switch("BIGNETSCREEN_DUMMY") == Some(true) {
         providers.push(Arc::new(nd_core::dummy::DummyProvider));
     }
 

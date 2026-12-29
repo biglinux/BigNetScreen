@@ -28,7 +28,7 @@ Keep the core GUI-free and put shared policy in the owning crate rather than in 
 
 ## Translations and documentation
 
-UI text uses English message IDs through `tr!`/`tr_n!`. A new source file that calls them must be listed in `po/POTFILES.in`. Run `./po/update-pot.sh` to refresh the template and merge it into the catalogues, then validate each changed catalogue with `msgfmt --check`. See [po/README.md](po/README.md). Preserve placeholders and plurals, review PT-BR as Brazilian Portuguese, and never replace a correct translation with English or a machine placeholder.
+UI text uses English message IDs through `tr!`/`tr_n!`. A new source file that calls them must be listed in `po/POTFILES.in`. Run `./po/update-pot.sh` to refresh the template and merge it into the catalogs, then validate each changed catalog with `msgfmt --check`. See [po/README.md](po/README.md). Preserve placeholders and plurals, review PT-BR as Brazilian Portuguese, and never replace a correct translation with English or a machine placeholder.
 
 Update the closest maintained guide when behavior changes: user documentation in the READMEs and SUPPORT.md, contributor procedures here and in `docs/`. Reproducible tools go under `scripts/`. Never check in personal paths, tokens, screenshots of private content, caches or built binaries; runtime state belongs in XDG directories and build output in ignored directories.
 

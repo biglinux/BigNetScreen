@@ -20,7 +20,7 @@ gstreamer.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+nd-core = { workspace = true, features = ["test-media"] }
 tracing-subscriber.workspace = true
 
 [lints]

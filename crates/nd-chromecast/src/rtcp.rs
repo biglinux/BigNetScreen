@@ -7,7 +7,7 @@
 //! after the whole datagram validates, since the bytes come off the network.
 //!
 //! The sender report is standard RTCP (RFC 3550, §6.4.1), as Open Screen
-//! serialises it in `sender_report_builder.cc`:
+//! serializes it in `sender_report_builder.cc`:
 //!
 //! ```text
 //!  0                   1                   2                   3
@@ -475,7 +475,7 @@ mod tests {
     }
 
     #[test]
-    fn recognises_a_receiver_report() {
+    fn recognizes_a_receiver_report() {
         let p = packet(0x81, PT_RECEIVER_REPORT, 7, 28);
         assert_eq!(
             classify_receiver_packet(&p),
@@ -484,7 +484,7 @@ mod tests {
     }
 
     #[test]
-    fn recognises_a_key_frame_request() {
+    fn recognizes_a_key_frame_request() {
         // Payload-specific with subtype 1 = picture loss indication.
         let p = packet(0x81, PT_PAYLOAD_SPECIFIC, 2, 8);
         assert_eq!(
@@ -494,7 +494,7 @@ mod tests {
     }
 
     #[test]
-    fn recognises_cast_feedback() {
+    fn recognizes_cast_feedback() {
         // Subtype 15 = Cast feedback (NACKs, checkpoint).
         let mut p = packet(0x8F, PT_PAYLOAD_SPECIFIC, 4, 16);
         p[12..16].copy_from_slice(CAST_IDENTIFIER);

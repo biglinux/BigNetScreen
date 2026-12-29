@@ -174,10 +174,10 @@ async fn heartbeat_lasts_until_scoped_close() {
     });
     let client = async {
         for _ in 0..20 {
-            let channel =
-                CastChannel::connect_to(address.ip(), address.port(), "local-test-receiver")
-                    .await
-                    .unwrap();
+            let identity = "local-test-receiver";
+            let channel = CastChannel::connect_to(CastReceiver { address, identity })
+                .await
+                .unwrap();
             let application = channel.launch(DEFAULT_MEDIA_RECEIVER).await.unwrap();
             channel
                 .finish_app(&application, Ok(Held::Ours))
@@ -208,10 +208,10 @@ async fn media_load_applies_settings_before_play() {
     });
     tokio::time::timeout(Duration::from_secs(15), async {
         for (paused, confirmed_volume) in cases {
-            let channel =
-                CastChannel::connect_to(address.ip(), address.port(), "local-test-receiver")
-                    .await
-                    .unwrap();
+            let identity = "local-test-receiver";
+            let channel = CastChannel::connect_to(CastReceiver { address, identity })
+                .await
+                .unwrap();
             let app = channel.launch(DEFAULT_MEDIA_RECEIVER).await.unwrap();
             let item = film("https://example.invalid/movie");
             let result = channel
@@ -268,8 +268,8 @@ async fn receiver_keeps_first_proved_key() {
             let _ = stream.read_to_end(&mut rest).await;
         }
     });
-    let receiver = "identity-test._googlecast._tcp.local.";
-    let connect = || CastChannel::connect_to(address.ip(), address.port(), receiver);
+    let identity = "identity-test._googlecast._tcp.local.";
+    let connect = || CastChannel::connect_to(CastReceiver { address, identity });
     drop(connect().await.expect("a first device is remembered"));
     drop(connect().await.expect("the same device is accepted"));
     let forged = connect()
@@ -330,7 +330,8 @@ async fn borrowed_tls_certificate_is_refused() {
             let (socket, _) = listener.accept().await.unwrap();
             acceptor.accept(socket).await.map(|_| ())
         };
-        let connect = CastChannel::connect_to(address.ip(), address.port(), "borrowed-certificate");
+        let identity = "borrowed-certificate";
+        let connect = CastChannel::connect_to(CastReceiver { address, identity });
         let (handshake, channel) = tokio::join!(relay, connect);
         assert!(handshake.is_err(), "{version:?}: the handshake completed");
         assert!(channel.is_err());
@@ -357,7 +358,7 @@ async fn silent_receiver_is_asked_again() {
             let _ = stream.read_to_end(&mut Vec::new()).await;
         }
     });
-    let connect = |receiver| CastChannel::connect_to(address.ip(), address.port(), receiver);
+    let connect = |identity| CastChannel::connect_to(CastReceiver { address, identity });
     drop(connect("silent-receiver").await.unwrap());
     let error = connect("silent-receiver").await.err().unwrap().to_string();
     assert!(error.ends_with(identity::IDENTITY_UNANSWERED), "{error}");
@@ -377,7 +378,7 @@ async fn unconfirmed_stop_is_an_error() {
     for (identity, outcome) in [("kept-app", Ok(Held::Ours)), ("kept-refusal", unsupported)] {
         let receiver = TestReceiver::start(identity, |_| None).await;
         receiver.keeps_app.store(true, Ordering::Relaxed);
-        let (channel, app) = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
+        let ConnectedApp { channel, app } = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
         let result = channel.finish_app(&app, outcome).await;
         assert!(matches!(result, Err(NdError::Protocol(_))), "{result:?}");
     }
@@ -390,7 +391,7 @@ async fn live_load_needs_an_acknowledgment() {
         answers.next().map(|kind| json!({"type": kind}))
     })
     .await;
-    let (channel, app) = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
+    let ConnectedApp { channel, app } = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
     let load = || channel.load_media(&app, "http://192.0.2.1/stream", "video/mp2t");
     assert!(matches!(load().await, Ok(Some(_))));
     assert!(matches!(load().await, Ok(None)), "another sender's LOAD");
@@ -400,7 +401,7 @@ async fn live_load_needs_an_acknowledgment() {
 #[tokio::test]
 async fn overrun_event_queue_closes_channel() {
     let receiver = TestReceiver::start("event-flood", |_| None).await;
-    let (channel, _app) = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
+    let channel = receiver.open(DEFAULT_MEDIA_RECEIVER).await.channel;
     for _ in 0..200 {
         receiver.say(NS_MEDIA, json!({"type": "MEDIA_STATUS"}));
     }
@@ -470,7 +471,7 @@ async fn unacknowledged_starts_are_errors() {
         answers.get(loads - 1).map(|replies| replies[step].clone())
     })
     .await;
-    let (channel, app) = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
+    let ConnectedApp { channel, app } = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
     let url = "https://example.invalid/film";
     let item = film(url);
     for (replies, items_fault) in cases {

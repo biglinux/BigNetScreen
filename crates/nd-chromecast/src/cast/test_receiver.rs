@@ -270,12 +270,17 @@ impl TestReceiver {
     }
 
     /// Connects to it, once, and starts `app_id`.
-    pub(crate) async fn open(&self, app_id: &str) -> (CastChannel, LaunchedApp) {
-        let (ip, port) = (self.address.ip(), self.address.port());
-        let connect = CastChannel::connect_to(ip, port, self.identity.0);
-        let channel = connect.await.unwrap();
+    pub(crate) async fn open(&self, app_id: &str) -> ConnectedApp {
+        let channel = CastChannel::connect_to(self.announced()).await.unwrap();
         let app = channel.launch(app_id).await.unwrap();
-        (channel, app)
+        ConnectedApp { channel, app }
+    }
+
+    pub(crate) fn announced(&self) -> CastReceiver<'static> {
+        CastReceiver {
+            address: self.address,
+            identity: self.identity.0,
+        }
     }
 
     /// Sends a message of the app nobody asked for.

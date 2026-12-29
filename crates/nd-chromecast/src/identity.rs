@@ -28,7 +28,7 @@ pub const IDENTITY_UNANSWERED: &str = "the receiver did not answer in time, try 
 /// Receivers remembered; past this the oldest are forgotten.
 const MAX_REMEMBERED: usize = 256;
 
-/// Serialises read-modify-write of the store at `path` between sessions, and
+/// Serializes read-modify-write of the store at `path` between sessions, and
 /// between the window that forgets a receiver and the service that remembers
 /// one, until the file returned is dropped. The store itself is replaced on each
 /// write, so the lock is on a file beside it. Blocks.

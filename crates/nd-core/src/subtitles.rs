@@ -432,7 +432,7 @@ mod tests {
             "1\n00:00:01,000 --> 00:00:02,500\nFirst <i>line</i>\n\n2\n00:00:04,000 --> 00:00:05,000\nSecond & last\n",
         )
         .unwrap();
-        crate::pipeline::write_test_media(&format!(
+        crate::test_media::write(&format!(
             "matroskamux name=mux ! filesink location=\"{}\" \
              videotestsrc num-buffers=12 ! video/x-raw,width=16,height=16,framerate=2/1 \
              ! vp8enc deadline=1 ! mux. filesrc location=\"{}\" ! subparse ! mux.",

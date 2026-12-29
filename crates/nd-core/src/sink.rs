@@ -29,7 +29,7 @@ pub enum SinkKind {
     WfdP2p,
     /// Wi-Fi Display over infrastructure (MICE, ordinary LAN).
     WfdMice,
-    /// Fake sink for testing (`NETWORK_DISPLAYS_DUMMY`).
+    /// Fake sink for testing (`BIGNETSCREEN_DUMMY=1`).
     Dummy,
 }
 

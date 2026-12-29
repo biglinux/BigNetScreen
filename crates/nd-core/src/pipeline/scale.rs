@@ -1,16 +1,17 @@
-//! Sizing the picture for the receiver, and reading back the size the
-//! pipeline really settled on.
+//! Sizing the picture for the receiver, and reading back the size the pipeline
+//! settled on.
 //!
-//! Every H.264 path runs the same `videorate ! scale ! capsfilter` stage,
-//! built by [`StreamConfig::convert_scale`]. The portal announces sizes in the
-//! compositor's coordinate space, so where nothing was promised to the
-//! receiver the capsfilter takes a range and the true size is only known once
-//! caps are negotiated ([`negotiated_video_size`]).
+//! Every H.264 path runs the same `videorate ! scale ! capsfilter` stage, built
+//! by [`StreamConfig::convert_scale`]. The portal announces sizes in the
+//! compositor's coordinate space, so where nothing was promised to the receiver
+//! the capsfilter takes a range and the true size is known only once caps are
+//! negotiated ([`negotiated_video_size`]).
 
-use std::time::Duration;
+use std::sync::Arc;
 
 use gst::prelude::*;
 use gstreamer as gst;
+use tokio::sync::Notify;
 
 use super::{CAPTURE_SOURCE_NAME, StreamConfig};
 use crate::{NdError, Result};
@@ -22,16 +23,15 @@ pub const SCALE_CAPS: &str = "scale-caps";
 /// What size to encode at: a size the receiver agreed to, or a ceiling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VideoTarget {
-    /// Encode at exactly this, for a link that agreed on a mode and refuses
+    /// Encode at this size, for a link that agreed on a mode and refuses
     /// anything else: Miracast's negotiated mode, or a Cast receiver whose
     /// ANSWER declares a decoder smaller than the screen.
     Exact((u32, u32)),
-    /// Encode at whatever the capture is, up to this ceiling.
+    /// Encode at the capture's size, up to this ceiling, for a link that
+    /// promised nothing.
     ///
-    /// For every link that promised nothing. The portal announces a size in
-    /// the compositor's coordinate space, which under fractional scaling is
-    /// not the pixel size delivered; pinning it would resample every frame,
-    /// where a range lets the scaler stand aside.
+    /// Under fractional scaling the size the portal announces is not the pixel
+    /// size delivered; pinning it would resample every frame.
     UpTo((u32, u32)),
 }
 
@@ -52,39 +52,20 @@ impl VideoTarget {
     }
 }
 
-/// Whether to keep mirroring frames on the graphics card end to end, when
-/// `BIGNETSCREEN_GPU_PATH=1`.
-///
-/// Off by default because it is slower where it was measured: the capture's
-/// DMA-BUF is imported through GL, and NVENC encoding from a GL texture costs
-/// several times what encoding from system memory does. GStreamer 1.28 has no
-/// NVIDIA element that takes `memory:DMABuf` directly. The switch stays so
-/// another card, compositor or modifier can be measured in one run; making it
-/// the default would need a fallback, because a machine without the DMA-BUF
-/// or the GL interop does not start at all.
-pub fn gpu_path_requested() -> bool {
-    std::env::var("BIGNETSCREEN_GPU_PATH").as_deref() == Ok("1")
-}
-
 /// The longest input gap `videorate` will fill with repeats, in nanoseconds.
 ///
-/// Well above the capture keepalive, so ordinary jitter is still smoothed.
-/// A longer gap is a stalled capture, and every repeat of it would pay a
-/// full-size scale and colour conversion to show nothing new.
+/// Well above the capture keepalive, so ordinary jitter is still smoothed. A
+/// longer gap is a stalled capture, and every repeat of it would pay a
+/// full-size scale and color conversion to show nothing new.
 const MAX_DUPLICATION_NS: u64 = 500_000_000;
 
-/// How often a pipeline is asked for its picture size until it has one.
-const SIZE_POLL_INTERVAL: Duration = Duration::from_millis(100);
-
-/// The size the encoder will really be fed, once the pipeline has negotiated.
+/// The size the encoder is fed, once the pipeline has negotiated.
 ///
-/// The Cast OFFER carries this size, and nothing earlier knows it: the portal
-/// announces a compositor-space size, and a second PipeWire stream cannot
-/// look up the portal's node. `None` until the caps are negotiated.
+/// The Cast OFFER carries it, and nothing earlier knows it: the portal
+/// announces a compositor-space size, and a second PipeWire stream cannot look
+/// up the portal's node. `None` until the caps are negotiated.
 pub fn negotiated_video_size(pipeline: &gst::Pipeline) -> Option<(u32, u32)> {
-    pipeline
-        .by_name(SCALE_CAPS)?
-        .static_pad("src")?
+    scaled_pad(pipeline)?
         .current_caps()
         .as_deref()
         .and_then(caps_size)
@@ -93,12 +74,21 @@ pub fn negotiated_video_size(pipeline: &gst::Pipeline) -> Option<(u32, u32)> {
 /// Waits for [`negotiated_video_size`], however long the capture takes to show
 /// its first picture.
 pub async fn measured_video_size(pipeline: &gst::Pipeline) -> (u32, u32) {
+    let changed = Arc::new(Notify::new());
+    if let Some(pad) = scaled_pad(pipeline) {
+        let changed = changed.clone();
+        pad.connect_caps_notify(move |_| changed.notify_one());
+    }
     loop {
         if let Some(size) = negotiated_video_size(pipeline) {
             return size;
         }
-        tokio::time::sleep(SIZE_POLL_INTERVAL).await;
+        changed.notified().await;
     }
+}
+
+fn scaled_pad(pipeline: &gst::Pipeline) -> Option<gst::Pad> {
+    pipeline.by_name(SCALE_CAPS)?.static_pad("src")
 }
 
 /// Narrows the mirroring capsfilter to one exact size and frame rate, and
@@ -130,7 +120,7 @@ pub fn pin_video_size(pipeline: &gst::Pipeline, cfg: &StreamConfig) -> Result<()
     Ok(())
 }
 
-/// The size PipeWire is really delivering, from the capture's own pad.
+/// The size PipeWire delivers, from the capture's own pad.
 ///
 /// When it equals [`negotiated_video_size`], the scaler is a passthrough.
 pub fn delivered_capture_size(pipeline: &gst::Pipeline) -> Option<(u32, u32)> {
@@ -158,13 +148,11 @@ impl StreamConfig {
     pub(super) fn convert_scale(&self, target: VideoTarget) -> String {
         let fmt = self.encoder.accepted_formats();
         let fps = self.fps;
-        // `videorate` turns the compositor's variable cadence into a fixed
-        // one, which is what lets the Cast sender map each encoded frame
-        // through its segment; without it (`drop-only=true`, or skipping it
-        // for `nvh264enc`) frames arrive with no valid running time and the
-        // receiver shows black. It is also the costliest element in the path,
-        // holding each frame until the next. Removing that cost needs the
-        // mapping fixed first.
+        // `videorate` gives the compositor's variable cadence a fixed rate,
+        // which the Cast sender needs to map each encoded frame through its
+        // segment; without it frames arrive with no valid running time and the
+        // receiver shows black. It holds each frame until the next, the largest
+        // delay in the path.
         let rate = format!("videorate max-duplication-time={MAX_DUPLICATION_NS}");
         // `add-borders` is off by default on `vapostproc`, unlike `videoscale`;
         // without it a 16:10 screen is stretched on a 16:9 panel.
@@ -184,31 +172,14 @@ impl StreamConfig {
         );
         format!("{rate} ! {scale} ! capsfilter name={SCALE_CAPS} caps=\"{caps}\"")
     }
-
-    /// The same stage, keeping the frame on the GPU from end to end.
-    ///
-    /// The capture is imported as a GL texture and handed to NVENC through GL
-    /// interop. It cannot scale (`glcolorscale` does not link to the encoder),
-    /// so the caller uses it only for a screen already inside the ceiling.
-    /// `memory:DMABuf` is demanded explicitly: otherwise `glupload` would
-    /// accept system memory and upload it, which saves nothing.
-    pub(super) fn gpu_convert(&self, ceiling: (u32, u32)) -> String {
-        let fps = self.fps;
-        let dims = VideoTarget::UpTo(ceiling).caps_dimensions();
-        format!(
-            "video/x-raw(memory:DMABuf) ! \
-             videorate max-duplication-time={MAX_DUPLICATION_NS} ! glupload ! \
-             capsfilter name={SCALE_CAPS} \
-             caps=\"video/x-raw(memory:GLMemory),{dims},framerate={fps}/1\""
-        )
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::pipeline::{
-        H264Encoder, PipelineGuard, SQUARE_PIXELS, VideoSource, init, mirror_pipeline_description,
+        H264Encoder, PipelineGuard, SQUARE_PIXELS, VideoSource, build_pipeline, init,
+        mirror_pipeline_description,
     };
 
     /// The stage a path that agreed on one mode (Miracast) runs.
@@ -269,8 +240,29 @@ mod tests {
         );
     }
 
-    /// A window's shape may change after its size was pinned: it gets bars. On
-    /// the graphics card the memory stays the card's.
+    #[tokio::test]
+    async fn picture_size_is_waited_for() {
+        init().unwrap();
+        let (pipeline, _) = build_pipeline(
+            &format!(
+                "videotestsrc ! video/x-raw,width=64,height=48 ! capsfilter name={SCALE_CAPS} ! fakesink"
+            ),
+            0,
+        )
+        .unwrap();
+        let guard = PipelineGuard::new(pipeline);
+        let measured = async {
+            tokio::join!(measured_video_size(guard.pipeline()), async {
+                guard.pipeline().set_state(gst::State::Playing).unwrap();
+            })
+        };
+        let (size, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), measured)
+            .await
+            .expect("the size arrives");
+        assert_eq!(size, (64, 48));
+    }
+
+    /// A window's shape may change after its size was pinned: it gets bars.
     #[test]
     fn pinned_size_keeps_the_other_caps() {
         init().unwrap();
@@ -282,33 +274,30 @@ mod tests {
         };
         let offered = StreamConfig { fps: 60, ..cfg };
         let stage = offered.convert_scale(VideoTarget::UpTo((1920, 1080)));
-        let gpu = offered.gpu_convert((1920, 1080));
-        for stage in [stage.as_str(), &gpu] {
-            let filter = &stage[stage.find("capsfilter").unwrap()..];
-            let pipeline = gst::parse::launch(&format!("{filter} ! fakesink"))
-                .unwrap()
-                .downcast::<gst::Pipeline>()
-                .unwrap();
-            let caps = |pipeline: &gst::Pipeline| {
-                let filter = pipeline.by_name(SCALE_CAPS).unwrap();
-                filter.property::<gst::Caps>("caps")
-            };
-            let mut expected = caps(&pipeline);
-            pin_video_size(&pipeline, &cfg).unwrap();
-            let pinned = caps(&pipeline);
-            assert_eq!(caps_size(&pinned), Some((800, 600)));
-            let rate = pinned
-                .structure(0)
-                .unwrap()
-                .get::<gst::Fraction>("framerate");
-            assert_eq!(rate, Ok(gst::Fraction::new(30, 1)));
-            for field in ["width", "height", "framerate"] {
-                let pinned = pinned.structure(0).unwrap().value(field).unwrap();
-                let expected = expected.make_mut().structure_mut(0).unwrap();
-                expected.set_value(field, pinned.clone());
-            }
-            assert!(pinned.is_strictly_equal(&expected), "{pinned}");
+        let filter = &stage[stage.find("capsfilter").unwrap()..];
+        let pipeline = gst::parse::launch(&format!("{filter} ! fakesink"))
+            .unwrap()
+            .downcast::<gst::Pipeline>()
+            .unwrap();
+        let caps = |pipeline: &gst::Pipeline| {
+            let filter = pipeline.by_name(SCALE_CAPS).unwrap();
+            filter.property::<gst::Caps>("caps")
+        };
+        let mut expected = caps(&pipeline);
+        pin_video_size(&pipeline, &cfg).unwrap();
+        let pinned = caps(&pipeline);
+        assert_eq!(caps_size(&pinned), Some((800, 600)));
+        let rate = pinned
+            .structure(0)
+            .unwrap()
+            .get::<gst::Fraction>("framerate");
+        assert_eq!(rate, Ok(gst::Fraction::new(30, 1)));
+        for field in ["width", "height", "framerate"] {
+            let pinned = pinned.structure(0).unwrap().value(field).unwrap();
+            let expected = expected.make_mut().structure_mut(0).unwrap();
+            expected.set_value(field, pinned.clone());
         }
+        assert!(pinned.is_strictly_equal(&expected), "{pinned}");
     }
 
     #[test]
@@ -337,10 +326,10 @@ mod tests {
             )
             .expect("one frame");
         let frame = sample.buffer().unwrap().map_readable().unwrap();
-        // Top-left: inside the upper bar. Centre: the white picture.
+        // Top left is inside the upper bar; the center is the white picture.
         assert!(frame[..3].iter().all(|&c| c < 24), "bar {:?}", &frame[..3]);
-        let centre = (90 * 320 + 160) * 3;
-        assert!(frame[centre..centre + 3].iter().all(|&c| c > 200));
+        let center = (90 * 320 + 160) * 3;
+        assert!(frame[center..center + 3].iter().all(|&c| c > 200));
     }
 
     #[test]
@@ -353,9 +342,7 @@ mod tests {
 
     #[test]
     fn every_encoder_keeps_cadence_element() {
-        // Without `videorate` the Cast sender cannot map an encoded frame
-        // through its segment and the receiver shows black. Its holding delay
-        // is the price of that.
+        // Without `videorate` the Cast receiver shows black.
         for encoder in [
             H264Encoder::NvH264,
             H264Encoder::X264,
@@ -408,49 +395,6 @@ mod tests {
     }
 
     #[test]
-    fn gpu_path_requests_dmabuf() {
-        let cfg = StreamConfig {
-            width: 2560,
-            height: 1440,
-            fps: 60,
-            encoder: H264Encoder::NvH264,
-            ..Default::default()
-        };
-        let desc = mirror_pipeline_description(&cfg, &VideoSource::Test, (2560, 1440), true);
-        // Without asking for the DMA-BUF, `glupload` would accept system memory
-        // and upload it: the same copy, behind a longer pipeline.
-        assert!(desc.contains("video/x-raw(memory:DMABuf)"), "{desc}");
-        assert!(desc.contains("glupload"), "{desc}");
-        // `glcolorscale` does not link to this encoder, which is why the caller
-        // picks this path only for a screen that fits.
-        assert!(!desc.contains("glcolorscale"), "{desc}");
-        assert!(!desc.contains("videoconvert"), "{desc}");
-    }
-
-    /// The requirement is enforced when the pipeline is built, not silently
-    /// dropped later: a source that cannot produce a DMA-BUF fails to link.
-    /// So the path either runs on the graphics card or refuses to start, and
-    /// never quietly becomes the copy it was meant to remove.
-    #[test]
-    #[ignore = "needs GStreamer's NVIDIA plugins (nvh264enc)"]
-    fn gpu_path_needs_dmabuf_source() {
-        init().unwrap();
-        let cfg = StreamConfig {
-            width: 2560,
-            height: 1440,
-            fps: 60,
-            encoder: H264Encoder::NvH264,
-            ..Default::default()
-        };
-        let desc = mirror_pipeline_description(&cfg, &VideoSource::Test, (2560, 1440), true);
-        let error = gst::parse::launch(&desc).expect_err("a test source has no DMA-BUF");
-        assert!(
-            error.to_string().contains("memory:DMABuf"),
-            "the refusal must name what was missing: {error}"
-        );
-    }
-
-    #[test]
     fn mirroring_requests_a_ceiling() {
         // A 2560x1440 panel at 110% scale is announced by the portal as
         // 2328x1310 and delivered at 2560x1440. A range lets the capture
@@ -462,13 +406,13 @@ mod tests {
             encoder: H264Encoder::X264,
             ..Default::default()
         };
-        let desc = mirror_pipeline_description(&cfg, &VideoSource::Test, (2560, 1440), false);
+        let desc = mirror_pipeline_description(&cfg, &VideoSource::Test, (2560, 1440));
         assert!(
             desc.contains("capsfilter name=scale-caps")
                 && desc.contains("width=[2,2560,2],height=[2,1440,2]"),
             "{desc}"
         );
-        // The portal's numbers must not reach the scaler at all.
+        // The portal's size does not reach the scaler.
         assert!(!desc.contains("width=2326"), "{desc}");
         assert!(!desc.contains("height=1308"), "{desc}");
     }
@@ -482,7 +426,7 @@ mod tests {
             encoder: H264Encoder::NvH264,
             ..Default::default()
         };
-        let desc = mirror_pipeline_description(&nv, &VideoSource::Test, (2560, 1440), false);
+        let desc = mirror_pipeline_description(&nv, &VideoSource::Test, (2560, 1440));
         assert!(
             desc.contains("format={ BGRA, BGRx, RGBA, RGBx, NV12 }"),
             "{desc}"

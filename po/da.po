@@ -457,6 +457,10 @@ msgstr "Mikrofonens lydstyrke"
 msgid "Miracast"
 msgstr "Miracast"
 
+#: crates/nd-gui/src/pages/mod.rs
+msgid "Miracast (LAN)"
+msgstr "Miracast (LAN)"
+
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Miracast (Wi-Fi Direct) does not work in the Flatpak build (it needs the "
@@ -481,10 +485,6 @@ msgstr ""
 "Miracast (Wi-Fi Direct) kræver en Wi-Fi-adapter, og denne computer har "
 "ingen. Streaming over netværket virker stadig."
 
-#: crates/nd-gui/src/pages/settings.rs
-msgid "Miracast only"
-msgstr "Kun Miracast"
-
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Miracast (Wi-Fi Direct) unavailable: this Wi-Fi card does not support Wi-Fi "
@@ -492,6 +492,10 @@ msgid ""
 msgstr ""
 "Miracast (Wi-Fi Direct) utilgængelig: dette Wi-Fi-kort understøtter ikke Wi-"
 "Fi Direct"
+
+#: crates/nd-gui/src/pages/settings.rs
+msgid "Miracast only"
+msgstr "Kun Miracast"
 
 #: crates/nd-gui/src/pages/options.rs
 msgid "Mix your voice into what is sent"
@@ -521,13 +525,15 @@ msgstr "NDI er installeret"
 #: crates/nd-gui/src/app/dialogs.rs
 msgid ""
 "NDI needs a proprietary library that is not included with BigNetScreen. "
-"Install ndi-sdk from the AUR and the required build tools? Your system will "
-"ask for administrator authentication. Other sharing methods work without it."
+"Install ndi-sdk from the AUR, its build tools, and Avahi, the service that "
+"lets receivers find this computer? Your system will ask for administrator "
+"authentication. Other sharing methods work without it."
 msgstr ""
 "NDI kræver et proprietært bibliotek, som ikke er inkluderet i BigNetScreen. "
-"Vil du installere ndi-sdk fra AUR og de nødvendige byggeværktøjer? Systemet "
-"beder om administratorgodkendelse. Andre delingsmetoder fungerer også uden "
-"dette bibliotek."
+"Vil du installere ndi-sdk fra AUR, de nødvendige byggeværktøjer og Avahi, "
+"den tjeneste, der gør, at modtagere kan finde denne computer? Systemet beder "
+"om administratorgodkendelse. Andre delingsmetoder fungerer også uden dette "
+"bibliotek."
 
 #: crates/nd-gui/src/app/dialogs.rs
 msgid ""
@@ -1099,323 +1105,3 @@ msgstr ""
 msgid "{}: this is not a photo, video or music file that can be sent."
 msgstr ""
 "{}: dette er ikke et billede, en video eller en musikfil, der kan sendes."
-
-#: crates/nd-gui/src/pages/mod.rs
-msgid "Miracast (LAN)"
-msgstr "Miracast (LAN)"
-
-#~ msgid "Local network only (Chromecast, DLNA, AirPlay)"
-#~ msgstr "Kun lokalt netværk (Chromecast, DLNA, AirPlay)"
-
-#~ msgid "Preferred protocol"
-#~ msgstr "Foretrukken protokol"
-
-#~ msgid "Got it"
-#~ msgstr "Forstået"
-
-#~ msgid "Restart BigNetScreen to use NDI."
-#~ msgstr "Genstart BigNetScreen for at bruge NDI."
-
-#, fuzzy
-#~ msgid "Before sharing"
-#~ msgstr "Stop med at sende"
-
-#~ msgid "Choose a device…"
-#~ msgstr "Vælg en enhed…"
-
-#~ msgid "Choose which device to send to."
-#~ msgstr "Vælg, hvilken enhed der skal sendes til."
-
-#~ msgid "Nothing selected"
-#~ msgstr "Intet valgt"
-
-#~ msgid "Send to"
-#~ msgstr "Send til"
-
-#~ msgid "Send to device"
-#~ msgstr "Send til enhed"
-
-#~ msgid "24 FPS"
-#~ msgstr "24 FPS"
-
-#~ msgid "25 FPS"
-#~ msgstr "25 FPS"
-
-#~ msgid "30 FPS"
-#~ msgstr "30 FPS"
-
-#~ msgid "50 FPS"
-#~ msgstr "50 FPS"
-
-#~ msgid "60 FPS"
-#~ msgstr "60 FPS"
-
-#, fuzzy
-#~ msgid ""
-#~ "60 is smoother and costs about half as much again in bandwidth. Many "
-#~ "Chromecast models mirror at 30 and will hold it there."
-#~ msgstr ""
-#~ "60 er mere flydende og koster cirka halvanden gang så meget i båndbredde"
-
-#, fuzzy
-#~ msgid ""
-#~ "A ceiling: a smaller screen is sent as it is. Above 1080p is sent only if "
-#~ "the receiver accepts it — many Chromecast models mirror at 1080p and will "
-#~ "hold it there."
-#~ msgstr ""
-#~ "En grænse: en mindre skærm sendes som den er. Over 1080p vil ikke alle "
-#~ "modtagere acceptere det."
-
-#~ msgid "All protocols"
-#~ msgstr "Alle protokoller"
-
-#, fuzzy
-#~ msgid "All system audio"
-#~ msgstr "Medtag systemlyd"
-
-#~ msgid "An extra desktop, just for this"
-#~ msgstr "Et ekstra skrivebord, kun til dette"
-
-#~ msgid ""
-#~ "Aspect ratio is preserved. Miracast uses a supported mode within these "
-#~ "limits."
-#~ msgstr ""
-#~ "Billedformatet bevares. Miracast bruger en understøttet tilstand inden "
-#~ "for disse grænser."
-
-#~ msgid "Back"
-#~ msgstr "Tilbage"
-
-#~ msgid "Choose the device to send to."
-#~ msgstr "Vælg den enhed, der skal sendes til."
-
-#, fuzzy
-#~ msgid "Choose the sound to share"
-#~ msgstr "Vælg den enhed, der skal sendes til."
-
-#~ msgid ""
-#~ "Choose this computer in OBS or another NDI receiver. Uses the name and "
-#~ "audio options in Settings."
-#~ msgstr ""
-#~ "Vælg denne computer i OBS eller en anden NDI-modtager. Navnet og "
-#~ "lydindstillingerne fra Indstillinger bruges."
-
-#~ msgid "Connection"
-#~ msgstr "Forbindelse"
-
-#~ msgid "Find and connect to nearby wireless receivers."
-#~ msgstr "Find og opret forbindelse til nærliggende trådløse modtagere."
-
-#, fuzzy
-#~ msgid ""
-#~ "For Miracast, open screen mirroring on the TV or projector, then refresh "
-#~ "the device list."
-#~ msgstr ""
-#~ "Slå skærmspejling til på dit tv eller din projektor, før du opretter "
-#~ "forbindelse."
-
-#~ msgid "Frame rate"
-#~ msgstr "Billedhastighed"
-
-#~ msgid "Home"
-#~ msgstr "Start"
-
-#~ msgid "Include system audio"
-#~ msgstr "Medtag systemlyd"
-
-#~ msgid "Include the microphone"
-#~ msgstr "Medtag mikrofonen"
-
-#~ msgid "Media"
-#~ msgstr "Medier"
-
-#, fuzzy
-#~ msgid "Microphone off"
-#~ msgstr "Mikrofonens lydstyrke"
-
-#~ msgid "Mirror screen"
-#~ msgstr "Spejling af skærm"
-
-#, fuzzy
-#~ msgid "Network response"
-#~ msgstr "hurtig respons"
-
-#, fuzzy
-#~ msgid "No receivers match this filter"
-#~ msgstr "Ingen modtagere fundet"
-
-#~ msgid "One window only"
-#~ msgstr "Kun ét vindue"
-
-#~ msgid "Pick files and choose where to play them."
-#~ msgstr "Vælg filer og vælg, hvor de skal afspilles."
-
-#~ msgid "Protocol"
-#~ msgstr "Protokol"
-
-#~ msgid "Ready"
-#~ msgstr "Klar"
-
-#~ msgid "Receivers found"
-#~ msgstr "Fundne modtagere"
-
-#~ msgid "Resolution limit"
-#~ msgstr "Maksimal opløsning"
-
-#~ msgid "Screen"
-#~ msgstr "Skærm"
-
-#~ msgid "Send media"
-#~ msgstr "Send medier"
-
-#~ msgid "Share your screen wirelessly"
-#~ msgstr "Del din skærm trådløst"
-
-#~ msgid ""
-#~ "Sharing a window opens your desktop’s own picker. Only visible windows "
-#~ "can be shared."
-#~ msgstr ""
-#~ "Deling af et vindue åbner computerens egen vælger. Kun synlige vinduer "
-#~ "kan deles."
-
-#~ msgid "Status"
-#~ msgstr "Status"
-
-#~ msgid "Streaming at"
-#~ msgstr "Streamer med"
-
-#, fuzzy
-#~ msgid "System audio off"
-#~ msgstr "Medtag systemlyd"
-
-#~ msgid "These apply to your next session."
-#~ msgstr "Disse gælder for din næste session."
-
-#~ msgid "What do you want to share?"
-#~ msgstr "Hvad vil du dele?"
-
-#, fuzzy
-#~ msgid "Where do you want to share?"
-#~ msgstr "Hvad vil du dele?"
-
-#~ msgid "Window"
-#~ msgstr "Vindue"
-
-#~ msgid "not published yet"
-#~ msgstr "endnu ikke offentliggjort"
-
-#~ msgid "{} device found"
-#~ msgid_plural "{} devices found"
-#~ msgstr[0] "{} enhed fundet"
-#~ msgstr[1] "{} enheder fundet"
-
-#, fuzzy
-#~ msgid "The receiver of your files"
-#~ msgstr "{} modtager fundet"
-
-#~ msgid "A new screen"
-#~ msgstr "En ny skærm"
-
-#~ msgid "Connected to"
-#~ msgstr "Forbundet til"
-
-#~ msgid "Disconnect"
-#~ msgstr "Afbryd forbindelse"
-
-#~ msgid "Find compatible devices"
-#~ msgstr "Find kompatible enheder"
-
-#~ msgid "NDI unavailable. See the NDI setup guide."
-#~ msgstr "NDI er ikke tilgængeligt. Se vejledningen til opsætning af NDI."
-
-#~ msgid "No device found yet. Turn your TV, projector or Chromecast on."
-#~ msgstr ""
-#~ "Der er endnu ikke fundet nogen enhed. Tænd dit TV, din projektor eller "
-#~ "Chromecast."
-
-#~ msgid "Refresh"
-#~ msgstr "Opdater"
-
-#~ msgid "Scan again"
-#~ msgstr "Scan igen"
-
-#, fuzzy
-#~ msgid "Sound routed to BigNetScreen"
-#~ msgstr "Om BigNetScreen"
-
-#~ msgid "Stop"
-#~ msgstr "Stop"
-
-#~ msgid "item"
-#~ msgstr "element"
-
-#~ msgid "shows up in discovery only"
-#~ msgstr "vises kun i discovery"
-
-#~ msgid "Can't find your device?"
-#~ msgstr "Kan du ikke finde din enhed?"
-
-#~ msgid "Chromecast / AirPlay"
-#~ msgstr "Chromecast / AirPlay"
-
-#~ msgid "Chromecast / AirPlay only"
-#~ msgstr "Kun Chromecast / AirPlay"
-
-#~ msgid ""
-#~ "Chromecasts show up on their own. A TV or projector only appears while it "
-#~ "is in screen mirroring mode — on Fire TV, under Settings › Display and "
-#~ "Sounds › Display Mirroring."
-#~ msgstr ""
-#~ "Chromecasts vises af sig selv. Et TV eller en projektor vises kun, mens "
-#~ "det er i skærmspejlingstilstand — på Fire TV under Indstillinger › Skærm "
-#~ "og lyd › Skærmspejling."
-
-#~ msgid "Excellent"
-#~ msgstr "Fremragende"
-
-#~ msgid "Good"
-#~ msgstr "God"
-
-#~ msgid "Keep every device on the same Wi-Fi network for the best results."
-#~ msgstr ""
-#~ "Hold alle enheder på det samme Wi-Fi-netværk for de bedste resultater."
-
-#~ msgid "Keep the receiver ready"
-#~ msgstr "Gør modtageren klar"
-
-#~ msgid "Miracast unavailable"
-#~ msgstr "Miracast utilgængelig"
-
-#~ msgid "Refresh the device list and check that your receiver is turned on."
-#~ msgstr "Opdater enhedslisten, og kontrollér, at modtageren er tændt."
-
-#~ msgid "Saved as you change them"
-#~ msgstr "Gemmes, når du ændrer dem"
-
-#~ msgid "Send whatever this computer is playing"
-#~ msgstr "Send det, denne computer afspiller"
-
-#~ msgid "Settings cannot be saved on this system."
-#~ msgstr "Indstillinger kan ikke gemmes på dette system."
-
-#~ msgid ""
-#~ "Sound goes to the receiver and to this computer. Mute this computer if "
-#~ "you hear an echo."
-#~ msgstr ""
-#~ "Lyden går til modtageren og til denne computer. Slå denne computer fra, "
-#~ "hvis du hører ekko."
-
-#~ msgid "Tips"
-#~ msgstr "Tips"
-
-#~ msgid "Weak signal"
-#~ msgstr "Svagt signal"
-
-#~ msgid "instant response"
-#~ msgstr "øjeblikkelig respons"
-
-#~ msgid "ms round trip"
-#~ msgstr "ms rundtur"
-
-#~ msgid "Stop sharing your screen before sending files"
-#~ msgstr "Stop delingen af din skærm, før du sender filer"

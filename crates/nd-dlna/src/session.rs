@@ -33,18 +33,14 @@ use nd_core::{NdError, Result};
 use crate::avtransport::{self, TransportState};
 use crate::upnp::Service;
 
-/// How long the renderer gets to open the `GET` after `Play`.
-///
-/// Generous: a television that was showing something else has to switch input
-/// and start its media player first.
+/// How long the renderer gets to open the `GET` after `Play`: a television that
+/// was showing something else has to switch input and start its media player
+/// first.
 const FIRST_CLIENT_TIMEOUT: Duration = Duration::from_secs(30);
 /// How often the renderer is asked whether it is still playing.
 const STATE_POLL_INTERVAL: Duration = Duration::from_secs(3);
-/// Consecutive idle answers before the session is called over.
-///
-/// Two, because a renderer briefly reports `STOPPED` between loading and
-/// playing on some firmware, and ending the session there would make it
-/// impossible to ever start one.
+/// Consecutive idle answers before the session is called over. Some firmware
+/// briefly reports `STOPPED` between loading and playing.
 const IDLE_POLLS_BEFORE_ENDING: u32 = 2;
 /// A connection held this long means the renderer got past its start.
 ///
@@ -70,8 +66,7 @@ const SIZE_POLL_INTERVAL: Duration = Duration::from_millis(100);
 /// renderer is handed the stream anyway.
 const PICTURE_START_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long the renderer may take to show what it still holds of a file that
-/// ended, and how often it is asked. The sets measured in docs/dlna.md hold up
-/// to six seconds.
+/// ended, and how often it is asked. Measured sets hold up to six seconds.
 const PLAY_OUT_LIMIT: Duration = Duration::from_secs(15);
 const PLAY_OUT_POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// How often a file transmission's pause is checked to pass it on.
@@ -154,9 +149,9 @@ async fn stream(
     ))
     .await;
 
-    // Always told, even on the way out of an error: a renderer left holding a
-    // URL that stopped answering shows a frozen frame or an error card until
-    // somebody picks up the remote.
+    // Told after an error too: a renderer left with a URL that stopped
+    // answering shows a frozen frame or an error until somebody picks up the
+    // remote.
     if let Err(err) = avtransport::stop(control).await {
         tracing::warn!(%err, "the renderer did not confirm the transmission ended");
     }
@@ -166,10 +161,9 @@ async fn stream(
 
 /// The frame, frame rate, sound and encoder `source` is sent with.
 async fn encoding(source: &CaptureSource) -> Result<StreamConfig> {
-    // Portal dimensions use compositor coordinates, not necessarily pixels.
-    // Let the scaler negotiate from the actual capture up to the preference.
-    // A file comes with the frame it is to be sent in (see
-    // `nd_core::media::tv_frame`); a screen takes the person's preference.
+    // A portal's size is in compositor coordinates, so the scaler negotiates
+    // from the capture up to the person's preference. A file comes with the
+    // frame it is to be sent in (see `nd_core::media::tv_frame`).
     let (width, height) = match (&source.media, source.size) {
         (Some(_), Some(frame)) => frame,
         _ => StreamConfig::preferred_or(pipeline::DLNA_MAX_RESOLUTION),
@@ -196,23 +190,21 @@ fn stream_description(source: &CaptureSource, cfg: &StreamConfig) -> String {
     } else {
         pipeline::VideoTarget::UpTo((cfg.width, cfg.height))
     };
-    // The padding is what keeps the renderer's byte-counted prebuffer short;
-    // see `ts_http_pipeline_description` for the measurements behind it.
+    // The padding keeps the renderer's byte-counted prebuffer short; see
+    // `ts_http_pipeline_description`.
     let mux_bitrate = cfg.scaled_bitrate_kbps().saturating_mul(1_000);
     pipeline::ts_http_pipeline_description(cfg, &source.video_source(), target, Some(mux_bitrate))
 }
 
 /// Hands the renderer the URL and serves it until the session is over.
 ///
-/// The handshake runs while the server is already accepting, which is why this
-/// is one function. A Panasonic fetches the URL from inside
-/// `SetAVTransportURI` (an unreachable URL answers `500` with UPnP
-/// `errorCode 716, Resource not found`). Handshaking first and serving
-/// afterwards leaves that connection unaccepted: the SOAP call times out and
-/// the session fails with a network error.
+/// Both at once, since a Panasonic fetches the URL from inside
+/// `SetAVTransportURI` (one it cannot reach answers `500` with UPnP `errorCode
+/// 716, Resource not found`). With the connection left unaccepted, the SOAP
+/// call times out.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the session's own inputs, passed through once"
+    reason = "one `select!` loop needs the server, the pipeline and the renderer together"
 )]
 async fn serve_until_over(
     server: &StreamServer,
@@ -246,8 +238,8 @@ async fn serve_until_over(
     tokio::pin!(deadline);
     let mut deadline_checked = false;
 
-    // Some TVs fetch only after a slow SetAVTransportURI/Play handshake.
-    // Read caps after that fetch, never publish the initial ceiling as fact.
+    // Some televisions fetch only after a slow handshake, so the caps are read
+    // after that fetch.
     let mut measure = tokio::time::interval(SIZE_POLL_INTERVAL);
     measure.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut measured = false;
@@ -291,9 +283,8 @@ async fn serve_until_over(
         tokio::select! {
             result = &mut serve => return result,
 
-            // Polling a finished future panics, and a `select!` guard *is*
-            // re-evaluated on every loop iteration, which is what makes this
-            // the right place for the check.
+            // A finished future must not be polled again; `select!` evaluates
+            // this guard on every iteration.
             result = &mut handshake, if !handed_over => {
                 let renderer_plays = result?;
                 handed_over = true;
@@ -431,9 +422,7 @@ async fn serve_stream(
 ) -> Result<()> {
     let play = || {
         started.store(true, Ordering::SeqCst);
-        // The renderer is reading: that is the moment the screen is actually
-        // on the television, and the moment the interface should stop saying
-        // "preparing".
+        // The renderer is reading, so the picture is on the television.
         status.set(SinkState::Streaming);
         gst_pipeline
             .set_state(gst::State::Playing)
@@ -587,16 +576,11 @@ async fn start_picture(
     cancel: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<bool> {
     pipeline::play(pipeline).await?;
-    let deadline = tokio::time::Instant::now() + PICTURE_START_TIMEOUT;
-    while pipeline::negotiated_video_size(pipeline).is_none()
-        && tokio::time::Instant::now() < deadline
-    {
-        tokio::select! {
-            () = tokio::time::sleep(Duration::from_millis(10)) => {}
-            _ = cancel.changed() => return Ok(false),
-        }
+    let measured = pipeline::measured_video_size(pipeline);
+    tokio::select! {
+        _ = tokio::time::timeout(PICTURE_START_TIMEOUT, measured) => Ok(true),
+        _ = cancel.changed() => Ok(false),
     }
-    Ok(true)
 }
 
 /// Tells the renderer to play the stream, which it gave up on `attempts` times;
@@ -615,9 +599,8 @@ async fn hand_over(control: &Service, server: &StreamServer, attempts: u32) -> R
             "the renderer gave up on the stream {START_ATTEMPTS} times before the picture started"
         )));
     }
-    // A renderer already showing something may refuse a new URI, and one
-    // request settles it. Failing here is not fatal: most often there was
-    // simply nothing to stop.
+    // A renderer already showing something may refuse a new URI. A failure here
+    // usually means there was nothing to stop.
     if let Err(err) = avtransport::stop(control).await {
         tracing::debug!(%err, "the renderer had nothing to stop, or would not");
     }
@@ -689,7 +672,7 @@ async fn follow_pause(control: &Service, url: &str, paused: bool, media: MediaTy
     }
     // A renderer can give up on a stream that stayed silent through a long
     // pause: gmediarender's HTTP source times out after 15 s, retries with a
-    // Range this live stream cannot honour, then refuses Play. Handed the URL
+    // Range this live stream cannot honor, then refuses Play. Handed the URL
     // again, it fetches afresh from the file's current position.
     avtransport::set_uri(control, url, ITEM_TITLE, media).await?;
     avtransport::play(control).await
@@ -703,20 +686,19 @@ fn set_file_state(file_pipeline: &gst::Pipeline, state: gst::State) {
 
 /// Resolves when the renderer's own view of the session says it is over.
 ///
-/// Without this, pressing stop on the television's remote leaves us capturing,
-/// encoding and sending to nobody: the TCP connection can stay open long after
-/// the renderer stopped reading it, so silence on the socket proves nothing.
+/// The TCP connection can stay open long after the renderer stopped reading it,
+/// so only its state tells of a stop from the television's remote.
 ///
-/// A pause is not an end when `paused_here` says the renderer was told to
-/// pause because the file pipeline did. A file the renderer can pause
+/// A pause is not an end when `paused_here` says the renderer was told to pause
+/// because the file pipeline did. A file the renderer can pause
 /// (`follows_pause`) also follows a pause from the remote: the pipeline holds
-/// until the renderer plays again. Left producing, it would fill a connection
-/// the renderer stopped reading until the queue limit ended the session.
+/// until the renderer plays again, or it would fill a connection nobody reads
+/// until the queue limit ended the session.
 ///
 /// `resumed` says that the app resumed the file since the last poll. That poll
-/// and one in flight meanwhile may still tell of the pause. While
-/// `commanding`, the renderer has yet to take a command: no poll starts, and
-/// the answer to one in flight is passed over.
+/// and one in flight meanwhile may still tell of the pause. While `commanding`,
+/// the renderer has yet to take a command: no poll starts, and the answer to
+/// one in flight is passed over.
 async fn until_renderer_stops(
     control: &Service,
     paused_here: &AtomicBool,
@@ -774,9 +756,8 @@ async fn until_renderer_stops(
                 tracing::info!("the renderer paused; holding the file");
                 set_file_state(file_pipeline, gst::State::Paused);
             }
-            // Idle before it ever played just means the television has not
-            // caught up yet; only a renderer that started and then stopped is
-            // a renderer that finished.
+            // Idle before it ever played means the television has not caught up
+            // yet.
             Ok(TransportState::Idle | TransportState::Paused) if !ever_played => {}
             Ok(TransportState::Idle | TransportState::Paused) => {
                 idle_polls += 1;
@@ -785,8 +766,7 @@ async fn until_renderer_stops(
                     return;
                 }
             }
-            // A renderer that stopped answering is a television that was
-            // switched off. Same conclusion, reached from the other side.
+            // A renderer that stopped answering was switched off.
             Err(err) => {
                 idle_polls += 1;
                 if idle_polls >= IDLE_POLLS_BEFORE_ENDING {

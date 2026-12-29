@@ -6,6 +6,7 @@
 //! builders in `wfd`, `mirror` and `ts_http` read every stage from it.
 
 use super::{AudioSource, H264Encoder, H264Profile, VideoSource};
+use crate::overrides;
 
 /// One session's encoding parameters, as negotiated with the receiver.
 #[derive(Clone, Copy, Debug)]
@@ -21,15 +22,13 @@ pub struct StreamConfig {
     /// from loss). Off by default: without periodic IDRs, older receivers
     /// cannot join the stream after it has started.
     pub intra_refresh: bool,
-    /// How many frames of slack the rate control gets, or `0` to leave the
-    /// encoder's own default alone.
+    /// How many frames of slack the rate control gets (its VBV), or `0` to
+    /// leave the encoder's own default.
     ///
-    /// This is the VBV (the "leaky bucket" H.264 rate control drains into),
-    /// in frames because that bounds the size of a single one; each encoder
-    /// is told in its own unit. It matters on a packet network: NVENC's
-    /// default holds a whole second, so one key frame can take most of a
-    /// second's budget and the stream overruns its CBR ceiling. One frame is
-    /// worse than no limit, because an IDR cannot fit and the rate control
+    /// In frames because it bounds the size of a single one; each encoder is
+    /// told in its own unit. NVENC's default holds a whole second, so one key
+    /// frame can take most of a second's budget and the stream overruns its CBR
+    /// ceiling. With one frame an IDR cannot fit and the rate control
     /// overshoots; two or three keep key frames small.
     pub vbv_frames: u32,
     /// A floor on every frame's quantizer for `vah264enc`, or `0` to leave
@@ -75,14 +74,12 @@ impl Default for StreamConfig {
     }
 }
 
-/// The rate-control budget, in frames (see [`StreamConfig::vbv_frames`]), of
-/// a path that sends UDP by [`crate::pacing`]: Cast mirroring and Miracast.
+/// The rate-control budget, in frames (see [`StreamConfig::vbv_frames`]), of a
+/// path that sends UDP by [`crate::pacing`]: Cast mirroring and Miracast.
 ///
-/// Such a path puts each frame on the wire as one paced burst of datagrams,
-/// so the size of one frame is something the network sees directly. Without a
+/// Such a path sends each frame as one paced burst of datagrams. Without a
 /// budget, switching a browser tab makes one enormous frame, and the receiver
-/// shows none of the change until its last packet arrives. The encoder cannot
-/// know that a frame is a burst on a paced link, so the transport tells it.
+/// shows none of the change until its last packet arrives.
 pub const PACED_VBV_FRAMES: u32 = 3;
 
 /// The video queue before the encoder: about one frame.
@@ -104,9 +101,7 @@ pub const AUDIO_QUEUE_MS: u64 = 40;
 /// The Cast mirroring audio queue, in frames.
 ///
 /// No muxer waits on this track (each leaves through its own `appsink` and the
-/// receiver aligns them by timestamp), so slack costs no picture delay. The
-/// queue is generous and never leaks: dropped samples are a hole in the sound,
-/// not a catch-up.
+/// receiver aligns them by timestamp), so slack costs no picture delay.
 pub const MIRROR_AUDIO_QUEUE_BUFFERS: u32 = 64;
 
 /// The same, in milliseconds.
@@ -141,8 +136,8 @@ impl StreamConfig {
     /// screen smaller than the cap is streamed at its original size, without
     /// spending bits on upscaling the receiver would undo.
     pub fn fit_within(source: (u32, u32), max: (u32, u32)) -> (u32, u32) {
-        // A valid H.264 image has at least two pixels on each axis. Sanitise
-        // degenerate portal/preference values before division or even rounding.
+        // H.264 needs at least two pixels on each axis; a portal or a
+        // preference may give fewer.
         let (max_w, max_h) = (max.0.max(2) & !1, max.1.max(2) & !1);
         if source.0 == 0 || source.1 == 0 {
             return (max_w, max_h);
@@ -151,7 +146,7 @@ impl StreamConfig {
         if w <= max_w && h <= max_h {
             return (w & !1, h & !1);
         }
-        // Scale by the most restrictive axis, using integer arithmetic.
+        // By the most restrictive axis.
         let scaled_h = (u64::from(h) * u64::from(max_w) / u64::from(w)) as u32;
         let (fit_w, fit_h) = if scaled_h <= max_h {
             (max_w, scaled_h)
@@ -173,13 +168,14 @@ impl StreamConfig {
         (receiver_max.0.min(pw), receiver_max.1.min(ph))
     }
 
-    /// The size to send when the protocol never states a maximum.
+    /// The size to send when the protocol never states a maximum, as Cast: the
+    /// sender declares a resolution in its OFFER and the receiver takes it or
+    /// refuses it.
     ///
-    /// Cast is the case: the sender declares a resolution in its OFFER and the
-    /// receiver takes it or refuses it. `default_max` is a safe guess, used
-    /// while the quality preference is untouched; any other preference wins,
-    /// above the guess too. Miracast, where the sink lists its modes, uses
-    /// [`Self::capped_by_preference`] instead.
+    /// `default_max` is a safe guess, used while the quality preference is
+    /// untouched; any other preference wins, above the guess too. Miracast,
+    /// where the sink lists its modes, uses [`Self::capped_by_preference`]
+    /// instead.
     pub fn preferred_or(default_max: (u32, u32)) -> (u32, u32) {
         let chosen = crate::settings::current().resolution_limit();
         if chosen == crate::settings::Quality::default().resolution() {
@@ -226,10 +222,8 @@ impl StreamConfig {
     /// The maximum distance between key frames, in frames: [`Self::gop_seconds`]
     /// at this frame rate, `0` for none. `BIGNETSCREEN_GOP` overrides it.
     pub fn gop(&self) -> u32 {
-        if let Ok(value) = std::env::var("BIGNETSCREEN_GOP")
-            && let Ok(gop) = value.parse::<u32>()
-        {
-            return gop.max(1);
+        if let Some(gop) = overrides::number("BIGNETSCREEN_GOP", 1..=u32::MAX) {
+            return gop;
         }
         if self.gop_seconds == 0 {
             return 0;
@@ -242,9 +236,7 @@ impl StreamConfig {
     /// The film profile adds buffering on top. `BIGNETSCREEN_PIPELINE_LATENCY_MS`
     /// overrides it, for bisecting interoperability problems.
     pub fn latency_ms(&self) -> u64 {
-        if let Ok(value) = std::env::var("BIGNETSCREEN_PIPELINE_LATENCY_MS")
-            && let Ok(ms) = value.parse::<u64>()
-        {
+        if let Some(ms) = overrides::number("BIGNETSCREEN_PIPELINE_LATENCY_MS", 0..=u64::MAX) {
             return ms;
         }
         let encoder_latency = self.encoder.pipeline_latency_ms();
@@ -256,15 +248,14 @@ impl StreamConfig {
         encoder_latency
     }
 
-    /// The encoder, preceded by `cudaupload` for NVENC fed from system memory:
-    /// it uploads faster than the encoder does by itself. On the GPU path the
-    /// frame is already on the card.
-    pub(super) fn encoder_stage(&self, gpu: bool) -> String {
+    /// The encoder, preceded by `cudaupload` for NVENC: it uploads faster than
+    /// the encoder does by itself.
+    pub(super) fn encoder_stage(&self) -> String {
         let encoder = self.encoder.encoder_description(self);
-        if gpu || self.encoder != H264Encoder::NvH264 {
-            encoder
-        } else {
+        if self.encoder == H264Encoder::NvH264 {
             format!("cudaupload ! {encoder}")
+        } else {
+            encoder
         }
     }
 
@@ -289,13 +280,9 @@ impl StreamConfig {
         )
     }
 
-    /// The Cast mirroring audio branch's queue, without `leaky`.
-    ///
-    /// The video queue leaks on purpose: an old frame is of no interest, the
-    /// next one arrives whole. Audio is the opposite: dropping samples does
-    /// not "advance" the sound, it opens a hole in the middle of it. Not
-    /// leaking is possible here because nothing waits on this track; on the
-    /// muxed path, video would.
+    /// The Cast mirroring audio branch's queue, without `leaky`: a dropped
+    /// sample is a hole in the sound, and no muxer makes the picture wait for
+    /// this track.
     pub(super) fn mirror_audio_queue(&self) -> String {
         format!(
             "queue max-size-buffers={b} max-size-time={t}000000 max-size-bytes=0",
@@ -349,11 +336,9 @@ mod tests {
 
     #[test]
     fn preference_capped_by_negotiated_mode() {
-        // Cast: 1080p is our own safe guess, so a person who chooses 1440p
-        // gets 1440p. Miracast: the sink listed the modes it accepts, and
-        // exceeding them is not ours to decide. The preference is set here so
-        // the result does not depend on the settings of the machine running
-        // the tests.
+        // A preference for 1440p goes above the 1080p guess on Cast and never
+        // above the modes a Miracast sink listed. It is set here so the result
+        // does not depend on this machine's settings.
         let _lock = crate::settings::tests::exclusive();
         let restore = crate::settings::current();
 
@@ -408,16 +393,15 @@ mod tests {
 
     #[test]
     fn muxed_audio_queue_is_short() {
-        // On the muxed path video is interleaved with audio, so slack given to
-        // the audio queue becomes picture delay.
+        // On the muxed path slack in the audio queue becomes picture delay.
         const _: () = assert!(
             AUDIO_QUEUE_MS <= 50,
             "the muxed path's audio queue turns into picture delay"
         );
-        // And the mirroring one, which goes through no muxer, can be generous.
+        // The mirroring path has no muxer.
         const _: () = assert!(MIRROR_AUDIO_QUEUE_MS >= AUDIO_QUEUE_MS);
 
-        // The generated description has to reflect both choices.
+        // The descriptions carry both choices.
         let cfg = StreamConfig::default();
         assert!(
             cfg.audio_queue(&VideoSource::Test)
@@ -455,18 +439,17 @@ mod tests {
 
     #[test]
     fn fit_within_keeps_aspect_without_upscaling() {
-        // A real case: the laptop's 16:10 screen onto a 1080p panel.
+        // A 16:10 laptop screen on a 1080p panel.
         assert_eq!(
             StreamConfig::fit_within((1920, 1200), (1920, 1080)),
             (1728, 1080)
         );
-        // 16:9 already fits: it passes through untouched.
+        // 16:9 already fits.
         assert_eq!(
             StreamConfig::fit_within((1920, 1080), (1920, 1080)),
             (1920, 1080)
         );
-        // Smaller than the cap: it does not enlarge (that would spend bits on
-        // upscaling the receiver would undo).
+        // Smaller than the cap: not enlarged.
         assert_eq!(
             StreamConfig::fit_within((1280, 800), (1920, 1080)),
             (1280, 800)

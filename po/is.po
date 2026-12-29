@@ -453,6 +453,10 @@ msgstr "Hljóðstyrkur hljóðnema"
 msgid "Miracast"
 msgstr "Miracast"
 
+#: crates/nd-gui/src/pages/mod.rs
+msgid "Miracast (LAN)"
+msgstr "Miracast (LAN)"
+
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Miracast (Wi-Fi Direct) does not work in the Flatpak build (it needs the "
@@ -477,16 +481,16 @@ msgstr ""
 "Miracast (Wi-Fi Direct) þarfnast Wi-Fi millistyks, og þessi tölva hefur "
 "ekkert. Sending yfir netið virkar samt."
 
-#: crates/nd-gui/src/pages/settings.rs
-msgid "Miracast only"
-msgstr "Aðeins Miracast"
-
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Miracast (Wi-Fi Direct) unavailable: this Wi-Fi card does not support Wi-Fi "
 "Direct"
 msgstr ""
 "Miracast (Wi-Fi Direct) ótiltækt: þetta Wi-Fi-kort styður ekki Wi-Fi Direct"
+
+#: crates/nd-gui/src/pages/settings.rs
+msgid "Miracast only"
+msgstr "Aðeins Miracast"
 
 #: crates/nd-gui/src/pages/options.rs
 msgid "Mix your voice into what is sent"
@@ -516,12 +520,14 @@ msgstr "NDI hefur verið sett upp"
 #: crates/nd-gui/src/app/dialogs.rs
 msgid ""
 "NDI needs a proprietary library that is not included with BigNetScreen. "
-"Install ndi-sdk from the AUR and the required build tools? Your system will "
-"ask for administrator authentication. Other sharing methods work without it."
+"Install ndi-sdk from the AUR, its build tools, and Avahi, the service that "
+"lets receivers find this computer? Your system will ask for administrator "
+"authentication. Other sharing methods work without it."
 msgstr ""
 "NDI krefst lokaðs hugbúnaðarsafns sem fylgir ekki BigNetScreen. Viltu setja "
-"ndi-sdk upp úr AUR og nauðsynleg byggiverkfæri? Kerfið mun biðja um "
-"auðkenningu stjórnanda. Aðrar deiliaðferðir virka án þessa safns."
+"upp ndi-sdk úr AUR, verkfærin sem byggja það, og Avahi, þjónustuna sem gerir "
+"móttökurum kleift að finna þessa tölvu? Kerfið mun biðja um auðkenningu "
+"stjórnanda. Aðrar deiliaðferðir virka án þessa safns."
 
 #: crates/nd-gui/src/app/dialogs.rs
 msgid ""
@@ -1099,321 +1105,3 @@ msgstr ""
 msgid "{}: this is not a photo, video or music file that can be sent."
 msgstr ""
 "{}: þetta er ekki mynd, myndband eða tónlistarskrá sem hægt er að senda."
-
-#: crates/nd-gui/src/pages/mod.rs
-msgid "Miracast (LAN)"
-msgstr "Miracast (LAN)"
-
-#~ msgid "Local network only (Chromecast, DLNA, AirPlay)"
-#~ msgstr "Aðeins staðarnet (Chromecast, DLNA, AirPlay)"
-
-#~ msgid "Preferred protocol"
-#~ msgstr "Æskileg samskiptaregla"
-
-#~ msgid "Got it"
-#~ msgstr "Skil það"
-
-#~ msgid "Restart BigNetScreen to use NDI."
-#~ msgstr "Endurræstu BigNetScreen til að nota NDI."
-
-#, fuzzy
-#~ msgid "Before sharing"
-#~ msgstr "Hætta sendingu"
-
-#~ msgid "Choose a device…"
-#~ msgstr "Veldu tæki…"
-
-#~ msgid "Choose which device to send to."
-#~ msgstr "Veldu hvaða tæki á að senda til."
-
-#~ msgid "Nothing selected"
-#~ msgstr "Ekkert valið"
-
-#~ msgid "Send to"
-#~ msgstr "Senda til"
-
-#~ msgid "Send to device"
-#~ msgstr "Senda til tækis"
-
-#~ msgid "24 FPS"
-#~ msgstr "24 FPS"
-
-#~ msgid "25 FPS"
-#~ msgstr "25 FPS"
-
-#~ msgid "30 FPS"
-#~ msgstr "30 FPS"
-
-#~ msgid "50 FPS"
-#~ msgstr "50 FPS"
-
-#~ msgid "60 FPS"
-#~ msgstr "60 FPS"
-
-#, fuzzy
-#~ msgid ""
-#~ "60 is smoother and costs about half as much again in bandwidth. Many "
-#~ "Chromecast models mirror at 30 and will hold it there."
-#~ msgstr "60 er sléttara og kostar helmingi meira í bandbreidd"
-
-#, fuzzy
-#~ msgid ""
-#~ "A ceiling: a smaller screen is sent as it is. Above 1080p is sent only if "
-#~ "the receiver accepts it — many Chromecast models mirror at 1080p and will "
-#~ "hold it there."
-#~ msgstr ""
-#~ "Þak: Minnni skjár er sendur eins og hann er. Yfir 1080p munu ekki allir "
-#~ "móttakarar taka við honum."
-
-#~ msgid "All protocols"
-#~ msgstr "Allar samskiptareglur"
-
-#, fuzzy
-#~ msgid "All system audio"
-#~ msgstr "Taktu með kerfishljóð"
-
-#~ msgid "An extra desktop, just for this"
-#~ msgstr "Aukaskjár, eingöngu fyrir þetta"
-
-#~ msgid ""
-#~ "Aspect ratio is preserved. Miracast uses a supported mode within these "
-#~ "limits."
-#~ msgstr ""
-#~ "Skjáhlutfallið helst óbreytt. Miracast notar studda stillingu innan "
-#~ "þessara marka."
-
-#~ msgid "Back"
-#~ msgstr "Til baka"
-
-#~ msgid "Choose the device to send to."
-#~ msgstr "Veldu tækið til að senda til."
-
-#, fuzzy
-#~ msgid "Choose the sound to share"
-#~ msgstr "Veldu tækið til að senda til."
-
-#~ msgid ""
-#~ "Choose this computer in OBS or another NDI receiver. Uses the name and "
-#~ "audio options in Settings."
-#~ msgstr ""
-#~ "Veldu þessa tölvu í OBS eða öðrum NDI-móttakara. Nafn og hljóðvalkostir "
-#~ "koma úr Stillingum."
-
-#~ msgid "Connection"
-#~ msgstr "Tenging"
-
-#~ msgid "Find and connect to nearby wireless receivers."
-#~ msgstr "Finndu og tengdu við nærliggjandi þráðlausa móttakara."
-
-#, fuzzy
-#~ msgid ""
-#~ "For Miracast, open screen mirroring on the TV or projector, then refresh "
-#~ "the device list."
-#~ msgstr ""
-#~ "Kveiktu á skjáspeglun í sjónvarpinu eða skjávarpanum áður en tengst er."
-
-#~ msgid "Frame rate"
-#~ msgstr "Rammathröðun"
-
-#~ msgid "Home"
-#~ msgstr "Heim"
-
-#~ msgid "Include system audio"
-#~ msgstr "Taktu með kerfishljóð"
-
-#~ msgid "Include the microphone"
-#~ msgstr "Taktu með hljóðnema"
-
-#~ msgid "Media"
-#~ msgstr "Margmiðlun"
-
-#, fuzzy
-#~ msgid "Microphone off"
-#~ msgstr "Hljóðstyrkur hljóðnema"
-
-#~ msgid "Mirror screen"
-#~ msgstr "Spegla skjá"
-
-#, fuzzy
-#~ msgid "Network response"
-#~ msgstr "hröð svörun"
-
-#, fuzzy
-#~ msgid "No receivers match this filter"
-#~ msgstr "Engir móttakendur fundust"
-
-#~ msgid "One window only"
-#~ msgstr "Aðeins einn glugga"
-
-#~ msgid "Pick files and choose where to play them."
-#~ msgstr "Veldu skrár og ákvarðaðu hvar þær skuli spilaðar."
-
-#~ msgid "Protocol"
-#~ msgstr "Samskiptaregla"
-
-#~ msgid "Ready"
-#~ msgstr "Tilbúið"
-
-#~ msgid "Receivers found"
-#~ msgstr "Móttakarar fundust"
-
-#~ msgid "Resolution limit"
-#~ msgstr "Upplausnarmörk"
-
-#~ msgid "Screen"
-#~ msgstr "Skjár"
-
-#~ msgid "Send media"
-#~ msgstr "Senda margmiðlun"
-
-#~ msgid "Share your screen wirelessly"
-#~ msgstr "Deildu skjánum þínum þráðlaust"
-
-#~ msgid ""
-#~ "Sharing a window opens your desktop’s own picker. Only visible windows "
-#~ "can be shared."
-#~ msgstr ""
-#~ "Að deila glugga opnar sjálfvalinn valmynd skrifborðsins. Aðeins sýnilegir "
-#~ "gluggar er hægt að deila."
-
-#~ msgid "Status"
-#~ msgstr "Staða"
-
-#~ msgid "Streaming at"
-#~ msgstr "Streymir á"
-
-#, fuzzy
-#~ msgid "System audio off"
-#~ msgstr "Taktu með kerfishljóð"
-
-#~ msgid "These apply to your next session."
-#~ msgstr "Þetta gildir fyrir næstu lotu þína."
-
-#~ msgid "What do you want to share?"
-#~ msgstr "Hvað viltu deila?"
-
-#, fuzzy
-#~ msgid "Where do you want to share?"
-#~ msgstr "Hvað viltu deila?"
-
-#~ msgid "Window"
-#~ msgstr "Gluggi"
-
-#~ msgid "not published yet"
-#~ msgstr "ekki birt ennþá"
-
-#~ msgid "{} device found"
-#~ msgid_plural "{} devices found"
-#~ msgstr[0] "{} tæki fannst"
-#~ msgstr[1] "{} tæki fundust"
-
-#, fuzzy
-#~ msgid "The receiver of your files"
-#~ msgstr "{} móttakari fannst"
-
-#~ msgid "A new screen"
-#~ msgstr "Nýr skjár"
-
-#~ msgid "Connected to"
-#~ msgstr "Tengt við"
-
-#~ msgid "Disconnect"
-#~ msgstr "Aftengja"
-
-#~ msgid "Find compatible devices"
-#~ msgstr "Finna samhæf tæki"
-
-#~ msgid "NDI unavailable. See the NDI setup guide."
-#~ msgstr "NDI er ekki tiltækt. Sjá leiðbeiningar um uppsetningu NDI."
-
-#~ msgid "No device found yet. Turn your TV, projector or Chromecast on."
-#~ msgstr ""
-#~ "Ekkert tæki fannst enn. Kveiktu á sjónvarpinu, skjávarpanum eða "
-#~ "Chromecast-tækinu."
-
-#~ msgid "Refresh"
-#~ msgstr "Endurnýja"
-
-#~ msgid "Scan again"
-#~ msgstr "Leita aftur"
-
-#, fuzzy
-#~ msgid "Sound routed to BigNetScreen"
-#~ msgstr "Um BigNetScreen"
-
-#~ msgid "Stop"
-#~ msgstr "Stöðva"
-
-#~ msgid "item"
-#~ msgstr "atriði"
-
-#~ msgid "shows up in discovery only"
-#~ msgstr "birtist aðeins í uppgötvun"
-
-#~ msgid "Can't find your device?"
-#~ msgstr "Finnurðu ekki tækið þitt?"
-
-#~ msgid "Chromecast / AirPlay"
-#~ msgstr "Chromecast / AirPlay"
-
-#~ msgid "Chromecast / AirPlay only"
-#~ msgstr "Aðeins Chromecast / AirPlay"
-
-#~ msgid ""
-#~ "Chromecasts show up on their own. A TV or projector only appears while it "
-#~ "is in screen mirroring mode — on Fire TV, under Settings › Display and "
-#~ "Sounds › Display Mirroring."
-#~ msgstr ""
-#~ "Chromecast-tæki birtast af sjálfu sér. Sjónvarp eða skjávarpi birtist "
-#~ "aðeins meðan það er í skjáspeglingarham — á Fire TV, undir Stillingar › "
-#~ "Skjár og hljóð › Skjáspegling."
-
-#~ msgid "Excellent"
-#~ msgstr "Frábært"
-
-#~ msgid "Good"
-#~ msgstr "Gott"
-
-#~ msgid "Keep every device on the same Wi-Fi network for the best results."
-#~ msgstr "Haltu öllum tækjum á sama Wi-Fi-netinu fyrir bestu niðurstöður."
-
-#~ msgid "Keep the receiver ready"
-#~ msgstr "Hafðu móttakarann tilbúinn"
-
-#~ msgid "Miracast unavailable"
-#~ msgstr "Miracast ótiltækt"
-
-#~ msgid "Refresh the device list and check that your receiver is turned on."
-#~ msgstr ""
-#~ "Endurnýjaðu tækjalistann og athugaðu hvort kveikt sé á móttakaranum."
-
-#~ msgid "Saved as you change them"
-#~ msgstr "Vistað um leið og þú breytir"
-
-#~ msgid "Send whatever this computer is playing"
-#~ msgstr "Senda það sem þessi tölva spilar"
-
-#~ msgid "Settings cannot be saved on this system."
-#~ msgstr "Ekki er hægt að vista stillingar á þessu kerfi."
-
-#~ msgid ""
-#~ "Sound goes to the receiver and to this computer. Mute this computer if "
-#~ "you hear an echo."
-#~ msgstr ""
-#~ "Hljóðið fer bæði til móttakara og þessa tölvu. Þaggaðu niður í þessari "
-#~ "tölvu ef þú heyrir bergmál."
-
-#~ msgid "Tips"
-#~ msgstr "Ábendingar"
-
-#~ msgid "Weak signal"
-#~ msgstr "Veik merki"
-
-#~ msgid "instant response"
-#~ msgstr "tafarlaus svörun"
-
-#~ msgid "ms round trip"
-#~ msgstr "ms hringferð"
-
-#~ msgid "Stop sharing your screen before sending files"
-#~ msgstr "Hættu að deila skjánum þínum áður en þú sendir skrár"

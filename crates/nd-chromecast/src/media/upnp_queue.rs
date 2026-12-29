@@ -611,7 +611,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn anothers_item_is_left_playing() {
+    async fn another_item_is_left_playing() {
         let (folder, items) = songs("tv-another", &["song", "next"]);
         let mut ours = String::new();
         let mut positions = 0;

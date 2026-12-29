@@ -1,7 +1,7 @@
 //! The Google Cast (CASTV2) control channel over TLS (port 8009).
 //!
 //! Every message is a protobuf `CastMessage` behind a 4-byte length
-//! (`wire`); `payload_utf8` carries JSON organised by namespace:
+//! (`wire`); `payload_utf8` carries JSON organized by namespace:
 //! `connection` (CONNECT/CLOSE), `heartbeat` (PING/PONG), `receiver`
 //! (LAUNCH/STOP/GET_STATUS) and `media` (LOAD/PLAY).
 //!
@@ -20,6 +20,7 @@ mod wire;
 mod writer;
 
 pub use media_receiver::TextTrack;
+pub(crate) use media_receiver::{MediaEntry, is_media_status, message_type};
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -50,10 +51,9 @@ const PLATFORM_DEST: &str = "receiver-0";
 
 /// `CONNECT`, with the fields Chromium's own sender puts in it.
 ///
-/// A bare `{"type":"CONNECT"}` opens the virtual connection but does not say
-/// who is on the other end, and a receiver that never learned it had a local
-/// sender does not always release the session when that sender leaves: the
-/// device then refuses new connections until reset from its own settings.
+/// Without them a receiver does not know that its sender is a local one, and
+/// does not always release the session when that sender leaves: it then refuses
+/// new connections until reset from its own settings.
 ///
 /// `connType` 1 is `CONNECTION_TYPE_LOCAL`; `sdkType` 2 and the platform
 /// numbering (6 for Linux) are Chromium's, from
@@ -74,12 +74,10 @@ fn connect_payload() -> String {
     .to_string()
 }
 
-/// `CLOSE`, with the reason for a sender that left on purpose.
-///
-/// `reasonCode` 5 is Chromium's `kVirtualConnectionClosedByPeer`: "gracefully
-/// closed by the sender". Without it the receiver cannot tell a sender that
-/// left from one whose network died, and it keeps the connection open waiting
-/// for the sender that is never coming back.
+/// `CLOSE`, with the reason for a sender that left on purpose: `reasonCode` 5
+/// is Chromium's `kVirtualConnectionClosedByPeer`. Without it the receiver
+/// takes the sender for one whose network died and keeps the connection open
+/// for it.
 const CLOSE_PAYLOAD: &str = r#"{"type":"CLOSE","reasonCode":5}"#;
 const NS_CONNECTION: &str = "urn:x-cast:com.google.cast.tp.connection";
 const NS_HEARTBEAT: &str = "urn:x-cast:com.google.cast.tp.heartbeat";
@@ -97,10 +95,9 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long one frame, including waiting for the writer, may take.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 const STOP_TIMEOUT: Duration = Duration::from_secs(3);
-/// How long to allow the receiver to start an application.
-///
-/// Far more generous than an ordinary request: a freshly switched-on device
-/// takes longer than [`REQUEST_TIMEOUT`] to bring the Default Media Receiver up.
+/// How long the receiver may take to start an application. A device just
+/// switched on takes longer than [`REQUEST_TIMEOUT`] to bring the Default Media
+/// Receiver up.
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(45);
 /// Silence that ends the channel: several heartbeat intervals with not even a
 /// PING or PONG from the receiver.
@@ -124,6 +121,17 @@ impl CastEvent {
     }
 }
 
+/// A Cast receiver, as discovery announced it.
+#[derive(Clone, Copy, Debug)]
+pub struct CastReceiver<'a> {
+    /// Where its control channel is. A receiver may choose another port than
+    /// [`PORT`], which nearly every one answers on.
+    pub address: SocketAddr,
+    /// The mDNS instance the person chose, under which the device's key is
+    /// remembered; see [`crate::identity`].
+    pub identity: &'a str,
+}
+
 struct PendingReply {
     namespace: String,
     source_id: String,
@@ -133,6 +141,8 @@ type Pending = Arc<Mutex<HashMap<i32, PendingReply>>>;
 
 /// A control connection to a Cast receiver.
 pub struct CastChannel {
+    /// The receiver it is connected to.
+    pub(crate) address: SocketAddr,
     writer: Arc<ControlWriter>,
     events: tokio::sync::Mutex<mpsc::Receiver<CastEvent>>,
     pending: Pending,
@@ -167,28 +177,25 @@ impl CastChannel {
     /// # Errors
     ///
     /// Those of [`Self::connect_to`].
-    pub async fn connect(ip: IpAddr, receiver: &str) -> Result<Self> {
-        Self::connect_to(ip, PORT, receiver).await
+    pub async fn connect(ip: IpAddr, identity: &str) -> Result<Self> {
+        let address = SocketAddr::new(ip, PORT);
+        Self::connect_to(CastReceiver { address, identity }).await
     }
 
-    /// Connects on the port the receiver announced.
-    ///
-    /// Nearly every Cast device answers on [`PORT`], but the port is part of
-    /// the mDNS record because a receiver may choose another one.
-    ///
-    /// `receiver` is the identity the person chose (the mDNS instance), under
-    /// which the device's key is remembered; see [`crate::identity`].
+    /// Connects to the address the receiver announced.
     ///
     /// # Errors
     ///
     /// [`NdError::Network`] when the receiver is not reached in time, and
     /// [`NdError::Protocol`] when it does not prove the key remembered for
     /// `receiver`, or does not answer the question in time.
-    pub async fn connect_to(ip: IpAddr, port: u16, receiver: &str) -> Result<Self> {
-        let mut stream = open_tls(ip, port).await?;
+    pub async fn connect_to(receiver: CastReceiver<'_>) -> Result<Self> {
+        let address = receiver.address;
+        let ip = address.ip();
+        let mut stream = open_tls(ip, address.port()).await?;
         let proof = authenticate_device(&mut stream).await?;
         // Remembering a key writes the store: blocking file I/O.
-        let receiver = receiver.to_owned();
+        let receiver = receiver.identity.to_owned();
         tokio::task::spawn_blocking(move || match proof {
             Proof::Key(key) => identity::check_and_remember(&receiver, Some(&key)),
             Proof::Declined => identity::check_and_remember(&receiver, None),
@@ -212,6 +219,7 @@ impl CastChannel {
         let ping_task = tokio::spawn(heartbeat(writer.clone()));
 
         let channel = Self {
+            address,
             writer,
             events: tokio::sync::Mutex::new(event_rx),
             pending,
@@ -231,16 +239,15 @@ impl CastChannel {
     /// `cancel` changes before the app is asked for; the launch itself is not
     /// cut short, since ending the app takes the session id it answers.
     pub(crate) async fn open_app(
-        address: SocketAddr,
-        receiver: &str,
+        receiver: CastReceiver<'_>,
         app_id: &str,
         cancel: &mut watch::Receiver<bool>,
-    ) -> Result<Option<(Self, LaunchedApp)>> {
+    ) -> Result<Option<ConnectedApp>> {
         if *cancel.borrow() {
             return Ok(None);
         }
         let channel = tokio::select! {
-            channel = Self::connect_to(address.ip(), address.port(), receiver) => channel?,
+            channel = Self::connect_to(receiver) => channel?,
             _ = cancel.changed() => return Ok(None),
         };
         if *cancel.borrow() {
@@ -248,7 +255,7 @@ impl CastChannel {
             return Ok(None);
         }
         match channel.launch(app_id).await {
-            Ok(app) => Ok(Some((channel, app))),
+            Ok(app) => Ok(Some(ConnectedApp { channel, app })),
             Err(err) => {
                 channel.close().await;
                 Err(err)
@@ -560,7 +567,7 @@ async fn open_tls(ip: IpAddr, port: u16) -> Result<TlsStream<TcpStream>> {
         // refusal by something that is listening.
         .map_err(|_| {
             NdError::Network(format!(
-                "{ip}:{port} did not answer — the receiver may be asleep, or its \
+                "{ip}:{port} did not answer: the receiver may be asleep, or its \
                  casting service switched off"
             ))
         })?
@@ -617,6 +624,13 @@ pub struct LaunchedApp {
     /// Where messages addressed to the app go.
     pub transport_id: String,
     pub session_id: String,
+}
+
+/// An app and the control channel it was launched through, which its
+/// messages take.
+pub struct ConnectedApp {
+    pub channel: CastChannel,
+    pub app: LaunchedApp,
 }
 
 fn session_absent(response: &Value, session_id: &str) -> bool {

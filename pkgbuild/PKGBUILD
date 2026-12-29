@@ -37,7 +37,7 @@ optdepends=(
   'xdg-desktop-portal-gnome: screen capture on GNOME'
   'xdg-desktop-portal-kde: screen capture on KDE'
 )
-# `gettext` is a build-time tool (msgfmt compiles the catalogues); at runtime
+# `gettext` is a build-time tool (msgfmt compiles the catalogs); at runtime
 # the gettext functions come from glibc.
 makedepends=('rust' 'cargo' 'gettext')
 

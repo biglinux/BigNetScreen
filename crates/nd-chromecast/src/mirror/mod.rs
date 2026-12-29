@@ -1,9 +1,9 @@
 //! Cast Streaming: the OFFER/ANSWER negotiation of the Chromecast mirroring
 //! path. [`crate::mirror_session`] streams what is negotiated here.
 //!
-//! Unlike the Default Media Receiver (`CC1AD845` + HTTP), which is a file
-//! player and pre-buffers for seconds, here we talk to the mirroring app built
-//! into the device:
+//! The other end is the mirroring app built into the device, with no container,
+//! no HTTP server and no media player, so nothing pre-buffers for seconds as the
+//! Default Media Receiver does:
 //!
 //! ```text
 //!   LAUNCH 0F5096E8 ("Chrome Mirroring")
@@ -15,12 +15,8 @@
 //!   RTP/UDP with an AES-CTR-128 encrypted payload
 //! ```
 //!
-//! There is no container, no HTTP server and no media player on the other end,
-//! and therefore none of the pre-buffering that costs seconds.
-//!
-//! The protocol is not proprietary: it is implemented in the
-//! [Open Screen Library](https://chromium.googlesource.com/openscreen/+/HEAD/cast/streaming/),
-//! Google's own open source, which is the reference used here.
+//! Reference: Google's
+//! [Open Screen Library](https://chromium.googlesource.com/openscreen/+/HEAD/cast/streaming/).
 
 use std::net::IpAddr;
 #[cfg(test)]
@@ -29,9 +25,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use nd_core::{NdError, Result};
+use nd_core::{NdError, Result, overrides};
 
-use crate::cast::{CastChannel, LaunchedApp};
+use crate::cast::ConnectedApp;
 
 mod answer;
 mod playback;
@@ -61,24 +57,17 @@ const OPUS_CHANNELS: u32 = 2;
 /// How long to wait for the receiver's ANSWER.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// The playout delay requested from the receiver, in milliseconds.
-///
-/// This is the jitter buffer on the other end: the floor of end-to-end
-/// latency on this path. Chrome uses ~150 ms for screen mirroring; below that
-/// the receiver starts stuttering on any network variation. Adjustable because
-/// the sweet spot depends on the network.
+/// The playout delay requested from the receiver, in milliseconds: the jitter
+/// buffer on the other end, and so the floor of the delay on this path. Chrome
+/// asks for about 150 ms for screen mirroring; below that the receiver stutters
+/// on any network variation.
 pub const DEFAULT_TARGET_DELAY_MS: u32 = 150;
 
-/// Pins the playout delay for a measurement.
-const TARGET_DELAY_VARIABLE: &str = "BIGNETSCREEN_CAST_TARGET_DELAY_MS";
-
-/// The playout delay to request, given the latency profile.
-///
-/// This is the Cast equivalent of the Miracast jitter buffer: the receiver
-/// holds frames for this long before showing them, which is what smooths out
-/// uneven arrival and delays the pointer by the same amount.
+/// The playout delay to request, given the latency profile. The receiver holds
+/// frames for this long, which smooths out uneven arrival and delays the
+/// pointer by the same amount.
 pub fn target_delay_ms() -> u32 {
-    pinned_delay_ms(std::env::var(TARGET_DELAY_VARIABLE).ok().as_deref())
+    pinned_delay_ms()
         .unwrap_or_else(|| nd_core::latency::cast_playout_delay_ms(DEFAULT_TARGET_DELAY_MS))
 }
 
@@ -86,26 +75,12 @@ pub fn target_delay_ms() -> u32 {
 /// low-latency profile, unless `BIGNETSCREEN_CAST_TARGET_DELAY_MS` pins it
 /// for a measurement.
 pub(crate) fn adapts_playout_delay() -> bool {
-    nd_core::latency::current() == nd_core::latency::Profile::Low
-        && pinned_delay_ms(std::env::var(TARGET_DELAY_VARIABLE).ok().as_deref()).is_none()
+    nd_core::latency::current() == nd_core::latency::Profile::Low && pinned_delay_ms().is_none()
 }
 
-/// The delay the variable pins. No floor: a knob that exists to measure what
-/// the receiver will take cannot refuse the values worth measuring, zero
-/// included.
-fn pinned_delay_ms(value: Option<&str>) -> Option<u32> {
-    number_from(TARGET_DELAY_VARIABLE, value).map(|delay| delay.min(1_000))
-}
-
-/// The number in a diagnostic variable; one that is not a number is said and
-/// left out.
-fn number_from(variable: &str, value: Option<&str>) -> Option<u32> {
-    let value = value?;
-    let number = value.parse().ok();
-    if number.is_none() {
-        tracing::warn!(variable, value, "not a number; ignored");
-    }
-    number
+/// The delay pinned for a measurement, zero included.
+fn pinned_delay_ms() -> Option<u32> {
+    overrides::number("BIGNETSCREEN_CAST_TARGET_DELAY_MS", 0..=1_000)
 }
 
 /// A stream's keys (the receiver decrypts with what we sent in the OFFER).
@@ -199,23 +174,15 @@ pub struct Offer {
     pub target_delay_ms: u32,
 }
 
-/// The bitrate to ask the encoder for.
-///
-/// What the mode needs, held to what the sender can actually push. The two are
-/// decided independently (the table by resolution and frame rate, the pacer by
-/// what a Wi-Fi queue tolerates), and above 1440p60 the table asks for more
-/// than the pacer delivers. See [`crate::mirror_session::MAX_VIDEO_BITRATE_KBPS`].
+/// The bitrate to ask the encoder for: what the mode's table entry says, up to
+/// what the pacer can send, which is less above 1440p60. See
+/// [`crate::mirror_session::MAX_VIDEO_BITRATE_KBPS`].
 pub(crate) fn cast_bitrate_kbps(cfg: &nd_core::pipeline::StreamConfig) -> u32 {
     let ceiling = crate::mirror_session::MAX_VIDEO_BITRATE_KBPS;
-    // `BIGNETSCREEN_CAST_BITRATE_KBPS` answers one question the table cannot:
-    // whether a receiver that struggles with a mode is struggling with its
-    // bitrate or with its pixel rate. Send the same mode with fewer bits and
-    // see. Still held to the pacer, which is a physical limit and not a guess.
-    const VARIABLE: &str = "BIGNETSCREEN_CAST_BITRATE_KBPS";
-    if let Some(kbps) = number_from(VARIABLE, std::env::var(VARIABLE).ok().as_deref()) {
-        return kbps.clamp(500, ceiling);
-    }
-    cfg.scaled_bitrate_kbps().min(ceiling)
+    // Fewer bits at the same mode tell a receiver that cannot take the bitrate
+    // from one that cannot decode the pixels.
+    overrides::number("BIGNETSCREEN_CAST_BITRATE_KBPS", 500..=ceiling)
+        .unwrap_or_else(|| cfg.scaled_bitrate_kbps().min(ceiling))
 }
 
 /// A negotiated session, ready to receive packets.
@@ -301,7 +268,7 @@ impl Negotiated {
 
 /// Builds the offer's JSON.
 ///
-/// The field names follow what Open Screen serialises; the receiver is picky
+/// The field names follow what Open Screen serializes; the receiver is picky
 /// and silently ignores a malformed offer.
 pub(crate) fn build_offer(cfg: &MirrorConfig, seq_num: i64) -> Result<(Value, Offer)> {
     // Match Open Screen's priority ranges without reusing constants between
@@ -400,23 +367,22 @@ fn offer_audio(cfg: &MirrorConfig, ssrc: u32) -> Result<(Value, OfferedStream)> 
 /// # Errors
 ///
 /// [`NdError::Unsupported`] when the receiver does not answer in time, refuses
-/// the offer or takes none of its picture, and [`NdError::Protocol`] when the channel closes or the
-/// answer does not match the offer.
+/// the offer or takes none of its picture, and [`NdError::Protocol`] when the
+/// channel closes or the answer does not match the offer.
 pub async fn negotiate(
-    channel: &CastChannel,
-    app: &LaunchedApp,
-    receiver_ip: IpAddr,
+    connected: &ConnectedApp,
     cfg: &MirrorConfig,
     seq_num: i64,
 ) -> Result<Negotiated> {
     let (payload, offer) = build_offer(cfg, seq_num)?;
     tracing::debug!("sending the mirroring OFFER");
 
-    channel
-        .send_json(NS_WEBRTC, &app.transport_id, &payload)
+    connected
+        .channel
+        .send_json(NS_WEBRTC, &connected.app.transport_id, &payload)
         .await?;
 
-    let payload = wait_for_answer(channel, app).await?;
+    let payload = wait_for_answer(connected).await?;
     let answer = parse_answer(&payload, seq_num)?;
     answer.check_against(&offer)?;
     tracing::info!(
@@ -434,7 +400,7 @@ pub async fn negotiate(
         "mirroring negotiated"
     );
     Ok(Negotiated {
-        receiver_ip,
+        receiver_ip: connected.channel.address.ip(),
         answer,
         offer,
     })
@@ -442,7 +408,8 @@ pub async fn negotiate(
 
 /// The ANSWER of the mirroring app. It carries no `requestId`, so it arrives
 /// as a spontaneous event rather than through the normal request correlation.
-async fn wait_for_answer(channel: &CastChannel, app: &LaunchedApp) -> Result<Value> {
+async fn wait_for_answer(connected: &ConnectedApp) -> Result<Value> {
+    let ConnectedApp { channel, app } = connected;
     let deadline = tokio::time::Instant::now() + ANSWER_TIMEOUT;
     loop {
         let event = tokio::time::timeout_at(deadline, channel.next_event())
@@ -492,33 +459,6 @@ mod tests {
         assert!((50_001..=100_000).contains(&video.ssrc));
         for stream in payload["offer"]["supportedStreams"].as_array().unwrap() {
             assert!(stream.get("rtpExtensions").is_none());
-        }
-    }
-
-    #[test]
-    fn unreadable_delay_pins_nothing() {
-        for value in [
-            None,
-            Some(""),
-            Some("invalid"),
-            Some("-1"),
-            Some("4294967296"),
-        ] {
-            assert_eq!(pinned_delay_ms(value), None);
-        }
-    }
-
-    #[test]
-    fn pinned_delay_is_bounded() {
-        for (value, expected) in [
-            // Zero reaches the receiver: a floor would make a test of a
-            // shorter buffer report success without testing it.
-            ("0", 0),
-            ("50", 50),
-            ("1000", 1000),
-            ("4294967295", 1000),
-        ] {
-            assert_eq!(pinned_delay_ms(Some(value)), Some(expected));
         }
     }
 

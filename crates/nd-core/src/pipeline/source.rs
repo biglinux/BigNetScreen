@@ -10,6 +10,7 @@ use std::os::fd::RawFd;
 use gstreamer::{self as gst, prelude::*};
 
 use super::init;
+use crate::overrides;
 
 /// The device buffer asked of `pulsesrc`, in milliseconds.
 ///
@@ -22,11 +23,8 @@ const CAPTURE_AUDIO_BUFFER_MS: u32 = 40;
 
 /// The ` buffer-time=` property, in the microseconds `pulsesrc` expects.
 fn audio_buffer_property() -> String {
-    let ms = std::env::var("BIGNETSCREEN_AUDIO_BUFFER_MS")
-        .ok()
-        .and_then(|value| value.parse::<u32>().ok())
-        .unwrap_or(CAPTURE_AUDIO_BUFFER_MS)
-        .clamp(5, 500);
+    let ms = overrides::number("BIGNETSCREEN_AUDIO_BUFFER_MS", 5..=500)
+        .unwrap_or(CAPTURE_AUDIO_BUFFER_MS);
     format!(" buffer-time={}", ms * 1_000)
 }
 
@@ -86,10 +84,7 @@ pub const SQUARE_PIXELS: &str = "capsfilter caps=\"video/x-raw(ANY),pixel-aspect
 const CAPTURE_KEEPALIVE_MS: u32 = 33;
 
 fn capture_keepalive_ms() -> u32 {
-    std::env::var("BIGNETSCREEN_CAPTURE_KEEPALIVE_MS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .map(|ms: u32| ms.clamp(1, 5_000))
+    overrides::number("BIGNETSCREEN_CAPTURE_KEEPALIVE_MS", 1..=5_000)
         .unwrap_or(CAPTURE_KEEPALIVE_MS)
 }
 

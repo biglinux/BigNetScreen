@@ -203,8 +203,7 @@ impl Answer {
                 let pixels = f64::from(cfg.width) * f64::from(cfg.height);
                 cfg.fps = cfg.fps.min((rate / pixels).floor() as u32);
             }
-            // The receiver's own declaration is the only external ceiling: it
-            // is the one number the device actually measured about itself.
+            // The bitrate the receiver declares is the only outside ceiling.
             let ceiling = limits.max_bitrate / 1000;
             let floor = limits.min_bitrate.div_ceil(1000);
             if ceiling == 0

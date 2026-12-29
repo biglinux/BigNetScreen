@@ -113,7 +113,8 @@ fn drop_unfed_sound(pipeline: &gst::Pipeline, queue: &gst::Element) {
 mod tests {
     use super::*;
     use crate::pipeline::source::quoted;
-    use crate::pipeline::{PipelineGuard, init, stop, write_test_media};
+    use crate::pipeline::{PipelineGuard, init, stop};
+    use crate::test_media;
 
     /// Freed while its queue still runs, a branch takes the process with it.
     #[test]
@@ -160,7 +161,7 @@ mod tests {
     fn unfed_sound_leaves_before_preroll() {
         init().unwrap();
         let path = std::env::temp_dir().join(format!("nd-unfed-{}.mkv", std::process::id()));
-        write_test_media(&format!(
+        test_media::write(&format!(
             "videotestsrc num-buffers=10 ! video/x-raw,width=64,height=48 ! matroskamux \
              ! filesink location={}",
             quoted(&path)

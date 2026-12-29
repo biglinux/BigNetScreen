@@ -97,6 +97,12 @@ jobs:
             msgfmt --check --output-file=/dev/null "$po"
           done
 
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+        with:
+          tool: typos@1.45.1
+      - name: Spelling (typos.toml)
+        run: typos
+
       - name: Project documentation and packaging contracts
         run: python3 scripts/check-project.py
 
@@ -123,5 +129,5 @@ jobs:
           tool: cargo-audit,cargo-deny
       - name: RustSec advisories
         run: cargo audit
-      - name: Licence, duplicate and source policy (deny.toml)
+      - name: License, duplicate and source policy (deny.toml)
         run: cargo deny check licenses bans sources

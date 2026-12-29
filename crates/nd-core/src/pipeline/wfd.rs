@@ -27,19 +27,18 @@ pub const WFD_VIDEO_PID: u16 = 0x1011;
 /// The audio PES PID the specification requires (0x1100).
 pub const WFD_AUDIO_PID: u16 = 0x1100;
 
-/// Whether the RTP `udpsink` holds each packet until its running time plus
-/// the pipeline latency.
+/// Whether the RTP `udpsink` holds each packet until its running time plus the
+/// pipeline latency.
 ///
-/// A screen capture is already paced by the screen, so for it the wait is
-/// pure delay unless the film profile asked for exactly that buffering: a
-/// send-only `rtpbin` has no jitter buffer, so this sink is the only place it
-/// can happen. A file is decoded as fast as it can be read and is always
-/// paced. `BIGNETSCREEN_RTP_SYNC=1` forces the wait, for comparison.
+/// The screen already paces its capture, so for it the wait is only delay,
+/// unless the film profile asked for that buffering: a send-only `rtpbin` has
+/// no jitter buffer, so it can happen only at this sink. A file is decoded as
+/// fast as it can be read and is always paced. `BIGNETSCREEN_RTP_SYNC=1` forces
+/// the wait, for comparison.
 fn rtp_sink_syncs_to_clock(source: &VideoSource) -> bool {
     source.is_media()
         || crate::latency::is_film()
-        || std::env::var("BIGNETSCREEN_RTP_SYNC")
-            .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        || crate::overrides::switch("BIGNETSCREEN_RTP_SYNC") == Some(true)
 }
 
 /// The quantizer floor for `vah264enc` on this path (see
@@ -119,8 +118,8 @@ pub struct WfdTransport {
     /// Whether the radio carrying the link also serves another network, which
     /// holds the bitrate to [`SHARED_RADIO_MAX_BITRATE_KBPS`].
     pub shared_radio: bool,
-    /// Whether the sink plays sound: a sink that agreed to none gets a
-    /// programme with the picture alone.
+    /// Whether the sink plays sound: one that agreed to none gets a program
+    /// with the picture alone.
     pub sound: bool,
 }
 
@@ -141,15 +140,15 @@ impl WfdTransport {
 /// `source ! convert_scale ! encoder ! h264parse ! mpegtsmux ! rtpmp2tpay !
 /// rtpbin ! udpsink`, with an AAC branch into the same multiplex. What a WFD
 /// sink requires of it:
-/// - audio and video in one programme: a sink that declared both discards a
-///   programme missing either;
+/// - audio and video in one program: a sink that declared both discards a
+///   program missing either;
 /// - video on PID 0x1011 and audio on 0x1100;
 /// - `perfect-rtptime=false`, so RTP timestamps follow the send clock rather
 ///   than the buffer count; the sink schedules display by them;
 /// - constrained baseline, required by the WFD profile;
 /// - SPS and PPS at every IDR (`config-interval=-1`), so the sink can join at
 ///   any moment;
-/// - RTCP sender reports from `rtpbin`, which the sink synchronises by;
+/// - RTCP sender reports from `rtpbin`, which the sink synchronizes by;
 /// - a short, non-leaky queue before the payloader: dropping part of a TS
 ///   packet corrupts the stream.
 pub fn wfd_pipeline_description(
@@ -192,7 +191,7 @@ pub fn wfd_pipeline_description(
         // The sink agreed to one mode in M3/M4 and accepts no other size.
         convert = cfg.convert_scale(VideoTarget::Exact((cfg.width, cfg.height))),
         vqueue = cfg.video_queue(source),
-        enc = cfg.encoder_stage(false),
+        enc = cfg.encoder_stage(),
         video_pid = WFD_VIDEO_PID,
         sync = rtp_sink_syncs_to_clock(source),
         ip = transport.sink_ip,
@@ -363,9 +362,8 @@ mod tests {
 
     #[test]
     fn film_mode_holds_pipeline_latency() {
-        // A send-only `rtpbin` has no jitter buffer, so the only place the
-        // film profile's buffering can happen on this side is a sink that
-        // waits for the pipeline latency before sending.
+        // A send-only `rtpbin` has no jitter buffer: the film profile's
+        // buffering happens at this sink, which waits for the pipeline latency.
         let _lock = crate::settings::tests::exclusive();
         crate::settings::tests::choose_latency(crate::latency::Profile::Film);
         let film = wfd_desc(&StreamConfig::default());

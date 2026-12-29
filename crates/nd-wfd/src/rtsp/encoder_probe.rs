@@ -177,27 +177,10 @@ mod tests {
 
     use crate::rtsp::negotiation::tests::MODE;
 
-    /// A 30 s film with sound, written for a test.
+    /// A 30 s film with sound.
     fn test_film(name: &str) -> std::path::PathBuf {
-        pipeline::init().unwrap();
-        let path = std::env::temp_dir().join(format!("nd-wfd-{name}-{}.webm", std::process::id()));
-        let film = gst::parse::launch(&format!(
-            "webmmux name=mux ! filesink location=\"{}\" \
-             videotestsrc num-buffers=900 ! video/x-raw,width=160,height=90,framerate=30/1 \
-             ! vp8enc deadline=1 ! mux. \
-             audiotestsrc num-buffers=1407 ! audio/x-raw,rate=48000 ! vorbisenc ! mux.",
-            path.display()
-        ))
-        .unwrap()
-        .downcast::<gst::Pipeline>()
-        .unwrap();
-        let _writing = pipeline::PipelineGuard::new(film.clone());
-        film.set_state(gst::State::Playing).unwrap();
-        let end = film.bus().unwrap().timed_pop_filtered(
-            gst::ClockTime::from_seconds(20),
-            &[gst::MessageType::Eos, gst::MessageType::Error],
-        );
-        assert_eq!(end.unwrap().type_(), gst::MessageType::Eos);
+        let path = std::env::temp_dir().join(format!("nd-wfd-{name}-{}.mkv", std::process::id()));
+        nd_core::test_media::film(&path, 30, 30);
         path
     }
 
