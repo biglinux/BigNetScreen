@@ -104,7 +104,7 @@ jobs:
             msgfmt --check --output-file=/dev/null "$po"
           done
 
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
         with:
           tool: typos@1.45.1
       - name: Spelling (typos.toml)
@@ -131,7 +131,7 @@ jobs:
           persist-credentials: false
       # rustsec/audit-check@v2 runs on Node.js 20, which GitHub deprecated;
       # the same RustSec check, run directly, needs no Node.
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
         with:
           tool: cargo-audit,cargo-deny
       - name: RustSec advisories
