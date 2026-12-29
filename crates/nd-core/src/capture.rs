@@ -1,18 +1,6 @@
-//! Screen capture abstraction.
-//!
-//! Three concrete implementations (in the `nd-capture` crate) behind the same
-//! trait, picked at runtime according to the environment:
-//!
-//! - Portal (`ashpd` / xdg-desktop-portal `ScreenCast`): mandatory under
-//!   Flatpak, and works on any desktop (KDE, GNOME, …).
-//! - Mutter directly (`org.gnome.Mutter.ScreenCast` over D-Bus): the
-//!   lowest-latency path on native GNOME, and the one that can capture a
-//!   virtual monitor.
-//! - KWin directly (`zkde_screencast_unstable_v1`): the window's casts on
-//!   Plasma, with extra screens at the chosen size.
-//!
-//! This split is what makes the "native + Flatpak" goal possible without
-//! `#ifdef`s scattered through the code.
+//! Screen capture, as the pipelines see it: a PipeWire stream
+//! ([`CaptureSource`]) opened by a [`CaptureBackend`]. The backends are in
+//! `nd-capture`, which picks one at runtime for the desktop.
 
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 
@@ -67,13 +55,9 @@ pub struct CaptureSource {
     pub source_type: SourceType,
     /// Known dimensions, when the backend reports them (None = negotiate).
     pub size: Option<(u32, u32)>,
-    /// When set, this is not a capture at all: it is a file being played to the
-    /// receiver in place of the screen.
-    ///
-    /// Modelled here rather than as a separate kind of session because every
-    /// protocol already knows how to send "a source": making a file one of
-    /// those means Miracast, Cast mirroring, the resolution caps and the stop
-    /// button all keep working with no changes of their own.
+    /// When set, a file is played to the receiver in place of the screen. It
+    /// travels as a source so that Miracast, Cast mirroring, the resolution
+    /// caps and the stop button treat it as they treat a capture.
     pub media: Option<MediaPlayback>,
     /// The smallest PipeWire buffer pool to accept, where the producer's range
     /// is known. See [`crate::pipeline::VideoSource::PipeWire::min_buffers`].
@@ -123,11 +107,9 @@ impl CaptureSource {
         }
     }
 
-    /// The sound that goes with this source.
-    ///
-    /// A file brings its own; a screen capture takes whatever the preferences
-    /// say. Deciding it here keeps the two from disagreeing: a film never
-    /// goes out with the computer's system audio over it.
+    /// The sound that goes with this source: a file's own, or for a screen what
+    /// the preferences say. A film never goes out with the computer's sound
+    /// over it.
     pub fn audio_source(&self) -> crate::pipeline::AudioSource {
         match &self.media {
             Some(playback) => playback.audio_source(),
@@ -186,11 +168,8 @@ pub trait CaptureBackend: Send + Sync {
     /// Checks whether this backend can operate in the current environment.
     async fn is_available(&self) -> bool;
 
-    /// The source types this backend can capture in this environment.
-    ///
-    /// Not every portal exposes `Virtual` or `Window`; asking first avoids
-    /// requesting something that makes the portal close the session without
-    /// explanation.
+    /// The source types this backend can capture in this environment. A portal
+    /// asked for one it does not have closes the session without explanation.
     async fn supported_sources(&self) -> Vec<SourceType> {
         vec![SourceType::Monitor]
     }

@@ -1,26 +1,17 @@
-//! A virtual sound card, so a transmission can carry *chosen* audio.
+//! A virtual sound card, so that a share carries chosen sound.
 //!
 //! Capturing the default output's monitor sends whatever the computer is
-//! playing: a notification, a private call, the video the person is watching
-//! on the other screen. This module adds a second, fake output device. Anything
-//! routed to it in the system's sound settings is transmitted; everything else
-//! stays on the computer.
+//! playing, a private call included. This card is a second output: what the
+//! system's sound settings route to it is sent, and the rest stays on the
+//! computer. It is a PipeWire/PulseAudio `module-null-sink`, a sink that
+//! discards what it receives and exposes it on a `.monitor` source. The default
+//! device is never changed.
 //!
-//! The card is a PipeWire/PulseAudio `module-null-sink`: a sink that discards
-//! what it receives and exposes a `.monitor` source carrying the same audio.
-//! We load it and read its monitor.
-//!
-//! ## It lives as long as the service
-//!
-//! The module belongs to the audio server, not to this process, so nothing
-//! takes it away but us: the service calls [`remove`] on its way out, and
-//! [`ensure`] when it starts with the option on or a cast needs it. Routing
-//! survives the removal, because the session manager remembers a stream's
-//! target by the sink's name. Left loaded, the card would sit on the output
-//! list of a machine that is not transmitting, discarding the sound of anyone
-//! who picked it.
-//!
-//! Nothing here changes a default device. Adding an output is not choosing one.
+//! The module belongs to the audio server and outlives this process, so the
+//! service calls [`ensure`] when it starts with the option on or a cast needs
+//! the card, and [`remove`] on its way out. Left loaded, the card would discard
+//! the sound of anyone who picked it. The session manager remembers a program's
+//! output by the sink's name, so the routing survives the removal.
 
 use std::fs::{File, TryLockError};
 use std::path::Path;
@@ -99,11 +90,8 @@ async fn pactl(args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// The index of the module backing our card, if it is loaded.
-///
-/// Matched on the arguments rather than on the module name: `module-null-sink`
-/// is what a dozen other programs use for their own cards, and unloading by
-/// name would take theirs down with ours.
+/// The index of the module backing this card, if it is loaded. Matched on the
+/// arguments: other programs load `module-null-sink` for cards of their own.
 async fn module_index() -> Result<Option<u32>> {
     let listing = pactl(&["list", "modules", "short"]).await?;
     Ok(listing.lines().find_map(|line| {

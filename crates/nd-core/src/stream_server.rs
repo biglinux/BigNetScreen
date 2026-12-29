@@ -43,10 +43,8 @@ pub use http::{after_accept_error, read_request, request_line, write_bounded};
 use join_points::mark_join_points;
 pub use join_points::ts_payload;
 
-/// What the response says about the body it is about to stream.
-///
-/// The body itself is the same H.264 + AAC transport stream in both cases; the
-/// receivers just need to be told about it in their own vocabulary.
+/// What the response says about its body. The body is the same H.264 and AAC
+/// transport stream for every receiver.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MediaType {
     pub content_type: &'static str,
@@ -74,21 +72,18 @@ pub const CAST_MEDIA: MediaType = MediaType {
 
 /// The same stream, described the way a DLNA renderer expects.
 ///
-/// `transferMode.dlna.org: Streaming` is what the renderer asks for in its
-/// `GET`; answering it is what separates a live stream from a file download.
-/// The flags are the ones a Panasonic VIErA advertised for its own AVC_TS
-/// profiles, and they decode to sender-paced (bit 31) plus s0-increasing and
-/// sn-increasing (bits 27 and 26), DLNA's signature for content with no fixed
-/// start and no end, plus streaming transfer mode and DLNA 1.5.
+/// `transferMode.dlna.org: Streaming`, which the renderer asks for in its `GET`,
+/// separates a live stream from a file download. The flags are the ones a
+/// Panasonic VIErA advertises for its own AVC_TS profiles: sender-paced (bit 31),
+/// s0-increasing and sn-increasing (bits 27 and 26), which mean content with no
+/// fixed start and no end, streaming transfer mode and DLNA 1.5.
+/// `DLNA.ORG_OP=00` says that no seek mode is available, so a renderer does not
+/// probe for byte ranges.
 ///
-/// `DLNA.ORG_OP=00` says neither seek mode is available, which is the truth
-/// for a live screen and stops a renderer from probing for byte ranges.
-///
-/// No `DLNA.ORG_PN`: the renderer's own `GetProtocolInfo` lists `video/mpeg:*`
-/// and naming an exact profile only narrows what it will accept. Tested
-/// against the explicit `AVC_TS_HD_60_AC3_T` profile with timestamped
-/// 192-byte packets, which the same set also advertises: it played, and the
-/// delay was identical. The simpler stream wins on a tie.
+/// There is no `DLNA.ORG_PN`: the renderer's `GetProtocolInfo` lists
+/// `video/mpeg:*`, and an exact profile only narrows what it accepts. The
+/// explicit `AVC_TS_HD_60_AC3_T` with timestamped 192-byte packets played with
+/// the same delay.
 pub const DLNA_MEDIA: MediaType = MediaType {
     content_type: "video/mpeg",
     extra_headers: "transferMode.dlna.org: Streaming\r\n\

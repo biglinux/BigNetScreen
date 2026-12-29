@@ -1,19 +1,12 @@
 //! Talking to a UPnP device: fetching its description and invoking SOAP.
 //!
-//! ## Why a hand-written HTTP client
+//! The HTTP client is hand-written: the conversation is a `GET` for each
+//! description and SOAP `POST`s of roughly 600 bytes.
 //!
-//! The whole conversation with a renderer is a `GET` for each description, the
-//! device's and its volume service's, and SOAP `POST`s of roughly 600 bytes. A
-//! general HTTP client would be the largest dependency in the workspace for
-//! that, and the crate already hand-writes the server side of HTTP for the
-//! same reason.
-//!
-//! ## The XML is untrusted
-//!
-//! Everything parsed here arrives from a device on the LAN, and the friendly
-//! name ends up in the interface. Sizes are capped before reading, the name
-//! goes through [`nd_core::sink::sanitize_name`], and the extraction is a
-//! plain tag scan that resolves no entity a document declares itself.
+//! Everything parsed here comes from a device on the network, and its name is
+//! shown in the window. Sizes are capped before reading, the name goes through
+//! [`nd_core::sink::sanitize_name`], and a plain tag scan extracts the values
+//! without resolving any entity a document declares.
 
 use std::borrow::Cow;
 use std::net::SocketAddr;
@@ -68,11 +61,9 @@ impl Endpoint {
 
     /// Resolves a `controlURL` from a description against this endpoint.
     ///
-    /// The value may be absolute, root-relative, or relative; all three occur
-    /// in the wild, and a Panasonic uses the root-relative form. An absolute
-    /// one must stay on this device: the description is the device's own
-    /// word, and following it to another address would let any host on the
-    /// network aim our requests at a third machine or a loopback service.
+    /// Devices send absolute, root-relative (a Panasonic) and relative ones. An
+    /// absolute one must stay on this device, or a description could aim these
+    /// requests at a third machine or a loopback service.
     pub fn resolve(&self, target: &str) -> Option<Self> {
         if target.starts_with("http://") {
             return Self::parse(target).filter(|other| other.addr.ip() == self.addr.ip());
@@ -170,14 +161,13 @@ fn truncated(text: &str) -> String {
     text.chars().take(400).collect()
 }
 
-/// Reads one response, framed the way the device actually framed it.
+/// Reads one response, up to its `Content-Length` or, without one, to the end
+/// of the connection.
 ///
-/// `Content-Length` first, EOF only as the fallback. We ask for
-/// `Connection: close`, and a Panasonic answers with a length and then holds
-/// the connection open anyway: reading to EOF against it blocks for the whole
-/// request timeout and every SOAP call fails. A response longer than
-/// [`MAX_RESPONSE_BYTES`], or one that ends before its declared length, is
-/// refused rather than cut short.
+/// A Panasonic asked for `Connection: close` answers with a length and holds
+/// the connection open, so reading to the end would block until the timeout. A
+/// response longer than [`MAX_RESPONSE_BYTES`], or one that ends before its
+/// declared length, is refused.
 async fn read_response<R: AsyncRead + Unpin>(stream: &mut R) -> Result<String> {
     let mut raw = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
@@ -325,11 +315,8 @@ const CDATA_START: &str = "<![CDATA[";
 const CDATA_END: &str = "]]>";
 
 /// The text of the first `<tag>` in `xml`, trimmed, its entities decoded
-/// outside of CDATA sections.
-///
-/// Namespace prefixes are ignored on purpose: devices send `<friendlyName>`,
-/// `<dlna:friendlyName>` and worse, and matching the suffix is what makes the
-/// same scan work across them.
+/// outside of CDATA sections. Namespace prefixes are ignored: devices send both
+/// `<friendlyName>` and `<dlna:friendlyName>`.
 pub fn tag_text<'a>(xml: &'a str, tag: &str) -> Option<Cow<'a, str>> {
     let mut cursor = 0usize;
     let mut body_start = None;
@@ -382,7 +369,7 @@ fn character_data(body: &str) -> Cow<'_, str> {
     Cow::Owned(text.trim().to_owned())
 }
 
-/// The prefix of every service type the UPnP Forum standardised.
+/// The prefix of every service type the UPnP Forum standardized.
 const STANDARD_SERVICE: &str = "urn:schemas-upnp-org:service:";
 
 /// A standard service of a renderer: where its actions are posted, and the
@@ -488,7 +475,7 @@ mod tests {
     async fn reply_framed_by_content_length() {
         // We ask for `Connection: close`, and the Panasonic answers with a
         // length and holds the socket open anyway. The writer here is never
-        // dropped, so the read only returns if the length was honoured.
+        // dropped, so the read only returns if the length was honored.
         let (mut device, mut ours) = tokio::io::duplex(4096);
         let body = "<ok/>";
         tokio::io::AsyncWriteExt::write_all(

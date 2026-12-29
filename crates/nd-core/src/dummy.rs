@@ -1,8 +1,5 @@
-//! Fake provider/sink for development and UI testing.
-//!
-//! The equivalent of the C project's `NETWORK_DISPLAYS_DUMMY=1`: it injects
-//! made-up receivers so the GUI list can be exercised with no hardware on the
-//! network.
+//! Made-up receivers, listed when `BIGNETSCREEN_DUMMY=1`, to try the window
+//! without hardware on the network.
 
 use std::sync::Arc;
 

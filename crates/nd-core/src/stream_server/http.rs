@@ -81,12 +81,9 @@ pub(super) fn triage(request: &str, expected_path: &str, allowed: IpAddr, from: 
     }
 }
 
-/// Builds the response's header block.
-///
-/// No `Content-Length` and no `Transfer-Encoding`: the body ends when the
-/// connection closes (the equivalent of the C code's `SOUP_ENCODING_EOF`).
-/// That is what allows streaming indefinitely without knowing the size up
-/// front.
+/// Builds the response's header block. It has no `Content-Length` and no
+/// `Transfer-Encoding`: a stream's size is unknown, and the body ends when the
+/// connection closes.
 pub(super) fn response_headers(verdict: Verdict, media: MediaType) -> String {
     let status = verdict.status_line();
     match verdict {
@@ -263,7 +260,7 @@ mod tests {
 
     #[test]
     fn foreign_host_is_rejected() {
-        // Defence in depth: even with the token leaked, only the session's
+        // Defense in depth: even with the token leaked, only the session's
         // receiver is served.
         assert_eq!(
             triage(&get("/secret"), "/secret", CAST, STRANGER),
@@ -316,10 +313,9 @@ mod tests {
     #[test]
     fn dlna_renderer_sees_live_stream() {
         // A renderer that gets no `transferMode` treats the body as a file to
-        // download, and one that gets no flags has no way to know the content
-        // never ends. Both were verified against a Panasonic VIErA, which
-        // probes with `HEAD` and `getcontentFeatures.dlna.org: 1` before it
-        // fetches a single byte.
+        // download, and one that gets no flags does not know that the content
+        // never ends. Seen on a Panasonic VIErA, which probes with `HEAD` and
+        // `getcontentFeatures.dlna.org: 1` before it fetches a byte.
         let headers = response_headers(Verdict::Stream, DLNA_MEDIA);
         assert!(headers.contains("Content-Type: video/mpeg"), "{headers}");
         assert!(

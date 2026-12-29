@@ -12,7 +12,7 @@ use futures::StreamExt;
 use gstreamer::{self as gst, prelude::*};
 use nd_core::capture::CaptureSource;
 use nd_core::pipeline::{self, PipelineEvent, PipelineGuard, SCALE_CAPS, VideoTarget};
-use nd_core::sink::{Publication, Sink, SinkInfo, SinkKind, SinkState, SinkStatus, StreamLink};
+use nd_core::sink::{SessionSlot, Sink, SinkInfo, SinkKind, SinkState, SinkStatus, StreamLink};
 use nd_core::{NdError, Result};
 
 pub const ID: &str = "local:ndi-publisher";
@@ -73,7 +73,7 @@ const RECEIVERS_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 pub struct NdiPublisher {
     name: String,
     status: SinkStatus,
-    publication: Publication,
+    session: SessionSlot,
 }
 
 impl NdiPublisher {
@@ -81,7 +81,7 @@ impl NdiPublisher {
         Self {
             name,
             status: SinkStatus::new(),
-            publication: Publication::default(),
+            session: SessionSlot::default(),
         }
     }
 
@@ -236,12 +236,15 @@ impl Sink for NdiPublisher {
         self.status.link()
     }
     async fn start_stream(&self, source: CaptureSource) -> Result<()> {
-        self.publication
-            .run(&self.status, |cancelled| self.publish(source, cancelled))
+        self.session
+            .run(&self.status, |cancelled| {
+                self.status.set(SinkState::WaitStreaming);
+                self.publish(source, cancelled)
+            })
             .await
     }
     async fn stop_stream(&self) -> Result<()> {
-        self.publication.stop();
+        self.session.stop();
         Ok(())
     }
 }

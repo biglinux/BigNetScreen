@@ -14,7 +14,7 @@ The crates start with `nd-`, for network display. Five words have one meaning in
 | Sink | The receiver in the code (`nd_core::sink::Sink`): what starts and stops a stream to it. |
 | Provider | A way to find receivers, one per discovery protocol. |
 | Session | One share, from the request to the end of its cleanup. |
-| Publication | A session this computer offers to whoever joins, as NDI and the web page do. |
+| Session slot | The one session a sink runs at a time (`SessionSlot`): it refuses a second one, stops the first and reports how it ended. |
 
 ## Ownership and flow
 

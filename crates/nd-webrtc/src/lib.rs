@@ -27,7 +27,7 @@ use nd_core::pipeline::{
     self, GpuDriver, H264Encoder, PipelineEvent, PipelineGuard, SCALE_CAPS, VideoTarget,
 };
 use nd_core::sink::{
-    Publication, Sink, SinkAccess, SinkInfo, SinkKind, SinkState, SinkStatus, StreamLink,
+    SessionSlot, Sink, SinkAccess, SinkInfo, SinkKind, SinkState, SinkStatus, StreamLink,
 };
 use nd_core::{NdError, Result};
 use tokio::sync::watch;
@@ -135,7 +135,7 @@ pub struct WebRtcPublisher {
     text: PageText,
     status: SinkStatus,
     access: Mutex<Option<SinkAccess>>,
-    publication: Publication,
+    session: SessionSlot,
 }
 
 impl WebRtcPublisher {
@@ -148,7 +148,7 @@ impl WebRtcPublisher {
             text,
             status: SinkStatus::new(),
             access: Mutex::new(None),
-            publication: Publication::default(),
+            session: SessionSlot::default(),
         }
     }
 
@@ -415,12 +415,15 @@ impl Sink for WebRtcPublisher {
             .clone()
     }
     async fn start_stream(&self, source: CaptureSource) -> Result<()> {
-        self.publication
-            .run(&self.status, |cancelled| self.publish(source, cancelled))
+        self.session
+            .run(&self.status, |cancelled| {
+                self.status.set(SinkState::WaitStreaming);
+                self.publish(source, cancelled)
+            })
             .await
     }
     async fn stop_stream(&self) -> Result<()> {
-        self.publication.stop();
+        self.session.stop();
         Ok(())
     }
 }

@@ -1,18 +1,13 @@
 //! Driving a renderer through its `AVTransport` service.
 //!
-//! Four actions carry a whole session: `Stop` to clear whatever was there,
+//! Four actions carry a session: `Stop` to clear whatever was there,
 //! `SetAVTransportURI` to hand over the stream's address, `Play` to start, and
-//! `GetTransportInfo` to notice when the television was turned off or the
-//! viewer pressed stop on its own remote. A file transmission adds `Pause`.
+//! `GetTransportInfo` to notice that the television was turned off or stopped
+//! from its remote. A file adds `Pause`, and one the renderer fetches and plays
+//! itself adds [`set_file`], [`seek`] and [`position`].
 //!
-//! A file the renderer plays itself, sent as it is rather than as our stream, adds
-//! [`set_file`], [`seek`] and [`position`]: the renderer fetches it, seeks in
-//! it and knows where it is, so those questions go to it.
-//!
-//! These AVTransport:1 actions provide no playback-buffer setting. Sender
-//! queues, encoding and transport remain tunable; receiver buffering must be
-//! measured per model. Optional AVTransport:3 CLOCKSYNC controls and vendor
-//! extensions are not a portable way to tune an HTTP player's prebuffer.
+//! No AVTransport:1 action sets the renderer's playback buffer, so its share of
+//! the delay cannot be changed from here.
 
 use nd_core::Result;
 use nd_core::stream_server::MediaType;
@@ -48,12 +43,9 @@ impl TransportState {
     }
 }
 
-/// Clears whatever the renderer was doing.
-///
-/// Sent before `SetAVTransportURI`, not only at the end: a renderer already
-/// playing something may refuse a new URI, and this is cheaper than finding
-/// out from a SOAP fault. A failure here does not abort: there may have been
-/// nothing to stop.
+/// Clears whatever the renderer was doing. Sent before `SetAVTransportURI` too,
+/// since a renderer already playing something may refuse a new URI. A failure
+/// there does not end the session: there may have been nothing to stop.
 ///
 /// # Errors
 ///

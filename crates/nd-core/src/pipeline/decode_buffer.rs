@@ -192,7 +192,7 @@ fn skip_to_vui(bits: &mut BitReader) -> Option<u32> {
         100 | 110 | 122 | 244 | 44 | 83 | 86 | 118 | 128 | 138 | 139 | 134 | 135
     ) {
         if bits.ue()? == 3 {
-            bits.skip(1)?; // separate_colour_plane_flag
+            bits.skip(1)?; // separate_color_plane_flag
         }
         bits.ue()?; // bit_depth_luma_minus8
         bits.ue()?; // bit_depth_chroma_minus8
@@ -243,7 +243,7 @@ fn skip_vui(bits: &mut BitReader) -> Option<()> {
     if bits.flag()? {
         bits.skip(4)?; // video_format, video_full_range_flag
         if bits.flag()? {
-            bits.skip(24)?; // colour primaries, transfer, matrix
+            bits.skip(24)?; // color primaries, transfer, matrix
         }
     }
     if bits.flag()? {

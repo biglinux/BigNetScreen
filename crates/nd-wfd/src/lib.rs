@@ -26,7 +26,7 @@ use futures::stream::{BoxStream, StreamExt};
 
 use nd_core::capture::CaptureSource;
 use nd_core::provider::{DiscoveryEvent, Provider};
-use nd_core::sink::{Sink, SinkInfo, SinkKind, SinkState, SinkStatus, sanitize_name};
+use nd_core::sink::{SessionSlot, Sink, SinkInfo, SinkKind, SinkState, SinkStatus, sanitize_name};
 use nd_core::{NdError, Result};
 use nd_net::p2p::{LinkAddress, P2pDevice, P2pPeer, PeerEvent};
 
@@ -224,9 +224,7 @@ pub struct WfdSink {
     info: SinkInfo,
     peer_path: String,
     status: SinkStatus,
-    /// Signals that a running session should end. The session itself tears
-    /// down the Wi-Fi Direct group, the RTSP server and the pipeline.
-    cancel: std::sync::Mutex<Option<tokio::sync::watch::Sender<bool>>>,
+    session: SessionSlot,
 }
 
 impl WfdSink {
@@ -247,7 +245,7 @@ impl WfdSink {
             },
             peer_path: peer.path.clone(),
             status: SinkStatus::new(),
-            cancel: std::sync::Mutex::new(None),
+            session: SessionSlot::default(),
         }
     }
 
@@ -280,45 +278,16 @@ impl Sink for WfdSink {
     }
 
     async fn start_stream(&self, source: CaptureSource) -> Result<()> {
-        self.status.set(SinkState::Connecting);
-
-        let (tx, rx) = tokio::sync::watch::channel(false);
-        *self
-            .cancel
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tx);
-
-        let result = cast::run(self, source, &self.status, rx).await;
-
-        *self
-            .cancel
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-
-        match result {
-            Ok(()) => {
-                self.status.set(SinkState::Disconnected);
-                Ok(())
-            }
-            Err(err) => {
-                self.status.fail(err.to_string());
-                Err(err)
-            }
-        }
+        self.session
+            .run(&self.status, |cancelled| {
+                self.status.set(SinkState::Connecting);
+                cast::run(self, source, &self.status, cancelled)
+            })
+            .await
     }
 
     async fn stop_stream(&self) -> Result<()> {
-        // Tells the session; it tears the P2P group down, closes the firewall
-        // and stops the pipeline on its own, and `start_stream` returns.
-        let cancel = self
-            .cancel
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-        if let Some(tx) = cancel {
-            let _ = tx.send(true);
-        }
-        self.status.reset();
+        self.session.stop();
         Ok(())
     }
 }

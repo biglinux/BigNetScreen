@@ -4,7 +4,7 @@
 yanked = "deny"
 
 [licenses]
-# The binary is GPL-3.0-or-later; these are the compatible licences accepted.
+# The binary is GPL-3.0-or-later; these are the compatible licenses accepted.
 allow = [
     "GPL-3.0-or-later",
     "MIT",
@@ -27,6 +27,6 @@ allow-wildcard-paths = true
 unknown-registry = "deny"
 unknown-git = "deny"
 # Shared BigLinux crates (big-gtk-kit) come from the project's own GitHub
-# organisation; every other git source stays refused.
+# organization; every other git source stays refused.
 [sources.allow-org]
 github = ["biglinux"]

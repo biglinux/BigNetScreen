@@ -1,20 +1,10 @@
-//! The preferences the person sets once and expects to hold.
+//! The preferences: `~/.config/bignetscreen/settings.conf`, `key = value`, one
+//! per line.
 //!
-//! A setting that changes nothing is worse than no setting, so two rules
-//! shape this module:
-//!
-//! 1. Everything here has a consumer. Each field is read somewhere that
-//!    changes what leaves the machine: the encoder's resolution and frame rate,
-//!    the audio branch, which receivers are listed, the port the receiver
-//!    connects back to. Nothing is stored just because a mock-up drew a switch.
-//! 2. It is global. A preference describes what the person wants of the
-//!    application, not a property of one stream, and the sessions that read it
-//!    are started deep inside the protocol crates.
-//!
-//! The file is `~/.config/bignetscreen/settings.conf`, `key = value`, one per
-//! line. Hand-written rather than serde: it is a dozen scalars, the format has
-//! to survive being edited by hand, and an unknown key must never stop the
-//! application from starting.
+//! The file is meant to be edited by hand too, so an unknown key or a bad value
+//! never stops the program from starting. The sessions that read these values
+//! start deep inside the protocol crates, so the settings in force are global
+//! to the process.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError, RwLock};
@@ -57,11 +47,8 @@ impl Protocol {
 /// size, and the receiver's own limit still applies on top of this one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Quality {
-    /// 3840x2160.
-    ///
-    /// Above what a Cast receiver is *known* to take: the protocol never
-    /// declares a maximum, so this is the person saying "send what my screen
-    /// has and let the receiver refuse if it must".
+    /// 3840x2160, above what a Cast receiver is known to take. The protocol
+    /// declares no maximum, so the receiver refuses if it must.
     Max,
     /// 2560x1440.
     Ultra,
@@ -145,11 +132,9 @@ pub struct Settings {
     pub system_audio: bool,
     /// Offer a virtual sound card and send only what is routed to it.
     ///
-    /// Narrows [`Self::system_audio`] rather than replacing it: with this on,
-    /// "the computer's sound" means the card's monitor instead of the default
-    /// output's, so a notification or a private call stays on the computer.
-    /// The microphone switch is unaffected: that is the person's own voice,
-    /// not something an application routes anywhere.
+    /// It narrows [`Self::system_audio`]: the computer's sound comes from the
+    /// card's monitor instead of the default output's, so a notification or a
+    /// private call stays on the computer. The microphone is unaffected.
     pub virtual_audio: bool,
     /// Mix the microphone into the audio that is sent.
     pub microphone: bool,
@@ -157,12 +142,7 @@ pub struct Settings {
     pub mic_volume: u8,
     /// Search for receivers as soon as the application starts.
     pub auto_discovery: bool,
-    /// What to favour when delay and smoothness pull apart.
-    ///
-    /// One choice on one scale, not two switches: a person cannot want the
-    /// lowest delay and the smoothest playback at once, and offering both as
-    /// independent toggles would make a state the product has to resolve behind
-    /// their back.
+    /// What to favor when delay and smoothness pull apart.
     pub latency: crate::latency::Profile,
     /// How this computer names itself to a receiver. Empty = the host name.
     pub device_name: String,
@@ -171,11 +151,8 @@ pub struct Settings {
     pub port: u16,
     /// Encode on the graphics card when one can.
     ///
-    /// On by default and worth turning off in exactly one situation: a driver
-    /// that accepts the encoder, reports no error and produces a picture that
-    /// is wrong or absent. The startup probe catches an encoder that emits
-    /// nothing; it cannot catch one that emits rubbish, and that is a person's
-    /// judgement to make rather than ours.
+    /// The startup probe catches an encoder that produces nothing. Turning this
+    /// off is for a driver that reports no error and produces a wrong picture.
     pub hardware_encoding: bool,
 }
 

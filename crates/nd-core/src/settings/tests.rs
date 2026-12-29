@@ -286,7 +286,7 @@ fn broken_file_still_loads() {
                 future_option = 7\n\
                 quality = medium\n";
     let settings = read(text);
-    assert_eq!(settings.protocol, Protocol::Auto, "unparseable → default");
+    assert_eq!(settings.protocol, Protocol::Auto, "unparsable → default");
     assert_eq!(settings.fps, Settings::default().fps);
     assert_eq!(settings.mic_volume, 100, "clamped, not rejected");
     assert_eq!(settings.quality, Quality::Medium, "the valid key survives");

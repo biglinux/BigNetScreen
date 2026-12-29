@@ -1,11 +1,9 @@
-//! Provider aggregator.
-//!
 //! Merges the discovery streams of several providers (Chromecast, DLNA,
-//! Miracast) into the single stream the GUI consumes.
+//! Miracast) into one.
 //!
 //! A provider that fails to start (WFD under Flatpak, with no NetworkManager)
-//! becomes a [`DiscoveryEvent::ProviderUnavailable`] carrying readable text,
-//! so the UI can say why Miracast is missing while the other providers go on.
+//! becomes a [`DiscoveryEvent::ProviderUnavailable`] with its reason, while the
+//! others go on.
 
 use std::sync::Arc;
 

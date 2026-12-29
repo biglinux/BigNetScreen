@@ -10,7 +10,7 @@ use gstreamer as gst;
 /// `multisocketsink`'s `sync-method=latest-keyframe`.
 ///
 /// A television's first connections last a few tens of milliseconds and are
-/// how it recognises the stream: one that starts mid-picture, or before any
+/// how it recognizes the stream: one that starts mid-picture, or before any
 /// video, makes it give up. The muxer pushes each table or frame as a list of
 /// 188-byte packets; each list becomes one buffer (`multisocketsink` walks a
 /// slow reader's whole queue for every buffer, so tens of thousands of packets

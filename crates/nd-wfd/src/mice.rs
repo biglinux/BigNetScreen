@@ -17,7 +17,7 @@ use tokio::sync::watch;
 
 use nd_core::capture::CaptureSource;
 use nd_core::sink::{
-    Publication, Sink, SinkInfo, SinkState, SinkStatus, StreamLink, sanitize_name,
+    SessionSlot, Sink, SinkInfo, SinkState, SinkStatus, StreamLink, sanitize_name,
 };
 use nd_core::stream_server::local_ip_towards;
 use nd_core::{NdError, Result};
@@ -51,7 +51,7 @@ pub struct MiceSink {
     /// Where the receiver listens for senders.
     endpoint: SocketAddr,
     status: SinkStatus,
-    session: Publication,
+    session: SessionSlot,
 }
 
 impl MiceSink {
@@ -63,7 +63,7 @@ impl MiceSink {
                 info,
                 endpoint,
                 status: SinkStatus::new(),
-                session: Publication::default(),
+                session: SessionSlot::default(),
             }) as Arc<dyn Sink>
         })
     }
@@ -94,6 +94,7 @@ impl Sink for MiceSink {
     async fn start_stream(&self, source: CaptureSource) -> Result<()> {
         self.session
             .run(&self.status, |cancelled| {
+                self.status.set(SinkState::Connecting);
                 run(self.endpoint, source, &self.status, cancelled)
             })
             .await
