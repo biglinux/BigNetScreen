@@ -353,8 +353,14 @@ fn configure_sink(
         .ok_or_else(|| NdError::Gst("WebRTC sink missing".into()))?;
     let (VideoTarget::Exact(size) | VideoTarget::UpTo(size)) = target;
     set_bitrates(&sink, size, fps);
-    // Local network only: no STUN round trip, no outside address.
+    // Local network only: no STUN round trip, no outside address, no port
+    // opened on the router.
     sink.set_property("stun-server", None::<String>);
+    sink.connect("consumer-added", false, |values| {
+        let webrtcbin = values[2].get::<gst::Element>();
+        keep_off_the_router(&webrtcbin.expect("the element that serves the viewer"));
+        None
+    });
     sink.set_property("do-retransmission", true);
     // H.264 first: hardware encoders and every TV decode it. VP8 stays as the
     // fallback for a browser that offers nothing else.
@@ -368,6 +374,15 @@ fn configure_sink(
     let signaller = sink.property::<gst::glib::Object>("signaller");
     signaller.set_property("host-addr", format!("http://127.0.0.1:{whep_port}"));
     Ok(())
+}
+
+/// Without this, the ICE agent asks the router by UPnP to open a port to the
+/// Internet for each address of this computer.
+fn keep_off_the_router(webrtcbin: &gst::Element) {
+    webrtcbin
+        .property::<gst::glib::Object>("ice-agent")
+        .property::<gst::glib::Object>("agent")
+        .set_property("upnp", false);
 }
 
 fn set_bitrates(sink: &gst::Element, size: (u32, u32), fps: u32) {
@@ -479,20 +494,21 @@ mod tests {
         }
     }
 
+    /// The publishing element, behind port 8123.
+    fn configured_sink() -> gst::Element {
+        let target = VideoTarget::UpTo((640, 360));
+        let desc = description(&pipeline::VideoSource::Test, None, target, 30);
+        gst::init().unwrap();
+        let built = gst::parse::launch(&desc).unwrap().downcast().unwrap();
+        configure_sink(&built, target, 30, 8123).unwrap();
+        built.by_name(SINK_NAME).unwrap()
+    }
+
     /// Reached from elsewhere, the element would hand out the stream without
     /// the PIN.
     #[test]
     fn element_listens_on_this_computer_only() {
-        let desc = description(
-            &pipeline::VideoSource::Test,
-            None,
-            VideoTarget::UpTo((640, 360)),
-            30,
-        );
-        gst::init().unwrap();
-        let built = gst::parse::launch(&desc).unwrap().downcast().unwrap();
-        configure_sink(&built, VideoTarget::UpTo((640, 360)), 30, 8123).unwrap();
-        let sink = built.by_name(SINK_NAME).unwrap();
+        let sink = configured_sink();
         let signaller = sink.property::<gst::glib::Object>("signaller");
         assert_eq!(
             signaller
@@ -501,6 +517,16 @@ mod tests {
             "http://127.0.0.1:8123"
         );
         assert_eq!(sink.property::<Option<String>>("stun-server"), None);
+    }
+
+    #[test]
+    fn router_is_asked_for_no_port() {
+        let sink = configured_sink();
+        let webrtcbin = gst::ElementFactory::make("webrtcbin").build().unwrap();
+        sink.emit_by_name::<()>("consumer-added", &[&"peer", &webrtcbin]);
+        let ice = webrtcbin.property::<gst::glib::Object>("ice-agent");
+        let agent = ice.property::<gst::glib::Object>("agent");
+        assert!(!agent.property::<bool>("upnp"));
     }
 
     fn text() -> PageText {
@@ -582,6 +608,14 @@ mod tests {
         sink.connect("handoff", false, move |_| {
             counted.fetch_add(1, Ordering::Relaxed);
             None
+        });
+        receiver.connect_deep_element_added(|_, _, element| {
+            if element
+                .factory()
+                .is_some_and(|made| made.name() == "webrtcbin")
+            {
+                keep_off_the_router(element);
+            }
         });
         let guard = PipelineGuard::new(receiver);
         guard.pipeline().set_state(gst::State::Playing).unwrap();

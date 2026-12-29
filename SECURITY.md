@@ -38,6 +38,8 @@ The receiver connects back to this computer, and only the address that was calle
 
 ### Browser
 
+Picture and sound go straight from this computer to the viewer: no outside server takes part, and the router is not asked to open a port.
+
 Five wrong PINs from one address lock that address out for 30 seconds, and twenty from all addresses lock the page for everyone. Each later lockout of the same share lasts twice as long, up to 15 minutes. The media server behind the page listens on 127.0.0.1 without the PIN, so on a computer with several accounts another local user can watch.
 
 ## Programs on the same desktop
