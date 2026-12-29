@@ -1,15 +1,14 @@
 //! The window: the choices made before sharing on the left, where to share on
-//! the right, and the state that outlives either.
+//! the right, and the state both use.
 //!
-//! The window is a client of the session service ([`service_link`]): it asks for
-//! actions over D-Bus and draws what the service publishes. Closing it stops
-//! the drawing, never a running session.
+//! It is a client of the session service ([`service_link`]): it asks for
+//! actions over D-Bus and draws what the service publishes, so closing it does
+//! not end a session.
 //!
-//! - The pages are told, they do not ask: each change pushes the current list
-//!   to every page that shows one, so two parts of the window cannot disagree
-//!   about what is connected.
-//! - Failures are visible: a protocol that will not start becomes a banner
-//!   saying why, and a refused action replaces the status line.
+//! - Each change pushes the current list to every page that shows one; a page
+//!   never asks for it.
+//! - A protocol that does not start becomes a banner with the reason, and a
+//!   refused action replaces the status line.
 
 mod dialogs;
 mod service_link;

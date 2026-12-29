@@ -587,10 +587,8 @@ impl SharePage {
         self.show_airplay(&widgets.airplay_group);
     }
 
-    /// Lists the AirPlay receivers under their collapsed row.
-    ///
-    /// The rows hold no state and offer no action, so they are rebuilt when
-    /// the set changes rather than kept in a factory.
+    /// Lists the AirPlay receivers under their collapsed row. The rows have no
+    /// state or action, so they are rebuilt when the set changes.
     fn show_airplay(&mut self, group: &adw::ExpanderRow) {
         let airplay: Vec<DeviceEntry> = self
             .all
@@ -636,8 +634,7 @@ impl SharePage {
         self.access().map(f).unwrap_or_default()
     }
 
-    /// Address and protocol, then what is known about the link, measured
-    /// rather than assumed.
+    /// Address and protocol, then what was measured of the link.
     fn connection_line(&self) -> String {
         let Some(session) = &self.session else {
             return String::new();

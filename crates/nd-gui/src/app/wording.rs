@@ -57,11 +57,8 @@ pub(super) fn with_shortfall(line: String, status: &wire::Status) -> String {
 /// How a failure to save the preferences begins.
 pub(super) const SAVE_FAILED: &str = "could not save settings";
 
-/// A refusal from the service, in the person's language.
-///
-/// The service answers with a tag for the cases it knows and the underlying
-/// message for the rest, so the common refusals read as sentences and nothing
-/// is swallowed.
+/// A refusal from the service, in the person's language. The service sends a
+/// tag for the cases it knows and the underlying message for the rest.
 pub(super) fn describe_refusal(reason: &str) -> String {
     if reason.is_empty() {
         return String::new();
@@ -84,7 +81,7 @@ pub(super) fn banner_refusal(reason: &str) -> String {
     }
 }
 
-/// The sentence for a refusal this build recognises.
+/// The sentence for a refusal this build recognizes.
 pub(super) fn known_refusal(reason: &str) -> Option<String> {
     if reason.contains(wire::SOUND_CARD) {
         return Some(tr!(

@@ -56,8 +56,8 @@ impl FactoryComponent for DeviceRow {
             },
 
             add_suffix = &gtk::Label {
-                // Centred rather than filled: without this the label takes the
-                // whole height of the row and the pill touches the separators.
+                // Without this the label takes the whole height of the row and
+                // the pill touches the separators.
                 set_valign: gtk::Align::Center,
                 set_vexpand: false,
                 #[watch]
@@ -160,8 +160,8 @@ impl DeviceRow {
         self.entry.blocked.is_none() && self.action().is_some()
     }
 
-    /// Protocol, address, and what is worth knowing before sharing here again.
-    /// The reason of a failure stays in the banner's Details.
+    /// Protocol, address, and what to know before sharing here again. The
+    /// reason of a failure stays in the banner's Details.
     fn subtitle(&self) -> String {
         if identity_refused(&self.entry) {
             return tr!("Did not prove it is the same device used before");
@@ -177,10 +177,8 @@ impl DeviceRow {
     }
 }
 
-/// Brings the factory in line with `entries`, in place.
-///
-/// Rebuilding the list instead would make it flicker on every change and lose
-/// the row under the pointer as the person is about to click it.
+/// Brings the factory in line with `entries`, in place: a rebuilt list flickers
+/// and loses the row under the pointer.
 pub fn sync_rows(factory: &mut FactoryVecDeque<DeviceRow>, entries: Vec<DeviceEntry>) {
     let mut guard = factory.guard();
     let listed: Vec<String> = guard.iter().map(|row| row.entry.id.clone()).collect();
