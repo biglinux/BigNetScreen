@@ -9,9 +9,9 @@ use nd_service::wire::{self, Refusal, StatusKind};
 
 use crate::{tr, tr_n};
 
-/// The status line under the window title. A kind this build has no sentence
-/// for is shown as its tag rather than as an empty line. `castable` counts the
-/// receivers found that can be shared to.
+/// The status line under the window title; a kind this build has no sentence
+/// for is shown as its tag. `castable` counts the receivers found that can be
+/// shared to.
 pub(super) fn describe_status(
     status: &wire::Status,
     session: &wire::Session,

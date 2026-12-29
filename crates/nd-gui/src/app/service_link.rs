@@ -127,10 +127,9 @@ pub(super) fn follow_the_service(sender: &ComponentSender<AppModel>) {
     });
 }
 
-/// Follows the service over one connection until it is lost, and why. Resets
-/// `retry` once the service has answered.
-///
-/// Subscribes before reading, then applies only the properties that changed.
+/// Follows the service over one connection until it is lost, and tells why;
+/// resets `retry` once the service has answered. Subscribes before reading, so
+/// no change between the two is missed.
 async fn follow_connection(
     out: &relm4::Sender<AppCmd>,
     retry: &mut Duration,

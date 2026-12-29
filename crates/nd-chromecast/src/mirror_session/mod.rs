@@ -306,13 +306,10 @@ fn offered_mode(cfg: &mut StreamConfig, playback: mirror::Playback) -> MirrorCon
     }
 }
 
-/// Offers the captured mode at the bitrate it needs and applies the
-/// receiver's answer to `cfg`, rescaling the capture if it asked for less.
-/// `None` when cancelled.
-///
-/// A receiver that has no room for the sound gets a screen's picture alone; a
-/// file with sound is [`NdError::Unsupported`] here, since the HTTP path plays
-/// it whole.
+/// Offers the captured mode and applies the receiver's answer to `cfg`,
+/// rescaling the capture if it asked for less; `None` when cancelled. Without
+/// room for the sound a screen goes as a picture alone, and a file is
+/// [`NdError::Unsupported`], since the HTTP path plays it whole.
 async fn negotiate_mode(
     connected: &ConnectedApp,
     playback: mirror::Playback,

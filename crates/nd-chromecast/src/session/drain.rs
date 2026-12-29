@@ -44,15 +44,10 @@ const LAG_TARGET_MARGIN: f64 = 0.15;
 /// The playback rate while draining; faster than this, the speed-up shows.
 const DRAIN_RATE: f64 = 1.2;
 
-/// Keeps the receiver as close to real time as it can go without stalling.
-///
-/// The Default Media Receiver plays files: it pre-buffers a few seconds before
-/// starting and, since it receives at the rate it plays, keeps them for good.
-/// Playing slightly faster consumes them.
-///
-/// Draining too hard empties the buffer, the receiver stalls to refill and the
-/// whole delay comes back. Where that happens depends on the device and the
-/// network, so the target rises with each stall.
+/// Keeps the receiver as close to real time as it can go without stalling: the
+/// Default Media Receiver keeps the seconds it pre-buffers, so it plays
+/// slightly faster until they are gone. Where draining makes it stall depends
+/// on the device and the network, so the target rises with each stall.
 struct DrainController {
     target: f64,
     rate: f64,
@@ -562,9 +557,9 @@ mod tests {
         assert_eq!(meter.samples.len(), MAX_LAG_SAMPLES);
     }
 
-    /// Probes a receiver whose position stands at 8 s, two seconds after it
-    /// was last seen there, `probes` times. `answer` is given each rate asked
-    /// for. The rates, and the drain.
+    /// The rates asked of a receiver whose position has stood at 8 s for two
+    /// seconds, over `probes` probes, and the drain. `answer` is given each
+    /// rate.
     async fn probed(
         identity: &'static str,
         player: &str,

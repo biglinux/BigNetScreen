@@ -274,11 +274,10 @@ impl StreamSender {
         // one. That is how the receiver knows where it can start decoding.
         let is_key = !buffer.flags().contains(gst::BufferFlags::DELTA_UNIT);
 
-        // Before encrypting and packetising: a frame the receiver has no room
-        // for costs the same CPU and network as one it can use. For audio "no
-        // room" is the eight-bit frame window alone: a media-time budget drops
-        // audio whenever an ACK is slow to cross a wireless network. Video
-        // also keeps to [`max_in_flight`].
+        // Before encrypting: a frame the receiver has no room for costs the
+        // same as one it can use. For audio "no room" is the eight-bit frame
+        // window alone, since a media-time budget drops audio whenever an ACK
+        // is slow; video also keeps to [`max_in_flight`].
         if self.skip_while_receiver_catches_up(is_key, has_room) {
             return Ok(true);
         }
@@ -425,13 +424,10 @@ impl StreamSender {
         Ok(Some(packet_sent))
     }
 
-    /// Whether to drop this frame without allocating it an id.
-    ///
-    /// Both tracks keep inside the eight-bit wire window, startup included:
-    /// a low audio bitrate does not exempt it. After video drops a frame only
-    /// an IDR restarts the dependency chain, so it is requested once there is
-    /// room to send it, again while none comes, and every frame until it
-    /// arrives is dropped too.
+    /// Whether to drop this frame without allocating it an id, to keep its
+    /// track inside the eight-bit wire window. After a dropped video frame only
+    /// an IDR restarts the chain: it is requested once there is room to send
+    /// it, and every frame until it arrives is dropped too.
     fn skip_while_receiver_catches_up(&mut self, is_key: bool, has_room: bool) -> bool {
         if !has_room {
             if self.is_video() {

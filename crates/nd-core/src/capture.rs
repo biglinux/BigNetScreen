@@ -32,13 +32,10 @@ impl SourceType {
     }
 }
 
-/// A PipeWire stream ready to feed the encoding pipeline.
-///
-/// Prefer `pipewire_serial` when there is one: the node ID alone serves older
-/// portals and older PipeWire daemons.
-/// `pipewire_fd` is the remote descriptor handed over by the portal; under
-/// Flatpak there is no other way. Mutter directly hands over no descriptor: the
-/// node lives in the session's own PipeWire daemon, and the field is `None`.
+/// A PipeWire stream ready to feed the encoding pipeline. The node ID alone
+/// serves only portals and PipeWire daemons too old to give `pipewire_serial`;
+/// `pipewire_fd` is the portal's remote, absent when Mutter hands over a node
+/// of the session's own daemon.
 #[derive(Debug)]
 pub struct CaptureSource {
     /// The PipeWire socket descriptor, when the backend provides one.
@@ -136,15 +133,10 @@ impl CaptureSource {
         }
     }
 
-    /// The size the portal announced, or the given guess.
-    ///
-    /// Wrong under fractional scaling: the portal announces a size in the
-    /// compositor's coordinate space, which the specification warns "may not
-    /// be equivalent to a size in a pixel coordinate space". Only the
-    /// negotiated caps carry the delivered size, and a second PipeWire
-    /// connection cannot look up the portal's node to ask early, so a link
-    /// that promised no size scales to [`Self::target_within`] and reads the
-    /// size from the running pipeline (`crate::pipeline::negotiated_video_size`).
+    /// The size the portal announced, or the given guess. Wrong under
+    /// fractional scaling, where the portal announces a size in the
+    /// compositor's coordinate space: only the negotiated caps carry the
+    /// delivered one (`crate::pipeline::negotiated_video_size`).
     pub fn size_or(&self, default: (u32, u32)) -> (u32, u32) {
         self.size.unwrap_or(default)
     }

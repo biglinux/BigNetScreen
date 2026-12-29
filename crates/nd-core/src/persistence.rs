@@ -21,12 +21,10 @@ pub fn app_dir(base: BaseDir) -> Option<PathBuf> {
     home.map(|dir| dir.join("bignetscreen"))
 }
 
-/// Replaces `path` with `contents`, readable by its owner only. A directory
-/// this creates is one only its owner can open; an existing one keeps its mode.
-///
-/// Everything written here is program state (settings, a portal token,
-/// remembered receivers, firewall leases): the rename keeps the file whole,
-/// and a power cut costs at most the last change, so nothing is synced.
+/// Replaces `path` with `contents`, readable by its owner only, as is a
+/// directory this creates; an existing one keeps its mode. The rename keeps the
+/// file whole and nothing is synced: this is program state, and a power cut
+/// costs at most the last change.
 ///
 /// # Errors
 ///

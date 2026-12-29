@@ -121,11 +121,10 @@ pub(crate) trait Ip4Config {
 /// `NM_ACTIVE_CONNECTION_STATE_ACTIVATED`.
 const CONNECTION_ACTIVATED: u32 = 2;
 
-/// One IPv4 source per active LAN connection, including non-default routes.
-///
-/// Each SSDP sweep reads it, over one system-bus connection. Once a connection
-/// is up its kind is remembered and only its address, which a DHCP server may
-/// change, is read again.
+/// One IPv4 source per active LAN connection, including non-default routes,
+/// read by each SSDP sweep over one system-bus connection. Once a connection is
+/// up its kind is remembered and only its address, which DHCP may change, is
+/// read again.
 #[derive(Default)]
 pub struct LanAddresses {
     nm: Option<NetworkManagerProxy<'static>>,

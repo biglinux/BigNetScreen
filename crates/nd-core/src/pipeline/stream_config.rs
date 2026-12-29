@@ -22,37 +22,24 @@ pub struct StreamConfig {
     /// from loss). Off by default: without periodic IDRs, older receivers
     /// cannot join the stream after it has started.
     pub intra_refresh: bool,
-    /// How many frames of slack the rate control gets (its VBV), or `0` to
-    /// leave the encoder's own default.
-    ///
-    /// In frames because it bounds the size of a single one; each encoder is
-    /// told in its own unit. NVENC's default holds a whole second, so one key
-    /// frame can take most of a second's budget and the stream overruns its CBR
-    /// ceiling. With one frame an IDR cannot fit and the rate control
-    /// overshoots; two or three keep key frames small.
+    /// How many frames of slack the rate control gets (its VBV), or `0` for the
+    /// encoder's own default, which on NVENC lets one key frame take most of a
+    /// second's budget. With one frame an IDR cannot fit; two or three keep key
+    /// frames small.
     pub vbv_frames: u32,
-    /// A floor on every frame's quantizer for `vah264enc`, or `0` to leave
-    /// the encoder's own.
-    ///
-    /// Its rate buffer is never under half a second of bitrate
-    /// (`gstvah264enc.c`), so [`Self::vbv_frames`] cannot bound a frame there.
-    /// The floor is the one bound it takes (see [`super::WFD_MIN_QP`]).
+    /// A floor on every frame's quantizer for `vah264enc`, or `0` to leave the
+    /// encoder's own. Its rate buffer never goes under half a second of bitrate
+    /// (`gstvah264enc.c`), so [`Self::vbv_frames`] cannot bound a frame there
+    /// (see [`super::WFD_MIN_QP`]).
     pub min_qp: u32,
-    /// Seconds between forced key frames, or `0` for none at all.
-    ///
-    /// One by default, for the MPEG-TS over HTTP paths: their receiver joins at
-    /// a key frame and has no way to ask for one, so a periodic IDR bounds
-    /// recovery after loss. Cast mirroring asks, with NACK and picture loss
-    /// indications, so it sets `0`: an IDR squeezed into a budget a few frames
-    /// wide lands softer than its neighbors, and one a second makes the
-    /// picture pulse. A Miracast sink can ask with M13, and that path spaces
-    /// them by [`super::WFD_GOP_SECONDS`].
+    /// Seconds between forced key frames, or `0` for none at all. A receiver
+    /// over HTTP joins at one and cannot ask for it; Cast mirroring asks when
+    /// it needs one, and one a second would make its picture pulse; Miracast
+    /// has [`super::WFD_GOP_SECONDS`].
     pub gop_seconds: u32,
-    /// The H.264 feature set the receiver on this path is known to decode.
-    ///
-    /// Constrained baseline by default, which the Wi-Fi Display profile
-    /// requires and any receiver decodes. Raising it is a per-path statement
-    /// about the device on the other end.
+    /// The H.264 feature set the receiver on this path is known to decode:
+    /// constrained baseline by default, which Wi-Fi Display requires and any
+    /// receiver decodes.
     pub profile: H264Profile,
 }
 
@@ -76,10 +63,8 @@ impl Default for StreamConfig {
 
 /// The rate-control budget, in frames (see [`StreamConfig::vbv_frames`]), of a
 /// path that sends UDP by [`crate::pacing`]: Cast mirroring and Miracast.
-///
-/// Such a path sends each frame as one paced burst of datagrams. Without a
-/// budget, switching a browser tab makes one enormous frame, and the receiver
-/// shows none of the change until its last packet arrives.
+/// Without one, switching a browser tab makes one enormous frame, shown only
+/// when its last packet arrives.
 pub const PACED_VBV_FRAMES: u32 = 3;
 
 /// The video queue before the encoder: about one frame.
@@ -88,11 +73,9 @@ pub const VIDEO_QUEUE_BUFFERS: u32 = 3;
 /// The same, in milliseconds.
 pub const VIDEO_QUEUE_MS: u64 = 30;
 
-/// The audio queue on the muxed paths, in buffers.
-///
-/// `mpegtsmux` interleaves the tracks by timestamp, so video waits for audio
-/// and every millisecond of slack here becomes picture delay. Leaking a
-/// capture's audio is the lesser evil.
+/// The audio queue on the muxed paths, in buffers. `mpegtsmux` interleaves the
+/// tracks by timestamp, so every millisecond of slack here becomes picture
+/// delay, and leaking a capture's audio is the lesser evil.
 pub const AUDIO_QUEUE_BUFFERS: u32 = 4;
 
 /// The same, in milliseconds.
@@ -169,13 +152,9 @@ impl StreamConfig {
     }
 
     /// The size to send when the protocol never states a maximum, as Cast: the
-    /// sender declares a resolution in its OFFER and the receiver takes it or
-    /// refuses it.
-    ///
-    /// `default_max` is a safe guess, used while the quality preference is
-    /// untouched; any other preference wins, above the guess too. Miracast,
-    /// where the sink lists its modes, uses [`Self::capped_by_preference`]
-    /// instead.
+    /// quality preference, or the safe guess `default_max` while it is
+    /// untouched. Miracast, where the sink lists its modes, uses
+    /// [`Self::capped_by_preference`].
     pub fn preferred_or(default_max: (u32, u32)) -> (u32, u32) {
         let chosen = crate::settings::current().resolution_limit();
         if chosen == crate::settings::Quality::default().resolution() {
@@ -231,10 +210,9 @@ impl StreamConfig {
         self.fps.max(1) * self.gop_seconds
     }
 
-    /// The pipeline latency suited to the chosen encoder.
-    ///
-    /// The film profile adds buffering on top. `BIGNETSCREEN_PIPELINE_LATENCY_MS`
-    /// overrides it, for bisecting interoperability problems.
+    /// The pipeline latency suited to the chosen encoder, plus the film
+    /// profile's buffering. `BIGNETSCREEN_PIPELINE_LATENCY_MS` overrides it,
+    /// for bisecting interoperability problems.
     pub fn latency_ms(&self) -> u64 {
         if let Some(ms) = overrides::number("BIGNETSCREEN_PIPELINE_LATENCY_MS", 0..=u64::MAX) {
             return ms;
@@ -307,11 +285,9 @@ impl StreamConfig {
     }
 }
 
-/// What a queue in front of the encoder or the muxer does when it is full.
-///
-/// A capture drops its oldest buffer: a stale frame is worth less than the
-/// next one. A file is decoded faster than it plays, so its queues hold the
-/// decoder back instead of throwing the film away.
+/// What a full queue in front of the encoder or the muxer does. A capture drops
+/// its oldest buffer, worth less than the next one; a file, decoded faster than
+/// it plays, holds the decoder back.
 fn leaky(source: &VideoSource) -> &'static str {
     if source.is_media() {
         "no"

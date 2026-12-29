@@ -144,10 +144,9 @@ impl WfdCastConfig {
     }
 }
 
-/// Drives the entire WFD session (M1–M7) and, on PLAY, starts the MPEG-TS/RTP
-/// streaming to the sink. Returns when the session ends.
-///
-/// `status` receives the resolution and frame rate settled in the negotiation.
+/// Drives the entire WFD session (M1–M7) and, on PLAY, the MPEG-TS/RTP stream
+/// to the sink, until it ends. `status` receives the resolution and frame rate
+/// settled in the negotiation.
 ///
 /// # Errors
 ///

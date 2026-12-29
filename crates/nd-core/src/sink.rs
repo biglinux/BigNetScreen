@@ -80,10 +80,9 @@ impl SinkKind {
     }
 }
 
-/// The possible states of a session.
-///
-/// [`SinkState::Error`] is terminal: a later `Disconnected` must not hide the
-/// cause from the person. [`SinkStatus::set`] enforces that.
+/// The possible states of a session. [`SinkState::Error`] is terminal, which
+/// [`SinkStatus::set`] enforces: a later `Disconnected` must not hide the
+/// cause.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SinkState {
     /// Idle, available to connect.
@@ -210,11 +209,8 @@ impl SinkStatus {
         }
     }
 
-    /// Changes the state.
-    ///
-    /// An error state is kept over `Disconnected`, so the reason for a failure
-    /// survives long enough for the user to read it. Use
-    /// [`Self::reset`] to clear it explicitly.
+    /// Changes the state, keeping an error over `Disconnected` so the person
+    /// can read its cause; [`Self::reset`] clears it.
     pub fn set(&self, state: SinkState) {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         if guard.state == SinkState::Error && state == SinkState::Disconnected {
@@ -261,10 +257,9 @@ pub struct SessionSlot {
 
 impl SessionSlot {
     /// Runs `session` until it ends or [`Self::stop`] flips the receiver it is
-    /// handed. The status then reads disconnected, or carries the error.
-    ///
-    /// The slot is taken until `session` returns or this future is dropped, so
-    /// a session that was stopped and is still tearing down holds it too.
+    /// handed, then sets `status` to disconnected or to the error. The slot
+    /// stays taken until `session` returns or this future is dropped, so a
+    /// stopped session still tearing down holds it.
     ///
     /// # Errors
     ///
@@ -399,12 +394,9 @@ pub trait Sink: Send + Sync {
         None
     }
 
-    /// The largest capture this protocol can carry, when it has a fixed limit.
-    ///
-    /// Read before the capture opens, so it is the protocol's own ceiling and
-    /// not the mode a particular receiver negotiated; that is only known once
-    /// the session is up, and by then the screen exists. `None` for a protocol
-    /// that carries whatever it is given.
+    /// The largest capture this protocol can carry, or `None` when it carries
+    /// whatever it is given. Read before the capture opens, so it is the
+    /// protocol's ceiling and not the mode a receiver negotiated.
     fn max_source_size(&self) -> Option<(u32, u32)> {
         None
     }

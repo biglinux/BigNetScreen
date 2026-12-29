@@ -57,13 +57,9 @@ pub fn available() -> bool {
         .all(|name| gst::ElementFactory::find(name).is_some())
 }
 
-/// Applies this project's encoder order to `webrtcsink`, once per process.
-///
-/// The element takes the highest-ranked encoder of the codec, from a list it
-/// reads when the first one is created. The order of
-/// `nd_core::pipeline::encoder_candidates`, which leaves out what cannot work
-/// on this driver, becomes those ranks, so this must run before the first
-/// pipeline.
+/// Makes the order of `nd_core::pipeline::encoder_candidates` the ranks
+/// `webrtcsink` picks its encoder by, once per process. The element reads them
+/// when the first one is created, so this runs before the first pipeline.
 fn apply_encoder_policy(driver: GpuDriver) {
     static APPLIED: OnceLock<()> = OnceLock::new();
     APPLIED.get_or_init(|| {

@@ -13,11 +13,10 @@ const NETWORK_MANAGER_TIMEOUT: Duration = Duration::from_secs(2);
 /// TV remote, so it is short and fixed while the first one is free.
 pub const PORTS: [u16; 6] = [8080, 8081, 8082, 8083, 8084, 8085];
 
-/// The address of this machine on the network the receivers are on.
-///
-/// It comes from NetworkManager's list, which leaves out VPNs: the address the
-/// outside world is reached from, else the first. When the list holds only
-/// container bridges, the kernel's routes decide, a VPN's last.
+/// The address of this machine on the network the receivers are on: from
+/// NetworkManager's list, which leaves out VPNs, the one the outside world is
+/// reached from, else the first. When that list holds only container bridges,
+/// the kernel's routes decide, a VPN's last.
 pub async fn lan_ip() -> Result<IpAddr> {
     let route = route_ip();
     let mut lan = LanAddresses::default();

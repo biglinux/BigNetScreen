@@ -15,14 +15,9 @@ use super::source::{
     FILE_SILENCE_NAME,
 };
 
-/// Ends the synthetic tracks of a file once every decoded track has ended.
-///
-/// A file's silence and drawn picture are live sources that never end by
-/// themselves; without this a song or a film with no audio track would never
-/// reach end of stream. A decoded file with no
-/// audio leaves `file-audio-queue` unlinked, and its branch leaves the mixer
-/// ([`drop_unfed_sound`]). A photo is held on screen by `imagefreeze` and
-/// never ends.
+/// Ends a file's silence and drawn picture once every decoded track has ended:
+/// they are live sources, and a song or a film without sound would never reach
+/// end of stream. A photo, held on screen by `imagefreeze`, never ends.
 pub(super) fn finish_file_sources(pipeline: &gst::Pipeline) {
     let Some(decoder) = pipeline.by_name(FILE_DECODER_NAME) else {
         return;

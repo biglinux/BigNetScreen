@@ -72,12 +72,10 @@ impl H264Profile {
     }
 }
 
-/// The H.264 encoders a session may run, hardware first.
-///
-/// `vulkanh264enc` (GStreamer 1.28) is left out: it holds four frames before
-/// emitting one whatever `num-ref-frames` and `b-frames` say, and
-/// `vulkancolorconvert`, which it needs for the capture's BGRx, crashed the
-/// process. `working_encoder` cannot step past a crash.
+/// The H.264 encoders a session may run, hardware first. `vulkanh264enc`
+/// (GStreamer 1.28) is left out: it holds four frames before emitting one, and
+/// `vulkancolorconvert`, which it needs, crashed the process, which
+/// `working_encoder` cannot step past.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum H264Encoder {
     /// `vah264enc`, from the `va` plugin: the first choice on Intel and AMD.
@@ -148,12 +146,10 @@ impl H264Encoder {
         if self.is_hardware() { "NV12" } else { "I420" }
     }
 
-    /// Every raw format this encoder takes, as a caps list.
-    ///
-    /// With a list the converter passes the capture's own format through: NVENC
-    /// converts the portal's BGRA on the card while encoding. Only NVENC's list
-    /// has been verified; the others keep one format, because with a wrong list
-    /// the receiver gets nothing.
+    /// Every raw format this encoder takes, as a caps list, so the converter
+    /// can pass the capture's own through: NVENC converts BGRA on the card.
+    /// Only NVENC's list is verified; the others keep one format, since with a
+    /// wrong list the receiver gets nothing.
     pub fn accepted_formats(self) -> &'static str {
         match self {
             H264Encoder::NvH264 => "{ BGRA, BGRx, RGBA, RGBx, NV12 }",
@@ -265,11 +261,9 @@ impl H264Encoder {
     }
 }
 
-/// How many threads the software encoder gets.
-///
-/// x264 cuts each frame into one slice per thread. Throughput stops improving
-/// after about three threads while every extra slice keeps costing bits, so
-/// four is the ceiling; machines with fewer cores use them all.
+/// How many threads the software encoder gets, four at most: x264 cuts a frame
+/// into one slice per thread, each slice costs bits, and throughput stops
+/// improving after about three.
 pub fn software_encode_threads() -> u32 {
     std::thread::available_parallelism()
         .map(|n| n.get() as u32)

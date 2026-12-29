@@ -1,21 +1,12 @@
-//! Serves files from disk to a receiver over HTTP.
+//! Serves files from disk to a Cast receiver or DLNA renderer, which is given a
+//! URL and fetches the file itself ([`crate::media`] hands it over). Unlike the
+//! live stream of `nd_core::stream_server`, a file has a length, answers
+//! `Range`, since receivers seek by it, and is served for the whole session: an
+//! idle connection may be a pause, and is closed only to make room for another.
 //!
-//! A Cast receiver or DLNA renderer is given a URL and fetches the file
-//! itself ([`crate::media`] hands it over). Unlike the live stream of
-//! `nd_core::stream_server`, a file:
-//!
-//! - supports `Range`: receivers seek by byte range, and some firmware opens
-//!   the file with a range request before it plays;
-//! - is finite: the response carries a `Content-Length` and ends;
-//! - is served more than once: the receiver reconnects when it seeks, so the
-//!   server stays up for the whole session.
-//!
-//! A receiver may stop reading a file for as long as a pause lasts, so an
-//! idle file connection is only closed to make room for another.
-//!
-//! The files are the person's own. The path carries a random token, only the
-//! receiver's IP is answered, and the URL names an index into the list the
-//! session was started with, never a path.
+//! The files are the person's own: the path carries a random token, only the
+//! receiver's address is answered, and the URL names an index into the
+//! session's list, never a path.
 
 mod media_file;
 mod request;
@@ -76,10 +67,9 @@ impl Drop for FileServer {
 }
 
 impl FileServer {
-    /// Binds on the interface that reaches `receiver` and starts serving.
-    ///
-    /// `port` of `0` lets the system choose. A fixed port exists for people who
-    /// open one by hand on a firewall the application cannot manage.
+    /// Binds on the interface that reaches `receiver` and starts serving. A
+    /// `port` of `0` lets the system choose; a fixed one is for people who open
+    /// a port by hand on their firewall.
     ///
     /// # Errors
     ///

@@ -136,11 +136,10 @@ impl P2pDevice {
             .map_err(NdError::network)
     }
 
-    /// Reads an active connection's state.
-    ///
-    /// If the object vanished (the connection dropped, common on the Realtek
-    /// driver), it returns `Deactivated`. Other D-Bus errors are propagated,
-    /// so "the group dropped" stays distinct from "the bus is in trouble".
+    /// Reads an active connection's state, `Deactivated` when the object
+    /// vanished (the connection dropped, common on the Realtek driver). Other
+    /// D-Bus errors are propagated, so a dropped group stays distinct from a
+    /// bus in trouble.
     ///
     /// # Errors
     ///
@@ -402,11 +401,9 @@ async fn cancelled_during(
     }
 }
 
-/// The current user's name.
-///
-/// `$USER` may be missing under a service manager, so the uid is looked up in
-/// `/etc/passwd` as a last resort. With no name the connection carries no
-/// permissions, which NetworkManager accepts.
+/// The current user's name, from `/etc/passwd` when a service manager leaves
+/// `$USER` out. With no name the connection carries no permissions, which
+/// NetworkManager accepts.
 fn current_username() -> Option<String> {
     if let Ok(user) = std::env::var("USER")
         && !user.is_empty()

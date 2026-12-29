@@ -86,10 +86,9 @@ pub(super) fn accepted_tracks(session: &Negotiated) -> [(&'static str, bool); 2]
     ]
 }
 
-/// A sender for each accepted track. Video and its repairs share one pacer;
-/// audio gets its own, since a video frame fills a burst window by itself and
-/// an Opus packet queued behind it would drift behind the picture. Audio is
-/// 128 kbit/s and cannot swamp anything.
+/// A sender for each accepted track. Video and its repairs share one pacer and
+/// audio has its own: a video frame fills a burst window by itself, and an Opus
+/// packet queued behind it would drift behind the picture.
 fn track_senders(
     cfg: &StreamConfig,
     gst_pipeline: &gst::Pipeline,
@@ -251,12 +250,10 @@ fn start_workers(
     Ok(())
 }
 
-/// Streams the negotiated tracks until cancellation, the end of the stream,
-/// or a failure in any thread. The threads stay in `workers`.
-///
-/// The pipeline arrives built and running: its negotiated size is what the
-/// OFFER was written from. A file paused meanwhile, through `controls`, shows
-/// its first picture and stays there.
+/// Streams the negotiated tracks until cancellation, the end of the stream, or
+/// a failure in any thread; the threads stay in `workers`. The pipeline arrives
+/// running, since the OFFER was written from its size, and a file paused
+/// meanwhile stays on its first picture.
 pub(super) async fn stream(
     cfg: &StreamConfig,
     workers: &mut StreamWorkers,

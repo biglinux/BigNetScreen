@@ -476,9 +476,9 @@ impl OptionsPanel {
             Profile::Film => tr!("Film"),
         });
 
-        // Files bring their own sound. Their picture is sent as it is, unless
-        // the receiver cannot play it and this computer converts it. A running
-        // share keeps the sound it started with.
+        // Files bring their own sound, and their picture is converted only when
+        // the receiver cannot play it. A running share keeps the sound it
+        // started with.
         let files = self.share == Share::Files;
         let fixed_sound = tr!("Stop sharing to change it");
         let not_for_files = tr!("Not used for files");

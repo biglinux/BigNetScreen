@@ -1,16 +1,10 @@
 //! Who joined a Wi-Fi Direct group, according to the kernel's neighbor table.
 
-/// The peers that took an address on this link, according to the kernel.
-///
-/// Tells two failures apart when the receiver never opens the RTSP connection:
-///
-/// - no peer: the receiver paired and never joined the group, so forming the
-///   group again may help;
-/// - a peer: it joined and went quiet, usually because the mirroring screen was
-///   closed on the device.
-///
-/// An entry appears only after traffic with that peer, so an empty result is
-/// evidence, not proof.
+/// The peers that took an address on this link, according to the kernel, which
+/// lists one only after traffic with it. When the receiver never opens the RTSP
+/// connection, none means it never joined the group, which forming it again may
+/// cure; one means it joined and went quiet, usually because its mirroring
+/// screen was closed.
 pub fn peers_on_link(interface: &str) -> Vec<String> {
     match std::fs::read_to_string("/proc/net/arp") {
         Ok(table) => parse_arp(&table, interface),
@@ -21,11 +15,9 @@ pub fn peers_on_link(interface: &str) -> Vec<String> {
     }
 }
 
-/// Parses `/proc/net/arp`, keeping the peers on one interface.
-///
-/// Columns: address, HW type, flags, HW address, mask, device. A flags value
-/// of `0x0` is an incomplete entry: an address the kernel asked about and
-/// never got an answer for, so not a peer.
+/// Parses `/proc/net/arp` (address, HW type, flags, HW address, mask, device),
+/// keeping the peers on one interface. Flags of `0x0` mark an address the
+/// kernel asked about and never got an answer for.
 fn parse_arp(table: &str, interface: &str) -> Vec<String> {
     table
         .lines()

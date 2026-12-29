@@ -130,11 +130,9 @@ pub struct Settings {
     pub fps: u32,
     /// Send what the computer is playing.
     pub system_audio: bool,
-    /// Offer a virtual sound card and send only what is routed to it.
-    ///
-    /// It narrows [`Self::system_audio`]: the computer's sound comes from the
-    /// card's monitor instead of the default output's, so a notification or a
-    /// private call stays on the computer. The microphone is unaffected.
+    /// Offer a virtual sound card and send only what is routed to it, so a
+    /// notification or a private call stays on the computer. The microphone is
+    /// unaffected.
     pub virtual_audio: bool,
     /// Mix the microphone into the audio that is sent.
     pub microphone: bool,
@@ -149,10 +147,9 @@ pub struct Settings {
     /// A fixed port for the receiver to connect back to, for a firewall that
     /// is managed by hand. `0` = let the system pick one.
     pub port: u16,
-    /// Encode on the graphics card when one can.
-    ///
-    /// The startup probe catches an encoder that produces nothing. Turning this
-    /// off is for a driver that reports no error and produces a wrong picture.
+    /// Encode on the graphics card when one can. Turning it off is for a driver
+    /// that produces a wrong picture without an error, which the startup probe
+    /// cannot catch.
     pub hardware_encoding: bool,
 }
 
@@ -508,13 +505,10 @@ pub fn current() -> Settings {
     in_force(Settings::clone)
 }
 
-/// Re-reads the file, discarding whatever this process had cached.
-///
-/// [`current`] answers from the cache and never looks at the disk again, which
-/// suits a process that owns its preferences. The session service is told
-/// when the window changed them, and reloads with this. A file that cannot be
-/// read leaves the settings in force as they are: the defaults send sound the
-/// person may have turned off.
+/// Re-reads the file, for the service to see what the window changed:
+/// [`current`] answers from the cache. A file that cannot be read leaves the
+/// settings in force, since the defaults send sound the person may have turned
+/// off.
 ///
 /// # Errors
 ///
@@ -530,11 +524,9 @@ pub fn reload() -> std::io::Result<Settings> {
 }
 
 /// [`reload`], keeping a change made here that is still to be saved: for a
-/// process that shows the settings while another may edit the file.
-///
-/// A file that cannot be read leaves the settings in force as they are. One
-/// that could not be read before and can be now, or that changed since a save
-/// failed, wins over the changes made here, which [`persist`] did not save.
+/// process that shows the settings while another may edit the file. A file that
+/// became readable, or that changed since a save failed, wins over the changes
+/// made here.
 pub fn refresh() -> Settings {
     let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
     let loaded = match (current.take(), path()) {
@@ -564,14 +556,9 @@ fn unless_unreadable(file: Loaded, in_force: Loaded) -> Loaded {
     }
 }
 
-/// Applies new settings to the running process without touching the disk.
-///
-/// For callers that write on their own schedule: the preferences page
-/// coalesces a slider's stream of values into one [`persist`] instead of a
-/// write per pixel of movement.
-///
-/// Settings equal to those in force are to be saved too: the file may hold
-/// others.
+/// Applies new settings without touching the disk, so that a slider's stream of
+/// values becomes one [`persist`]. Settings equal to those in force are to be
+/// saved too: the file may hold others.
 pub fn set_in_memory(settings: &Settings) {
     let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
     current.get_or_insert_with(load_current).choose(settings);
@@ -584,10 +571,9 @@ pub fn restore_defaults() {
     current.get_or_insert_with(load_current).restore();
 }
 
-/// Saves the latest in-memory settings, writing only when some are unsaved,
-/// and returns those now saved, as far as this process knows.
-/// Blocking: call off the GUI thread.
-/// Serializing before reading prevents a delayed writer restoring old values.
+/// Saves the latest in-memory settings, if any are unsaved, and returns those
+/// now saved, as far as this process knows. Writers take their turn before they
+/// read, so a delayed one cannot restore old values. Blocking.
 ///
 /// # Errors
 ///

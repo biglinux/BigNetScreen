@@ -43,9 +43,9 @@ impl TransportState {
     }
 }
 
-/// Clears whatever the renderer was doing. Sent before `SetAVTransportURI` too,
-/// since a renderer already playing something may refuse a new URI. A failure
-/// there does not end the session: there may have been nothing to stop.
+/// Clears whatever the renderer was doing; sent before `SetAVTransportURI` too,
+/// since one already playing may refuse a new URI. A failure there does not end
+/// the session: there may have been nothing to stop.
 ///
 /// # Errors
 ///
@@ -69,11 +69,9 @@ pub async fn set_uri(control: &Service, url: &str, title: &str, media: MediaType
     set_av_transport_uri(control, url, &stream_didl(url, title, media)).await
 }
 
-/// `SetAVTransportURI` with its item description.
-///
-/// The metadata is escaped here, once, as a whole: it travels inside a SOAP
-/// string argument. Escaping it while building it as well would double it,
-/// and a renderer shown `&amp;lt;` finds no item at all.
+/// `SetAVTransportURI` with its item description, escaped here, once and as a
+/// whole. Escaped while it is built as well, it would reach the renderer as
+/// `&amp;lt;`, and no item is found.
 async fn set_av_transport_uri(control: &Service, url: &str, metadata: &str) -> Result<()> {
     let arguments = format!(
         "<InstanceID>0</InstanceID>\

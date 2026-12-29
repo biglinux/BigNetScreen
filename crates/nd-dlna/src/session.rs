@@ -1,20 +1,15 @@
-//! Running one transmission to a DLNA renderer.
+//! Running one transmission to a DLNA renderer, in this order:
 //!
-//! ## The order matters
+//! 1. the stream server listens;
+//! 2. the pipeline reaches `Ready`: in `Null`, `multisocketsink` refuses `add`
+//!    with only a warning and the renderer gets zero bytes;
+//! 3. the server accepts while `Stop`, `SetAVTransportURI` and `Play` are sent,
+//!    because a Panasonic fetches the URL from inside `SetAVTransportURI`;
+//! 4. the renderer opens the `GET` and its socket goes to the sink.
 //!
-//! 1. the stream server listening;
-//! 2. the pipeline built and in `Ready`: `multisocketsink` refuses `add`
-//!    while the pipeline is in `Null` with only a warning, and the renderer
-//!    then gets zero bytes;
-//! 3. the server accepting, and only then `Stop`, `SetAVTransportURI` and
-//!    `Play`, concurrently with serving, because a Panasonic fetches the URL
-//!    from inside `SetAVTransportURI` rather than after `Play`. Handing it over
-//!    first and serving afterwards deadlocks against our own accept loop;
-//! 4. the renderer opens the `GET`; the socket goes to the sink.
-//!
-//! A screen's pipeline moves to `Playing` before step 3, so the renderer finds
-//! a key frame at its first connection (`start_picture`); a file's only at
-//! step 4, or its opening would play to nobody.
+//! A screen's pipeline plays before step 3, so the first connection finds a key
+//! frame (`start_picture`); a file's only at step 4, or its opening would play
+//! to nobody.
 
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -42,12 +37,10 @@ const STATE_POLL_INTERVAL: Duration = Duration::from_secs(3);
 /// Consecutive idle answers before the session is called over. Some firmware
 /// briefly reports `STOPPED` between loading and playing.
 const IDLE_POLLS_BEFORE_ENDING: u32 = 2;
-/// A connection held this long means the renderer got past its start.
-///
-/// A Panasonic starts in steps: two short probes, a connection of about four
-/// seconds, then the one it plays from, for as long as the picture is on. It
-/// can give up two seconds into either of the last two and not come back, so
-/// only a connection that outlasts the four-second step shows the start held.
+/// A connection held this long means the renderer got past its start. A
+/// Panasonic opens two short probes, a connection of about four seconds and
+/// then the one it plays from, and can give up two seconds into either of the
+/// last two.
 const SETTLED_CONNECTION: Duration = Duration::from_secs(6);
 /// How long the stream must have gone unread, with nothing ever settled,
 /// before the renderer is taken to have given up on its start.
@@ -462,10 +455,9 @@ impl Start {
     }
 }
 
-/// Waits until the renderer has shown what it still held when the file ended:
-/// a `Stop` sent at once would cut it. A clip can end before the renderer was
-/// `told_to_play`; one that refuses it then is passed over. A pause, the app's
-/// or the renderer's own, does not count towards [`PLAY_OUT_LIMIT`].
+/// Waits until the renderer has shown what it still held when the file ended,
+/// since a `Stop` sent at once would cut it. A clip can end before the renderer
+/// was `told_to_play`, and a pause does not count towards [`PLAY_OUT_LIMIT`].
 async fn play_out(
     server: &StreamServer,
     sink: &gst::Element,
@@ -562,15 +554,10 @@ async fn until_shown(
     }
 }
 
-/// Starts a screen's pipeline and waits until its picture flows; `false` if
-/// the session was cancelled meanwhile.
-///
-/// A renderer's first connection lasts a few tens of milliseconds, less than
-/// a capture takes to deliver its first frame (about 160 ms for a new virtual
-/// screen), and a renderer that finds no key frame there gives up; so the
-/// renderer is told where the stream is only after that. A file is not
-/// started here: it waits for the first read, or its opening would play to
-/// nobody.
+/// Starts a screen's pipeline and waits until its picture flows; `false` if the
+/// session was cancelled meanwhile. A renderer's first connection lasts a few
+/// tens of milliseconds, less than a capture's first frame takes (about 160 ms
+/// for a new virtual screen), and one that finds no key frame there gives up.
 async fn start_picture(
     pipeline: &gst::Pipeline,
     cancel: &mut tokio::sync::watch::Receiver<bool>,

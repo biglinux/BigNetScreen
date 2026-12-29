@@ -171,13 +171,9 @@ impl Provider for MdnsProvider {
     }
 }
 
-/// The announced address to connect to.
-///
-/// IPv4 first, since most receivers announce nothing else, then routable IPv6,
-/// so a receiver on an IPv6-only network still appears.
-///
-/// The lowest of a family, so a receiver keeps its address between
-/// announcements. Never a link-local one: `IpAddr` has no interface index.
+/// The announced address to connect to: the lowest IPv4, or else the lowest
+/// routable IPv6, so a receiver keeps its address between announcements. Never
+/// a link-local one, since `IpAddr` has no interface index.
 fn best_address(addresses: impl Iterator<Item = IpAddr>) -> Option<IpAddr> {
     // `IpAddr` orders every IPv4 address before IPv6.
     addresses
@@ -312,10 +308,8 @@ impl Sink for MdnsSink {
 }
 
 /// Mirrors to the receiver and, when it has no mirroring app, streams over
-/// HTTP instead.
-///
-/// Mirroring is tried first because its delay is of hundreds of milliseconds,
-/// not seconds. A stream that started never changes path.
+/// HTTP, whose delay is of seconds instead of hundreds of milliseconds. A
+/// stream that started never changes path.
 async fn stream_to_chromecast(
     receiver: cast::CastReceiver<'_>,
     source: CaptureSource,

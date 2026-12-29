@@ -1,21 +1,14 @@
 //! Wi-Fi Direct (P2P) discovery through NetworkManager, the radio half of
-//! Miracast; `nd-wfd` drives it and speaks RTSP over the group it forms.
+//! Miracast; `nd-wfd` drives it and speaks RTSP over the group it forms. A peer
+//! with non-empty `WfdIEs` is a Miracast sink: a TV or projector in "Screen
+//! Mirroring" mode.
 //!
-//! NetworkManager exposes a `p2p-dev-wlpXsY` device with the
-//! `org.freedesktop.NetworkManager.Device.WifiP2P` interface (`StartFind`,
-//! `StopFind`, the `Peers` property and the `PeerAdded`/`PeerRemoved`
-//! signals). A peer with non-empty `WfdIEs` is a Miracast sink: a TV or
-//! projector in "Screen Mirroring" mode.
-//!
-//! - `StartFind` expires after its timeout and NetworkManager then stops
-//!   scanning without a word, so [`P2pDevice::keep_finding`] renews it for a
-//!   bounded window.
-//! - The peer list follows the signals; re-reading `Peers` would cost one
-//!   proxy, a `GetAll` and a match rule per peer on every read.
-//! - `group` forms the group with a chosen sink; `neighbors` tells
-//!   whether the sink joined it.
-//!
-//! Unavailable under Flatpak, which has no system bus.
+//! - `StartFind` expires and NetworkManager stops scanning without a word, so
+//!   [`P2pDevice::keep_finding`] renews it for a bounded window.
+//! - The peer list follows the signals; re-reading `Peers` would cost a proxy,
+//!   a `GetAll` and a match rule per peer.
+//! - `group` forms the group with a chosen sink; `neighbors` tells whether the
+//!   sink joined it.
 
 mod group;
 mod neighbors;
@@ -288,19 +281,11 @@ impl P2pDevice {
         Err(missing_p2p_device(has_wifi))
     }
 
-    /// Advertises this machine as a Wi-Fi Display source during discovery.
-    ///
-    /// Some receivers, Amazon Fire TV among them, send their own WFD
-    /// Information Elements only to a peer that identifies itself as a WFD
-    /// device. Without them the search finds a plain P2P peer, which discovery
-    /// filters out. NetworkManager applies the `wfd-ies` of a connection, which
-    /// comes after the search, so this writes the property on wpa_supplicant.
-    ///
-    /// A failure is logged and hides only those receivers. It fails when:
-    ///
-    /// - wpa_supplicant is not on the bus (NetworkManager running with `iwd`);
-    /// - it was built without `CONFIG_WIFI_DISPLAY`;
-    /// - D-Bus policy refuses the write to a caller that is not root.
+    /// Advertises this machine as a Wi-Fi Display source during discovery, on
+    /// wpa_supplicant, because NetworkManager applies `wfd-ies` only to a
+    /// connection: some receivers, Amazon Fire TV among them, reveal their own
+    /// only to such a peer. A failure (iwd, no `CONFIG_WIFI_DISPLAY`, a D-Bus
+    /// policy that wants root) is logged and hides only those receivers.
     async fn advertise_as_wfd_source(conn: &Connection) {
         let supplicant = match WpaSupplicantProxy::new(conn).await {
             Ok(proxy) => proxy,
@@ -331,12 +316,9 @@ impl P2pDevice {
     }
 
     /// Whether this P2P device's radio also serves a network as a station,
-    /// connected or connecting.
-    ///
-    /// One radio then serves both links, and on two channels it leaves the
-    /// sink's for up to 200 ms at once. NetworkManager does not say which
-    /// channel a group uses, so a station counts as sharing even in the rare
-    /// case of a common channel.
+    /// connected or connecting: on two channels it leaves the sink's for up to
+    /// 200 ms at once. NetworkManager does not tell a group's channel, so a
+    /// station on the same one counts too.
     ///
     /// # Errors
     ///
@@ -503,12 +485,10 @@ impl P2pDevice {
         Ok(peers)
     }
 
-    /// A stream of peer-list changes, driven by NetworkManager's signals (no
-    /// polling).
-    ///
-    /// It emits the already known peers first, then the changes. A peer whose
-    /// Wi-Fi Display offer changes, as when its screen mirroring is opened, is
-    /// emitted as added again. The stream lives for as long as it is consumed.
+    /// A stream of peer-list changes, driven by NetworkManager's signals: the
+    /// known peers first, then the changes, for as long as it is consumed. A
+    /// peer whose Wi-Fi Display offer changes, as when its screen mirroring is
+    /// opened, is emitted as added again.
     ///
     /// # Errors
     ///

@@ -1,17 +1,12 @@
-//! Moving the mirroring encoder's bitrate with what the link carries.
+//! Moves the mirroring encoder's bitrate with what the link carries: the sender
+//! thread in [`crate::mirror_session`] feeds each window of sending to
+//! [`RateControl`].
 //!
-//! The mode's bitrate comes from a table of resolution and frame rate; a Wi-Fi
-//! link is not constant, so the sender thread in [`crate::mirror_session`]
-//! feeds each window of sending to [`RateControl`].
-//!
-//! It follows Chrome's mirroring sender, which updates every 500 ms, keeps a
-//! floor of 300 kbit, raises by a tenth at a time, and lowers the rate only
-//! when the sender is dropping frames. Two differences:
-//!
-//! - It starts at the mode's own bitrate. Chrome's 5 Mbit start costs seconds
-//!   of a visibly worse picture on a link that could carry the mode.
-//! - The congestion signal is loss and the frames dropped here, both measured.
-//!   Chrome's bandwidth estimate comes from its streaming library.
+//! It follows Chrome's mirroring sender (updates every 500 ms, a floor of 300
+//! kbit/s, raises of a tenth) with two differences: it starts at the mode's own
+//! bitrate, since Chrome's 5 Mbit/s start costs seconds of a worse picture, and
+//! its congestion signal is the loss and the dropped frames measured here, not
+//! an estimate.
 
 use std::time::Duration;
 

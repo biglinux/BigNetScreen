@@ -160,12 +160,10 @@ pub struct SinkCaps {
     pub audio_codecs: Option<String>,
     /// The RTP port where the sink wants to receive the stream.
     pub rtp_port: u16,
-    /// The mode the sink calls native, usually its panel; `None` for `00`.
-    ///
-    /// The first field of `wfd_video_formats`, index in the high 5 bits and
-    /// table in the low 3. Its aspect ratio guides the choice: without it, a
-    /// 16:10 source screen would pick 1680x1050 (VESA) for a Full HD
-    /// projector, which then rescales everything. Its size is not a limit.
+    /// The mode the sink calls native, usually its panel; `None` for `00`. Its
+    /// aspect ratio guides the choice, and its size is not a limit: by the
+    /// source's ratio a 16:10 screen would pick 1680x1050 for a Full HD
+    /// projector, which then rescales everything.
     pub native: Option<WfdMode>,
 }
 
@@ -208,19 +206,11 @@ impl SinkCaps {
             .or_else(|| self.best_mode())
     }
 
-    /// The best mode for the sink's native aspect, or for `source` when the
-    /// sink declares no native mode.
-    ///
-    /// The criteria, in order:
-    ///
-    /// 1. the closest aspect ratio, since another one adds bars or distorts the
-    ///    picture;
-    /// 2. the largest area within `max`;
-    /// 3. the highest frame rate.
-    ///
-    /// Without the first, a sink that advertises the whole VESA table gives a
-    /// 16:9 screen 1920x1200p30, with bars and half the smoothness of
-    /// 1920x1080p60.
+    /// The best mode for the sink's native aspect, or for `source` when it
+    /// declares none: the closest aspect ratio, then the largest area within
+    /// `max`, then the highest frame rate. Without the first, a sink that lists
+    /// the whole VESA table gives a 16:9 screen 1920x1200p30, with bars,
+    /// instead of 1920x1080p60.
     pub fn best_mode_for(&self, source: (u32, u32), max: (u32, u32)) -> Option<WfdMode> {
         // The native mode gives the panel's shape and is not a ceiling: the
         // specification leaves the choice among the advertised modes to the

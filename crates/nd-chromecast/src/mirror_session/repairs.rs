@@ -52,15 +52,11 @@ impl Repairs {
         self.history.back()?.packets.last()
     }
 
-    /// Queues the packets the receiver lacks, and counts those it asked for
-    /// too early.
-    ///
-    /// A request names every packet the receiver lacks when it writes it,
-    /// including packets of a frame still leaving here and repairs still on
-    /// the way. A packet sent less than a round trip before the request
-    /// arrived is not resent, as in Open Screen's
-    /// `SenderImpl::OnReceiverIsMissingPackets`: resending it doubles the
-    /// traffic of a frame in flight and reads as loss to [`crate::rate`].
+    /// Queues the packets the receiver lacks, and counts those it asked for too
+    /// early. One sent less than a round trip before the request is still on
+    /// its way, and resending it, which Open Screen's
+    /// `SenderImpl::OnReceiverIsMissingPackets` avoids too, would read as loss
+    /// to [`crate::rate`].
     pub(super) fn request(
         &mut self,
         batches: &[NackBatch],

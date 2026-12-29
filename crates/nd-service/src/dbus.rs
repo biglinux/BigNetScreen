@@ -332,10 +332,9 @@ impl Service {
             .map_err(CallError::from_engine)
     }
 
-    /// Exits as soon as nothing is being shared, at once when idle, so the
-    /// next call activates a fresh process. A runtime installed since this one
-    /// started (NDI) loads only in a new process. A service started by hand in
-    /// the foreground ignores this.
+    /// Exits as soon as nothing is being shared, so the next call activates a
+    /// process that can load a runtime installed meanwhile (NDI). A service
+    /// started by hand in the foreground ignores this.
     async fn restart_when_idle(&self) -> Result<(), CallError> {
         self.engine
             .send(Command::RestartWhenIdle)
@@ -343,14 +342,11 @@ impl Service {
             .map_err(CallError::from_engine)
     }
 
-    /// Starts sharing to a receiver.
-    ///
-    /// `source` is `monitor`, `window` or `virtual`; `monitor:DP-1` names
-    /// one of [`Self::screens`]. `page_text` is for the browser page of a web
-    /// share and may be empty; see [`crate::web_page_text`].
-    ///
-    /// A caller other than the window captures through the desktop portal,
-    /// which asks the person every time and cannot be told a screen.
+    /// Starts sharing `source` to a receiver: `monitor`, `window`, `virtual`,
+    /// or `monitor:DP-1` for one of [`Self::screens`], which only the window
+    /// may name; other callers go through the desktop portal, which asks the
+    /// person every time. `page_text` is for the page of a web share and may be
+    /// empty; see [`crate::web_page_text`].
     async fn cast(
         &self,
         id: &str,
@@ -891,10 +887,9 @@ async fn emit_property_changes(connection: &zbus::Connection) -> zbus::Result<()
 }
 
 /// Returns once the service has had nothing to do for `grace`, or at once when
-/// idle after a client asked for a restart.
-///
-/// Sessions and a client's keepalive extend its stay. Receivers appearing do
-/// not: on a busy network they would keep it running for nobody.
+/// idle after a client asked for a restart. Sessions and a client's keepalive
+/// extend its stay; receivers appearing do not, or a busy network would keep it
+/// running for nobody.
 pub async fn idle_after(
     mut snapshots: tokio::sync::watch::Receiver<engine::Snapshot>,
     grace: std::time::Duration,

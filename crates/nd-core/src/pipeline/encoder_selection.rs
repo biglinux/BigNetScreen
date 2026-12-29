@@ -44,10 +44,9 @@ impl GpuDriver {
         }
     }
 
-    /// The primary GPU's driver: the target of the
-    /// `/sys/class/drm/card*/device/driver` symlink, whose file name is the
-    /// kernel module. The first card with a known driver wins. Sysfs is
-    /// readable inside Flatpak too.
+    /// The primary GPU's driver, from the first card whose
+    /// `/sys/class/drm/card*/device/driver` symlink names a known kernel
+    /// module. Sysfs is readable inside Flatpak too.
     pub fn detect() -> Self {
         Self::detect_in(std::path::Path::new("/sys/class/drm"))
     }
@@ -84,12 +83,9 @@ impl GpuDriver {
         GpuDriver::Unknown
     }
 
-    /// Whether a hardware encoder is worth trying on this driver.
-    ///
-    /// Only `nouveau` is ruled out: it exposes no usable NVENC. Elsewhere the
-    /// hardware is tried and [`working_encoder`] moves on when it produces no
-    /// frame; `BIGNETSCREEN_ENCODER=x264enc` forces software on a machine whose
-    /// hardware produces a wrong picture.
+    /// Whether a hardware encoder is worth trying on this driver. Only
+    /// `nouveau` is ruled out, for it exposes no usable NVENC; elsewhere
+    /// [`working_encoder`] moves on from one that produces no frame.
     pub fn hardware_encode_is_reliable(self) -> bool {
         self != GpuDriver::Nouveau
     }
@@ -107,11 +103,10 @@ pub fn probe_encoders() -> Vec<H264Encoder> {
         .collect()
 }
 
-/// Whether an encoder can run at all on top of the given driver.
-///
-/// Software encoders always can. Hardware ones need a driver whose encoding
-/// is known to be reliable, and must not cross stacks: NVENC only exists on
-/// NVIDIA, and VA-API does not work under NVIDIA's proprietary driver.
+/// Whether an encoder can run on top of the given driver. A hardware one needs
+/// a driver whose encoding is known to be reliable and must not cross stacks:
+/// NVENC exists only on NVIDIA, and VA-API fails under NVIDIA's proprietary
+/// driver.
 fn encoder_fits_driver(enc: H264Encoder, driver: GpuDriver) -> bool {
     if !enc.is_hardware() {
         return true;
@@ -240,12 +235,10 @@ pub fn build_monitored(
     })
 }
 
-/// Select an encoder that produces frames at the requested mode.
-///
-/// `session` is the configuration the caller is about to stream with; its
-/// `encoder` field is replaced with each candidate in turn. The probe builds
-/// the same encoder description the session will, so a property the hardware
-/// rejects fails here rather than on the receiver.
+/// Selects an encoder that produces frames at the requested mode, trying each
+/// candidate in the `encoder` field of `session`. The probe builds the
+/// description the session will, so a property the hardware rejects fails here
+/// and not on the receiver.
 ///
 /// # Errors
 ///

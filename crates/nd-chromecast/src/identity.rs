@@ -1,16 +1,11 @@
-//! Which device answers for each Cast receiver, remembered on first use.
+//! Which device answers for each Cast receiver, remembered on first use: a
+//! later connection that proves a different key, or stops proving one, is
+//! refused. The key is the device's own from DeviceAuth (`cast::device_auth`),
+//! since a Chromecast rotates its TLS key every two days.
 //!
-//! Trust on first use, as VLC does with a Chromecast: the first connection to
-//! a receiver records the key that proved its identity, and a later
-//! connection that proves a different key, or stops proving one, is
-//! refused. VLC remembers the TLS key; a Chromecast rotates that every two
-//! days, so what is remembered here is the device key from DeviceAuth (see
-//! `cast::device_auth`), which stays with the hardware.
-//!
-//! This does not establish that the first device was genuine, only that it
-//! is still the same one. Receivers are keyed by the identity the person
-//! chose from discovery, not by anything the device says about itself: an
-//! impostor at the same address may name itself anything.
+//! This shows that a device is still the same one, not that the first was
+//! genuine. Receivers are keyed by the identity discovery gave them, because an
+//! impostor may name itself anything.
 
 use std::fs::File;
 use std::os::unix::fs::OpenOptionsExt;
@@ -28,10 +23,10 @@ pub const IDENTITY_UNANSWERED: &str = "the receiver did not answer in time, try 
 /// Receivers remembered; past this the oldest are forgotten.
 const MAX_REMEMBERED: usize = 256;
 
-/// Serializes read-modify-write of the store at `path` between sessions, and
-/// between the window that forgets a receiver and the service that remembers
-/// one, until the file returned is dropped. The store itself is replaced on each
-/// write, so the lock is on a file beside it. Blocks.
+/// Serializes read-modify-write of the store at `path`, between sessions and
+/// between the window and the service, until the file returned is dropped. The
+/// lock, which blocks, is on a file beside the store, since each write replaces
+/// the store.
 fn hold_store(path: &Path) -> Result<File> {
     let hold = || {
         let folder = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;

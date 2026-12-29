@@ -28,12 +28,10 @@ pub struct MediaFile {
 }
 
 impl MediaFile {
-    /// Describes a file a receiver plays, or explains why none can.
-    ///
-    /// The extension decides only whether the file is media at all: formats
-    /// the Default Media Receiver fetches are marked native, and the rest
-    /// (`.mkv`, `.avi`…) go through the decoding path DLNA and screen
-    /// mirroring use. [`Self::check_streams`] reads the codecs.
+    /// Describes a file a receiver plays, or explains why none can. The
+    /// extension tells only whether it is media, and whether the Default Media
+    /// Receiver fetches it or it is decoded here; [`Self::check_streams`] reads
+    /// the codecs.
     ///
     /// # Errors
     ///

@@ -373,11 +373,9 @@ fn logical_width(
 }
 
 /// Waits for the virtual monitor to show up and returns its connector name
-/// (`Meta-0`, `Meta-1`, …).
-///
-/// The monitor is created once PipeWire has negotiated its size, which happens
-/// when a pipeline connects to the stream, after `Start` returns. No API
-/// reports the connector, so it is the virtual one that was not there before.
+/// (`Meta-0`, `Meta-1`, …). It appears once a pipeline connects to the stream,
+/// and no API names its connector, so it is the virtual one that was not there
+/// before.
 pub async fn wait_for_virtual_connector(
     conn: &Connection,
     before: &[String],
@@ -464,12 +462,10 @@ pub async fn connectors(conn: &Connection) -> Result<Vec<String>> {
         .collect())
 }
 
-/// How many logical monitors the desktop has: the screens the portal's picker
-/// lists. Unlike [`connectors`], mirrored outputs count once and a panel that
-/// is attached but off (a closed lid) does not count.
-///
-/// Returns `None` when the display configuration cannot be read, or reports
-/// no logical monitor.
+/// How many logical monitors the desktop has, which is what the portal's picker
+/// lists: unlike [`connectors`], mirrored outputs count once and a closed lid's
+/// panel not at all. `None` when the display configuration cannot be read or
+/// reports none.
 pub async fn logical_monitor_count(conn: &Connection) -> Option<usize> {
     let proxy = DisplayConfigProxy::new(conn).await.ok()?;
     let (_, _, logical, _) = proxy.get_current_state().await.ok()?;

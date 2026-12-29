@@ -112,11 +112,9 @@ impl Engine {
         Ok(sink.clone())
     }
 
-    /// Starts sending files to the receiver a client chose.
-    ///
-    /// A Chromecast or a DLNA television plays the file itself from a URL this
-    /// computer serves. A Miracast receiver only shows a picture, so the file
-    /// is decoded here and streamed.
+    /// Starts sending files to the receiver a client chose. A Chromecast or a
+    /// DLNA television plays them from a URL served here; a Miracast receiver
+    /// only shows a picture, so they are decoded here and streamed.
     pub(super) fn send_media(
         &mut self,
         target: String,

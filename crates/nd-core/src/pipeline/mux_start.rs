@@ -11,13 +11,10 @@ pub const MUX_NAME: &str = "mux";
 /// How long the picture of a share waits for its sound to begin.
 pub(super) const SOUND_LIMIT_SECONDS: u32 = 10;
 
-/// Holds the tracks at the transport-stream muxer ([`MUX_NAME`]) until every track
-/// has caps there, so its first program table lists them all.
-///
-/// Every multiplexed path needs it (DLNA, the Cast fallback, Miracast): a
-/// file's tracks are decoded at their own pace, and a 60 Hz screen's picture
-/// reaches the muxer before its sound. A picture whose sound does not come
-/// within `sound_limit` seconds of playing ends the pipeline with an error.
+/// Holds the tracks at the transport-stream muxer ([`MUX_NAME`]) until each has
+/// caps there, so its first program table lists them all: a 60 Hz screen's
+/// picture arrives before its sound. A picture whose sound does not come within
+/// `sound_limit` seconds of playing ends the pipeline with an error.
 pub(super) fn start_mux_with_every_track(pipeline: &gst::Pipeline, sound_limit: u32) {
     let Some(mux) = pipeline.by_name(MUX_NAME) else {
         return;

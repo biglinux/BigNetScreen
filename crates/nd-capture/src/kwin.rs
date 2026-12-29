@@ -1,21 +1,12 @@
 //! Screens and virtual screens over `zkde_screencast_unstable_v1`, KWin's
-//! protocol, which big-compositor serves too.
+//! protocol, which big-compositor serves too. An existing screen is streamed by
+//! its connector name with no portal dialog; any program outside a sandbox can
+//! ask for one, so it is [`crate::Requester`] that keeps other programs' casts
+//! on the portal.
 //!
-//! An existing screen is streamed by its `wl_output`, chosen by connector
-//! name, with no portal dialog. KWin offers the protocol to every program
-//! outside a sandbox, so it is [`crate::Requester`] that keeps other programs'
-//! casts on the portal.
-//!
-//! A virtual screen gets its size from here because the ScreenCast portal has
-//! no argument for one: `xdg-desktop-portal-kde` calls this same protocol with
-//! a fixed 1920x1080 (`src/screencast.cpp`, `startStreamingVirtual`).
-//!
-//! The screen KWin creates runs at 60 Hz (`OutputModeline(size, 60000)` in
-//! `drm_virtual_output.cpp`) and the protocol has no refresh-rate argument, so
-//! a higher frame rate setting has no effect here. KWin captures on damage, so
-//! a 24 FPS video streams at 24. The timers that pace a virtual screen
-//! (`SoftwareVsyncMonitor` and the screencast's own) truncate to whole
-//! milliseconds, which keeps it below 60 even when it repaints constantly.
+//! A virtual screen gets its size here because the ScreenCast portal has no
+//! argument for one. KWin runs it at 60 Hz and captures on damage, so a higher
+//! frame rate setting has no effect.
 
 use std::time::{Duration, Instant};
 
@@ -64,11 +55,8 @@ const MIN_VERSION: u32 = 4;
 const MAX_VERSION: u32 = 6;
 
 /// The buffer pool to ask for, the most KWin offers
-/// (`SPA_POD_CHOICE_RANGE_Int(3, 2, 4)` in `screencaststream.cpp`).
-///
-/// Without it the count varies per stream and stays for its life, and a stream
-/// with few buffers stutters. A request above what the producer offers fails
-/// the allocation.
+/// (`SPA_POD_CHOICE_RANGE_Int(3, 2, 4)` in `screencaststream.cpp`): with fewer
+/// the stream stutters, and a request above the offer fails the allocation.
 const KWIN_BUFFER_POOL: u32 = 4;
 
 /// Draw the cursor into the frames (`pointer.embedded`).

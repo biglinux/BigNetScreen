@@ -1,18 +1,15 @@
-//! The front door: the page, the PIN check, and the WHEP proxy.
-//!
-//! The WHEP element listens on the loopback interface only. Receivers talk to
-//! this server, which lets them through once the PIN has been accepted:
+//! The front door: the page, the PIN check and the WHEP proxy. The WHEP element
+//! listens on the loopback interface only, and receivers reach it through here
+//! once their PIN is accepted:
 //!
 //! 1. `GET /`: the page, which holds no secret.
-//! 2. `POST /pin`: the four digits. Right: `200` and the session token.
-//!    Wrong: `403`. Too many wrong ones: `429` for a while, since four digits
-//!    are soon guessed.
+//! 2. `POST /pin`: the four digits. `200` with the session token, `403`, or
+//!    `429` for a while after too many wrong ones.
 //! 3. `POST /whep?token=…`, `PATCH`/`DELETE /whep/resource/<id>?token=…`:
-//!    forwarded to the element. A missing or wrong token is a `404`, which does
-//!    not say what lives here.
+//!    forwarded to the element; a wrong token is a `404`.
 //!
 //! No TLS: no authority certifies a private address, so a TV would reject the
-//! page. The token in the query string is the barrier the Cast path uses too.
+//! page.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};

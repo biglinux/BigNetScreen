@@ -1,18 +1,12 @@
-//! The Google Cast (CASTV2) control channel over TLS (port 8009).
+//! The Google Cast (CASTV2) control channel over TLS (port 8009): protobuf
+//! messages behind a 4-byte length (`wire`), carrying JSON by namespace
+//! (`connection`, `heartbeat`, `receiver`, `media`).
 //!
-//! Every message is a protobuf `CastMessage` behind a 4-byte length
-//! (`wire`); `payload_utf8` carries JSON organized by namespace:
-//! `connection` (CONNECT/CLOSE), `heartbeat` (PING/PONG), `receiver`
-//! (LAUNCH/STOP/GET_STATUS) and `media` (LOAD/PLAY).
-//!
-//! A background task owns the read half: it answers PINGs whether or not
-//! anyone is reading events, correlates replies by `requestId`, and queues
-//! the rest as [`CastEvent`]s. The channel works through `&self`, so a request
-//! can be in flight while another task waits for events.
-//!
-//! Teardown is ordered: a STOP addressed to our own session, confirmation
-//! that it is gone, CLOSE of the app's virtual connection, then the platform
-//! CLOSE, with heartbeat alive until that last one ([`CastChannel::finish_app`]).
+//! A background task owns the read half: it answers PINGs whether or not anyone
+//! reads events, matches replies by `requestId` and queues the rest as
+//! [`CastEvent`]s. The channel works through `&self`, so a request can be in
+//! flight while another task waits for events. Ending a session has an order,
+//! which [`CastChannel::finish_app`] keeps.
 
 mod device_auth;
 mod media_receiver;
@@ -49,15 +43,10 @@ pub const PORT: u16 = 8009;
 const SOURCE_ID: &str = "sender-0";
 const PLATFORM_DEST: &str = "receiver-0";
 
-/// `CONNECT`, with the fields Chromium's own sender puts in it.
-///
-/// Without them a receiver does not know that its sender is a local one, and
-/// does not always release the session when that sender leaves: it then refuses
-/// new connections until reset from its own settings.
-///
-/// `connType` 1 is `CONNECTION_TYPE_LOCAL`; `sdkType` 2 and the platform
-/// numbering (6 for Linux) are Chromium's, from
-/// `components/media_router/common/providers/cast/channel/cast_message_util.cc`.
+/// `CONNECT`, with the fields and platform numbers of Chromium's sender
+/// (`cast_message_util.cc`). Without them a receiver may keep the session after
+/// its sender leaves, and then refuses new connections until reset from its own
+/// settings.
 fn connect_payload() -> String {
     json!({
         "type": "CONNECT",
@@ -465,11 +454,10 @@ impl CastChannel {
         }
     }
 
-    /// Tears the app down in order (STOP of our session, its confirmation,
-    /// app CLOSE, platform CLOSE) and returns the session's outcome. An app
-    /// that plays another sender's item is left running. The
-    /// original failure wins and an unconfirmed STOP is not a success; the
-    /// channel must stay alive until this returns.
+    /// Tears the app down in order (STOP of our session, its confirmation, app
+    /// CLOSE, platform CLOSE) and returns the session's outcome; an app that
+    /// plays another sender's item is left running. The channel must stay alive
+    /// until this returns.
     ///
     /// # Errors
     ///

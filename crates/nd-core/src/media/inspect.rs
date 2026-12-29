@@ -11,13 +11,10 @@ use super::MediaSource;
 /// The largest frame a television is sent: 4K UHD.
 pub(super) const TV_FRAME_MAX: (u32, u32) = (3840, 2160);
 
-/// The frame a television is sent this file in.
-///
-/// Always 16:9, black bars included: a television stretches whatever frame it
-/// gets over its whole screen. `height` picks the frame; 0 asks for the file's
-/// own size, the smallest 16:9 frame that holds its picture, so nothing is
-/// scaled that did not need to be. `None` when the file has no picture or
-/// could not be read in time. Blocking: it reads the file's headers.
+/// The 16:9 frame a television is sent this file in, black bars included, since
+/// it stretches whatever it gets over its whole screen; a `height` of 0 asks
+/// for the smallest that holds the picture. `None` when the file has no picture
+/// or could not be read in time. Blocking.
 pub fn tv_frame(source: &MediaSource, height: u32) -> Option<(u32, u32)> {
     if height > 0 {
         return Some(frame_of_height(height));
@@ -70,11 +67,9 @@ pub fn duration(source: &MediaSource) -> Option<f64> {
 }
 
 /// Whether every Cast receiver plays every stream of the file as it is, by
-/// Google's list for the oldest of them: 8-bit H.264 up to High at level 4.1
-/// or VP8, both up to 1080p, and AAC, MP3, Opus, Vorbis, FLAC or PCM sound. A
-/// receiver cannot be asked what it decodes, so VP9, HEVC and larger
-/// pictures, which only newer ones play, are decoded here. The container is
-/// no guide: a `.webm` may carry AV1. `None` when the file could not be read.
+/// Google's list for the oldest of them (8-bit H.264 up to High 4.1 or VP8,
+/// both up to 1080p; AAC, MP3, Opus, Vorbis, FLAC or PCM), since a receiver
+/// cannot be asked what it decodes. `None` when the file could not be read.
 /// Blocking.
 pub fn cast_plays_streams(source: &MediaSource) -> Option<bool> {
     use gstreamer_pbutils::prelude::DiscovererStreamInfoExt;
@@ -88,9 +83,8 @@ pub fn cast_plays_streams(source: &MediaSource) -> Option<bool> {
 }
 
 /// Whether the file's `place`-th subtitle track is text, which a receiver can
-/// be sent as text, rather than pictures (DVD, DVB, Blu-ray), which are
-/// drawn into the picture. `None` when the file could not be read or has no
-/// such track. Blocking.
+/// be sent, rather than pictures (DVD, DVB, Blu-ray), which are drawn into the
+/// film. `None` when the file could not be read or has no such track. Blocking.
 pub fn subtitle_is_text(source: &MediaSource, place: u32) -> Option<bool> {
     use gstreamer_pbutils::prelude::DiscovererStreamInfoExt;
     let discovered = discover(source)?;
@@ -131,10 +125,9 @@ pub enum FilmAudio {
     Mp3,
 }
 
-/// Describes a film that a DLNA profile can name: one 8-bit H.264 picture,
-/// and AAC or MP3 as its first sound, the formats every television listing
-/// `video/mp4` decodes. `None` for anything else, or a file that could not
-/// be read. Blocking.
+/// Describes a film that a DLNA profile can name: one 8-bit H.264 picture, and
+/// AAC or MP3 as its first sound. `None` for anything else, or a file that
+/// could not be read. Blocking.
 pub fn avc_film(source: &MediaSource) -> Option<AvcFilm> {
     use gstreamer_pbutils::prelude::DiscovererStreamInfoExt;
     let discovered = discover(source)?;

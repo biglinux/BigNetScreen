@@ -12,11 +12,8 @@ use nd_core::{NdError, Result};
 
 use super::{CastEvent, SOURCE_ID};
 
-/// The message size cap.
-///
-/// The length prefix is chosen by the other end: without a cap, one header
-/// from a hostile or buggy receiver allocates up to 4 GiB. Cast control
-/// messages are small.
+/// The message size cap, since the other end chooses the length prefix: without
+/// one, a single header makes this allocate up to 4 GiB.
 pub(super) const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, PartialEq, ::prost::Message)]

@@ -59,11 +59,10 @@ impl Endpoint {
         })
     }
 
-    /// Resolves a `controlURL` from a description against this endpoint.
-    ///
-    /// Devices send absolute, root-relative (a Panasonic) and relative ones. An
-    /// absolute one must stay on this device, or a description could aim these
-    /// requests at a third machine or a loopback service.
+    /// Resolves a `controlURL` (absolute, root-relative or relative) from a
+    /// description against this endpoint. An absolute one must stay on this
+    /// device, or a description could aim these requests at a third machine or
+    /// a loopback service.
     pub fn resolve(&self, target: &str) -> Option<Self> {
         if target.starts_with("http://") {
             return Self::parse(target).filter(|other| other.addr.ip() == self.addr.ip());
@@ -97,10 +96,8 @@ fn is_request_target(path: &str) -> bool {
     path.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
-/// Performs one request and returns the body.
-///
-/// `extra` holds any header lines beyond the standard block, each ending in
-/// CRLF. An empty `body` makes this a `GET`.
+/// Performs one request and returns the body; an empty `body` makes it a `GET`.
+/// `extra` holds header lines beyond the standard block, each ending in CRLF.
 async fn request(endpoint: &Endpoint, extra: &str, body: &str) -> Result<String> {
     let (method, framing) = if body.is_empty() {
         ("GET", String::new())
@@ -162,12 +159,9 @@ fn truncated(text: &str) -> String {
 }
 
 /// Reads one response, up to its `Content-Length` or, without one, to the end
-/// of the connection.
-///
-/// A Panasonic asked for `Connection: close` answers with a length and holds
-/// the connection open, so reading to the end would block until the timeout. A
-/// response longer than [`MAX_RESPONSE_BYTES`], or one that ends before its
-/// declared length, is refused.
+/// of the connection, which a Panasonic asked for `Connection: close` holds
+/// open. A response past [`MAX_RESPONSE_BYTES`] or shorter than it declared is
+/// refused.
 async fn read_response<R: AsyncRead + Unpin>(stream: &mut R) -> Result<String> {
     let mut raw = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
@@ -290,11 +284,9 @@ pub async fn describe(location: &Endpoint) -> Result<String> {
     request(location, "", "").await
 }
 
-/// Invokes one SOAP action and returns the response body.
-///
-/// `arguments` is the already-built XML of the action's children: each caller
-/// has a small fixed set, built and escaped by hand. The action is sent under
-/// the service's announced type, in `SOAPACTION` and in the namespace alike.
+/// Invokes one SOAP action, under the service's announced type, and returns the
+/// response body. `arguments` is the XML of the action's children, already
+/// escaped by the caller.
 pub(crate) async fn soap(service: &Service, action: &str, arguments: &str) -> Result<String> {
     let service_type = service.service_type();
     let body = format!(
@@ -372,16 +364,10 @@ fn character_data(body: &str) -> Cow<'_, str> {
 /// The prefix of every service type the UPnP Forum standardized.
 const STANDARD_SERVICE: &str = "urn:schemas-upnp-org:service:";
 
-/// A standard service of a renderer: where its actions are posted, and the
-/// service type the renderer announced for it, version included.
-///
-/// Actions go out under the announced type. The UPnP Device Architecture
-/// (2.0, §3.1.1) lets a control point name any version the device supports,
-/// at or above the one that defined the action, and requires `SOAPACTION` and
-/// the action element's namespace to name the same one. A device announces
-/// the highest version it supports (§2.3), and every action sent here dates
-/// from version 1, so the announced type is always valid: a television
-/// announcing `AVTransport:3`, as Philips models do, is addressed as version 3.
+/// A standard service of a renderer: where its actions are posted, and the type
+/// it announced, version included. Actions go out under that type, which is
+/// valid because every one sent here dates from version 1 (UPnP Device
+/// Architecture 2.0, §3.1.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Service {
     pub endpoint: Endpoint,
@@ -395,12 +381,8 @@ pub struct Service {
 impl Service {
     /// The standard service `name`, such as `AVTransport`, in a description
     /// fetched from `location`, in whichever version the device announces.
-    ///
-    /// A renderer's description lists several services and only their order
-    /// tells them apart, so this walks the `<service>` blocks: a search of the
-    /// whole document can return RenderingControl's URL for an AVTransport
-    /// request. Relative URLs are resolved against `URLBase` where the
-    /// description names one (UDA 1.0, 2.1), and `location` where not.
+    /// Relative URLs resolve against `URLBase` where the description has one
+    /// (UDA 1.0, 2.1).
     pub fn find(description: &str, location: &Endpoint, name: &str) -> Option<Self> {
         let base = tag_text(description, "URLBase").and_then(|base| location.resolve(&base));
         let base = base.as_ref().unwrap_or(location);

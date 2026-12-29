@@ -127,13 +127,10 @@ impl<'a> DecodedQueue<'a> {
         queue.outcome()
     }
 
-    /// Holds an item that starts paused until it is asked to play, keeping
-    /// the volume and mute set meanwhile for when it does. `None` means play
-    /// it now.
-    ///
-    /// DLNA renderers can fetch inside SetAVTransportURI and wait for data
-    /// before accepting Pause, so the handshake waits for Play instead of
-    /// briefly playing a paused item.
+    /// Holds an item that starts paused until it is asked to play, keeping the
+    /// volume and mute set meanwhile; `None` means play it now. DLNA renderers
+    /// can fetch inside `SetAVTransportURI`, so the handshake waits too instead
+    /// of briefly playing a paused item.
     async fn hold_while_paused(&mut self, queue: &mut Queue) -> Option<ItemEnd> {
         if !self.start.is_some_and(|initial| initial.paused) {
             return None;

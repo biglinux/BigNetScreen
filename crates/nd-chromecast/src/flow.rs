@@ -81,10 +81,8 @@ impl AckWindow {
     }
 
     /// Applies a checkpoint from the wire: the byte expands to the most recent
-    /// sent id it matches. A future id, or one behind the checkpoint from
-    /// reordered feedback, is refused (`false`). An XR reference time, when
-    /// the receiver supplies one, also refuses datagrams a whole 256-frame
-    /// cycle old.
+    /// sent id it matches, and a future or reordered one is refused (`false`).
+    /// An XR reference time also refuses datagrams a whole 256-frame cycle old.
     pub(crate) fn acknowledge(&mut self, wire: u8, reference_time: Option<u64>) -> bool {
         if let (Some(new), Some(old)) = (reference_time, self.newest_reference_time)
             && new < old

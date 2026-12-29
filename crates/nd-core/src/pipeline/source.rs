@@ -12,13 +12,9 @@ use gstreamer::{self as gst, prelude::*};
 use super::init;
 use crate::overrides;
 
-/// The device buffer asked of `pulsesrc`, in milliseconds.
-///
-/// A pipeline adopts the largest latency any source reports, and `pulsesrc`
-/// reports its buffer: its 200 ms default made the sound decide how late the
-/// picture arrived. Ten milliseconds is a single read period and breaks up on
-/// slow machines; four periods is the usual floor for low-latency capture.
-/// `BIGNETSCREEN_AUDIO_BUFFER_MS` overrides it within 5..=500.
+/// The buffer asked of `pulsesrc`, in milliseconds: the whole pipeline adopts
+/// its latency, 200 ms by default, while a single 10 ms period breaks up on
+/// slow machines. `BIGNETSCREEN_AUDIO_BUFFER_MS` overrides it within 5..=500.
 const CAPTURE_AUDIO_BUFFER_MS: u32 = 40;
 
 /// The ` buffer-time=` property, in the microseconds `pulsesrc` expects.
@@ -61,25 +57,15 @@ pub(super) const FILE_SILENCE_NAME: &str = "file-silence";
 const SUBTITLE_CAPS: &str = "capsfilter caps=\"text/x-raw; subpicture/x-dvd; \
      subpicture/x-dvb; subpicture/x-pgs; closedcaption/x-cea-608; closedcaption/x-cea-708\"";
 
-/// Pins the captured frames to square pixels.
-///
-/// The compositor does not say what shape its pixels are, so `pipewiresrc`
-/// offers the whole range `[1/2147483647, 2147483647/1]`. Against a ranged
-/// size (`VideoTarget::UpTo`) the scaler derives the output from the input
-/// aspect, and fixation picks the range's minimum: `vapostproc` overflows and
-/// `videoscale` settles on 2x2, ending the session in a negotiation error.
-///
-/// `(ANY)` keeps whatever memory the compositor offers: caps without features
-/// mean system memory, and the frames arrive as DMA-BUFs. Files do not get
-/// this filter, because a film's pixel shape is real.
+/// Pins the captured frames to square pixels, since `pipewiresrc` offers every
+/// ratio and against a ranged size (`VideoTarget::UpTo`) fixation takes the
+/// smallest: `videoscale` settles on 2x2 and `vapostproc` overflows. `(ANY)`
+/// keeps the DMA-BUFs the compositor offers; files are left out, because a
+/// film's pixel shape is real.
 pub const SQUARE_PIXELS: &str = "capsfilter caps=\"video/x-raw(ANY),pixel-aspect-ratio=1/1\"";
 
-/// How long `pipewiresrc` waits before resending the last frame, in ms.
-///
-/// A compositor repaints only what changed, so on a still screen this is the
-/// frame rate. One frame at 30 FPS keeps the encoder fed and shows a typed
-/// character within a frame, and a P-frame codes a duplicate in a few bytes.
-///
+/// How long `pipewiresrc` waits before resending the last frame, in ms, which
+/// on a still screen is the frame rate: one frame at 30 FPS.
 /// `BIGNETSCREEN_CAPTURE_KEEPALIVE_MS` overrides it within 1..=5000.
 const CAPTURE_KEEPALIVE_MS: u32 = 33;
 
@@ -91,12 +77,9 @@ fn capture_keepalive_ms() -> u32 {
 /// Where the video frames come from.
 #[derive(Clone, Debug)]
 pub enum VideoSource {
-    /// The PipeWire stream handed over by the portal or Mutter.
-    ///
-    /// `fd` is the portal's PipeWire remote, which holds only the authorized
-    /// node (required under Flatpak); Mutter's node lives in the session's own
-    /// daemon and has no `fd`. See [`Self::description`] for how the node is
-    /// targeted.
+    /// The PipeWire stream handed over by the portal or Mutter. `fd` is the
+    /// portal's PipeWire remote, which holds only the authorized node; Mutter's
+    /// node lives in the session's own daemon and has none.
     PipeWire {
         fd: Option<RawFd>,
         /// The node ID, targeted only when there is no serial.
@@ -104,21 +87,16 @@ pub enum VideoSource {
         /// The node's `object.serial`, which unlike a node ID is never
         /// reused for another object.
         serial: Option<u64>,
-        /// The smallest buffer pool to accept from the producer.
-        ///
-        /// `None` leaves `pipewiresrc`'s default of one, and the producer
-        /// settles anywhere in its range, once per stream. A small pool starves
-        /// the compositor, which paints only into a buffer given back while
-        /// `videorate` holds one. A request above the range fails the
-        /// allocation, so this is set only where the range is known.
+        /// The smallest buffer pool to accept from the producer; `None` leaves
+        /// `pipewiresrc`'s default of one. A small pool starves the compositor
+        /// and one above the producer's range fails the allocation, so it is
+        /// set only where the range is known.
         min_buffers: Option<u32>,
     },
-    /// A media file or URL played to the receiver in place of the screen.
-    ///
-    /// A Miracast receiver is only a display, so the file is decoded and
-    /// re-encoded here. The decoder is named [`FILE_DECODER_NAME`] because
-    /// [`AudioSource::MediaFile`] takes the sound from the same one rather than
-    /// decoding the file twice.
+    /// A media file or URL played in place of the screen, decoded and encoded
+    /// again here, since a Miracast receiver is only a display.
+    /// [`AudioSource::MediaFile`] takes the sound from the same decoder, by
+    /// [`FILE_DECODER_NAME`].
     Media {
         source: crate::media::MediaSource,
         kind: crate::media::MediaKind,
@@ -198,14 +176,10 @@ pub(super) fn hold_to_virtual_card(pipeline: &gst::Pipeline) {
     });
 }
 
-/// `pipewiresrc` on exactly the node the capture session authorized.
-///
-/// No caps are forced on the producer: `autoconnect` is on by default, and when
-/// the authorized node could not satisfy forced caps the element found another
-/// video peer and streamed the webcam. With `autoconnect` off it never
-/// connects. `node.dont-fallback` covers a node gone before the capture starts
-/// (a screen unplugged while the receiver connects), whose place the session
-/// manager would also give to the webcam.
+/// `pipewiresrc` on exactly the node the capture session authorized. No caps
+/// are forced and `node.dont-fallback` is set, since PipeWire replaces a node
+/// that is gone or cannot satisfy them by another video peer, the webcam;
+/// `autoconnect` stays on, without which it never connects.
 fn pipewire_description(
     fd: Option<RawFd>,
     node_id: u32,
@@ -434,11 +408,9 @@ impl AudioSource {
                 device = monitor.device(),
                 buffer = audio_buffer_property()
             ),
-            // A film without sound and every photo leave the decoder's audio
-            // unlinked, and a muxer would wait forever for that track, so
-            // silence is mixed in. `ignore-inactive-pads` would end the mix
-            // before any pad has data. Without a track there is only the
-            // silence.
+            // Without a track (a photo, a silent film) the muxer would wait
+            // forever for one, so silence is mixed in; `ignore-inactive-pads`
+            // would end the mix before any pad has data.
             AudioSource::MediaFile { track } => {
                 let file_sound = match track {
                     Some(place) => format!(
@@ -460,10 +432,9 @@ impl AudioSource {
     }
 }
 
-/// Quotes a string property's value for `gst_parse_launch`.
-///
-/// The launch syntax cannot escape a backslash before the closing quote, so
-/// each unsafe byte is written in octal. A value that is not UTF-8 fails to parse.
+/// Quotes a string property's value for `gst_parse_launch`, each unsafe byte in
+/// octal, since the launch syntax cannot escape a backslash before the closing
+/// quote. A value that is not UTF-8 fails to parse.
 pub(super) fn quoted(value: impl AsRef<std::ffi::OsStr>) -> String {
     use std::os::unix::ffi::OsStrExt;
     let mut out = String::from(r#""\""#);

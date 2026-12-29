@@ -28,13 +28,10 @@ fn portal_err(err: ashpd::Error) -> NdError {
     }
 }
 
-/// Whether a selection of this kind keeps its authorization between casts.
-///
-/// The whole screen of a single-screen desktop is the same every time. A window
-/// is a choice, and so is a screen among several: restoring one casts whatever
-/// was picked last, with no dialog. `monitors` counts the logical monitors the
-/// compositor reports, which is what the picker lists; an unknown count
-/// restores.
+/// Whether a selection of this kind keeps its authorization between casts: only
+/// the whole screen of a desktop with one, since restoring a window or one
+/// screen of several casts the last pick with no dialog. `monitors` counts the
+/// logical monitors the picker lists; an unknown count restores.
 fn restores_selection(source_type: SourceType, monitors: Option<usize>) -> bool {
     match source_type {
         SourceType::Monitor => monitors.is_none_or(|count| count < 2),

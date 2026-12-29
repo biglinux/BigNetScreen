@@ -122,12 +122,10 @@ pub(crate) fn file_error(
 /// The channel through which bus events reach the caller.
 pub type PipelineEvents = futures::channel::mpsc::Receiver<PipelineEvent>;
 
-/// Builds a pipeline from a `gst-launch` description, applies the latency,
-/// installs the diagnostics and leaves it in READY.
-///
-/// `latency_ms` of [`PIPELINE_LATENCY_AUTO`] lets GStreamer use the minimum
-/// the pipeline reports. Errors and end of stream arrive on the returned
-/// channel.
+/// Builds a pipeline from a `gst-launch` description, with its latency and
+/// diagnostics, and leaves it in READY; errors and end of stream arrive on the
+/// returned channel. A `latency_ms` of [`PIPELINE_LATENCY_AUTO`] takes the
+/// minimum the pipeline reports.
 ///
 /// # Errors
 ///
@@ -280,9 +278,9 @@ fn forward_bus_message(
 }
 
 /// Spreads a changed latency over the pipeline, which a bin does not do by
-/// itself. Hardware encoders often learn their delay from the first caps,
-/// after PLAYING, and the synchronized sinks would drop every frame as late.
-/// It runs off the streaming thread, one thread for a burst of messages.
+/// itself: hardware encoders often learn their delay after PLAYING, and the
+/// synchronized sinks would drop every frame as late. Runs off the streaming
+/// thread, one thread for a burst of messages.
 fn recalculate_latency(pipeline: gst::Pipeline, recalculating: &Arc<AtomicBool>) {
     if recalculating.swap(true, Ordering::AcqRel) {
         return;

@@ -1,21 +1,16 @@
 //! The HTTP path to a Chromecast: the Default Media Receiver fetching an
-//! MPEG-TS stream. The sink in `lib.rs` takes it when the receiver has no
-//! mirroring app ([`crate::mirror_session`] is the low-latency path).
+//! MPEG-TS stream, for a receiver with no mirroring app
+//! ([`crate::mirror_session`] is the low-latency path). `drain` plays it
+//! slightly fast to win back the seconds it buffers.
 //!
-//! Capture feeds the nd-core pipeline into a `multisocketsink`. A session
-//! starts in this order:
+//! A session starts in this order:
 //!
 //! 1. the HTTP server listens, because the `LOAD` URL has to answer;
-//! 2. the pipeline is built and in `Ready`, as `build_pipeline` returns it:
-//!    `multisocketsink` refuses `add` in `Null` with only a `WARNING`, and the
-//!    receiver then gets zero bytes;
-//! 3. the Cast channel ([`crate::cast`]) sends `LAUNCH` of the Default Media
-//!    Receiver and `LOAD` of the URL;
-//! 4. the receiver opens the `GET`, `nd_core::stream_server` hands the socket
-//!    to the sink, and only then does the pipeline go to `Playing`.
-//!
-//! The receiver buffers seconds of a stream it treats as a file; `drain`
-//! plays it slightly fast to bring the picture back toward real time.
+//! 2. the pipeline reaches `Ready`: in `Null`, `multisocketsink` refuses `add`
+//!    with only a warning and the receiver gets zero bytes;
+//! 3. the Cast channel ([`crate::cast`]) sends `LAUNCH` and `LOAD`;
+//! 4. the receiver opens the `GET`, its socket goes to the sink, and only then
+//!    does the pipeline play.
 
 mod drain;
 
@@ -48,9 +43,9 @@ const FIRST_CLIENT_TIMEOUT: Duration = Duration::from_secs(20);
 /// ended.
 const PLAY_OUT_LIMIT: Duration = Duration::from_secs(15);
 
-/// Runs a cast session from a screen capture or a file played in its place.
-/// `status` receives its transitions. `source` lives to the end: the pipeline
-/// uses its PipeWire descriptor for the whole session.
+/// Runs a cast session from a screen capture or a file played in its place,
+/// with its transitions in `status`. `source` lives to the end, since the
+/// pipeline uses its PipeWire descriptor for the whole session.
 ///
 /// # Errors
 ///
@@ -432,10 +427,10 @@ impl LoadedStream {
     }
 }
 
-/// Waits until the receiver has played what it still held when the file ended:
-/// a STOP sent at once would cut it. `Some` when it let go of the file first,
-/// with whose item it holds. A failure it reports is only logged: the whole file
-/// was sent, and its last seconds are all that can be missing.
+/// Waits until the receiver has played what it still held when the file ended,
+/// since a STOP sent at once would cut it; `Some` when it let go first, with
+/// whose item it holds. A failure it reports is only logged: at most the last
+/// seconds are missing.
 async fn play_out(
     connected: &ConnectedApp,
     server: &StreamServer,
@@ -503,12 +498,10 @@ fn receiver_event(
     media_error(&event).map(|err| Err(NdError::Protocol(err)))
 }
 
-/// The error in a receiver message that says the media was refused.
-///
-/// The Default Media Receiver keeps the connection open when it cannot play
-/// something: it answers `LOAD_FAILED`, or reports the stream it dropped
-/// ([`LoadedStream::dropped`]). An `INVALID_REQUEST` here is a late answer to
-/// another command: the LOAD waits for its own.
+/// The error in a receiver message that says the media was refused, by
+/// `LOAD_FAILED` or by the stream it dropped ([`LoadedStream::dropped`]); the
+/// connection stays open either way. An `INVALID_REQUEST` here is a late answer
+/// to another command.
 fn media_error(event: &CastEvent) -> Option<String> {
     let kind = message_type(&event.payload)?;
     match kind {

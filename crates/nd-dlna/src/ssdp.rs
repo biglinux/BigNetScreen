@@ -87,11 +87,9 @@ pub(crate) fn parse_reply(reply: &str) -> Option<Announcement> {
     })
 }
 
-/// Whether the reply's `LOCATION` is on the host that sent it.
-///
-/// Discovery fetches every description it hears of. A reply naming another
-/// address would let any host on the network aim that fetch at a third machine
-/// or at a loopback service here.
+/// Whether the reply's `LOCATION` is on the host that sent it. Otherwise any
+/// host on the network could aim the description fetch at a third machine or at
+/// a loopback service here.
 fn describes_itself(announcement: &Announcement, sender: SocketAddr) -> bool {
     Endpoint::parse(&announcement.location)
         .is_some_and(|location| location.addr.ip() == sender.ip())

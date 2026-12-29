@@ -175,10 +175,9 @@ impl NdiPublisher {
     }
 }
 
-/// The pixel formats the sink hands to the runtime as they are. The runtime
-/// converts while it compresses, so a pass of `videoconvert` before it is
-/// wasted. UYVY, the runtime's native format, leads the list for frames in a
-/// format outside it.
+/// The pixel formats the sink hands to the runtime as they are, since the
+/// runtime converts while it compresses. UYVY, its native format, leads the
+/// list for frames in any other.
 const NATIVE_FORMATS: &str = "{ UYVY, BGRx, BGRA, RGBx, RGBA, NV12, I420 }";
 
 fn video_branch(video: &pipeline::VideoSource, target: VideoTarget, fps: u32) -> String {

@@ -60,9 +60,9 @@ impl Place {
 }
 
 impl SoundPass {
-    /// The run that goes on into the segment at `place`, or a new one. Taken
-    /// out: a second cut at the same time starts its own. `None` after a
-    /// silent segment, where a run would read the film for nothing.
+    /// The run that goes on into the segment at `place`, or a new one; `None`
+    /// after a silent segment, where a run would read the film for nothing. It
+    /// is taken out, so a second cut at the same time starts its own.
     pub(super) fn take(
         &self,
         place: &Place,

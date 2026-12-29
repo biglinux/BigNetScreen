@@ -193,11 +193,10 @@ pub mod link_probe {
     pub const AVAILABLE: &str = "available";
 }
 
-/// Why the service refused or ended a request, for clients to put into words.
-///
-/// A refused call fails with [`Self::error_name`]. The error's message and the
-/// `detail` of [`Status`], [`Receiver`] and [`Media`] end with [`Self::text`],
-/// after `": "` when something comes before it.
+/// Why the service refused or ended a request, for clients to put into words. A
+/// refused call fails with [`Self::error_name`]; [`Self::text`] ends its
+/// message and the `detail` of [`Status`], [`Receiver`] and [`Media`], after
+/// `": "` when something comes before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     StreamRunning,
