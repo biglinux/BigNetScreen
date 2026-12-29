@@ -102,7 +102,7 @@ pub fn ts_http_pipeline_description(
         src = source.description(),
         convert = cfg.convert_scale(target),
         vqueue = cfg.video_queue(source),
-        enc = cfg.encoder_stage(false),
+        enc = cfg.encoder_stage(),
         sink = TS_HTTP_SINK_NAME,
         audio = cfg.audio_branch(source, "mux."),
     )

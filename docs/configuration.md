@@ -56,7 +56,6 @@ values and names can change between versions.
 | `BIGNETSCREEN_FPS_LOG=1` | Log each second the frame rate arriving from the compositor and leaving the encoder. |
 | `BIGNETSCREEN_LATENCY` | Set to anything: log every five seconds how old frames are at each pipeline stage, on this computer only. |
 | `BIGNETSCREEN_ENCODER` | Use this H.264 encoder element (for example `vah264enc`, `x264enc`) when installed, overriding the driver rules and the hardware setting. |
-| `BIGNETSCREEN_GPU_PATH=1` | Cast mirroring: keep frames on the graphics card between capture and encoder (DMA-BUF and GL). Acts only with the `nvh264enc` encoder and a screen no larger than the picture sent. Fails to start where that interop is missing. |
 | `BIGNETSCREEN_CAPTURE` | `portal` or `mutter`: force the capture backend of the window's casts. Casts from other programs always use the portal. |
 | `BIGNETSCREEN_CAPTURE_KEEPALIVE_MS` | Milliseconds between repeated frames when the compositor sends no damage (1 to 5000, default 33). |
 | `BIGNETSCREEN_AUDIO_BUFFER_MS` | The audio capture buffer in milliseconds (5 to 500, default 40). |

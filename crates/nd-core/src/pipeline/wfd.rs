@@ -192,7 +192,7 @@ pub fn wfd_pipeline_description(
         // The sink agreed to one mode in M3/M4 and accepts no other size.
         convert = cfg.convert_scale(VideoTarget::Exact((cfg.width, cfg.height))),
         vqueue = cfg.video_queue(source),
-        enc = cfg.encoder_stage(false),
+        enc = cfg.encoder_stage(),
         video_pid = WFD_VIDEO_PID,
         sync = rtp_sink_syncs_to_clock(source),
         ip = transport.sink_ip,

@@ -51,8 +51,8 @@ pub use mirror::{MIRROR_AUDIO_SINK, MIRROR_VIDEO_SINK, mirror_pipeline_descripti
 pub(crate) use running::change_state;
 pub use running::{PipelineGuard, play, stop};
 pub use scale::{
-    SCALE_CAPS, VideoTarget, delivered_capture_size, gpu_path_requested, measured_video_size,
-    negotiated_video_size, pin_video_size,
+    SCALE_CAPS, VideoTarget, delivered_capture_size, measured_video_size, negotiated_video_size,
+    pin_video_size,
 };
 pub use source::{
     AudioSource, CAPTURE_SOURCE_NAME, FILE_AUDIO_QUEUE_NAME, FILE_DECODER_NAME, FILE_MIXER_NAME,
@@ -810,12 +810,8 @@ mod tests {
             (high, "profile=high"),
             (StreamConfig::default(), "profile=constrained-baseline"),
         ] {
-            let mirrored = mirror_pipeline_description(
-                &cfg,
-                &VideoSource::Test,
-                CHROMECAST_MAX_RESOLUTION,
-                false,
-            );
+            let mirrored =
+                mirror_pipeline_description(&cfg, &VideoSource::Test, CHROMECAST_MAX_RESOLUTION);
             assert!(mirrored.contains(profile), "{mirrored}");
         }
     }
@@ -831,7 +827,7 @@ mod tests {
             encoder: H264Encoder::NvH264,
             ..Default::default()
         };
-        let mirror = mirror_pipeline_description(&cfg, &VideoSource::Test, (2560, 1440), false);
+        let mirror = mirror_pipeline_description(&cfg, &VideoSource::Test, (2560, 1440));
         let http = ts_http_pipeline_description(
             &cfg,
             &VideoSource::Test,

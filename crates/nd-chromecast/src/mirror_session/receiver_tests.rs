@@ -160,11 +160,10 @@ async fn picture_alone_reaches_the_receiver() {
     let (channel, app) = receiver.open(MIRRORING_APP_ID).await;
 
     let video = pipeline::VideoSource::Test;
-    let size = (320, 240);
-    let mut cfg = mirror_config(&video, pipeline::AudioSource::Silence, size)
+    let mut cfg = mirror_config(&video, pipeline::AudioSource::Silence, (320, 240))
         .await
         .unwrap();
-    let (events, mut workers) = start_capture(&cfg, &video, size).await.unwrap();
+    let (events, mut workers) = start_capture(&cfg, &video).await.unwrap();
     let running = workers.pipeline.clone();
     let status = SinkStatus::new();
     let (_stop, mut cancel) = tokio::sync::watch::channel(false);

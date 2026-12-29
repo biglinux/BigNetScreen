@@ -52,20 +52,6 @@ impl VideoTarget {
     }
 }
 
-/// Whether to keep mirroring frames on the graphics card end to end, when
-/// `BIGNETSCREEN_GPU_PATH=1`.
-///
-/// Off by default because it is slower where it was measured: the capture's
-/// DMA-BUF is imported through GL, and NVENC encoding from a GL texture costs
-/// several times what encoding from system memory does. GStreamer 1.28 has no
-/// NVIDIA element that takes `memory:DMABuf` directly. The switch stays so
-/// another card, compositor or modifier can be measured in one run; making it
-/// the default would need a fallback, because a machine without the DMA-BUF
-/// or the GL interop does not start at all.
-pub fn gpu_path_requested() -> bool {
-    std::env::var("BIGNETSCREEN_GPU_PATH").as_deref() == Ok("1")
-}
-
 /// The longest input gap `videorate` will fill with repeats, in nanoseconds.
 ///
 /// Well above the capture keepalive, so ordinary jitter is still smoothed.
@@ -184,24 +170,6 @@ impl StreamConfig {
         );
         format!("{rate} ! {scale} ! capsfilter name={SCALE_CAPS} caps=\"{caps}\"")
     }
-
-    /// The same stage, keeping the frame on the GPU from end to end.
-    ///
-    /// The capture is imported as a GL texture and handed to NVENC through GL
-    /// interop. It cannot scale (`glcolorscale` does not link to the encoder),
-    /// so the caller uses it only for a screen already inside the ceiling.
-    /// `memory:DMABuf` is demanded explicitly: otherwise `glupload` would
-    /// accept system memory and upload it, which saves nothing.
-    pub(super) fn gpu_convert(&self, ceiling: (u32, u32)) -> String {
-        let fps = self.fps;
-        let dims = VideoTarget::UpTo(ceiling).caps_dimensions();
-        format!(
-            "video/x-raw(memory:DMABuf) ! \
-             videorate max-duplication-time={MAX_DUPLICATION_NS} ! glupload ! \
-             capsfilter name={SCALE_CAPS} \
-             caps=\"video/x-raw(memory:GLMemory),{dims},framerate={fps}/1\""
-        )
-    }
 }
 
 #[cfg(test)]
@@ -269,8 +237,7 @@ mod tests {
         );
     }
 
-    /// A window's shape may change after its size was pinned: it gets bars. On
-    /// the graphics card the memory stays the card's.
+    /// A window's shape may change after its size was pinned: it gets bars.
     #[test]
     fn pinned_size_keeps_the_other_caps() {
         init().unwrap();
@@ -282,33 +249,30 @@ mod tests {
         };
         let offered = StreamConfig { fps: 60, ..cfg };
         let stage = offered.convert_scale(VideoTarget::UpTo((1920, 1080)));
-        let gpu = offered.gpu_convert((1920, 1080));
-        for stage in [stage.as_str(), &gpu] {
-            let filter = &stage[stage.find("capsfilter").unwrap()..];
-            let pipeline = gst::parse::launch(&format!("{filter} ! fakesink"))
-                .unwrap()
-                .downcast::<gst::Pipeline>()
-                .unwrap();
-            let caps = |pipeline: &gst::Pipeline| {
-                let filter = pipeline.by_name(SCALE_CAPS).unwrap();
-                filter.property::<gst::Caps>("caps")
-            };
-            let mut expected = caps(&pipeline);
-            pin_video_size(&pipeline, &cfg).unwrap();
-            let pinned = caps(&pipeline);
-            assert_eq!(caps_size(&pinned), Some((800, 600)));
-            let rate = pinned
-                .structure(0)
-                .unwrap()
-                .get::<gst::Fraction>("framerate");
-            assert_eq!(rate, Ok(gst::Fraction::new(30, 1)));
-            for field in ["width", "height", "framerate"] {
-                let pinned = pinned.structure(0).unwrap().value(field).unwrap();
-                let expected = expected.make_mut().structure_mut(0).unwrap();
-                expected.set_value(field, pinned.clone());
-            }
-            assert!(pinned.is_strictly_equal(&expected), "{pinned}");
+        let filter = &stage[stage.find("capsfilter").unwrap()..];
+        let pipeline = gst::parse::launch(&format!("{filter} ! fakesink"))
+            .unwrap()
+            .downcast::<gst::Pipeline>()
+            .unwrap();
+        let caps = |pipeline: &gst::Pipeline| {
+            let filter = pipeline.by_name(SCALE_CAPS).unwrap();
+            filter.property::<gst::Caps>("caps")
+        };
+        let mut expected = caps(&pipeline);
+        pin_video_size(&pipeline, &cfg).unwrap();
+        let pinned = caps(&pipeline);
+        assert_eq!(caps_size(&pinned), Some((800, 600)));
+        let rate = pinned
+            .structure(0)
+            .unwrap()
+            .get::<gst::Fraction>("framerate");
+        assert_eq!(rate, Ok(gst::Fraction::new(30, 1)));
+        for field in ["width", "height", "framerate"] {
+            let pinned = pinned.structure(0).unwrap().value(field).unwrap();
+            let expected = expected.make_mut().structure_mut(0).unwrap();
+            expected.set_value(field, pinned.clone());
         }
+        assert!(pinned.is_strictly_equal(&expected), "{pinned}");
     }
 
     #[test]
@@ -408,49 +372,6 @@ mod tests {
     }
 
     #[test]
-    fn gpu_path_requests_dmabuf() {
-        let cfg = StreamConfig {
-            width: 2560,
-            height: 1440,
-            fps: 60,
-            encoder: H264Encoder::NvH264,
-            ..Default::default()
-        };
-        let desc = mirror_pipeline_description(&cfg, &VideoSource::Test, (2560, 1440), true);
-        // Without asking for the DMA-BUF, `glupload` would accept system memory
-        // and upload it: the same copy, behind a longer pipeline.
-        assert!(desc.contains("video/x-raw(memory:DMABuf)"), "{desc}");
-        assert!(desc.contains("glupload"), "{desc}");
-        // `glcolorscale` does not link to this encoder, which is why the caller
-        // picks this path only for a screen that fits.
-        assert!(!desc.contains("glcolorscale"), "{desc}");
-        assert!(!desc.contains("videoconvert"), "{desc}");
-    }
-
-    /// The requirement is enforced when the pipeline is built, not silently
-    /// dropped later: a source that cannot produce a DMA-BUF fails to link.
-    /// So the path either runs on the graphics card or refuses to start, and
-    /// never quietly becomes the copy it was meant to remove.
-    #[test]
-    #[ignore = "needs GStreamer's NVIDIA plugins (nvh264enc)"]
-    fn gpu_path_needs_dmabuf_source() {
-        init().unwrap();
-        let cfg = StreamConfig {
-            width: 2560,
-            height: 1440,
-            fps: 60,
-            encoder: H264Encoder::NvH264,
-            ..Default::default()
-        };
-        let desc = mirror_pipeline_description(&cfg, &VideoSource::Test, (2560, 1440), true);
-        let error = gst::parse::launch(&desc).expect_err("a test source has no DMA-BUF");
-        assert!(
-            error.to_string().contains("memory:DMABuf"),
-            "the refusal must name what was missing: {error}"
-        );
-    }
-
-    #[test]
     fn mirroring_requests_a_ceiling() {
         // A 2560x1440 panel at 110% scale is announced by the portal as
         // 2328x1310 and delivered at 2560x1440. A range lets the capture
@@ -462,7 +383,7 @@ mod tests {
             encoder: H264Encoder::X264,
             ..Default::default()
         };
-        let desc = mirror_pipeline_description(&cfg, &VideoSource::Test, (2560, 1440), false);
+        let desc = mirror_pipeline_description(&cfg, &VideoSource::Test, (2560, 1440));
         assert!(
             desc.contains("capsfilter name=scale-caps")
                 && desc.contains("width=[2,2560,2],height=[2,1440,2]"),
@@ -482,7 +403,7 @@ mod tests {
             encoder: H264Encoder::NvH264,
             ..Default::default()
         };
-        let desc = mirror_pipeline_description(&nv, &VideoSource::Test, (2560, 1440), false);
+        let desc = mirror_pipeline_description(&nv, &VideoSource::Test, (2560, 1440));
         assert!(
             desc.contains("format={ BGRA, BGRx, RGBA, RGBx, NV12 }"),
             "{desc}"

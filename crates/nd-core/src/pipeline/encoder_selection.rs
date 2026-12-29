@@ -269,7 +269,7 @@ pub async fn working_encoder(
         let description = format!(
             "videotestsrc is-live=true num-buffers=2 ! {} ! {} ! fakesink sync=false",
             cfg.convert_scale(VideoTarget::Exact((cfg.width, cfg.height))),
-            cfg.encoder_stage(false)
+            cfg.encoder_stage()
         );
         let Ok(monitored) = build_monitored(&description, cfg.latency_ms(), encoder) else {
             continue;

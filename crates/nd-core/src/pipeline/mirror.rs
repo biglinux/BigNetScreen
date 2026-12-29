@@ -24,14 +24,11 @@ pub const MIRROR_AUDIO_SINK: &str = "mirror-audio";
 ///   scheduling without audible delay.
 ///
 /// `ceiling` is the largest picture the person is willing to send; below it
-/// the capture reaches the encoder at its own size. `gpu` keeps the frame on
-/// the graphics card (see [`super::gpu_path_requested`]); it cannot scale, so
-/// the caller sets it only for a screen inside the ceiling.
+/// the capture reaches the encoder at its own size.
 pub fn mirror_pipeline_description(
     cfg: &StreamConfig,
     source: &VideoSource,
     ceiling: (u32, u32),
-    gpu: bool,
 ) -> String {
     let audio = format!(
         " {src} ! audioconvert ! audioresample ! \
@@ -55,13 +52,9 @@ alignment=au ! \
          max-buffers=1 drop=false{audio}",
         profile = cfg.profile.caps_name(),
         src = source.description(),
-        convert = if gpu {
-            cfg.gpu_convert(ceiling)
-        } else {
-            cfg.convert_scale(VideoTarget::UpTo(ceiling))
-        },
+        convert = cfg.convert_scale(VideoTarget::UpTo(ceiling)),
         vqueue = cfg.video_queue(source),
-        enc = cfg.encoder_stage(gpu),
+        enc = cfg.encoder_stage(),
         video_sink = MIRROR_VIDEO_SINK,
         audio = audio,
     )
@@ -79,8 +72,7 @@ mod tests {
         // buffering, and the receiver would not know what to do with the
         // container.
         let cfg = StreamConfig::default();
-        let desc =
-            mirror_pipeline_description(&cfg, &VideoSource::Test, CHROMECAST_MAX_RESOLUTION, false);
+        let desc = mirror_pipeline_description(&cfg, &VideoSource::Test, CHROMECAST_MAX_RESOLUTION);
         for muxer in ["matroskamux", "mp4mux", "mpegtsmux", "webmmux"] {
             assert!(!desc.contains(muxer), "{muxer} should not be here: {desc}");
         }
@@ -92,8 +84,7 @@ mod tests {
     #[test]
     fn mirror_exposes_both_sinks_unqueued() {
         let cfg = StreamConfig::default();
-        let desc =
-            mirror_pipeline_description(&cfg, &VideoSource::Test, CHROMECAST_MAX_RESOLUTION, false);
+        let desc = mirror_pipeline_description(&cfg, &VideoSource::Test, CHROMECAST_MAX_RESOLUTION);
         assert!(
             desc.contains(&format!("name={MIRROR_VIDEO_SINK}")),
             "{desc}"
@@ -111,12 +102,8 @@ mod tests {
     #[test]
     fn only_video_queue_drops() {
         let cfg = StreamConfig::default();
-        let desc = mirror_pipeline_description(
-            &cfg,
-            &VideoSource::Diagnostic,
-            CHROMECAST_MAX_RESOLUTION,
-            false,
-        );
+        let desc =
+            mirror_pipeline_description(&cfg, &VideoSource::Diagnostic, CHROMECAST_MAX_RESOLUTION);
 
         // Video may leak: an old frame is of no interest, the next comes whole.
         assert!(
@@ -138,8 +125,7 @@ mod tests {
     fn mirror_audio_is_opus() {
         // The mirroring app expects Opus, not AAC.
         let cfg = StreamConfig::default();
-        let desc =
-            mirror_pipeline_description(&cfg, &VideoSource::Test, CHROMECAST_MAX_RESOLUTION, false);
+        let desc = mirror_pipeline_description(&cfg, &VideoSource::Test, CHROMECAST_MAX_RESOLUTION);
         assert!(desc.contains("opusenc"), "{desc}");
         assert!(!desc.contains("avenc_aac"), "{desc}");
     }
@@ -154,12 +140,8 @@ mod tests {
                 encoder: enc,
                 ..Default::default()
             };
-            let desc = mirror_pipeline_description(
-                &cfg,
-                &VideoSource::Test,
-                CHROMECAST_MAX_RESOLUTION,
-                false,
-            );
+            let desc =
+                mirror_pipeline_description(&cfg, &VideoSource::Test, CHROMECAST_MAX_RESOLUTION);
             if let Err(err) = gst::parse::launch(&desc) {
                 let msg = err.to_string();
                 assert!(
@@ -177,11 +159,8 @@ mod tests {
             encoder: H264Encoder::NvH264,
             ..Default::default()
         };
-        let desc = mirror_pipeline_description(&nv, &VideoSource::Test, (2560, 1440), false);
+        let desc = mirror_pipeline_description(&nv, &VideoSource::Test, (2560, 1440));
         assert!(desc.contains("cudaupload ! nvh264enc"), "{desc}");
-        // On the GPU path the frame is already on the card.
-        let gpu = mirror_pipeline_description(&nv, &VideoSource::Test, (2560, 1440), true);
-        assert!(!gpu.contains("cudaupload"), "{gpu}");
         // And no other encoder grows a CUDA upload it cannot use.
         for encoder in [
             H264Encoder::X264,
@@ -192,7 +171,7 @@ mod tests {
                 encoder,
                 ..Default::default()
             };
-            let desc = mirror_pipeline_description(&cfg, &VideoSource::Test, (2560, 1440), false);
+            let desc = mirror_pipeline_description(&cfg, &VideoSource::Test, (2560, 1440));
             assert!(!desc.contains("cudaupload"), "{desc}");
         }
     }
@@ -207,7 +186,7 @@ mod tests {
             encoder: H264Encoder::NvH264,
             ..Default::default()
         };
-        let built = mirror_pipeline_description(&nv, &VideoSource::Test, (2560, 1440), false);
+        let built = mirror_pipeline_description(&nv, &VideoSource::Test, (2560, 1440));
         gst::parse::launch(&built).expect("the CUDA description builds");
     }
 }

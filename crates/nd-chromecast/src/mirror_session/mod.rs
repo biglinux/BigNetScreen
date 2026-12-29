@@ -156,7 +156,7 @@ async fn mirror(
         return Ok(());
     }
 
-    let (events, mut workers) = start_capture(&cfg, video, size).await?;
+    let (events, mut workers) = start_capture(&cfg, video).await?;
     let result = mirror_capture(
         channel,
         app,
@@ -489,17 +489,9 @@ async fn mirror_config(
 async fn start_capture(
     cfg: &StreamConfig,
     video: &pipeline::VideoSource,
-    size: (u32, u32),
 ) -> Result<(pipeline::PipelineEvents, StreamWorkers)> {
     let ceiling = StreamConfig::preferred_or(pipeline::CHROMECAST_MAX_RESOLUTION);
-    // The GPU path cannot scale, so it is only eligible while the screen fits
-    // inside the ceiling, which the portal's size is accurate enough to decide.
-    let gpu = pipeline::gpu_path_requested()
-        && cfg.encoder == pipeline::H264Encoder::NvH264
-        && size.0 <= ceiling.0
-        && size.1 <= ceiling.1;
-    tracing::info!(gpu, "mirroring capture path");
-    let desc = pipeline::mirror_pipeline_description(cfg, video, ceiling, gpu);
+    let desc = pipeline::mirror_pipeline_description(cfg, video, ceiling);
     let (gst_pipeline, events) = pipeline::build_pipeline(&desc, cfg.latency_ms())?;
     let workers = StreamWorkers::new(&gst_pipeline);
     // Frames produced before the senders exist are dropped by the leaky
@@ -570,7 +562,6 @@ mod tests {
             &cfg,
             &pipeline::VideoSource::Test,
             pipeline::CHROMECAST_MAX_RESOLUTION,
-            false,
         );
         let (gst_pipeline, _events) = pipeline::build_pipeline(&desc, cfg.latency_ms()).unwrap();
         let _guard = pipeline::PipelineGuard::new(gst_pipeline.clone());

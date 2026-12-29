@@ -456,7 +456,6 @@ mod tests {
             &cfg,
             &pipeline::VideoSource::Test,
             pipeline::CHROMECAST_MAX_RESOLUTION,
-            false,
         );
         let (gst_pipeline, events) = pipeline::build_pipeline(&desc, cfg.latency_ms()).unwrap();
         let mut workers = StreamWorkers::new(&gst_pipeline);

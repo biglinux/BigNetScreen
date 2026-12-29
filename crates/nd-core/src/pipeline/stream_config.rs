@@ -256,15 +256,14 @@ impl StreamConfig {
         encoder_latency
     }
 
-    /// The encoder, preceded by `cudaupload` for NVENC fed from system memory:
-    /// it uploads faster than the encoder does by itself. On the GPU path the
-    /// frame is already on the card.
-    pub(super) fn encoder_stage(&self, gpu: bool) -> String {
+    /// The encoder, preceded by `cudaupload` for NVENC: it uploads faster than
+    /// the encoder does by itself.
+    pub(super) fn encoder_stage(&self) -> String {
         let encoder = self.encoder.encoder_description(self);
-        if gpu || self.encoder != H264Encoder::NvH264 {
-            encoder
-        } else {
+        if self.encoder == H264Encoder::NvH264 {
             format!("cudaupload ! {encoder}")
+        } else {
+            encoder
         }
     }
 

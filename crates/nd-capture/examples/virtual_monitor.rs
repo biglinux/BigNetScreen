@@ -51,7 +51,6 @@ fn play_as_production(
         &cfg,
         &source.video_source(),
         pipeline::CHROMECAST_MAX_RESOLUTION,
-        false,
     );
     let (gst_pipeline, events) = pipeline::build_pipeline(&desc, cfg.latency_ms())?;
     gst_pipeline
