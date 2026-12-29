@@ -100,6 +100,6 @@ Cast loads a file paused, confirms the volume, then plays. DLNA has no paused st
 
 ## Where to look next
 
-[Testing](docs/testing.md) has the automated and hardware checks, [Cast](docs/chromecast.md) and [DLNA](docs/dlna.md) the rules of each protocol, and [security](SECURITY.md) the trust boundaries.
+[Testing](docs/testing.md) has the automated and hardware checks, [Cast](docs/chromecast.md), [Miracast](docs/miracast.md) and [DLNA](docs/dlna.md) the rules of each protocol, and [security](SECURITY.md) the trust boundaries.
 
 Before changing behavior, find who owns the session after the window closes (Execution and lifecycle), which authorized PipeWire object is captured (Capture identity) and which protocol sets the media limits (Media paths are not interchangeable).
