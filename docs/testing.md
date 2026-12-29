@@ -8,6 +8,7 @@
 cargo build --locked --release
 make locale                            # msgfmt --check on every catalog
 python3 scripts/test-project-tools.py
+typos                                  # typos.toml: American English
 python3 <big-gtk-kit checkout>/scripts/kit_revision.py --check
 cargo deny check
 ```

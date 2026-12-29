@@ -20,4 +20,4 @@ signaller = "signaller"
 LabelledBy = "LabelledBy"
 
 [files]
-extend-exclude = ["vendor/", "crates/*/tests/fixtures/", "po/", "*.svg", "*.pt-BR.md", "data/*.metainfo.xml", "data/*.desktop"]
+extend-exclude = ["vendor/", "crates/*/tests/fixtures/", "po/*.po", "po/*.pot", "*.svg", "*.pt-BR.md", "data/*.metainfo.xml", "data/*.desktop"]

@@ -5,10 +5,6 @@
 # "unterminated character constant"), so extraction is done by the Python script
 # next door, which understands the tr!/tr_n! macros.
 #
-# LangForge owns the catalogues and re-extracts on its own when translating;
-# this script is for working without it. Both produce the same strings, so only
-# the source references need reconciling afterwards (see below).
-#
 # The `.desktop` and AppStream files are left out. They carry their
 # translations inline (`Comment[pt_BR]`, `xml:lang="pt_BR"`), which is the normal
 # AppStream convention; feeding them to xgettext would turn the translated
@@ -17,8 +13,8 @@ set -eu
 cd "$(dirname "$0")/.."
 
 python3 po/extract.py
-# LangForge records absolute paths in the `#:` references, which would put the
-# developer's home directory into every catalogue committed to git.
+# Some translation tools record absolute paths in the `#:` references, which
+# would put the developer's home directory into every catalog.
 for file in po/*.po po/*.pot; do
 	[ -f "$file" ] || continue
 	sed -i "s|#: $PWD/|#: |g; s| $PWD/| |g" "$file"
