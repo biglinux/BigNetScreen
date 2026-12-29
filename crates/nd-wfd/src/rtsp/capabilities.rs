@@ -263,7 +263,7 @@ impl SinkCaps {
                 .saturating_mul(1000)
                 .checked_div(area(m.height, src_h));
             (
-                aspect_diff.unwrap_or(u64::MAX),
+                aspect_diff,
                 std::cmp::Reverse(m.pixels()),
                 std::cmp::Reverse(m.fps),
             )
@@ -341,8 +341,8 @@ pub(crate) fn m4_video_formats(mode: &WfdMode, profile: u8, level: u8) -> String
         ResolutionTable::Vesa => (0, bit, 0),
         ResolutionTable::Handheld => (0, 0, bit),
     };
-    // The mode's index (5 bits) and its table (3 bits). The specification asks a
-    // source for `00`; the receivers this was tried with take the chosen mode.
+    // The mode's index (5 bits) and its table (3 bits), where the specification
+    // asks a source for `00`: see docs/miracast.md.
     let native = (mode.index << 3) | (mode.table as u8);
     // We only advertise Constrained Baseline, which is what the pipeline produces.
     let profile = if profile & 0x01 != 0 { 0x01 } else { profile };

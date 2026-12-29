@@ -40,6 +40,8 @@ This computer is the RTSP server in both, so a firewall that blocks TCP 7236 end
 
 The mode closest to the shape of the receiver's native one wins, then the largest within the person's limit, then the highest frame rate. Without the shape first, a receiver that lists the whole VESA table gives a 16:9 screen 1920x1200 at 30 FPS, with bars, instead of 1920x1080 at 60.
 
+In M4 the first field of `wfd_video_formats` names the chosen mode again, where the specification asks a source for `00`. The Samsung television and projector this was developed on accept it; suspect it first when a receiver refuses M4.
+
 Sound is AAC stereo at 48 kHz. A receiver with sound that takes only LPCM or AC-3 is refused with that reason; one with no sound gets the picture alone.
 
 ## Send what the receiver decodes
