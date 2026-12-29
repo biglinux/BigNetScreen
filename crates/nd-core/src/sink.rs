@@ -80,10 +80,9 @@ impl SinkKind {
     }
 }
 
-/// The possible states of a session.
-///
-/// [`SinkState::Error`] is terminal: a later `Disconnected` must not hide the
-/// cause from the person. [`SinkStatus::set`] enforces that.
+/// The possible states of a session. [`SinkState::Error`] is terminal, which
+/// [`SinkStatus::set`] enforces: a later `Disconnected` must not hide the
+/// cause.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SinkState {
     /// Idle, available to connect.
@@ -210,11 +209,8 @@ impl SinkStatus {
         }
     }
 
-    /// Changes the state.
-    ///
-    /// An error state is kept over `Disconnected`, so the reason for a failure
-    /// survives long enough for the user to read it. Use
-    /// [`Self::reset`] to clear it explicitly.
+    /// Changes the state, keeping an error over `Disconnected` so the person
+    /// can read its cause; [`Self::reset`] clears it.
     pub fn set(&self, state: SinkState) {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         if guard.state == SinkState::Error && state == SinkState::Disconnected {
@@ -245,10 +241,15 @@ impl SinkStatus {
 
     /// Returns to idle, clearing any previous error (a fresh attempt).
     pub fn reset(&self) {
+        *self.inner.lock().unwrap_or_else(PoisonError::into_inner) = StatusInner::default();
+    }
+
+    /// Returns to idle from an error; any other state stays.
+    pub fn clear_error(&self) {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.state = SinkState::Disconnected;
-        guard.message = None;
-        guard.link = None;
+        if guard.state == SinkState::Error {
+            *guard = StatusInner::default();
+        }
     }
 }
 
@@ -261,10 +262,9 @@ pub struct SessionSlot {
 
 impl SessionSlot {
     /// Runs `session` until it ends or [`Self::stop`] flips the receiver it is
-    /// handed. The status then reads disconnected, or carries the error.
-    ///
-    /// The slot is taken until `session` returns or this future is dropped, so
-    /// a session that was stopped and is still tearing down holds it too.
+    /// handed, then sets `status` to disconnected or to the error. The slot
+    /// stays taken until `session` returns or this future is dropped, so a
+    /// stopped session still tearing down holds it.
     ///
     /// # Errors
     ///
@@ -383,6 +383,10 @@ pub trait Sink: Send + Sync {
         None
     }
 
+    /// Leaves [`SinkState::Error`], whose cause the person has dealt with.
+    /// Nothing by default, for a protocol whose errors only an attempt settles.
+    fn clear_error(&self) {}
+
     /// What the running session negotiated, once it has.
     ///
     /// `None` for a receiver that is idle, still connecting, or of a protocol
@@ -399,12 +403,9 @@ pub trait Sink: Send + Sync {
         None
     }
 
-    /// The largest capture this protocol can carry, when it has a fixed limit.
-    ///
-    /// Read before the capture opens, so it is the protocol's own ceiling and
-    /// not the mode a particular receiver negotiated; that is only known once
-    /// the session is up, and by then the screen exists. `None` for a protocol
-    /// that carries whatever it is given.
+    /// The largest capture this protocol can carry, or `None` when it carries
+    /// whatever it is given. Read before the capture opens, so it is the
+    /// protocol's ceiling and not the mode a receiver negotiated.
     fn max_source_size(&self) -> Option<(u32, u32)> {
         None
     }
@@ -534,6 +535,7 @@ mod tests {
     #[test]
     fn progress_clears_stale_message() {
         let status = SinkStatus::new();
+        status.fail("it failed");
         status.set(SinkState::Connecting);
         assert!(status.state().is_busy());
         assert!(status.message().is_none());
@@ -551,9 +553,18 @@ mod tests {
     }
 
     #[test]
-    fn only_airplay_is_uncastable() {
-        assert!(!SinkKind::AirPlay.is_castable());
-        assert!(SinkKind::Chromecast.is_castable());
-        assert!(SinkKind::WfdP2p.is_castable());
+    fn airplay_is_only_listed() {
+        for (kind, castable) in [
+            (SinkKind::Ndi, true),
+            (SinkKind::WebRtc, true),
+            (SinkKind::Chromecast, true),
+            (SinkKind::Dlna, true),
+            (SinkKind::WfdP2p, true),
+            (SinkKind::WfdMice, true),
+            (SinkKind::AirPlay, false),
+            (SinkKind::Dummy, false),
+        ] {
+            assert_eq!(kind.is_castable(), castable, "{kind:?}");
+        }
     }
 }

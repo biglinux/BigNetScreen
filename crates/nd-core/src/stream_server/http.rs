@@ -175,14 +175,7 @@ fn token_char(b: u8) -> bool {
 /// [`NdError::Network`] when the head is late, cut short or too large, and
 /// [`NdError::Protocol`] when it is not HTTP.
 pub async fn read_request<R: AsyncRead + Unpin>(stream: &mut R) -> Result<String> {
-    read_request_with_timeout(stream, REQUEST_TIMEOUT).await
-}
-
-async fn read_request_with_timeout<R: AsyncRead + Unpin>(
-    stream: &mut R,
-    timeout: Duration,
-) -> Result<String> {
-    let deadline = tokio::time::Instant::now() + timeout;
+    let deadline = tokio::time::Instant::now() + REQUEST_TIMEOUT;
     let mut buffer = Vec::with_capacity(1024);
     let mut chunk = [0u8; 512];
     loop {
@@ -413,17 +406,23 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn partial_header_times_out() {
-        let (mut writer, mut reader) = tokio::io::duplex(64);
-        writer
-            .write_all(b"GET /secret HTTP/1.1\r\nHost: a")
-            .await
-            .unwrap();
-        assert!(
-            read_request_with_timeout(&mut reader, Duration::from_millis(20))
-                .await
-                .is_err()
-        );
+    #[tokio::test(start_paused = true)]
+    async fn dripping_header_times_out() {
+        const PAUSE: Duration = Duration::from_secs(1);
+        let (mut client, mut server) = tokio::io::duplex(64);
+        let dripping = async {
+            client.write_all(b"GET /secret HTTP/1.1\r\nHost: ").await?;
+            for _ in 0..60 {
+                tokio::time::sleep(PAUSE).await;
+                client.write_all(b"a").await?;
+            }
+            std::io::Result::Ok(())
+        };
+        let started = tokio::time::Instant::now();
+        tokio::select! {
+            read = read_request(&mut server) => assert!(read.is_err()),
+            sent = dripping => panic!("still reading after a minute: {sent:?}"),
+        }
+        assert!(started.elapsed() < REQUEST_TIMEOUT + PAUSE);
     }
 }

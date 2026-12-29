@@ -71,10 +71,7 @@ pub trait Provider: Send + Sync {
         self.id()
     }
 
-    /// Starts discovery and returns a continuous stream of events.
-    ///
-    /// The stream lives for as long as it is consumed; when dropped, the
-    /// underlying discovery is torn down (e.g. the mDNS `ServiceDaemon` is
-    /// released).
+    /// Starts discovery and returns its events for as long as the stream is
+    /// consumed. Dropping it tears the discovery down.
     async fn discover(&self) -> Result<BoxStream<'static, DiscoveryEvent>>;
 }

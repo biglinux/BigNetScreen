@@ -9,9 +9,9 @@ use nd_service::wire::{self, Refusal, StatusKind};
 
 use crate::{tr, tr_n};
 
-/// The status line under the window title. A kind this build has no sentence
-/// for is shown as its tag rather than as an empty line. `castable` counts the
-/// receivers found that can be shared to.
+/// The status line under the window title; a kind this build has no sentence
+/// for is shown as its tag. `castable` counts the receivers found that can be
+/// shared to.
 pub(super) fn describe_status(
     status: &wire::Status,
     session: &wire::Session,
@@ -132,7 +132,7 @@ pub(super) fn known_refusal(reason: &str) -> Option<String> {
 /// Turns a provider's untranslated error into something a person can act on.
 pub(super) fn friendly_reason(provider: &str, reason: &str) -> String {
     if provider == nd_core::provider::id::WFD_P2P {
-        if nd_capture::is_sandboxed() {
+        if nd_core::is_sandboxed() {
             return tr!(
                 "Miracast (Wi-Fi Direct) does not work in the Flatpak build (it needs the system \
                  NetworkManager)"
@@ -140,13 +140,13 @@ pub(super) fn friendly_reason(provider: &str, reason: &str) -> String {
         }
         // Checked before the Wi-Fi Direct case: a computer with no Wi-Fi
         // adapter has no card to blame.
-        if reason.contains(nd_net::p2p::NO_WIFI_ADAPTER) {
+        if reason.contains(wire::NO_WIFI_ADAPTER) {
             return tr!(
                 "Miracast (Wi-Fi Direct) needs a Wi-Fi adapter, and this computer has none. \
                  Casting over the network still works."
             );
         }
-        if reason.contains(nd_net::p2p::NO_P2P_DEVICE) {
+        if reason.contains(wire::NO_P2P_DEVICE) {
             return tr!(
                 "Miracast (Wi-Fi Direct) unavailable: this Wi-Fi card does not support Wi-Fi Direct"
             );
@@ -227,6 +227,7 @@ mod tests {
             .collect();
         let page = nd_service::web_page_text(String::new(), &marked);
         for text in [
+            &page.lang,
             &page.prompt,
             &page.join,
             &page.wrong_pin,
@@ -252,7 +253,10 @@ mod tests {
     fn found_counts_receivers_to_share_to() {
         let found = wire::Status::found(4);
         let idle = wire::Session::idle();
-        assert!(describe_status(&found, &idle, 2).contains('2'));
+        assert_eq!(
+            describe_status(&found, &idle, 2),
+            tr_n!("{} receiver found", "{} receivers found", 2_usize).replace("{}", "2")
+        );
         assert_eq!(
             describe_status(&found, &idle, 0),
             tr!("No receivers found"),
@@ -285,9 +289,8 @@ mod tests {
         let wrapped = "br.com.biglinux.BigNetScreen1.Error.UnknownReceiver: unknown-receiver";
         assert_eq!(
             describe_refusal(wrapped),
-            describe_refusal("unknown-receiver")
+            tr!("That device is no longer available. Search for devices and pick it again.")
         );
-        assert!(!describe_refusal(wrapped).is_empty());
         assert_eq!(
             describe_refusal("something odd"),
             tr!("Sharing could not be completed. Open Details to see why.")
@@ -298,16 +301,23 @@ mod tests {
     #[test]
     fn banner_leaves_long_refusal_to_details() {
         let refused = format!("protocol: changed: {}", Refusal::IdentityChanged.text());
-        // Three lines of a banner in a window 480 pixels wide.
-        assert!(banner_refusal(&refused).chars().count() <= 100);
+        assert_eq!(
+            banner_refusal(&refused),
+            tr!("This receiver may not be the device used before. Open Details.")
+        );
         assert!(known_refusal(&refused).is_some_and(|text| text.contains("choose Trust again")));
         let running =
             "br.com.biglinux.BigNetScreen1.Error.StreamRunning: a stream is already running";
-        assert_eq!(banner_refusal(running), describe_refusal(running));
+        assert_eq!(banner_refusal(running), tr!("A stream is already running"));
         let unread = format!(
             "/x/settings.conf: denied: {}",
             Refusal::SettingsUnreadable.text()
         );
-        assert!(!banner_refusal(&unread).contains("settings.conf"));
+        assert_eq!(
+            banner_refusal(&unread),
+            tr!(
+                "The settings file could not be read, so nothing was shared. Open Details to see why."
+            )
+        );
     }
 }

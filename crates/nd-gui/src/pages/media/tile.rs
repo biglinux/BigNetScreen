@@ -2,7 +2,8 @@
 //! background through [`crate::pages::preview`].
 
 use crate::pages::preview::{self, Preview};
-use nd_chromecast::file_server::{MediaFile, MediaKind};
+use nd_core::media::MediaKind;
+use nd_service::MediaFile;
 use relm4::factory::{DynamicIndex, FactoryComponent, FactorySender};
 use relm4::gtk::{self, glib, prelude::*};
 use std::path::PathBuf;

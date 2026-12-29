@@ -40,11 +40,11 @@ portal / Mutter / KWin ─► CaptureSource ─► GStreamer pipeline
 | `nd-capture` | The ScreenCast portal and, for the window's own casts, Mutter's API (virtual screens on GNOME) and KWin's (existing and virtual screens). |
 | `nd-net` | The network addresses, Wi-Fi Direct and the temporary firewalld openings. |
 | `nd-wfd` | Miracast: the RTSP negotiation, over Wi-Fi Direct and over the local network. |
-| `nd-chromecast` | mDNS discovery for every protocol, and both Cast transports. |
+| `nd-chromecast` | mDNS discovery for every protocol, both Cast transports, and the file server and file queues of every receiver, DLNA and Miracast included. |
 | `nd-dlna` | SSDP discovery and UPnP playback. |
 | `nd-ndi`, `nd-webrtc` | Publishing through their GStreamer plugins. |
 | `nd-service` | The sessions, the D-Bus interface, and the request that the desktop neither suspends nor, for a screen, turns idle during one. |
-| `nd-gui` | The window. No codec policy. |
+| `nd-gui` | The window. It knows `nd-core` and `nd-service` only: what a protocol needs, the service does. |
 
 The local `vendor/gst-plugin-ndi` is tracked, licensed source with local changes. An offline Cargo vendor directory used to build without network is a different thing and is not part of a source release.
 
@@ -88,7 +88,7 @@ Encoded PTS is not necessarily running time. Segment conversion and coherent RTC
 
 ## Media files
 
-A receiver plays a file itself when it can, and the rest is decoded here and streamed as H.264. The choice is read from the file's streams, never from its extension.
+A receiver plays a file itself when it can, and the rest is decoded here and streamed as H.264. The choice is read from the file's streams, never from its extension. The queues are in `nd-chromecast/src/media`, one file for each way to play, and `nd-chromecast/src/file_server` hands the files over.
 
 - **Chromecast.** A receiver cannot be asked what it decodes, so only what Google lists for the oldest one is handed over: 8-bit H.264 up to High at level 4.1 or VP8, both up to 1080p, with AAC, MP3, Opus, Vorbis, FLAC or PCM sound.
 - **Matroska on a Chromecast.** A film whose picture is on that list goes as HLS. MPEG-TS segments are cut on request between the key frames in the file's Cues. The picture is copied, AAC and MP3 sound too, and other sound is encoded to AAC. Segments keep the film's timestamps. Encoded sound is stamped 1024 samples earlier, for the encoder's start, which MPEG-TS cannot signal. Each segment is read from the start of the one before, so decode times run on across the cut.
@@ -100,6 +100,6 @@ Cast loads a file paused, confirms the volume, then plays. DLNA has no paused st
 
 ## Where to look next
 
-[Testing](docs/testing.md) has the automated and hardware checks, [Cast](docs/chromecast.md) and [DLNA](docs/dlna.md) the rules of each protocol, and [security](SECURITY.md) the trust boundaries.
+[Testing](docs/testing.md) has the automated and hardware checks, [Cast](docs/chromecast.md), [Miracast](docs/miracast.md) and [DLNA](docs/dlna.md) the rules of each protocol, and [security](SECURITY.md) the trust boundaries.
 
 Before changing behavior, find who owns the session after the window closes (Execution and lifecycle), which authorized PipeWire object is captured (Capture identity) and which protocol sets the media limits (Media paths are not interchangeable).

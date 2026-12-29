@@ -718,7 +718,7 @@ msgstr "検索"
 msgid "Search for devices again (F5)"
 msgstr "デバイスを再検索（F5）"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs
 msgid "Searching…"
 msgstr "検索中…"
 
@@ -833,7 +833,7 @@ msgstr "変更するには共有を停止してください"
 msgid "Stop the current sharing?"
 msgstr "現在の共有を停止しますか？"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
+#: crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/app/session.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "停止中…"
@@ -889,7 +889,7 @@ msgstr "既定"
 msgid "The details below say what went wrong."
 msgstr "問題の内容は以下の詳細に記載されています。"
 
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/app/mod.rs
 msgid "The device that answers on the next connection will be trusted"
 msgstr "次の接続で応答したデバイスを信頼します"
 

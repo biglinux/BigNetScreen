@@ -15,11 +15,9 @@ const WFD_URL: &str = "rtsp://localhost/wfd1.0";
 const WFD_METHODS: &str =
     "org.wfa.wfd1.0, OPTIONS, GET_PARAMETER, SET_PARAMETER, SETUP, PLAY, TEARDOWN";
 
-/// How soon after a forced key frame an M13 is answered without another.
-///
-/// A sink that keeps losing packets repeats its request before the key frame
-/// it asked for has arrived, and each answer is the largest burst a session
-/// sends. This bounds them to about three a second.
+/// How soon after a forced key frame an M13 is answered without another. A sink
+/// that keeps losing packets repeats its request before the key frame arrives,
+/// and each one is the largest burst a session sends.
 const MIN_KEY_FRAME_SPACING: Duration = Duration::from_millis(300);
 
 /// What we are waiting for on each `CSeq` we sent.
@@ -54,10 +52,8 @@ pub(super) struct Format {
 }
 
 /// The source side of one RTSP connection: what we asked and what was agreed.
-///
-/// Protocol state only. The caller owns the socket, the timers and the
-/// pipeline: every message it reads goes through [`Self::on_response`] or
-/// [`Self::on_request`], and whatever those queue in `outbox` is sent, in
+/// The caller owns the socket, the timers and the pipeline, hands every message
+/// to [`Self::on_response`] or [`Self::on_request`], and sends `outbox`, in
 /// order, before the next read.
 #[derive(Default)]
 pub(super) struct Negotiation {
@@ -412,6 +408,32 @@ pub(super) mod tests {
             ..Default::default()
         };
         assert!(session.on_request(&play).is_err(), "PLAY before M4");
+    }
+
+    /// A sink may ask for the stream on another port than it named in M3.
+    #[test]
+    fn setup_has_the_last_word_on_the_port() {
+        let mut session = Negotiation {
+            format: Some(FORMAT),
+            sink_rtp_port: 19000,
+            ..Default::default()
+        };
+        let mut setup = message("SETUP rtsp://192.0.2.1/wfd1.0/streamid=0 RTSP/1.0", 5);
+        setup.headers.insert(
+            "transport".into(),
+            "RTP/AVP/UDP;unicast;client_port=19002-19003".into(),
+        );
+        assert_eq!(session.on_request(&setup).unwrap(), Next::Continue);
+        let answer = &session.outbox[0];
+        assert!(
+            answer.contains(";client_port=19002-19003;server_port=16384-16385;"),
+            "{answer}"
+        );
+        let play = message("PLAY rtsp://localhost/wfd1.0 RTSP/1.0", 6);
+        assert_eq!(
+            session.on_request(&play).unwrap(),
+            Next::Stream(FORMAT, 19002)
+        );
     }
 
     #[test]

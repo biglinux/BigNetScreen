@@ -175,10 +175,9 @@ impl NdiPublisher {
     }
 }
 
-/// The pixel formats the sink hands to the runtime as they are. The runtime
-/// converts while it compresses, so a pass of `videoconvert` before it is
-/// wasted. UYVY, the runtime's native format, leads the list for frames in a
-/// format outside it.
+/// The pixel formats the sink hands to the runtime as they are, since the
+/// runtime converts while it compresses. UYVY, its native format, leads the
+/// list for frames in any other.
 const NATIVE_FORMATS: &str = "{ UYVY, BGRx, BGRA, RGBx, RGBA, NV12, I420 }";
 
 fn video_branch(video: &pipeline::VideoSource, target: VideoTarget, fps: u32) -> String {
@@ -545,9 +544,10 @@ mod tests {
         }
     }
 
+    /// Everything but the sender, which needs the vendor's runtime.
     #[test]
-    fn raw_branches_negotiate_the_requested_format() {
-        pipeline::init().unwrap();
+    fn picture_leaves_with_the_sound_beside_it() {
+        assert!(available());
         let description = description(
             &pipeline::VideoSource::Test,
             Some(pipeline::AudioSource::Silence),
@@ -555,17 +555,13 @@ mod tests {
             30,
         )
         .replace(
-            "ndisinkcombiner name=ndi-combine ! ndisink name=ndi-output sync=true",
-            "",
+            "ndisink name=ndi-output sync=true",
+            "fakesink name=out sync=false signal-handoffs=true",
         )
-        .replace("ndi-combine.video", "fakesink sync=false")
-        .replace("ndi-combine.audio", "fakesink sync=false")
-        .replace("is-live=true", "num-buffers=3");
-        let pipeline = gst::parse::launch(&description)
-            .unwrap()
-            .downcast::<gst::Pipeline>()
-            .unwrap();
-        let _guard = PipelineGuard::new(pipeline.clone());
+        .replace("is-live=true", "num-buffers=30");
+        let running = launch(&description);
+        let pipeline = running.pipeline();
+        let sent = count_buffers(pipeline, "out");
         pipeline.set_state(gst::State::Playing).unwrap();
         let message = pipeline
             .bus()
@@ -576,5 +572,13 @@ mod tests {
             )
             .expect("finite raw branches finish");
         assert_eq!(message.type_(), gst::MessageType::Eos, "{message:?}");
+        assert!(sent.load(Ordering::Relaxed) > 0);
+        let combiner = pipeline.by_name("ndi-combine").unwrap();
+        let sound = combiner.static_pad("audio").unwrap().current_caps();
+        let sound = sound.unwrap();
+        let sound = sound.structure(0).unwrap();
+        assert_eq!(sound.get::<&str>("format"), Ok("F32LE"));
+        assert_eq!(sound.get::<i32>("rate"), Ok(48_000));
+        assert_eq!(sound.get::<i32>("channels"), Ok(2));
     }
 }

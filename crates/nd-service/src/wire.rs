@@ -15,6 +15,14 @@ use nd_core::capture::SourceType;
 use nd_core::media::MediaCommand;
 use nd_core::sink::{Sink, SinkAccess, SinkKind, SinkState, StreamLink};
 
+/// The ids `Cast` takes for what has no receiver to find: web browsers and NDI.
+pub const WEB_ID: &str = nd_webrtc::ID;
+pub const NDI_ID: &str = nd_ndi::ID;
+
+/// How the reason of a Wi-Fi Direct [`Issue`] begins when the computer lacks
+/// what it needs.
+pub use nd_net::p2p::{NO_P2P_DEVICE, NO_WIFI_ADAPTER};
+
 /// A receiver, as a client sees it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type, Variant, OwnedVariant)]
 pub struct Receiver {
@@ -193,11 +201,10 @@ pub mod link_probe {
     pub const AVAILABLE: &str = "available";
 }
 
-/// Why the service refused or ended a request, for clients to put into words.
-///
-/// A refused call fails with [`Self::error_name`]. The error's message and the
-/// `detail` of [`Status`], [`Receiver`] and [`Media`] end with [`Self::text`],
-/// after `": "` when something comes before it.
+/// Why the service refused or ended a request, for clients to put into words. A
+/// refused call fails with [`Self::error_name`]; [`Self::text`] ends its
+/// message and the `detail` of [`Status`], [`Receiver`] and [`Media`], after
+/// `": "` when something comes before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     StreamRunning,
@@ -532,65 +539,33 @@ pub fn source_from_name(name: &str) -> Option<SourceType> {
 mod tests {
     use super::*;
 
+    /// The names docs/dbus-api.md gives.
     #[test]
-    fn every_kind_and_state_is_named() {
-        // A name missing here would reach a client as an unknown kind.
-        let kinds = [
-            SinkKind::Ndi,
-            SinkKind::WebRtc,
-            SinkKind::Chromecast,
-            SinkKind::Dlna,
-            SinkKind::AirPlay,
-            SinkKind::WfdP2p,
-            SinkKind::WfdMice,
-            SinkKind::Dummy,
-        ]
-        .map(SinkKind::as_str);
-        let mut unique = kinds.to_vec();
-        unique.sort_unstable();
-        unique.dedup();
-        assert_eq!(unique.len(), kinds.len());
-
-        let states = [
-            SinkState::Disconnected,
-            SinkState::Connecting,
-            SinkState::EnsuringFirewall,
-            SinkState::WaitSocket,
-            SinkState::WaitStreaming,
-            SinkState::Streaming,
-            SinkState::Error,
-        ]
-        .map(state_name);
-        let mut unique = states.to_vec();
-        unique.sort_unstable();
-        unique.dedup();
-        assert_eq!(unique.len(), states.len());
-    }
-
-    #[test]
-    fn names_round_trip() {
-        for kind in [
-            SinkKind::Ndi,
-            SinkKind::WebRtc,
-            SinkKind::Chromecast,
-            SinkKind::Dlna,
-            SinkKind::AirPlay,
-            SinkKind::WfdP2p,
-            SinkKind::WfdMice,
-            SinkKind::Dummy,
+    fn kinds_and_states_keep_their_names() {
+        for (kind, name) in [
+            (SinkKind::Chromecast, "chromecast"),
+            (SinkKind::Dlna, "dlna"),
+            (SinkKind::AirPlay, "airplay"),
+            (SinkKind::WfdP2p, "wfd-p2p"),
+            (SinkKind::WfdMice, "wfd-mice"),
+            (SinkKind::Ndi, "ndi"),
+            (SinkKind::WebRtc, "webrtc"),
+            (SinkKind::Dummy, "dummy"),
         ] {
-            assert_eq!(kind_from_name(kind.as_str()), Some(kind));
+            assert_eq!(kind.as_str(), name);
+            assert_eq!(kind_from_name(name), Some(kind));
         }
-        for state in [
-            SinkState::Disconnected,
-            SinkState::Connecting,
-            SinkState::EnsuringFirewall,
-            SinkState::WaitSocket,
-            SinkState::WaitStreaming,
-            SinkState::Streaming,
-            SinkState::Error,
+        for (state, name) in [
+            (SinkState::Disconnected, "disconnected"),
+            (SinkState::Connecting, "connecting"),
+            (SinkState::EnsuringFirewall, "ensuring-firewall"),
+            (SinkState::WaitSocket, "wait-socket"),
+            (SinkState::WaitStreaming, "wait-streaming"),
+            (SinkState::Streaming, "streaming"),
+            (SinkState::Error, "error"),
         ] {
-            assert_eq!(state_from_name(state_name(state)), Some(state));
+            assert_eq!(state_name(state), name);
+            assert_eq!(state_from_name(name), Some(state));
         }
         assert_eq!(kind_from_name("nonsense"), None);
         assert_eq!(state_from_name("nonsense"), None);
@@ -616,6 +591,30 @@ mod tests {
                 Some(command)
             );
         }
+    }
+
+    /// Released players search the message for these texts.
+    #[test]
+    fn refusals_keep_their_texts() {
+        let texts = [
+            "a stream is already running",
+            "unknown-receiver",
+            "not-castable",
+            "ndi-unavailable",
+            "ndi-cpu-unsupported",
+            "webrtc-unavailable",
+            "settings-unreadable",
+            "stopped before the files were ready",
+            "player controls require a Chromecast or DLNA receiver",
+            "this player does not own the media session",
+            "nothing is playing",
+            "a cast not started from the BigNetScreen window asks in the desktop's \
+             screen-sharing dialog, which cannot be told a screen; leave it out and choose \
+             it there",
+            "receiver-identity-changed",
+            "the receiver did not answer in time, try again",
+        ];
+        assert_eq!(Refusal::ALL.map(Refusal::text), texts);
     }
 
     #[test]

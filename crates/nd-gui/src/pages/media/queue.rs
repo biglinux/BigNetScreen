@@ -5,7 +5,7 @@ use super::tile::kind_icon;
 use super::{MediaMsg, MediaPage};
 use crate::pages::preview::{self, Preview};
 use crate::tr;
-use nd_chromecast::file_server::MediaFile;
+use nd_service::MediaFile;
 use relm4::adw::{self, prelude::*};
 use relm4::gtk;
 use relm4::prelude::*;

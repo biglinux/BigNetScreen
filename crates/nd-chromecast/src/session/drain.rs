@@ -7,6 +7,7 @@
 
 use std::time::Duration;
 
+use nd_core::latency::{self, Profile};
 use nd_core::overrides;
 use serde_json::{Value, json};
 
@@ -44,15 +45,10 @@ const LAG_TARGET_MARGIN: f64 = 0.15;
 /// The playback rate while draining; faster than this, the speed-up shows.
 const DRAIN_RATE: f64 = 1.2;
 
-/// Keeps the receiver as close to real time as it can go without stalling.
-///
-/// The Default Media Receiver plays files: it pre-buffers a few seconds before
-/// starting and, since it receives at the rate it plays, keeps them for good.
-/// Playing slightly faster consumes them.
-///
-/// Draining too hard empties the buffer, the receiver stalls to refill and the
-/// whole delay comes back. Where that happens depends on the device and the
-/// network, so the target rises with each stall.
+/// Keeps the receiver as close to real time as it can go without stalling: the
+/// Default Media Receiver keeps the seconds it pre-buffers, so it plays
+/// slightly faster until they are gone. Where draining makes it stall depends
+/// on the device and the network, so the target rises with each stall.
 struct DrainController {
     target: f64,
     rate: f64,
@@ -68,7 +64,7 @@ struct DrainController {
 }
 
 impl DrainController {
-    fn new() -> Self {
+    fn new(profile: Profile) -> Self {
         Self {
             target: overrides::number(
                 "BIGNETSCREEN_CC_LAG_TARGET",
@@ -78,7 +74,7 @@ impl DrainController {
             rate: overrides::number("BIGNETSCREEN_CC_DRAIN_RATE", 1.0..=2.0).unwrap_or(DRAIN_RATE),
             // In the film profile the receiver keeps its own buffer.
             enabled: overrides::switch("BIGNETSCREEN_CC_NO_DRAIN") != Some(true)
-                && !nd_core::latency::is_film(),
+                && profile != Profile::Film,
             stable: 0,
             floor: LAG_TARGET_MIN,
             stalls: 0,
@@ -175,7 +171,7 @@ impl BufferDrain {
     pub(super) fn new() -> Self {
         Self {
             lag: LagMeter::new(),
-            controller: DrainController::new(),
+            controller: DrainController::new(latency::current()),
             rate: Some(1.0),
         }
     }
@@ -497,18 +493,8 @@ mod tests {
 
     #[test]
     fn the_film_profile_disables_draining() {
-        let restore = nd_core::settings::current();
-        let choose = |latency| {
-            nd_core::settings::set_in_memory(&nd_core::settings::Settings {
-                latency,
-                ..restore.clone()
-            });
-        };
-        choose(nd_core::latency::Profile::Film);
-        assert!(!DrainController::new().enabled);
-        choose(nd_core::latency::Profile::Responsive);
-        assert!(DrainController::new().enabled);
-        nd_core::settings::set_in_memory(&restore);
+        assert!(!DrainController::new(Profile::Film).enabled);
+        assert!(DrainController::new(Profile::Responsive).enabled);
     }
 
     #[test]
@@ -530,22 +516,26 @@ mod tests {
     }
 
     #[test]
-    fn lag_meter_detects_a_stall() {
-        let mut meter = LagMeter::new();
-        meter.start(
+    fn standing_still_is_a_stall() {
+        let ago = |seconds| {
             std::time::Instant::now()
-                .checked_sub(Duration::from_secs(10))
-                .unwrap(),
-        );
-        // First sample: with no earlier reference, there is no stall.
+                .checked_sub(Duration::from_secs(seconds))
+                .unwrap()
+        };
+        let mut meter = LagMeter::new();
+        meter.start(ago(10));
+        // With no earlier sample there is nothing to compare.
         let first = meter.observe(&json!({"status": [{"currentTime": 8.0}]}));
         assert_eq!(first, Some(false));
-
-        // A second sample right after, with the position essentially still:
-        // the buffer ran dry.
-        std::thread::sleep(Duration::from_millis(600));
-        let second = meter.observe(&json!({"status": [{"currentTime": 8.05}]}));
-        assert_eq!(second, Some(true));
+        for (position, stalled) in [(9.9, false), (8.05, true)] {
+            meter.previous = Some((ago(2), 8.0));
+            let next = meter.observe(&json!({"status": [{"currentTime": position}]}));
+            assert_eq!(
+                next,
+                Some(stalled),
+                "from 8 s to {position} s in two seconds"
+            );
+        }
     }
 
     #[test]
@@ -562,9 +552,9 @@ mod tests {
         assert_eq!(meter.samples.len(), MAX_LAG_SAMPLES);
     }
 
-    /// Probes a receiver whose position stands at 8 s, two seconds after it
-    /// was last seen there, `probes` times. `answer` is given each rate asked
-    /// for. The rates, and the drain.
+    /// The rates asked of a receiver whose position has stood at 8 s for two
+    /// seconds, over `probes` probes, and the drain. `answer` is given each
+    /// rate.
     async fn probed(
         identity: &'static str,
         player: &str,

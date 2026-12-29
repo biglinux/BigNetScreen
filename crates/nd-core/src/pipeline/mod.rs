@@ -122,12 +122,10 @@ pub(crate) fn file_error(
 /// The channel through which bus events reach the caller.
 pub type PipelineEvents = futures::channel::mpsc::Receiver<PipelineEvent>;
 
-/// Builds a pipeline from a `gst-launch` description, applies the latency,
-/// installs the diagnostics and leaves it in READY.
-///
-/// `latency_ms` of [`PIPELINE_LATENCY_AUTO`] lets GStreamer use the minimum
-/// the pipeline reports. Errors and end of stream arrive on the returned
-/// channel.
+/// Builds a pipeline from a `gst-launch` description, with its latency and
+/// diagnostics, and leaves it in READY; errors and end of stream arrive on the
+/// returned channel. A `latency_ms` of [`PIPELINE_LATENCY_AUTO`] takes the
+/// minimum the pipeline reports.
 ///
 /// # Errors
 ///
@@ -280,9 +278,9 @@ fn forward_bus_message(
 }
 
 /// Spreads a changed latency over the pipeline, which a bin does not do by
-/// itself. Hardware encoders often learn their delay from the first caps,
-/// after PLAYING, and the synchronized sinks would drop every frame as late.
-/// It runs off the streaming thread, one thread for a burst of messages.
+/// itself: hardware encoders often learn their delay after PLAYING, and the
+/// synchronized sinks would drop every frame as late. Runs off the streaming
+/// thread, one thread for a burst of messages.
 fn recalculate_latency(pipeline: gst::Pipeline, recalculating: &Arc<AtomicBool>) {
     if recalculating.swap(true, Ordering::AcqRel) {
         return;
@@ -309,7 +307,7 @@ mod tests {
         use futures::StreamExt;
         init().unwrap();
         let path = std::env::temp_dir().join(format!("nd-eos-{}.wav", std::process::id()));
-        crate::test_media::write(&format!(
+        crate::test_support::write(&format!(
             "audiotestsrc num-buffers=10 ! wavenc ! filesink location={}",
             quoted(&path)
         ));
@@ -352,7 +350,7 @@ mod tests {
         } else {
             ""
         };
-        crate::test_media::write(&format!(
+        crate::test_support::write(&format!(
             "videotestsrc num-buffers=15 ! video/x-raw,width=320,height=240,framerate=30/1 ! vp8enc deadline=1 ! matroskamux name=mux ! filesink location={} {audio}",
             quoted(&path)
         ));
@@ -549,19 +547,18 @@ mod tests {
         }
     }
 
-    /// Parses every description with GStreamer. Encoders and muxers missing
-    /// from the machine are tolerated.
+    /// Every element these descriptions name comes in a package BigNetScreen
+    /// depends on.
     #[test]
     fn descriptions_parse_in_gstreamer() {
-        if init().is_err() {
-            return;
-        }
-        for enc in probe_encoders() {
+        init().unwrap();
+        for encoder in probe_encoders() {
             let cfg = StreamConfig {
-                encoder: enc,
+                encoder,
                 ..Default::default()
             };
-            for desc in [
+            let receiver = IpAddr::V4(Ipv4Addr::LOCALHOST);
+            for description in [
                 ts_http_pipeline_description(
                     &cfg,
                     &VideoSource::Test,
@@ -571,17 +568,12 @@ mod tests {
                 wfd_pipeline_description(
                     &cfg,
                     &VideoSource::Test,
-                    &WfdTransport::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 19000),
+                    &WfdTransport::new(receiver, 19000),
                 ),
+                mirror_pipeline_description(&cfg, &VideoSource::Test, CHROMECAST_MAX_RESOLUTION),
             ] {
-                if let Err(err) = gst::parse::launch(&desc) {
-                    let msg = err.to_string();
-                    // "no element" is a plugin missing from the test machine;
-                    // anything else is a fault in the description.
-                    assert!(
-                        msg.contains("no element") || msg.contains("elemento"),
-                        "{enc:?}: {msg}\n{desc}"
-                    );
+                if let Err(err) = gst::parse::launch(&description) {
+                    panic!("{encoder:?}: {err}\n{description}");
                 }
             }
         }

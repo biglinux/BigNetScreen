@@ -33,12 +33,9 @@ pub enum NdError {
     #[error("unsupported: {0}")]
     Unsupported(String),
 
-    /// The receiver joined (or was paired with) and then never opened the
-    /// connection back.
-    ///
-    /// A Miracast receiver that does this almost always accepts a new group, so
-    /// the session tries again. The error carries the capture back, since
-    /// opening another one would show the permission dialog again.
+    /// The receiver joined (or was paired with) and never opened the connection
+    /// back, which a new group almost always cures. Carries the capture for the
+    /// next try, since opening another would show the permission dialog again.
     // The field is `capture`, not `source`: `thiserror` reads a field called
     // `source` as the underlying error and demands it implement `Error`.
     #[error("protocol: {reason}")]

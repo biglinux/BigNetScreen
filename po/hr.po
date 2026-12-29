@@ -717,7 +717,7 @@ msgstr "Traži"
 msgid "Search for devices again (F5)"
 msgstr "Ponovno traži uređaje (F5)"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs
 msgid "Searching…"
 msgstr "Pretraživanje…"
 
@@ -836,7 +836,7 @@ msgstr "Zaustavite dijeljenje da biste to promijenili"
 msgid "Stop the current sharing?"
 msgstr "Zaustaviti trenutno dijeljenje?"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
+#: crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/app/session.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Zaustavljanje…"
@@ -891,7 +891,7 @@ msgstr "Zadano"
 msgid "The details below say what went wrong."
 msgstr "Pojedinosti u nastavku navode što nije u redu."
 
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/app/mod.rs
 msgid "The device that answers on the next connection will be trusted"
 msgstr "Uređaj koji se javi pri sljedećem povezivanju smatrat će se pouzdanim"
 

@@ -24,7 +24,9 @@ impl AppModel {
         F: FnOnce(ServiceProxy<'static>) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = zbus::Result<()>> + Send,
     {
-        self.call_then(sender, call, AppCmd::Done, AppCmd::Refused);
+        self.call_then(sender, call, AppCmd::Done, |err| {
+            AppCmd::Refused(err.to_string())
+        });
     }
 
     fn call_then<F, Fut>(
@@ -32,7 +34,7 @@ impl AppModel {
         sender: &ComponentSender<Self>,
         call: F,
         done: AppCmd,
-        refused: fn(String) -> AppCmd,
+        refused: fn(zbus::Error) -> AppCmd,
     ) where
         F: FnOnce(ServiceProxy<'static>) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = zbus::Result<()>> + Send,
@@ -43,7 +45,10 @@ impl AppModel {
         sender.oneshot_command(async move {
             match call(service).await {
                 Ok(()) => done,
-                Err(err) => refused(err.to_string()),
+                Err(err) => {
+                    tracing::warn!(%err, "the service refused");
+                    refused(err)
+                }
             }
         });
     }
@@ -66,7 +71,60 @@ impl AppModel {
             service.reload_settings().await?;
             call(service).await
         };
-        self.call_then(sender, start, AppCmd::Started, AppCmd::ShareRefused);
+        self.call_then(sender, start, AppCmd::Started, |err| {
+            AppCmd::ShareRefused(err.to_string())
+        });
+    }
+
+    pub(super) fn stop(&mut self, sender: &ComponentSender<Self>) {
+        self.failure = None;
+        self.status = tr!("Stopping…");
+        self.call(sender, |service| async move { service.stop().await });
+    }
+
+    pub(super) fn rescan(&mut self, sender: &ComponentSender<Self>) {
+        self.failure = None;
+        self.dismissed.clear();
+        self.status = tr!("Searching…");
+        self.call(sender, |service| async move { service.rescan().await });
+    }
+
+    pub(super) fn forget_identity(&self, id: String, sender: &ComponentSender<Self>) {
+        self.call_then(
+            sender,
+            |service| async move { service.forget_identity(&id).await },
+            AppCmd::IdentityForgotten,
+            |err| match &err {
+                // The service could not change its file. Anything else is the
+                // call's own failure.
+                zbus::Error::FDO(bus) if matches!(**bus, zbus::fdo::Error::Failed(_)) => {
+                    AppCmd::ForgetFailed(err.to_string())
+                }
+                _ => AppCmd::Refused(err.to_string()),
+            },
+        );
+    }
+
+    pub(super) fn control_media(
+        &mut self,
+        command: &nd_core::media::MediaCommand,
+        sender: &ComponentSender<Self>,
+    ) {
+        if let nd_core::media::MediaCommand::Remove(path) = command {
+            self.leave_out_of_pending(path);
+        }
+        let (name, value, path) = wire::media_command_args(command);
+        self.call(sender, move |service| async move {
+            match service.control_media(name, value, &path).await {
+                // It ended as the control was used.
+                Err(zbus::Error::MethodError(name, ..))
+                    if name.as_str() == Refusal::NothingPlaying.error_name() =>
+                {
+                    Ok(())
+                }
+                answer => answer,
+            }
+        });
     }
 
     /// Says why the service refused a call. After a refused stop the other
@@ -117,12 +175,23 @@ impl AppModel {
 
     /// Takes a file removed from the queue out of the share that waits for the
     /// one playing it to stop.
-    pub(super) fn leave_out_of_pending(&mut self, path: &std::path::Path) {
+    fn leave_out_of_pending(&mut self, path: &std::path::Path) {
         if let Some(Request::Files(files, _)) = &mut self.pending {
             files.retain(|file| file.path != path);
             if files.is_empty() {
                 self.pending = None;
             }
+        }
+    }
+
+    /// Stops the running share for the one asked for meanwhile.
+    pub(super) fn switch_stream(&mut self, sender: &ComponentSender<Self>) {
+        self.pending = self.switch_to.take();
+        if self.is_busy() {
+            self.stop(sender);
+        } else {
+            // The other share ended while the question was on screen.
+            self.begin_pending(sender);
         }
     }
 
@@ -185,13 +254,11 @@ impl AppModel {
         let virtual_changed = state.virtual_available != self.state.virtual_available;
         let ndi_missing = state.status.is(StatusKind::NdiRuntimeMissing)
             && !self.state.status.is(StatusKind::NdiRuntimeMissing);
+        let was_busy = self.is_busy();
         let was_streaming = !self.state.session.is_idle();
         // A refusal is about what ran when it came. Unsaved settings stay so.
         if running(&state) != running(&self.state) && !self.settings_unsaved() {
             self.failure = None;
-        }
-        if state.status != self.state.status {
-            self.error_settled = false;
         }
         self.state = state;
         self.status = self.state.describe();
@@ -223,10 +290,10 @@ impl AppModel {
                 AppCmd::NdiInstallOffer(crate::ndi_setup::can_install().await)
             });
         }
-        if was_streaming && self.state.session.is_idle() {
-            tracing::info!("the session ended");
-        }
         if !self.is_busy() {
+            if was_busy {
+                tracing::info!("the session ended");
+            }
             self.begin_pending(sender);
         }
     }
@@ -341,10 +408,11 @@ impl AppModel {
     /// The untranslated reason behind the failure banner, while it applies.
     pub(super) fn refusal(&self) -> Option<&str> {
         let published = &self.state.status;
-        let error = published.is(StatusKind::Error) && !self.error_settled;
-        self.failure
-            .as_deref()
-            .or_else(|| error.then_some(published.detail.as_str()))
+        self.failure.as_deref().or_else(|| {
+            published
+                .is(StatusKind::Error)
+                .then_some(published.detail.as_str())
+        })
     }
 
     /// The header's title: the status, unless the empty receiver list
@@ -365,7 +433,7 @@ impl AppModel {
                             | StatusKind::DiscoveryOff
                     )
                 ));
-        if said_below || (self.error_settled && self.failure.is_none()) {
+        if said_below {
             "BigNetScreen".into()
         } else {
             self.status.clone()

@@ -5,12 +5,10 @@
 
 use super::{MUX_NAME, StreamConfig, VideoSource, VideoTarget};
 
-/// How `multisocketsink` positions a client that has just connected.
-///
-/// `latest-keyframe` would hand over up to a whole GOP of data already sent,
-/// which becomes permanent delay because the receiver keeps what it buffered.
-/// `next-keyframe` costs a few frames before the first picture and nothing
-/// after. `BIGNETSCREEN_CC_SYNC_METHOD` overrides it, for comparison.
+/// How `multisocketsink` positions a client that has just connected:
+/// `latest-keyframe` would hand over up to a GOP of old data, which the
+/// receiver keeps as delay for good. `BIGNETSCREEN_CC_SYNC_METHOD` overrides
+/// it, for comparison.
 fn chromecast_sync_method() -> String {
     std::env::var("BIGNETSCREEN_CC_SYNC_METHOD").unwrap_or_else(|_| "next-keyframe".to_string())
 }
@@ -49,17 +47,10 @@ pub fn dlna_backlog_bytes(mux_bitrate_bps: u64) -> i64 {
 const MAX_BACKLOG_BYTES: i64 = 33_554_432;
 
 /// Builds an H.264 + AAC transport stream for a receiver that fetches it over
-/// HTTP: the Cast fallback and every DLNA renderer.
-///
-/// MPEG-TS is a supported Cast container and the one DLNA profile family every
-/// television has. Short mux and queue batches bound what the sender holds; the
-/// receiver may still prebuffer seconds.
-///
-/// `mux_bitrate_bps` pads the multiplex with null packets to a constant rate;
-/// `None`, for Cast, sends only real data. Some DLNA renderers prebuffer a
-/// fixed number of bytes, so without padding a stream that compresses well
-/// arrives seconds late. The encoder's target is enough padding to remove most
-/// of that delay.
+/// HTTP: the Cast fallback and every DLNA renderer. `mux_bitrate_bps` pads it
+/// to a constant rate, for renderers that prebuffer a fixed number of bytes,
+/// which would be seconds of a picture that compresses well; `None`, for Cast,
+/// sends only real data.
 pub fn ts_http_pipeline_description(
     cfg: &StreamConfig,
     source: &VideoSource,

@@ -13,7 +13,8 @@
 //!   DLNA receivers fetch the stream from ([`stream_server`]);
 //! - the environment variables that diagnose a run ([`overrides`]);
 //! - the burst ceiling Cast mirroring and Miracast send UDP by ([`pacing`]);
-//! - the films tests are run on (`test_media`, behind the `test-media` feature);
+//! - what the tests of every crate share (`test_support`, behind the
+//!   `test-support` feature);
 //! - text escaped for the XML and HTML documents sent to receivers ([`xml`]).
 
 pub mod capture;
@@ -35,9 +36,15 @@ pub mod settings;
 pub mod sink;
 pub mod stream_server;
 pub mod subtitles;
-#[cfg(any(test, feature = "test-media"))]
-pub mod test_media;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 pub mod virtual_sink;
 pub mod xml;
 
 pub use error::{NdError, Result};
+
+/// Whether the program runs inside a Flatpak sandbox, where NetworkManager and
+/// firewalld are out of reach.
+pub fn is_sandboxed() -> bool {
+    std::path::Path::new("/.flatpak-info").exists() || std::env::var_os("FLATPAK_ID").is_some()
+}

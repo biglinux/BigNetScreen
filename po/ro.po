@@ -724,7 +724,7 @@ msgstr "Caută"
 msgid "Search for devices again (F5)"
 msgstr "Caută din nou dispozitive (F5)"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs
 msgid "Searching…"
 msgstr "Se caută…"
 
@@ -844,7 +844,7 @@ msgstr "Opriți partajarea pentru a modifica"
 msgid "Stop the current sharing?"
 msgstr "Opriți partajarea curentă?"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
+#: crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/app/session.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Se oprește…"
@@ -900,7 +900,7 @@ msgstr "Implicită"
 msgid "The details below say what went wrong."
 msgstr "Detaliile de mai jos arată ce nu a funcționat."
 
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/app/mod.rs
 msgid "The device that answers on the next connection will be trusted"
 msgstr ""
 "Dispozitivul care răspunde la următoarea conexiune va fi considerat de "

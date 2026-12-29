@@ -1,21 +1,11 @@
-//! Capture through `org.gnome.Mutter.ScreenCast` on native GNOME.
+//! Capture through `org.gnome.Mutter.ScreenCast` on native GNOME, for the
+//! virtual monitor, which the portal cannot size. [`crate::select_backend_for`]
+//! falls back to the portal when it fails.
 //!
-//! It exists for the virtual monitor, a screen at the resolution the sink
-//! negotiated, which the portal cannot size. [`crate::select_backend_for`]
-//! picks it for that case and falls back to the portal when it fails.
-//!
-//! Differences from the portal:
-//!
-//! - there is no PipeWire descriptor: the node lives in the session's own
-//!   PipeWire daemon, so [`CaptureSource::pipewire_fd`] is `None`;
-//! - Mutter announces a node id alone, so the serial that targets the stream is
-//!   read from the daemon as soon as the node is announced;
-//! - the session is visible only to the D-Bus connection that created it, so
-//!   the [`Connection`] is kept alongside the paths;
-//! - Flatpak's sandbox does not reach Mutter.
-//!
-//! A virtual monitor emits no frames until caps are negotiated, so
-//! `pipewiresrc` needs the high `keepalive-time` `nd_core::pipeline` sets.
+//! Unlike the portal, Mutter hands over no PipeWire descriptor and only a node
+//! ID, so the serial that targets the stream is read from the session's daemon
+//! as soon as the node is announced. A session is visible only to the D-Bus
+//! connection that created it, so the [`Connection`] is kept.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -33,12 +23,10 @@ use nd_core::{NdError, Result};
 
 use crate::cap_err;
 
-/// How long to wait for the virtual monitor to appear in the display
-/// configuration.
-///
-/// It exists once the pipeline connects, and on the Miracast path that waits
-/// for the whole M1–M7 negotiation with the receiver. A limit that expires
-/// first leaves the user's own screen at the compositor's default scale.
+/// How long to wait for the virtual monitor, which exists only once the
+/// pipeline connects: on Miracast, after the whole M1–M7 negotiation. A limit
+/// that expires first leaves the user's own screen at the compositor's default
+/// scale.
 const VIRTUAL_MONITOR_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// How many times to try connecting to the freshly announced virtual stream.
@@ -228,15 +216,11 @@ impl MutterBackend {
         }
     }
 
-    /// Creates a virtual monitor and returns its stream.
-    ///
-    /// With the same `cursor-mode: embedded`, Mutter draws the pointer into a
-    /// `RecordMonitor` stream and not into a `RecordVirtual` one. The virtual
-    /// session only creates the screen; a second session records it as a
-    /// monitor, pointer included.
-    ///
-    /// Everything opened is recorded in `active` and `layout` as it happens, so
-    /// [`CaptureBackend::stop`] undoes a failure part-way.
+    /// Creates a virtual monitor and records it from a second session, as a
+    /// monitor: Mutter draws the pointer into a `RecordMonitor` stream and not
+    /// into a `RecordVirtual` one. What was opened goes to `active` and
+    /// `layout` as it happens, so [`CaptureBackend::stop`] undoes a failure
+    /// part-way.
     async fn open_virtual(&self, conn: Connection) -> Result<CaptureSource> {
         let size = self.virtual_size;
         // Taken before the monitor set changes and Mutter generates a default
@@ -568,7 +552,7 @@ impl CaptureBackend for MutterBackend {
     }
 
     async fn is_available(&self) -> bool {
-        if crate::is_sandboxed() {
+        if nd_core::is_sandboxed() {
             return false;
         }
         match Connection::session().await {
@@ -717,5 +701,6 @@ mod tests {
         assert_eq!(found(42, past_u32).unwrap(), node(Some(4_294_967_419)));
         assert_eq!(found(42, None).unwrap(), node(None), "an older daemon");
         assert_eq!(found(43, past_u32).unwrap(), None, "not listed yet");
+        assert!(found(42, Some("x")).is_err());
     }
 }

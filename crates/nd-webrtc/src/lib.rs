@@ -57,13 +57,9 @@ pub fn available() -> bool {
         .all(|name| gst::ElementFactory::find(name).is_some())
 }
 
-/// Applies this project's encoder order to `webrtcsink`, once per process.
-///
-/// The element takes the highest-ranked encoder of the codec, from a list it
-/// reads when the first one is created. The order of
-/// `nd_core::pipeline::encoder_candidates`, which leaves out what cannot work
-/// on this driver, becomes those ranks, so this must run before the first
-/// pipeline.
+/// Makes the order of `nd_core::pipeline::encoder_candidates` the ranks
+/// `webrtcsink` picks its encoder by, once per process. The element reads them
+/// when the first one is created, so this runs before the first pipeline.
 fn apply_encoder_policy(driver: GpuDriver) {
     static APPLIED: OnceLock<()> = OnceLock::new();
     APPLIED.get_or_init(|| {
@@ -284,6 +280,20 @@ impl Session {
         driver: GpuDriver,
         text: &PageText,
     ) -> Result<Self> {
+        let listener = net::bind_front_door(net::lan_ip().await?).await?;
+        Self::start_at(listener, video, audio, target, fps, driver, text).await
+    }
+
+    /// [`Self::start`] for receivers that come to `listener`.
+    async fn start_at(
+        listener: tokio::net::TcpListener,
+        video: &pipeline::VideoSource,
+        audio: Option<pipeline::AudioSource>,
+        target: VideoTarget,
+        fps: u32,
+        driver: GpuDriver,
+        text: &PageText,
+    ) -> Result<Self> {
         if !available() {
             return Err(NdError::Unsupported(
                 "WebRTC publishing needs GStreamer's webrtcbin, DTLS-SRTP and the RTP payloaders"
@@ -292,12 +302,9 @@ impl Session {
         }
         apply_encoder_policy(driver);
 
-        // Where the receivers come to, and what lets them in.
-        let ip = net::lan_ip().await?;
         let whep_port = net::free_loopback_port()?;
         let token = nd_core::secret::random_token()?;
         let pin = net::random_pin()?;
-        let listener = net::bind_front_door(ip).await?;
         let door = server::serve(
             listener,
             server::FrontDoorConfig {
@@ -346,8 +353,14 @@ fn configure_sink(
         .ok_or_else(|| NdError::Gst("WebRTC sink missing".into()))?;
     let (VideoTarget::Exact(size) | VideoTarget::UpTo(size)) = target;
     set_bitrates(&sink, size, fps);
-    // Local network only: no STUN round trip, no outside address.
+    // Local network only: no STUN round trip, no outside address, no port
+    // opened on the router.
     sink.set_property("stun-server", None::<String>);
+    sink.connect("consumer-added", false, |values| {
+        let webrtcbin = values[2].get::<gst::Element>();
+        keep_off_the_router(&webrtcbin.expect("the element that serves the viewer"));
+        None
+    });
     sink.set_property("do-retransmission", true);
     // H.264 first: hardware encoders and every TV decode it. VP8 stays as the
     // fallback for a browser that offers nothing else.
@@ -361,6 +374,15 @@ fn configure_sink(
     let signaller = sink.property::<gst::glib::Object>("signaller");
     signaller.set_property("host-addr", format!("http://127.0.0.1:{whep_port}"));
     Ok(())
+}
+
+/// Without this, the ICE agent asks the router by UPnP to open a port to the
+/// Internet for each address of this computer.
+fn keep_off_the_router(webrtcbin: &gst::Element) {
+    webrtcbin
+        .property::<gst::glib::Object>("ice-agent")
+        .property::<gst::glib::Object>("agent")
+        .set_property("upnp", false);
 }
 
 fn set_bitrates(sink: &gst::Element, size: (u32, u32), fps: u32) {
@@ -472,6 +494,41 @@ mod tests {
         }
     }
 
+    /// The publishing element, behind port 8123.
+    fn configured_sink() -> gst::Element {
+        let target = VideoTarget::UpTo((640, 360));
+        let desc = description(&pipeline::VideoSource::Test, None, target, 30);
+        gst::init().unwrap();
+        let built = gst::parse::launch(&desc).unwrap().downcast().unwrap();
+        configure_sink(&built, target, 30, 8123).unwrap();
+        built.by_name(SINK_NAME).unwrap()
+    }
+
+    /// Reached from elsewhere, the element would hand out the stream without
+    /// the PIN.
+    #[test]
+    fn element_listens_on_this_computer_only() {
+        let sink = configured_sink();
+        let signaller = sink.property::<gst::glib::Object>("signaller");
+        assert_eq!(
+            signaller
+                .property::<String>("host-addr")
+                .trim_end_matches('/'),
+            "http://127.0.0.1:8123"
+        );
+        assert_eq!(sink.property::<Option<String>>("stun-server"), None);
+    }
+
+    #[test]
+    fn router_is_asked_for_no_port() {
+        let sink = configured_sink();
+        let webrtcbin = gst::ElementFactory::make("webrtcbin").build().unwrap();
+        sink.emit_by_name::<()>("consumer-added", &[&"peer", &webrtcbin]);
+        let ice = webrtcbin.property::<gst::glib::Object>("ice-agent");
+        let agent = ice.property::<gst::glib::Object>("agent");
+        assert!(!agent.property::<bool>("upnp"));
+    }
+
     fn text() -> PageText {
         PageText {
             lang: "en".into(),
@@ -552,6 +609,14 @@ mod tests {
             counted.fetch_add(1, Ordering::Relaxed);
             None
         });
+        receiver.connect_deep_element_added(|_, _, element| {
+            if element
+                .factory()
+                .is_some_and(|made| made.name() == "webrtcbin")
+            {
+                keep_off_the_router(element);
+            }
+        });
         let guard = PipelineGuard::new(receiver);
         guard.pipeline().set_state(gst::State::Playing).unwrap();
         (guard, frames)
@@ -574,12 +639,8 @@ mod tests {
     /// through the front door with the PIN and gets decoded video.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn receiver_with_pin_gets_video() {
-        assert!(available());
-        if net::lan_ip().await.is_err() {
-            eprintln!("no network; skipping the end-to-end check");
-            return;
-        }
-        let session = Session::start(
+        let session = Session::start_at(
+            tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(),
             &pipeline::VideoSource::Test,
             None,
             VideoTarget::UpTo((3840, 2160)),

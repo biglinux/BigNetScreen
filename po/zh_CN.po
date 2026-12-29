@@ -680,7 +680,7 @@ msgstr "搜索"
 msgid "Search for devices again (F5)"
 msgstr "再次搜索设备（F5）"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs
 msgid "Searching…"
 msgstr "正在搜索…"
 
@@ -793,7 +793,7 @@ msgstr "停止共享后才能更改"
 msgid "Stop the current sharing?"
 msgstr "停止当前共享？"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
+#: crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/app/session.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "正在停止…"
@@ -843,7 +843,7 @@ msgstr "默认"
 msgid "The details below say what went wrong."
 msgstr "下面的详细信息说明了出错原因。"
 
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/app/mod.rs
 msgid "The device that answers on the next connection will be trusted"
 msgstr "下次连接时响应的设备将被信任"
 

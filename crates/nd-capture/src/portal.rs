@@ -28,13 +28,10 @@ fn portal_err(err: ashpd::Error) -> NdError {
     }
 }
 
-/// Whether a selection of this kind keeps its authorization between casts.
-///
-/// The whole screen of a single-screen desktop is the same every time. A window
-/// is a choice, and so is a screen among several: restoring one casts whatever
-/// was picked last, with no dialog. `monitors` counts the logical monitors the
-/// compositor reports, which is what the picker lists; an unknown count
-/// restores.
+/// Whether a selection of this kind keeps its authorization between casts: only
+/// the whole screen of a desktop with one, since restoring a window or one
+/// screen of several casts the last pick with no dialog. `monitors` counts the
+/// logical monitors the picker lists; an unknown count restores.
 fn restores_selection(source_type: SourceType, monitors: Option<usize>) -> bool {
     match source_type {
         SourceType::Monitor => monitors.is_none_or(|count| count < 2),
@@ -80,6 +77,29 @@ fn store_restore_token(source_type: SourceType, token: &str) {
 fn clear_restore_token(source_type: SourceType) {
     if let Some(path) = restore_token_path(source_type) {
         let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Keeps the token a persisted selection `started` with, for the next one of
+/// its kind. A portal that refused the `stored` one would refuse it every time:
+/// without it, the next selection asks for permission again.
+fn keep_restore_token(
+    source_type: SourceType,
+    restorable: bool,
+    stored: Option<&str>,
+    started: &Result<portal_start::StartedStream>,
+) {
+    match started {
+        Ok(streams) => {
+            if restorable && let Some(token) = streams.restore_token.as_deref() {
+                store_restore_token(source_type, token);
+            }
+        }
+        Err(_) if stored.is_some() => {
+            tracing::info!("restore token rejected; discarding it");
+            clear_restore_token(source_type);
+        }
+        Err(_) => {}
     }
 }
 
@@ -171,18 +191,9 @@ impl PortalBackend {
             .map_err(portal_err)?;
 
         // Start is read as its documented dictionary, pipewire-serial included.
-        let streams = portal_start::start(proxy, session).await.inspect_err(|_| {
-            // An expired or revoked token fails every later attempt too:
-            // discarding it makes the next one ask for permission again.
-            if stored_token.is_some() {
-                tracing::info!("restore token rejected; discarding it");
-                clear_restore_token(source_type);
-            }
-        })?;
-        if restorable && let Some(token) = streams.restore_token.as_deref() {
-            store_restore_token(source_type, token);
-        }
-        Ok(streams)
+        let started = portal_start::start(proxy, session).await;
+        keep_restore_token(source_type, restorable, stored_token.as_deref(), &started);
+        started
     }
 
     /// Opens a session and its stream. The session is recorded before
@@ -311,6 +322,8 @@ impl CaptureBackend for PortalBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nd_core::test_support::ran_alone;
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn only_a_screen_is_worth_restoring() {
@@ -386,13 +399,37 @@ mod tests {
     }
 
     #[test]
-    fn restore_token_path_follows_xdg() {
-        // Writes nothing; it only checks the path's shape.
-        if let Some(path) = restore_token_path(SourceType::Monitor) {
-            assert!(
-                path.ends_with("bignetscreen/restore-token-monitor"),
-                "{path:?}"
-            );
+    fn token_lasts_until_the_portal_refuses_it() {
+        if ran_alone(
+            "portal::tests::token_lasts_until_the_portal_refuses_it",
+            &[],
+        ) {
+            return;
         }
+        let started = |token: &str| {
+            Ok(portal_start::StartedStream {
+                node_id: 42,
+                serial: None,
+                size: None,
+                restore_token: Some(token.into()),
+            })
+        };
+        let monitor = SourceType::Monitor;
+        let kept = || load_restore_token(monitor);
+        keep_restore_token(monitor, true, None, &started("first"));
+        assert_eq!(kept().as_deref(), Some("first"));
+        assert_eq!(load_restore_token(SourceType::Virtual), None);
+        let data = PathBuf::from(std::env::var_os("XDG_DATA_HOME").unwrap());
+        let file = data.join("bignetscreen/restore-token-monitor");
+        let mode = std::fs::metadata(file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+
+        keep_restore_token(monitor, true, Some("first"), &started("second"));
+        assert_eq!(kept().as_deref(), Some("second"));
+        keep_restore_token(monitor, false, None, &started("third"));
+        keep_restore_token(monitor, true, None, &Err(NdError::Cancelled));
+        assert_eq!(kept().as_deref(), Some("second"));
+        keep_restore_token(monitor, true, Some("second"), &Err(NdError::Cancelled));
+        assert_eq!(kept(), None);
     }
 }

@@ -28,13 +28,9 @@ pub fn seek_target(seconds: f64, offset: f64, duration: Option<f64>) -> Option<f
     )
 }
 
-/// Where playback is, from the clock that paces it.
-///
-/// The decoder answers a position query with how far it has read, and its
-/// queues read seconds ahead of the picture being sent. The `identity
-/// sync=true` elements release each buffer at its running time, so the
-/// segment they carry and the pipeline's running time give the position
-/// actually leaving.
+/// Where playback is, from the running time of the pipeline and the segment of
+/// the `identity sync=true` elements that pace it. The decoder's own position
+/// runs seconds ahead, by what its queues have read.
 fn played_position(pipeline: &gst::Pipeline) -> Option<gst::ClockTime> {
     let running = if pipeline.current_state() == gst::State::Playing {
         pipeline

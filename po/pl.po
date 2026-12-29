@@ -719,7 +719,7 @@ msgstr "Szukaj"
 msgid "Search for devices again (F5)"
 msgstr "Wyszukaj urządzenia ponownie (F5)"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs
 msgid "Searching…"
 msgstr "Szukanie…"
 
@@ -840,7 +840,7 @@ msgstr "Zatrzymaj udostępnianie, aby to zmienić"
 msgid "Stop the current sharing?"
 msgstr "Zatrzymać bieżące udostępnianie?"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
+#: crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/app/session.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Zatrzymywanie…"
@@ -896,7 +896,7 @@ msgstr "Ustawienie domyślne"
 msgid "The details below say what went wrong."
 msgstr "Poniższe szczegóły wyjaśniają, co poszło nie tak."
 
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/app/mod.rs
 msgid "The device that answers on the next connection will be trusted"
 msgstr ""
 "Urządzenie, które odpowie przy następnym połączeniu, zostanie uznane za "

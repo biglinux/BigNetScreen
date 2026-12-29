@@ -180,7 +180,7 @@ mod tests {
     /// A 30 s film with sound.
     fn test_film(name: &str) -> std::path::PathBuf {
         let path = std::env::temp_dir().join(format!("nd-wfd-{name}-{}.mkv", std::process::id()));
-        nd_core::test_media::film(&path, 30, 30);
+        nd_core::test_support::film(&path, 30, 30);
         path
     }
 

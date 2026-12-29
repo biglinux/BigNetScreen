@@ -34,8 +34,24 @@ On a machine with the `bignetscreen` package installed, start yours before openi
 
 The service takes a cast as the window's only when the caller's executable is `bignetscreen` in the service's own directory. Both commands above build into the same target directory, so the window casts as installed. A checkout's window talking to the installed service is another program to it: every cast opens the desktop's screen-sharing dialog, and a named screen is refused.
 
-`make` builds the release binaries and translations; `make install` takes `PREFIX` and `DESTDIR` (see [packaging](packaging.md)).
+## Install from source
+
+On Arch and its derivatives, build a package. It installs the dependencies and `pacman` can remove it later:
+
+```sh
+cd pkgbuild
+makepkg -si
+```
+
+Elsewhere, install the libraries and plugins above, then:
+
+```sh
+make
+sudo make PREFIX=/usr/local install
+```
+
+`sudo make PREFIX=/usr/local uninstall` removes it. [Packaging](packaging.md) has the other variables.
 
 ## Tests
 
-Use isolated HOME and XDG directories for tests and run the gates one after another in one Cargo target directory. `vendor/gst-plugin-ndi` and `vendor/relm4` are project source; target directories, toolchains and Cargo caches are not.
+Give tests a `HOME` and XDG directories of their own, with `CARGO_HOME` and `RUSTUP_HOME` still pointing at the real ones, and run the gates one after another in one Cargo target directory. `vendor/gst-plugin-ndi` and `vendor/relm4` are project source; target directories, toolchains and Cargo caches are not.

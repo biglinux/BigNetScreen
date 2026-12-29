@@ -373,11 +373,9 @@ fn logical_width(
 }
 
 /// Waits for the virtual monitor to show up and returns its connector name
-/// (`Meta-0`, `Meta-1`, …).
-///
-/// The monitor is created once PipeWire has negotiated its size, which happens
-/// when a pipeline connects to the stream, after `Start` returns. No API
-/// reports the connector, so it is the virtual one that was not there before.
+/// (`Meta-0`, `Meta-1`, …). It appears once a pipeline connects to the stream,
+/// and no API names its connector, so it is the virtual one that was not there
+/// before.
 pub async fn wait_for_virtual_connector(
     conn: &Connection,
     before: &[String],
@@ -464,12 +462,10 @@ pub async fn connectors(conn: &Connection) -> Result<Vec<String>> {
         .collect())
 }
 
-/// How many logical monitors the desktop has: the screens the portal's picker
-/// lists. Unlike [`connectors`], mirrored outputs count once and a panel that
-/// is attached but off (a closed lid) does not count.
-///
-/// Returns `None` when the display configuration cannot be read, or reports
-/// no logical monitor.
+/// How many logical monitors the desktop has, which is what the portal's picker
+/// lists: unlike [`connectors`], mirrored outputs count once and a closed lid's
+/// panel not at all. `None` when the display configuration cannot be read or
+/// reports none.
 pub async fn logical_monitor_count(conn: &Connection) -> Option<usize> {
     let proxy = DisplayConfigProxy::new(conn).await.ok()?;
     let (_, _, logical, _) = proxy.get_current_state().await.ok()?;
@@ -574,12 +570,20 @@ mod tests {
         Vec<(String, String, HashMap<String, OwnedVariant>)>,
     );
 
-    /// A compositor with one screen that lists another in its first `extra`
-    /// answers, and how many it had given when a layout was applied.
+    /// What `ApplyMonitorsConfig` was asked for, in its order.
+    type Applied = (
+        u32,
+        u32,
+        Vec<ReceivedMonitor>,
+        HashMap<String, OwnedVariant>,
+    );
+
+    /// A compositor with one screen, turned on its side at 144 Hz, that lists
+    /// another in its first `extra` answers. The serial is the answer's number.
     struct Compositor {
         extra: u32,
         answers: u32,
-        applied: Option<u32>,
+        applied: Vec<Applied>,
     }
 
     #[zbus::interface(name = "org.gnome.Mutter.DisplayConfig")]
@@ -593,49 +597,102 @@ mod tests {
             HashMap<String, OwnedVariant>,
         ) {
             self.answers += 1;
-            let shown = 1 + usize::from(self.answers <= self.extra);
-            let monitors = ["DP-1", "Meta-1"][..shown].iter().map(|name| {
-                let identity = (
-                    name.to_string(),
-                    String::new(),
-                    String::new(),
-                    String::new(),
-                );
-                (identity, Vec::new(), HashMap::new())
-            });
-            (self.answers, monitors.collect(), Vec::new(), HashMap::new())
+            let identity = |name: &str| (name.into(), String::new(), String::new(), String::new());
+            let mode = |id: &str, rate, state: &str| {
+                let state = HashMap::from([(state.into(), OwnedVariant::from(true))]);
+                (id.into(), 2560, 1600, rate, 1.25, vec![1.0, 1.25], state)
+            };
+            let modes = vec![
+                mode("60 Hz", 60.0, "is-preferred"),
+                mode("144 Hz", 144.0, "is-current"),
+            ];
+            let picture = HashMap::from([
+                ("is-underscanning".into(), OwnedVariant::from(true)),
+                ("color-mode".into(), OwnedVariant::from(1u32)),
+                ("display-name".into(), OwnedVariant::from(7u32)),
+            ]);
+            let mut monitors = vec![(identity("DP-1"), modes, picture)];
+            if self.answers <= self.extra {
+                monitors.push((identity("Meta-1"), Vec::new(), HashMap::new()));
+            }
+            let assigned = vec![identity("DP-1")];
+            let logical = vec![(0, 0, 1.25, 1, true, assigned, HashMap::new())];
+            let desktop = HashMap::from([
+                ("layout-mode".into(), OwnedVariant::from(2u32)),
+                (
+                    "supports-changing-layout-mode".into(),
+                    OwnedVariant::from(true),
+                ),
+            ]);
+            (self.answers, monitors, logical, desktop)
         }
 
         fn apply_monitors_config(
             &mut self,
-            _serial: u32,
-            _method: u32,
-            _logical: Vec<ReceivedMonitor>,
-            _properties: HashMap<String, OwnedVariant>,
+            serial: u32,
+            method: u32,
+            logical: Vec<ReceivedMonitor>,
+            properties: HashMap<String, OwnedVariant>,
         ) {
-            self.applied = Some(self.answers);
+            self.applied.push((serial, method, logical, properties));
         }
+    }
+
+    const PATH: &str = "/org/gnome/Mutter/DisplayConfig";
+
+    /// Our end of the bus of a [`Compositor`], and its own.
+    async fn compositor(extra: u32) -> (Connection, Connection) {
+        crate::tests::stand_in_bus(|bus| {
+            let compositor = Compositor {
+                extra,
+                answers: 0,
+                applied: Vec::new(),
+            };
+            bus.serve_at(PATH, compositor)
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn screen_keeps_its_arrangement_beside_an_extra_one() {
+        let (conn, mutter) = compositor(0).await;
+        let before = LayoutSnapshot::capture(&conn).await.unwrap();
+        before.extend_with(&conn, "Meta-1", "4K").await.unwrap();
+        before.restore(&conn).await.unwrap();
+
+        let screen = || {
+            let picture = HashMap::from([
+                ("underscanning".into(), OwnedVariant::from(true)),
+                ("color-mode".into(), OwnedVariant::from(1u32)),
+            ]);
+            let shown = vec![("DP-1".into(), "144 Hz".into(), picture)];
+            (0, 0, 1.25, 1, true, shown)
+        };
+        let shown = vec![("Meta-1".into(), "4K".into(), HashMap::new())];
+        let extra = (1600, 0, 1.0, 0, false, shown);
+        let desktop = || HashMap::from([("layout-mode".into(), OwnedVariant::from(2u32))]);
+        let objects = mutter.object_server();
+        let compositor = objects.interface::<_, Compositor>(PATH).await.unwrap();
+        assert_eq!(
+            compositor.get().await.applied,
+            [
+                (2, METHOD_TEMPORARY, vec![screen(), extra], desktop()),
+                (3, METHOD_TEMPORARY, vec![screen()], desktop()),
+            ]
+        );
     }
 
     /// A screen plugged in while the virtual one was up makes the saved layout
     /// someone else's.
     #[tokio::test]
     async fn restore_waits_for_the_same_screens() {
-        const PATH: &str = "/org/gnome/Mutter/DisplayConfig";
-        for (extra, applied) in [(0, Some(1)), (2, Some(3)), (u32::MAX, None)] {
-            let (conn, mutter) = crate::tests::stand_in_bus(|bus| {
-                let compositor = Compositor {
-                    extra,
-                    answers: 0,
-                    applied: None,
-                };
-                bus.serve_at(PATH, compositor)
-            })
-            .await;
+        for (extra, serial) in [(0, Some(1)), (2, Some(3)), (u32::MAX, None)] {
+            let (conn, mutter) = compositor(extra).await;
             snapshot(&[(0, "DP-1", true)]).restore(&conn).await.unwrap();
             let objects = mutter.object_server();
             let compositor = objects.interface::<_, Compositor>(PATH).await.unwrap();
-            assert_eq!(compositor.get().await.applied, applied, "{extra}");
+            let applied = &compositor.get().await.applied;
+            assert_eq!(applied.first().map(|call| call.0), serial, "{extra}");
         }
     }
 }

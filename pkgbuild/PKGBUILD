@@ -72,8 +72,6 @@ check() {
 
 package() {
   cd "$(_root)" || return 1
-  # `make install` checks the build is current, so it needs the same toolchain.
-  export RUSTUP_TOOLCHAIN=stable
   make DESTDIR="$pkgdir" PREFIX=/usr install
   install -Dm644 COPYING "$pkgdir/usr/share/licenses/$pkgname/COPYING"
   install -Dm644 vendor/gst-plugin-ndi/LICENSE-MPL-2.0 \

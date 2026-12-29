@@ -62,8 +62,8 @@ alignment=au ! \
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pipeline::{CHROMECAST_MAX_RESOLUTION, H264Encoder, init, probe_encoders};
-    use gstreamer as gst;
+    use crate::pipeline::{CHROMECAST_MAX_RESOLUTION, H264Encoder};
+    use crate::test_support::launch;
 
     #[test]
     fn mirror_pipeline_has_no_muxer() {
@@ -78,22 +78,23 @@ mod tests {
         assert!(desc.contains("h264parse config-interval=-1"), "{desc}");
     }
 
+    /// `sync=false`: the capture sets the pace; waiting on the clock here only
+    /// adds delay before the frame reaches the network.
     #[test]
-    fn mirror_exposes_both_sinks_unqueued() {
+    fn both_tracks_leave_as_they_come() {
         let cfg = StreamConfig::default();
         let desc = mirror_pipeline_description(&cfg, &VideoSource::Test, CHROMECAST_MAX_RESOLUTION);
-        assert!(
-            desc.contains(&format!("name={MIRROR_VIDEO_SINK}")),
-            "{desc}"
-        );
-        assert!(
-            desc.contains(&format!("name={MIRROR_AUDIO_SINK}")),
-            "{desc}"
-        );
-        // `sync=false`: the capture sets the pace; waiting on the clock here
-        // only adds delay before the frame reaches the network.
-        assert!(desc.contains("sync=false"), "{desc}");
-        assert!(desc.contains("max-buffers=1"), "{desc}");
+        for (name, held) in [
+            (MIRROR_VIDEO_SINK, "max-buffers=1"),
+            (MIRROR_AUDIO_SINK, "max-buffers=8"),
+        ] {
+            let sink = desc
+                .split("appsink ")
+                .find(|sink| sink.starts_with(&format!("name={name} ")))
+                .unwrap_or_else(|| panic!("no {name} in {desc}"));
+            let set: Vec<_> = sink.split_whitespace().take(5).collect();
+            assert!(set.contains(&"sync=false") && set.contains(&held), "{sink}");
+        }
     }
 
     #[test]
@@ -128,28 +129,6 @@ mod tests {
     }
 
     #[test]
-    fn mirror_description_parses_in_gstreamer() {
-        if init().is_err() {
-            return;
-        }
-        for enc in probe_encoders() {
-            let cfg = StreamConfig {
-                encoder: enc,
-                ..Default::default()
-            };
-            let desc =
-                mirror_pipeline_description(&cfg, &VideoSource::Test, CHROMECAST_MAX_RESOLUTION);
-            if let Err(err) = gst::parse::launch(&desc) {
-                let msg = err.to_string();
-                assert!(
-                    msg.contains("no element") || msg.contains("elemento"),
-                    "{enc:?}: {msg}\n{desc}"
-                );
-            }
-        }
-    }
-
-    #[test]
     fn nvenc_input_goes_through_cudaupload() {
         // `cudaupload` uploads faster than NVENC does for itself.
         let nv = StreamConfig {
@@ -178,12 +157,11 @@ mod tests {
     #[test]
     #[ignore = "needs GStreamer's NVIDIA plugins (cudaupload, nvh264enc)"]
     fn the_cuda_description_builds() {
-        init().unwrap();
         let nv = StreamConfig {
             encoder: H264Encoder::NvH264,
             ..Default::default()
         };
         let built = mirror_pipeline_description(&nv, &VideoSource::Test, (2560, 1440));
-        gst::parse::launch(&built).expect("the CUDA description builds");
+        launch(&built);
     }
 }

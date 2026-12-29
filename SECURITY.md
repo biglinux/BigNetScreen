@@ -24,7 +24,7 @@ BigNetScreen is for trusted local networks. Never forward its ports to the Inter
 
 ### Chromecast identity
 
-The first time a Chromecast is used, BigNetScreen remembers the device key it proves, under the identity discovery gave it (`$XDG_DATA_HOME/bignetscreen/cast-receivers`). A later connection that proves another key, or none, is refused. The proof is a signature over a fresh number and the session's TLS certificate.
+The first time a Chromecast is used, BigNetScreen remembers the device key it proves, under the identity discovery gave it (`$XDG_DATA_HOME/bignetscreen/cast-receivers`). A later connection that proves another key, or none, is refused until you choose **Trust again** in the window, the only program the service takes that from. The proof is a signature over a fresh number and the session's TLS certificate.
 
 The first connection is not checked against Google's certificate authority, and revocation is never checked: an impostor present that first time is remembered in place of the real device. A receiver that never answered the challenge is accepted without an identity check.
 
@@ -37,6 +37,8 @@ The servers for Cast and DLNA listen only on the interface facing the receiver, 
 The receiver connects back to this computer, and only the address that was called may open the session. Whoever answers under a television's name gets the picture.
 
 ### Browser
+
+Picture and sound go straight from this computer to the viewer: no outside server takes part, and the router is not asked to open a port.
 
 Five wrong PINs from one address lock that address out for 30 seconds, and twenty from all addresses lock the page for everyone. Each later lockout of the same share lasts twice as long, up to 15 minutes. The media server behind the page listens on 127.0.0.1 without the PIN, so on a computer with several accounts another local user can watch.
 

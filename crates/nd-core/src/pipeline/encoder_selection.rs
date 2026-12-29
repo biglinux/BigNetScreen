@@ -44,10 +44,9 @@ impl GpuDriver {
         }
     }
 
-    /// The primary GPU's driver: the target of the
-    /// `/sys/class/drm/card*/device/driver` symlink, whose file name is the
-    /// kernel module. The first card with a known driver wins. Sysfs is
-    /// readable inside Flatpak too.
+    /// The primary GPU's driver, from the first card whose
+    /// `/sys/class/drm/card*/device/driver` symlink names a known kernel
+    /// module. Sysfs is readable inside Flatpak too.
     pub fn detect() -> Self {
         Self::detect_in(std::path::Path::new("/sys/class/drm"))
     }
@@ -84,12 +83,9 @@ impl GpuDriver {
         GpuDriver::Unknown
     }
 
-    /// Whether a hardware encoder is worth trying on this driver.
-    ///
-    /// Only `nouveau` is ruled out: it exposes no usable NVENC. Elsewhere the
-    /// hardware is tried and [`working_encoder`] moves on when it produces no
-    /// frame; `BIGNETSCREEN_ENCODER=x264enc` forces software on a machine whose
-    /// hardware produces a wrong picture.
+    /// Whether a hardware encoder is worth trying on this driver. Only
+    /// `nouveau` is ruled out, for it exposes no usable NVENC; elsewhere
+    /// [`working_encoder`] moves on from one that produces no frame.
     pub fn hardware_encode_is_reliable(self) -> bool {
         self != GpuDriver::Nouveau
     }
@@ -107,11 +103,10 @@ pub fn probe_encoders() -> Vec<H264Encoder> {
         .collect()
 }
 
-/// Whether an encoder can run at all on top of the given driver.
-///
-/// Software encoders always can. Hardware ones need a driver whose encoding
-/// is known to be reliable, and must not cross stacks: NVENC only exists on
-/// NVIDIA, and VA-API does not work under NVIDIA's proprietary driver.
+/// Whether an encoder can run on top of the given driver. A hardware one needs
+/// a driver whose encoding is known to be reliable and must not cross stacks:
+/// NVENC exists only on NVIDIA, and VA-API fails under NVIDIA's proprietary
+/// driver.
 fn encoder_fits_driver(enc: H264Encoder, driver: GpuDriver) -> bool {
     if !enc.is_hardware() {
         return true;
@@ -240,12 +235,10 @@ pub fn build_monitored(
     })
 }
 
-/// Select an encoder that produces frames at the requested mode.
-///
-/// `session` is the configuration the caller is about to stream with; its
-/// `encoder` field is replaced with each candidate in turn. The probe builds
-/// the same encoder description the session will, so a property the hardware
-/// rejects fails here rather than on the receiver.
+/// Selects an encoder that produces frames at the requested mode, trying each
+/// candidate in the `encoder` field of `session`. The probe builds the
+/// description the session will, so a property the hardware rejects fails here
+/// and not on the receiver.
 ///
 /// # Errors
 ///
@@ -307,7 +300,8 @@ pub fn best_encoder(driver: GpuDriver, acceleration: Acceleration) -> Result<H26
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pipeline::PIPELINE_LATENCY_AUTO;
+    use crate::pipeline::{PIPELINE_LATENCY_AUTO, PipelineEvent};
+    use std::time::Duration;
 
     #[test]
     fn missing_sysfs_means_unknown_driver() {
@@ -377,45 +371,30 @@ mod tests {
         assert_eq!(Acceleration::from_settings(&settings), Acceleration::Off);
     }
 
-    #[test]
-    fn monitor_counts_frames_leaving_the_encoder() {
-        if init().is_err() || gst::ElementFactory::find("videotestsrc").is_none() {
-            return;
-        }
-        let desc = format!(
-            "videotestsrc is-live=false num-buffers=10 ! identity name={ENCODER_NAME} ! fakesink"
-        );
-        let monitored =
-            build_monitored(&desc, PIPELINE_LATENCY_AUTO, H264Encoder::X264).expect("pipeline");
-        monitored
-            .pipeline
-            .set_state(gst::State::Playing)
-            .expect("playing");
-        std::thread::sleep(std::time::Duration::from_millis(600));
-        let frames = monitored.frames_encoded();
-        super::super::stop(&monitored.pipeline);
-        assert!(frames > 0, "the probe counted no frames at all");
+    /// The frames counted out of `encoder`, a pipeline without an end sink.
+    async fn frames_out_of(encoder: &str) -> u64 {
+        use futures::StreamExt;
+        init().unwrap();
+        let description = format!("{encoder} name={ENCODER_NAME} ! fakesink");
+        let mut monitored =
+            build_monitored(&description, PIPELINE_LATENCY_AUTO, H264Encoder::X264).unwrap();
+        let guard = PipelineGuard::new(monitored.pipeline.clone());
+        crate::test_support::play(&guard);
+        let end = tokio::time::timeout(Duration::from_secs(20), monitored.events.next());
+        let end = end.await.expect("ten frames end in time");
+        assert!(matches!(end, Some(PipelineEvent::Eos)), "{end:?}");
+        monitored.frames_encoded()
     }
 
-    #[test]
-    fn silent_encoder_reports_zero() {
-        // The case that triggers the fall back to software: the encoder
-        // exists, accepts the configuration and encodes nothing.
-        if init().is_err() || gst::ElementFactory::find("fakesrc").is_none() {
-            return;
-        }
-        let desc =
-            format!("fakesrc num-buffers=0 ! identity name={ENCODER_NAME} ! fakesink sync=false");
-        let monitored =
-            build_monitored(&desc, PIPELINE_LATENCY_AUTO, H264Encoder::VaH264).expect("pipeline");
-        monitored
-            .pipeline
-            .set_state(gst::State::Playing)
-            .expect("playing");
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        let frames = monitored.frames_encoded();
-        super::super::stop(&monitored.pipeline);
-        assert_eq!(frames, 0, "there should be no frames");
+    /// An encoder that takes its configuration and encodes nothing is why the
+    /// session falls back to software.
+    #[tokio::test]
+    async fn frames_leaving_the_encoder_are_counted() {
+        let ten = "videotestsrc num-buffers=10 ! identity";
+        assert_eq!(frames_out_of(ten).await, 10);
+        let none = "videotestsrc num-buffers=10 \
+                    ! valve drop=true drop-mode=forward-sticky-events ! identity";
+        assert_eq!(frames_out_of(none).await, 0);
     }
 
     #[test]

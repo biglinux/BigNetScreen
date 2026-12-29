@@ -9,7 +9,7 @@ BigNetScreen has a release version (`version` in the workspace `Cargo.toml`) and
 
 ## Install
 
-`make install` takes `PREFIX`, `DESTDIR` and `CARGO_TARGET_DIR`. Build as an ordinary user, install into an empty `DESTDIR` and inspect it before packaging.
+`make` builds and `make install` copies what it built. `make install` takes `PREFIX` and `DESTDIR`, and both take `CARGO_TARGET_DIR`. Install into an empty `DESTDIR` and inspect it before packaging. The programs find their translations relative to their own directory, so any prefix works.
 
 Install `vendor/gst-plugin-ndi/LICENSE-MPL-2.0` beside `COPYING`: the plugin is linked into the service. Never ship the NDI runtime, which is proprietary.
 

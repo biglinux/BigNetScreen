@@ -381,7 +381,7 @@ impl MediaSession {
         start: Option<PlaybackStart>,
     ) -> Result<Self> {
         let start = start.map(PlaybackStart::validate).transpose()?;
-        Self::spawn(
+        let session = Self::spawn(
             files,
             move |files, shared, mut cancelled, commands| async move {
                 // The receiver fetches over the air a Wi-Fi Direct scan leaves.
@@ -424,7 +424,10 @@ impl MediaSession {
                 .await;
                 shared.finish(outcome);
             },
-        )
+        )?;
+        let fetches = &session.shared.receiver_fetches;
+        fetches.store(true, Ordering::Relaxed);
+        Ok(session)
     }
 
     /// Decodes the files here and streams them through `sink`, for a
@@ -571,8 +574,8 @@ impl MediaSession {
         })
     }
 
-    /// Whether a DLNA television fetches the files itself, so no stream of
-    /// this computer carries them and the session is under way without one.
+    /// Whether the receiver fetches the files itself, so no stream of this
+    /// computer carries them.
     pub fn receiver_fetches(&self) -> bool {
         self.shared.receiver_fetches.load(Ordering::Relaxed)
     }
@@ -586,7 +589,11 @@ impl MediaSession {
     }
 
     pub fn is_finished(&self) -> bool {
-        self.status().finished
+        self.shared
+            .status
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .finished
     }
 }
 

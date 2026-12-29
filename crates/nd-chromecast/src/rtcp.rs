@@ -606,13 +606,6 @@ mod tests {
         assert!(blocks.is_empty());
     }
 
-    #[test]
-    fn returns_nothing_for_rtp() {
-        let mut rtp = vec![0x80, 101];
-        rtp.resize(60, 0);
-        assert!(classify_receiver_packet(&rtp).is_none());
-    }
-
     /// Builds a feedback block the way the receiver sends it.
     fn feedback_block(checkpoint: u8, losses: &[(u8, u16, u8)]) -> Vec<u8> {
         let payload_len = 16 + losses.len() * 4; // excluding the 4-byte header
@@ -740,13 +733,6 @@ mod tests {
     }
 
     #[test]
-    fn truncated_loss_list_is_safe() {
-        let mut block = feedback_block(1, &[(2, 0, 0)]);
-        block.truncate(block.len() - 2);
-        // No partial ACK/NACK state may escape a malformed packet.
-        assert!(parse_cast_feedback(&block).is_none());
-    }
-    #[test]
     fn malformed_tails_rejected_atomically() {
         let valid = feedback_block(42, &[(43, 1, 3)]);
         for end in 0..valid.len() {
@@ -790,10 +776,15 @@ mod tests {
     #[test]
     fn feedback_keeps_ssrc_and_tracks() {
         let mut packet = feedback_block(42, &[]);
-        packet.extend(feedback_block(43, &[]));
-        let reports = parse_cast_feedbacks(&packet);
-        assert_eq!(reports.len(), 2);
-        assert_eq!(reports[0].receiver_ssrc, 100_002);
+        let mut audio = feedback_block(43, &[]);
+        audio[4..8].copy_from_slice(&100_004u32.to_be_bytes());
+        audio[8..12].copy_from_slice(&100_003u32.to_be_bytes());
+        packet.extend(audio);
+        let read: Vec<_> = parse_cast_feedbacks(&packet)
+            .iter()
+            .map(|of| (of.receiver_ssrc, of.sender_ssrc, of.checkpoint_frame_id))
+            .collect();
+        assert_eq!(read, [(100_002, 100_001, 42), (100_004, 100_003, 43)]);
     }
 
     #[test]

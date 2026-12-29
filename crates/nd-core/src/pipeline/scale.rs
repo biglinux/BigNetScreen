@@ -52,18 +52,15 @@ impl VideoTarget {
     }
 }
 
-/// The longest input gap `videorate` will fill with repeats, in nanoseconds.
-///
-/// Well above the capture keepalive, so ordinary jitter is still smoothed. A
-/// longer gap is a stalled capture, and every repeat of it would pay a
-/// full-size scale and color conversion to show nothing new.
+/// The longest input gap `videorate` fills with repeats, in nanoseconds: well
+/// above the capture keepalive, to smooth ordinary jitter. Past it the capture
+/// has stalled, and each repeat would pay a full-size scale to show nothing
+/// new.
 const MAX_DUPLICATION_NS: u64 = 500_000_000;
 
-/// The size the encoder is fed, once the pipeline has negotiated.
-///
-/// The Cast OFFER carries it, and nothing earlier knows it: the portal
-/// announces a compositor-space size, and a second PipeWire stream cannot look
-/// up the portal's node. `None` until the caps are negotiated.
+/// The size the encoder is fed, which the Cast OFFER carries; `None` until the
+/// caps are negotiated. Nothing earlier knows it: the portal announces a size
+/// in the compositor's space.
 pub fn negotiated_video_size(pipeline: &gst::Pipeline) -> Option<(u32, u32)> {
     scaled_pad(pipeline)?
         .current_caps()
@@ -91,12 +88,10 @@ fn scaled_pad(pipeline: &gst::Pipeline) -> Option<gst::Pad> {
     pipeline.by_name(SCALE_CAPS)?.static_pad("src")
 }
 
-/// Narrows the mirroring capsfilter to one exact size and frame rate, and
-/// nothing else: formats, memory and square pixels stay as the pipeline was
-/// built with.
-///
-/// Only for a receiver whose ANSWER declares a decoder smaller than the screen.
-/// Left alone otherwise, so the capture reaches the encoder untouched.
+/// Narrows the mirroring capsfilter to one exact size and frame rate, keeping
+/// formats, memory and square pixels. Only for a receiver whose ANSWER declares
+/// a decoder smaller than the screen; otherwise the capture reaches the encoder
+/// untouched.
 ///
 /// # Errors
 ///
@@ -140,11 +135,10 @@ fn caps_size(caps: &gst::CapsRef) -> Option<(u32, u32)> {
 }
 
 impl StreamConfig {
-    /// The `videorate ! scale ! capsfilter` stage every H.264 path runs.
-    ///
-    /// `videorate` comes first so frames it drops pay for no scaling. On the
-    /// VA-API path `vapostproc` converts and scales on the card instead of
-    /// copying every frame to memory and back.
+    /// The `videorate ! scale ! capsfilter` stage every H.264 path runs, in
+    /// that order so that dropped frames pay for no scaling. On VA-API
+    /// `vapostproc` scales on the card, which saves copying every frame to
+    /// memory and back.
     pub(super) fn convert_scale(&self, target: VideoTarget) -> String {
         let fmt = self.encoder.accepted_formats();
         let fps = self.fps;
@@ -188,11 +182,8 @@ mod tests {
     }
 
     /// `pipewiresrc` offers every pixel aspect ratio and fixation took the
-    /// minimum, which drove the ranged scaler to 2x2 (`videoscale`) or an
-    /// overflow (`vapostproc`). With the ratio pinned the picture keeps its
-    /// size. `videotestsrc` fixates a range to 1/1 by itself, so the second
-    /// run feeds the minimum as a fixed value, to show the scaler still
-    /// misbehaves on it without the pin.
+    /// minimum, which shrank the picture to 2x2 or overflowed; the second run
+    /// feeds that minimum unpinned, as a control.
     #[test]
     fn any_pixel_aspect_keeps_size() {
         init().unwrap();

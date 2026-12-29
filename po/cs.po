@@ -706,7 +706,7 @@ msgstr "Hledat"
 msgid "Search for devices again (F5)"
 msgstr "Znovu hledat zařízení (F5)"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs
 msgid "Searching…"
 msgstr "Hledání…"
 
@@ -823,7 +823,7 @@ msgstr "Pro změnu zastavte sdílení"
 msgid "Stop the current sharing?"
 msgstr "Zastavit aktuální sdílení?"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
+#: crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/app/session.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Zastavování…"
@@ -878,7 +878,7 @@ msgstr "Výchozí"
 msgid "The details below say what went wrong."
 msgstr "Co se pokazilo, uvádějí podrobnosti níže."
 
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/app/mod.rs
 msgid "The device that answers on the next connection will be trusted"
 msgstr ""
 "Zařízení, které odpoví při příštím připojení, bude považováno za důvěryhodné"

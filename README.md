@@ -6,7 +6,7 @@ Put your Linux screen on a TV, a projector or a web browser on the same network.
 
 [Português brasileiro](README.pt-BR.md)
 
-- Mirror the whole screen, one window or a virtual screen to a Chromecast, a Miracast or DLNA television, or any browser.
+- Mirror the whole screen, one window or an extra screen to a Chromecast, a Miracast or DLNA television, or any browser.
 - Send videos, music and photos to a Chromecast, or a Miracast or DLNA television, and control playback from the window.
 - Keep sharing after the window closes: a background service holds the stream until you stop it, and the computer does not suspend on its own meanwhile, where the desktop allows it.
 - Publish the screen over NDI for OBS and other production tools.
@@ -19,12 +19,12 @@ On BigLinux and other distributions that package it:
 sudo pacman -S bignetscreen
 ```
 
-Elsewhere, build it from source with the [developer guide](docs/development.md). NDI needs the proprietary NDI runtime, installed separately; [NDI setup](docs/ndi.md) explains how.
+Elsewhere, [install it from source](docs/development.md#install-from-source). NDI needs the proprietary NDI runtime, installed separately; [NDI setup](docs/ndi.md) explains how.
 
 ## Use
 
 1. Open **BigNetScreen** and put the receiver in its Cast or Screen Mirroring mode.
-2. Choose the screen, a window or a virtual screen, then press **Share** on the receiver. Approve the desktop's capture dialog.
+2. Under **Share**, choose the whole screen, a window, an extra screen or files. Then press **Share** on the receiver, and approve the desktop's capture dialog if it opens.
 3. For a browser, open the address or QR code the window shows on the viewing device and enter the PIN.
 4. Press **Stop sharing** before changing receiver. Closing the window does not stop sharing.
 
@@ -45,6 +45,7 @@ Hardware H.264 encoding is used when the driver can produce frames; software enc
 
 ### Limits
 
+- AirPlay receivers are listed, but nothing can be shared to them.
 - A Chromecast is remembered by the device key it proves the first time; that first connection is not checked against Google's certificate authority.
 - The browser page, its PIN, the HTTP streams and Miracast over the local network are not encrypted. Share on trusted networks only and never expose these ports to the Internet; the [security model](SECURITY.md) has the details.
 

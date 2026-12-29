@@ -19,10 +19,10 @@ const MAX_SEGMENT_BYTES: usize = 256 << 20;
 /// a file that interleaves its sound seconds away from the picture would
 /// fill a queue bounded in time before the muxer had both.
 const QUEUE: &str = "max-size-buffers=0 max-size-time=0 max-size-bytes=268435456";
-/// Silence where a track starts late, pauses or ends early: a receiver waits
-/// for sound it does not get. Until [`settle_gap_filler`], only Matroska's
-/// rounding of times to the millisecond is tolerated. Before `audioresample`,
-/// which hides holes of up to 31 ms.
+/// Silence where a track starts late, pauses or ends early, since a receiver
+/// waits for sound it does not get; it comes before `audioresample`, which
+/// hides holes of up to 31 ms. Until [`settle_gap_filler`] the tolerance is
+/// only Matroska's rounding to the millisecond.
 pub(super) const FILL_GAPS: &str = "audiorate name=gaps tolerance=2000000 ! audioresample";
 /// From an audio track of any format to raw sound.
 pub(super) const DECODE_SOUND: &str = "decodebin name=decoder ! audioconvert";
@@ -547,15 +547,10 @@ struct Kept {
     sound: Arc<AtomicBool>,
 }
 
-/// Drops what was read only to warm up: pictures decoded before the key
-/// frame shown at `start`, and sound frames whose middle falls outside
-/// `[start, end)`, so each frame plays in one segment however its start was
-/// rounded. Pictures go by decode
-/// order, as [`end_at_next_segment`] cuts them: those decoded after the key
-/// frame but shown before it belong here. Sound is stamped `sound_delay`
-/// earlier first. Times are read through each pad's segment:
-/// `h264timestamper` moves its timestamps 1000 hours on so that decode times
-/// before zero stay positive.
+/// Drops what was read only to warm up: pictures decoded before the key frame
+/// shown at `start`, and sound frames whose middle, once stamped `sound_delay`
+/// earlier, falls outside `[start, end)`. Times go through each pad's segment,
+/// since `h264timestamper` moves its timestamps 1000 hours on.
 fn start_at_segment(
     picture: &gst::Element,
     sound: Option<&gst::Element>,

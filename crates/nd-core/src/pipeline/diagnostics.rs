@@ -72,9 +72,9 @@ pub(crate) fn instrument_framerate(pipeline: &gst::Pipeline) {
     }
 }
 
-/// Counts buffers leaving a named element, for as long as the pipeline lives.
-/// `None` when the element is not in this pipeline. Every session installs it,
-/// so a report of a slow picture says whether the frames were made.
+/// Counts buffers leaving a named element, for as long as the pipeline lives;
+/// `None` when the element is not in it. Every session installs it, so a report
+/// of a slow picture says whether the frames were made.
 pub fn count_buffers(pipeline: &gst::Pipeline, element: &str) -> Option<Arc<AtomicU64>> {
     let pad = pipeline.by_name(element)?.static_pad("src")?;
     let count = Arc::new(AtomicU64::new(0));
@@ -114,8 +114,8 @@ struct AgeWindow {
 }
 
 /// Logs every five seconds how old frames are as they leave each element, when
-/// `BIGNETSCREEN_LATENCY=1`. The step between two neighbors is the cost of that
-/// stage. Network transit and receiver buffering are not in it.
+/// `BIGNETSCREEN_LATENCY=1`; two neighbors differ by the cost of a stage.
+/// Network transit and receiver buffering are not in it.
 pub(crate) fn instrument_latency(pipeline: &gst::Pipeline) {
     let mut found = 0;
     for element in pipeline.iterate_elements().into_iter().flatten() {

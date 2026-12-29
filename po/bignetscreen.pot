@@ -616,7 +616,7 @@ msgstr ""
 msgid "Search for devices again (F5)"
 msgstr ""
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs
 msgid "Searching…"
 msgstr ""
 
@@ -726,7 +726,7 @@ msgstr ""
 msgid "Stop the current sharing?"
 msgstr ""
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
+#: crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr ""
 
@@ -770,7 +770,7 @@ msgstr ""
 msgid "The details below say what went wrong."
 msgstr ""
 
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/app/mod.rs
 msgid "The device that answers on the next connection will be trusted"
 msgstr ""
 

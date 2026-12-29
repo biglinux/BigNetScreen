@@ -161,19 +161,16 @@ fn capture_path(requester: Requester, forced: Option<&std::ffi::OsStr>) -> Captu
     }
 }
 
-/// Selects the capture backend that suits the environment and source type.
+/// Selects the capture backend for the environment and source type:
 ///
-/// - A window is always the portal's, the default everywhere.
-/// - An existing screen goes straight to a compositor that grants
-///   `zkde_screencast` (big-compositor, KWin), with `screen` naming its
-///   connector and no dialog.
-/// - A virtual monitor goes to the compositor whenever it can, since no portal
+/// - a window is the portal's;
+/// - an existing screen goes to a compositor that grants `zkde_screencast`
+///   (big-compositor, KWin), with `screen` naming its connector and no dialog;
+/// - a virtual monitor goes to the compositor whenever it can, since no portal
 ///   can size one.
 ///
-/// `BIGNETSCREEN_CAPTURE=portal` or `=mutter` forces a path. A
-/// [`Requester::Other`] gets the portal asking every time, whatever the desktop
-/// or `BIGNETSCREEN_CAPTURE`, and `screen` is ignored: the portal cannot be
-/// told which screen.
+/// `BIGNETSCREEN_CAPTURE` forces the path, except for a [`Requester::Other`]:
+/// it always gets the portal's dialog, and `screen` is ignored.
 pub async fn select_backend_for(
     source_type: SourceType,
     virtual_limit: Option<(u32, u32)>,
@@ -252,7 +249,7 @@ async fn virtual_monitor_backend(size: (u32, u32)) -> Option<Box<dyn CaptureBack
 /// The screens a capture can name, when the compositor streams them directly;
 /// empty where the portal asks the person instead.
 pub async fn screens() -> Vec<Screen> {
-    if is_sandboxed() {
+    if nd_core::is_sandboxed() {
         return Vec::new();
     }
     tokio::task::spawn_blocking(kwin::screens)
@@ -282,17 +279,9 @@ fn virtual_size(limit: Option<(u32, u32)>) -> (u32, u32) {
     }
 }
 
-/// Whether the program runs inside a Flatpak sandbox, where NetworkManager and
-/// firewalld are out of reach.
-pub fn is_sandboxed() -> bool {
-    std::path::Path::new("/.flatpak-info").exists() || std::env::var_os("FLATPAK_ID").is_some()
-}
-
-/// Whether a capture can target this PipeWire object.
-///
-/// A serial, when present, decides alone, and 0 never names a stream. Without
-/// one, node 0 (the PipeWire core) and `u32::MAX` (`SPA_ID_INVALID`) name no
-/// stream either.
+/// Whether a capture can target this PipeWire object. A serial, when present,
+/// decides alone; 0 names no stream, nor do node 0 (the PipeWire core) and
+/// `u32::MAX` (`SPA_ID_INVALID`).
 pub(crate) fn is_valid_pipewire_target(node_id: u32, serial: Option<u64>) -> bool {
     match serial {
         Some(serial) => serial != 0,

@@ -142,19 +142,12 @@ impl CastChannel {
         }
     }
 
-    /// Tells the receiver app to play a file from this computer.
-    ///
-    /// It differs from the live stream of [`Self::load_media`] in two fields:
-    ///
-    /// - `streamType: BUFFERED`: declared `LIVE`, the receiver refuses to seek
-    ///   and shows no duration;
-    /// - the metadata, without which the receiver shows the URL. `metadataType`
-    ///   0 is the generic one, understood by every receiver.
-    ///
-    /// `subtitles` names the text track sent beside the file, shown at once:
-    /// where the receiver fetches it and how it looks.
-    ///
-    /// `None` when another sender's LOAD took the place of this one.
+    /// Tells the receiver app to play a file from this computer, with the text
+    /// track of `subtitles` shown at once; `None` when another sender's LOAD
+    /// took its place. Unlike the live stream of [`Self::load_media`] the file
+    /// is `BUFFERED`, since a receiver neither seeks in a `LIVE` one nor shows
+    /// its duration, and carries metadata, without which the receiver shows the
+    /// URL.
     ///
     /// # Errors
     ///

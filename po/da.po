@@ -713,7 +713,7 @@ msgstr "Søg"
 msgid "Search for devices again (F5)"
 msgstr "Søg efter enheder igen (F5)"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs
 msgid "Searching…"
 msgstr "Søger…"
 
@@ -829,7 +829,7 @@ msgstr "Stop delingen for at ændre det"
 msgid "Stop the current sharing?"
 msgstr "Stop den aktuelle deling?"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
+#: crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/app/session.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Stopper…"
@@ -884,7 +884,7 @@ msgstr "Standard"
 msgid "The details below say what went wrong."
 msgstr "Detaljerne nedenfor fortæller, hvad der gik galt."
 
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/app/mod.rs
 msgid "The device that answers on the next connection will be trusted"
 msgstr "Den enhed, der svarer ved næste forbindelse, bliver betroet"
 

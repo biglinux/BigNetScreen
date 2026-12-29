@@ -723,7 +723,7 @@ msgstr "Найти"
 msgid "Search for devices again (F5)"
 msgstr "Повторить поиск устройств (F5)"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs
 msgid "Searching…"
 msgstr "Поиск…"
 
@@ -842,7 +842,7 @@ msgstr "Остановите трансляцию, чтобы изменить"
 msgid "Stop the current sharing?"
 msgstr "Остановить текущую трансляцию?"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
+#: crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/app/session.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Остановка…"
@@ -898,7 +898,7 @@ msgstr "По умолчанию"
 msgid "The details below say what went wrong."
 msgstr "Ниже приведены подробности о том, что пошло не так."
 
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/app/mod.rs
 msgid "The device that answers on the next connection will be trusted"
 msgstr ""
 "Устройство, которое ответит при следующем подключении, будет считаться "

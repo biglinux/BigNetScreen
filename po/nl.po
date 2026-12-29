@@ -724,7 +724,7 @@ msgstr "Zoeken"
 msgid "Search for devices again (F5)"
 msgstr "Opnieuw naar apparaten zoeken (F5)"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs
 msgid "Searching…"
 msgstr "Zoeken…"
 
@@ -840,7 +840,7 @@ msgstr "Stop het delen om dit te wijzigen"
 msgid "Stop the current sharing?"
 msgstr "Huidige deelsessie stoppen?"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
+#: crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/app/session.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Stoppen…"
@@ -896,7 +896,7 @@ msgstr "Standaard"
 msgid "The details below say what went wrong."
 msgstr "De details hieronder vertellen wat er misging."
 
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/app/mod.rs
 msgid "The device that answers on the next connection will be trusted"
 msgstr "Het apparaat dat bij de volgende verbinding antwoordt, wordt vertrouwd"
 

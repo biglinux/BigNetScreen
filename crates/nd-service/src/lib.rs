@@ -11,6 +11,7 @@
 //! - [`wire`] is what crosses D-Bus.
 //! - [`dbus`] is the interface and its client proxy.
 //! - `caller` tells the window's calls from every other program's.
+//! - [`leaving`] decides when the service has nothing left to stay for.
 //!
 //! The service has no language: D-Bus may start it with a bare environment, and
 //! each client has its own locale. It reports state and clients write the
@@ -23,7 +24,11 @@ mod caller;
 mod cast;
 pub mod dbus;
 pub mod engine;
+pub mod leaving;
 pub mod wire;
+
+/// What the window shows and sends, and how its playback goes.
+pub use nd_chromecast::{file_server::MediaFile, media::MediaStatus};
 
 /// The release, then in parentheses the build date that names the package.
 pub const VERSION: &str = concat!(

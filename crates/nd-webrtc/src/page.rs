@@ -30,9 +30,8 @@ pub struct PageText {
 }
 
 /// A quoted JavaScript string literal holding `text`, safe inside `<script>`. A
-/// script does not decode HTML entities, so HTML escaping would show an
-/// apostrophe as `&apos;`. `<` and `>` are escaped so that no text can close
-/// the element.
+/// script does not decode HTML entities, so `<` and `>` get JavaScript's own
+/// escapes, and no text can close the element.
 fn js_string(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('\'');
@@ -52,9 +51,9 @@ fn js_string(text: &str) -> String {
     out
 }
 
-/// Renders the page. Every text is escaped for where it lands: `{{key}}` in
-/// the markup, `{{js:key}}` as a string literal in the script. One pass over
-/// the template, so a text that contains a placeholder stays text.
+/// Renders the page, each text escaped for where it lands: `{{key}}` in the
+/// markup, `{{js:key}}` as a string literal in the script. One pass over the
+/// template, so a text that contains a placeholder stays text.
 pub fn render(text: &PageText) -> String {
     let texts = [
         ("lang", &text.lang),

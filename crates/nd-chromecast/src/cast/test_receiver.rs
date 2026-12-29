@@ -170,7 +170,7 @@ pub(super) async fn prove_identity<S: AsyncRead + AsyncWrite + Unpin>(
     send(stream, message).await;
 }
 
-/// A receiver that runs one app for one connection. The test answers its
+/// A receiver that runs one app for each connection. The test answers its
 /// media and mirroring requests, and [`Self::say`] speaks unasked.
 pub(crate) struct TestReceiver {
     pub(crate) address: std::net::SocketAddr,
@@ -182,17 +182,30 @@ pub(crate) struct TestReceiver {
     identity: IdentityStore,
 }
 
-/// Takes one connection and runs one app on it until the sender leaves.
-async fn serve_app(
+/// Takes one connection at a time and runs an app on it until the sender
+/// leaves.
+async fn serve_apps(
     listener: TcpListener,
     mut unasked: mpsc::UnboundedReceiver<CastEvent>,
     heard: Arc<Mutex<Vec<Value>>>,
     keeps_app: Arc<AtomicBool>,
     mut media: impl FnMut(&Value) -> Option<Value>,
 ) {
-    let (socket, _) = listener.accept().await.unwrap();
-    let mut stream = tls_acceptor().accept(socket).await.unwrap();
-    decline_identity(&mut stream).await;
+    loop {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut stream = tls_acceptor().accept(socket).await.unwrap();
+        decline_identity(&mut stream).await;
+        serve_app(stream, &mut unasked, &heard, &keeps_app, &mut media).await;
+    }
+}
+
+async fn serve_app(
+    stream: impl AsyncRead + AsyncWrite + Send + 'static,
+    unasked: &mut mpsc::UnboundedReceiver<CastEvent>,
+    heard: &Mutex<Vec<Value>>,
+    keeps_app: &AtomicBool,
+    media: &mut impl FnMut(&Value) -> Option<Value>,
+) {
     let (reader, mut writer) = tokio::io::split(stream);
     let mut incoming = incoming_messages(reader);
     loop {
@@ -202,9 +215,9 @@ async fn serve_app(
                 reply(&mut writer, &source_id, &namespace, payload).await;
                 continue;
             }
-            Some(message) = incoming.recv() => message,
-            else => break,
+            message = incoming.recv() => message,
         };
+        let Some(message) = message else { return };
         let asked: Value = serde_json::from_str(message.payload_utf8.as_deref().unwrap()).unwrap();
         let answer = match asked["type"].as_str().unwrap() {
             _ if [NS_MEDIA, NS_WEBRTC].contains(&message.namespace.as_str()) => {
@@ -247,12 +260,13 @@ impl TestReceiver {
         identity: &'static str,
         media: impl FnMut(&Value) -> Option<Value> + Send + 'static,
     ) -> Self {
+        nd_core::test_support::use_plain_settings();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let heard = Arc::new(Mutex::new(Vec::new()));
         let (said, unasked) = mpsc::unbounded_channel();
         let keeps_app = Arc::new(AtomicBool::new(false));
-        let server = tokio::spawn(serve_app(
+        let server = tokio::spawn(serve_apps(
             listener,
             unasked,
             heard.clone(),
@@ -269,7 +283,7 @@ impl TestReceiver {
         }
     }
 
-    /// Connects to it, once, and starts `app_id`.
+    /// Connects to it and starts `app_id`.
     pub(crate) async fn open(&self, app_id: &str) -> ConnectedApp {
         let channel = CastChannel::connect_to(self.announced()).await.unwrap();
         let app = channel.launch(app_id).await.unwrap();

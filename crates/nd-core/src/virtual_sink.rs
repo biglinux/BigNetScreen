@@ -1,17 +1,11 @@
-//! A virtual sound card, so that a share carries chosen sound.
-//!
-//! Capturing the default output's monitor sends whatever the computer is
-//! playing, a private call included. This card is a second output: what the
-//! system's sound settings route to it is sent, and the rest stays on the
-//! computer. It is a PipeWire/PulseAudio `module-null-sink`, a sink that
-//! discards what it receives and exposes it on a `.monitor` source. The default
+//! A virtual sound card, so that a share carries chosen sound: a
+//! PipeWire/PulseAudio `module-null-sink` whose monitor is sent, while the rest
+//! of the computer's sound, a private call included, stays here. The default
 //! device is never changed.
 //!
 //! The module belongs to the audio server and outlives this process, so the
-//! service calls [`ensure`] when it starts with the option on or a cast needs
-//! the card, and [`remove`] on its way out. Left loaded, the card would discard
-//! the sound of anyone who picked it. The session manager remembers a program's
-//! output by the sink's name, so the routing survives the removal.
+//! service calls [`ensure`] when it needs the card and [`remove`] on its way
+//! out: left loaded, it would discard the sound of anyone who picked it.
 
 use std::fs::{File, TryLockError};
 use std::path::Path;

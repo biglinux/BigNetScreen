@@ -26,10 +26,9 @@ fn error(reason: impl std::fmt::Display) -> NdError {
     NdError::Capture(reason.to_string())
 }
 
-/// Subscribe before Start: a fast portal may emit Response before returning
-/// the method reply. Use the same connection and session created by ashpd.
-///
-/// The dialog has no parent window: the service that calls this has none.
+/// Subscribes before `Start`, on the connection and session ashpd created,
+/// since a fast portal may emit `Response` before the method reply. The dialog
+/// has no parent window, because the service has none.
 pub(crate) async fn start(
     proxy: &Screencast,
     session: &Session<Screencast>,

@@ -8,7 +8,7 @@ pub(crate) fn test_film(test: &str, seconds: u32, sound_seconds: u32) -> std::pa
     let folder = crate::identity::test_store(test);
     std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join("film.mkv");
-    nd_core::test_media::film(&path, seconds, sound_seconds);
+    nd_core::test_support::film(&path, seconds, sound_seconds);
     path
 }
 
@@ -62,6 +62,11 @@ async fn stop_interrupts_a_silent_receiver() {
     );
     let viewer = async {
         let mut watching = open_stream(&receiver).await;
+        // As a film, the receiver would buffer it; as another container, it
+        // would refuse it.
+        let load = &receiver.heard()[0]["media"];
+        assert_eq!(load["streamType"], "LIVE");
+        assert_eq!(load["contentType"], "video/mp2t");
         let mut chunk = vec![0; 64 * 1024];
         let reading = async { while watching.read(&mut chunk).await.unwrap() > 0 {} };
         tokio::select! {
@@ -137,7 +142,7 @@ async fn watch_film(
     (controls, stopped_early)
 }
 
-fn film_source(
+pub(crate) fn film_source(
     film: &std::path::Path,
     control: &FilePlaybackControl,
     start: Option<nd_core::media::PlaybackStart>,
@@ -300,13 +305,7 @@ async fn stop_ends_a_connection_attempt() {
     };
     let video = pipeline::VideoSource::Test;
     let status = SinkStatus::new();
-    // A computer without a sound server runs this too. The settings stay: tests
-    // of one process share them.
-    nd_core::settings::set_in_memory(&nd_core::settings::Settings {
-        system_audio: false,
-        microphone: false,
-        ..nd_core::settings::current()
-    });
+    nd_core::test_support::use_plain_settings();
     for mirroring in [true, false] {
         let (cancel, cancelled) = watch::channel(false);
         let session = async {
@@ -457,19 +456,4 @@ fn ordinary_media_messages_pass() {
         };
         assert!(media_error(&event).is_none(), "{:?}", event.payload);
     }
-}
-
-#[test]
-fn content_type_matches_the_muxer() {
-    // The pipeline uses mpegtsmux; LOAD must announce the same container,
-    // or the Default Media Receiver refuses the media.
-    let cfg = StreamConfig::default();
-    let desc = pipeline::ts_http_pipeline_description(
-        &cfg,
-        &pipeline::VideoSource::Test,
-        nd_core::pipeline::VideoTarget::Exact((cfg.width, cfg.height)),
-        None,
-    );
-    assert!(desc.contains("mpegtsmux"), "{desc}");
-    assert_eq!(CAST_MEDIA.content_type, "video/mp2t");
 }

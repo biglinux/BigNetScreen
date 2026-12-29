@@ -12,11 +12,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The rate a burst of packets may reach, in bits per second: Open Screen's
-/// `kDefaultMaxBurstBitrate`. It bounds how fast data leaves, not how much.
-///
-/// A whole frame handed to the socket at once overruns the queue the access
-/// point keeps for the receiver, and the loss comes in clusters with the key
-/// frames, the largest bursts.
+/// `kDefaultMaxBurstBitrate`. A whole frame handed to the socket at once
+/// overruns the queue the access point keeps for the receiver, and the loss
+/// falls on key frames.
 pub const MAX_BURST_BITRATE: usize = 24 * 1024 * 1024;
 /// The window the burst ceiling is measured over (Open Screen's
 /// `kDefaultBurstInterval`).

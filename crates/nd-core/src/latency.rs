@@ -1,33 +1,19 @@
-//! Choosing between a quick response and smooth playback.
+//! Choosing between a quick response and smooth playback. A buffer absorbs
+//! variance in arrival; it does not make up for an encoder or a network that
+//! cannot keep up.
 //!
-//! The pointer travels in the same frames as the video, so buffering delays both
-//! by the same amount. A buffer absorbs variance in arrival (frames landing 10 ms
-//! apart and then 80 ms apart). It does not make up for an encoder or a network
-//! that cannot keep up: it drains and refills, which adds delay and still
-//! stutters. So the person chooses:
-//!
-//! | Profile | Delay | Suited to |
-//! | --- | --- | --- |
-//! | [`Profile::Responsive`] | the minimum the pipeline sustains | using the computer on the big screen |
-//! | [`Profile::Film`] | a few hundred ms | anything you only watch |
-//!
-//! Each protocol has its own knob: the pipeline latency, held by the RTP sink, on
-//! Miracast; the negotiated `targetDelay` on Cast mirroring; and the receiver's
-//! own buffer, left alone, on the Cast HTTP path.
-//!
-//! On Miracast the buffering happens here and the delay is certain. On Cast the
-//! packets leave as soon as they are encoded and `targetDelay` is a request the
-//! receiver may clamp or ignore, so film mode can change nothing. The negotiation
-//! logs the delay it asked for.
+//! Each protocol has its own knob: the pipeline latency on Miracast, where the
+//! delay is certain; the negotiated `targetDelay` on Cast mirroring, which the
+//! receiver may clamp or ignore; and none on the Cast HTTP path, whose buffer
+//! is the receiver's own.
 
 /// What to favor when delay and smoothness pull in opposite directions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Profile {
-    /// As little delay as the receiver will agree to hold. A busy network or an
-    /// impatient receiver stutters.
-    ///
-    /// Only the Cast paths can go below [`Profile::Responsive`]: on Miracast
-    /// that one already asks for the pipeline's own minimum.
+    /// As little delay as the receiver agrees to hold: a busy network or an
+    /// impatient receiver stutters. Only the Cast paths go below
+    /// [`Profile::Responsive`], which on Miracast is already the pipeline's
+    /// minimum.
     Low,
     /// The lowest delay the pipeline can sustain.
     #[default]
@@ -45,13 +31,9 @@ pub const FILM_PIPELINE_LATENCY_MS: u64 = 400;
 /// The playout delay asked of a Cast receiver in [`Profile::Film`].
 pub const FILM_PLAYOUT_DELAY_MS: u32 = 400;
 
-/// The playout delay a Cast session in [`Profile::Low`] asks for.
-///
-/// A receiver with its own player holds every frame this long, so it is delay
-/// between the screen and the television; Chromium's player, which mirrors on
-/// Google TV since Google Cast 3.74, shows frames by their timestamps and only
-/// gives up repairing a frame after it. Never zero: Chromium refuses an offer
-/// of zero and ends the session.
+/// The playout delay a Cast session in [`Profile::Low`] asks for: a receiver
+/// with its own player holds every frame this long, and Chromium's only gives
+/// up repairing a frame after it. Never zero, an offer Chromium refuses.
 pub const LOW_PLAYOUT_DELAY_MS: u32 = 5;
 
 /// The profile in force.

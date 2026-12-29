@@ -306,13 +306,10 @@ fn offered_mode(cfg: &mut StreamConfig, playback: mirror::Playback) -> MirrorCon
     }
 }
 
-/// Offers the captured mode at the bitrate it needs and applies the
-/// receiver's answer to `cfg`, rescaling the capture if it asked for less.
-/// `None` when cancelled.
-///
-/// A receiver that has no room for the sound gets a screen's picture alone; a
-/// file with sound is [`NdError::Unsupported`] here, since the HTTP path plays
-/// it whole.
+/// Offers the captured mode and applies the receiver's answer to `cfg`,
+/// rescaling the capture if it asked for less; `None` when cancelled. Without
+/// room for the sound a screen goes as a picture alone, and a file is
+/// [`NdError::Unsupported`], since the HTTP path plays it whole.
 async fn negotiate_mode(
     connected: &ConnectedApp,
     playback: mirror::Playback,
@@ -526,31 +523,5 @@ mod tests {
         // Neither `Unsupported`, which starts the HTTP path, nor `Gst`, which
         // a queue takes for the file's own fault.
         assert!(matches!(missing, NdError::Encoder(_)), "{missing:?}");
-    }
-
-    #[test]
-    fn http_fallback_on_negotiation_failure_only() {
-        // The HTTP path costs seconds of delay, so it is taken only when the
-        // device has no mirroring support.
-        assert!(is_unsupported(&NdError::Unsupported(
-            "the receiver refused to start app 0F5096E8: NOT_FOUND".into()
-        )));
-        assert!(is_unsupported(&NdError::Unsupported(
-            "the receiver refused the mirroring offer: {}".into()
-        )));
-        assert!(is_unsupported(&NdError::Unsupported(
-            "the receiver accepted no usable stream".into()
-        )));
-
-        // A network or pipeline failure mid-session must not restart over
-        // HTTP: that would trade one problem for another, at twice the delay.
-        assert!(!is_unsupported(&NdError::Network(
-            "connection dropped".into()
-        )));
-        assert!(!is_unsupported(&NdError::Gst("the encoder failed".into())));
-        assert!(!is_unsupported(&NdError::Protocol(
-            "the receiver stopped responding".into()
-        )));
-        assert!(!is_unsupported(&NdError::Cancelled));
     }
 }

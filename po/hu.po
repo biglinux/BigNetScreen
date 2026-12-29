@@ -723,7 +723,7 @@ msgstr "Keresés"
 msgid "Search for devices again (F5)"
 msgstr "Eszközök újbóli keresése (F5)"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs
 msgid "Searching…"
 msgstr "Keresés…"
 
@@ -842,7 +842,7 @@ msgstr "A módosításhoz állítsa le a megosztást"
 msgid "Stop the current sharing?"
 msgstr "Leállítja a jelenlegi megosztást?"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
+#: crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/app/session.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Leállítás…"
@@ -897,7 +897,7 @@ msgstr "Alapértelmezett"
 msgid "The details below say what went wrong."
 msgstr "Az alábbi részletek mutatják, mi ment félre."
 
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/app/mod.rs
 msgid "The device that answers on the next connection will be trusted"
 msgstr ""
 "A következő kapcsolódáskor válaszoló eszközt a program megbízhatónak tekinti"

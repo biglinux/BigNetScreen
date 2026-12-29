@@ -28,13 +28,9 @@ pub const WFD_VIDEO_PID: u16 = 0x1011;
 pub const WFD_AUDIO_PID: u16 = 0x1100;
 
 /// Whether the RTP `udpsink` holds each packet until its running time plus the
-/// pipeline latency.
-///
-/// The screen already paces its capture, so for it the wait is only delay,
-/// unless the film profile asked for that buffering: a send-only `rtpbin` has
-/// no jitter buffer, so it can happen only at this sink. A file is decoded as
-/// fast as it can be read and is always paced. `BIGNETSCREEN_RTP_SYNC=1` forces
-/// the wait, for comparison.
+/// pipeline latency: a file always needs it, and a screen, which paces its own
+/// capture, only for the film profile, since a send-only `rtpbin` has no jitter
+/// buffer. `BIGNETSCREEN_RTP_SYNC=1` forces the wait, for comparison.
 fn rtp_sink_syncs_to_clock(source: &VideoSource) -> bool {
     source.is_media()
         || crate::latency::is_film()
@@ -42,47 +38,30 @@ fn rtp_sink_syncs_to_clock(source: &VideoSource) -> bool {
 }
 
 /// The quantizer floor for `vah264enc` on this path (see
-/// [`StreamConfig::min_qp`]).
-///
-/// The sink loses part of a large key frame, paced or not. Without a floor
-/// `vah264enc` makes a key frame of about 500 KB from a 1080p desktop; at 32
-/// it stays under 100 KB. Each step of 4 cuts a key frame to about two thirds,
-/// at a visible cost in sharpness.
+/// [`StreamConfig::min_qp`]), since the sink loses part of a large key frame,
+/// paced or not. At 32 a 1080p desktop's stays under 100 KB instead of about
+/// 500; each step of 4 cuts it to about two thirds, at a visible cost in
+/// sharpness.
 pub const WFD_MIN_QP: u32 = 32;
 
 /// The ceiling on this path's video bitrate when the radio is shared (see
-/// [`WfdTransport::shared_radio`]), in kbit/s.
-///
-/// A laptop's one radio often serves the home network on another channel at
-/// the same time and leaves the sink's channel for up to 200 ms at once. The
-/// stream must leave room to catch up after each absence: at 15 Mbit/s the
-/// send queue fills and the sink freezes. Other Wi-Fi Display sources send 4
-/// to 8 Mbit/s.
+/// [`WfdTransport::shared_radio`]), in kbit/s. A radio that also serves the
+/// home network leaves the sink's channel for up to 200 ms at once, and at 15
+/// Mbit/s the stream never catches up and the sink freezes.
 pub const SHARED_RADIO_MAX_BITRATE_KBPS: u32 = 10_000;
 
-/// Seconds between scheduled key frames on this path.
-///
-/// Each key frame is the largest burst a session sends, and on a shared radio
-/// one a second costs frames and breaks up the picture. A sink that loses data
-/// can ask for a key frame with M13, which the session answers with one.
-/// GNOME Network Displays spaces key frames ten seconds apart for sinks that
-/// declare they ask; this path does so for every sink.
+/// Seconds between scheduled key frames on this path: each is the largest burst
+/// a session sends, and one a second breaks up the picture on a shared radio. A
+/// sink that loses data asks for one with M13.
 pub const WFD_GOP_SECONDS: u32 = 10;
 
 /// The RTP `udpsink`'s name, where [`pace_rtp`] holds each packet.
 const RTP_SINK_NAME: &str = "rtpsink";
 
 /// Holds each RTP packet until it fits the burst budget of [`crate::pacing`],
-/// the one Cast mirroring sends by.
-///
-/// A send-only `udpsink` hands every packet to the socket as it comes, so a
-/// key frame leaves as one burst, and the sink loses part of a large one.
-///
-/// On a capture the wait backs up into the multiplexer, where the leaky video
-/// and audio queues drop a frame or a little sound rather than delay them; a
-/// file's decoder waits instead. Each frame must stay small:
-/// [`PACED_VBV_FRAMES`] holds NVENC and x264 to three frames, [`WFD_MIN_QP`]
-/// bounds `vah264enc`, and the other encoders take neither.
+/// since a send-only `udpsink` sends a key frame as one burst and the sink
+/// loses part of it. The wait backs up into the multiplexer, where a capture's
+/// leaky queues drop a frame or a little sound and a file's decoder waits.
 ///
 /// # Errors
 ///
@@ -135,17 +114,16 @@ impl WfdTransport {
     }
 }
 
-/// Builds the WFD (Miracast) pipeline description.
+/// Builds the WFD (Miracast) pipeline description,
+/// `source ! convert_scale ! encoder ! h264parse ! mpegtsmux ! rtpmp2tpay ! rtpbin ! udpsink`,
+/// with an AAC branch into the same multiplex. What a WFD sink requires of it:
 ///
-/// `source ! convert_scale ! encoder ! h264parse ! mpegtsmux ! rtpmp2tpay !
-/// rtpbin ! udpsink`, with an AAC branch into the same multiplex. What a WFD
-/// sink requires of it:
 /// - audio and video in one program: a sink that declared both discards a
 ///   program missing either;
 /// - video on PID 0x1011 and audio on 0x1100;
-/// - `perfect-rtptime=false`, so RTP timestamps follow the send clock rather
-///   than the buffer count; the sink schedules display by them;
-/// - constrained baseline, required by the WFD profile;
+/// - `perfect-rtptime=false`, so RTP timestamps follow the send clock, by which
+///   the sink schedules display;
+/// - constrained baseline;
 /// - SPS and PPS at every IDR (`config-interval=-1`), so the sink can join at
 ///   any moment;
 /// - RTCP sender reports from `rtpbin`, which the sink synchronizes by;

@@ -730,7 +730,7 @@ msgstr "Suchen"
 msgid "Search for devices again (F5)"
 msgstr "Erneut nach Geräten suchen (F5)"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs
 msgid "Searching…"
 msgstr "Suche…"
 
@@ -849,7 +849,7 @@ msgstr "Zum Ändern die Freigabe beenden"
 msgid "Stop the current sharing?"
 msgstr "Aktuelle Freigabe beenden?"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
+#: crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/app/session.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Wird beendet…"
@@ -905,7 +905,7 @@ msgstr "Standard"
 msgid "The details below say what went wrong."
 msgstr "Die Details unten zeigen, was schiefgelaufen ist."
 
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/app/mod.rs
 msgid "The device that answers on the next connection will be trusted"
 msgstr "Dem Gerät, das bei der nächsten Verbindung antwortet, wird vertraut"
 

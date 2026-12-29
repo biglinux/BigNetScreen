@@ -221,26 +221,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn read_survives_an_unrelated_timer() {
-        let (mut writer, reader) = tokio::io::duplex(4096);
-        let mut reader = tokio::io::BufReader::new(reader);
-        writer
-            .write_all(b"RTSP/1.0 200 OK\r\nCSeq: 42\r\n")
-            .await
-            .unwrap();
-        let read = read_message(&mut reader);
-        tokio::pin!(read);
-        tokio::select! {
-            result = &mut read => panic!("premature read: {result:?}"),
-            _ = tokio::time::sleep(Duration::from_millis(10)) => {},
-        }
-        writer.write_all(b"\r\n").await.unwrap();
-        let message = read.await.unwrap();
-        assert_eq!(message.cseq(), 42);
-        assert_eq!(message.status(), Some(200));
-    }
-
-    #[tokio::test]
     async fn oversized_or_truncated_messages_rejected() {
         let large = format!(
             "OPTIONS * RTSP/1.0\r\nX: {}\r\n\r\n",

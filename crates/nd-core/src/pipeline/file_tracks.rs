@@ -15,14 +15,9 @@ use super::source::{
     FILE_SILENCE_NAME,
 };
 
-/// Ends the synthetic tracks of a file once every decoded track has ended.
-///
-/// A file's silence and drawn picture are live sources that never end by
-/// themselves; without this a song or a film with no audio track would never
-/// reach end of stream. A decoded file with no
-/// audio leaves `file-audio-queue` unlinked, and its branch leaves the mixer
-/// ([`drop_unfed_sound`]). A photo is held on screen by `imagefreeze` and
-/// never ends.
+/// Ends a file's silence and drawn picture once every decoded track has ended:
+/// they are live sources, and a song or a film without sound would never reach
+/// end of stream. A photo, held on screen by `imagefreeze`, never ends.
 pub(super) fn finish_file_sources(pipeline: &gst::Pipeline) {
     let Some(decoder) = pipeline.by_name(FILE_DECODER_NAME) else {
         return;
@@ -114,7 +109,7 @@ mod tests {
     use super::*;
     use crate::pipeline::source::quoted;
     use crate::pipeline::{PipelineGuard, init, stop};
-    use crate::test_media;
+    use crate::test_support;
 
     /// Freed while its queue still runs, a branch takes the process with it.
     #[test]
@@ -161,7 +156,7 @@ mod tests {
     fn unfed_sound_leaves_before_preroll() {
         init().unwrap();
         let path = std::env::temp_dir().join(format!("nd-unfed-{}.mkv", std::process::id()));
-        test_media::write(&format!(
+        test_support::write(&format!(
             "videotestsrc num-buffers=10 ! video/x-raw,width=64,height=48 ! matroskamux \
              ! filesink location={}",
             quoted(&path)

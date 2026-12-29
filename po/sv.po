@@ -712,7 +712,7 @@ msgstr "Sök"
 msgid "Search for devices again (F5)"
 msgstr "Sök efter enheter igen (F5)"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs
 msgid "Searching…"
 msgstr "Söker…"
 
@@ -828,7 +828,7 @@ msgstr "Sluta dela för att ändra det"
 msgid "Stop the current sharing?"
 msgstr "Stoppa den pågående delningen?"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
+#: crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/app/session.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Stoppar…"
@@ -883,7 +883,7 @@ msgstr "Standard"
 msgid "The details below say what went wrong."
 msgstr "Detaljerna nedan visar vad som gick fel."
 
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/app/mod.rs
 msgid "The device that answers on the next connection will be trusted"
 msgstr "Enheten som svarar vid nästa anslutning kommer att betros"
 

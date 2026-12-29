@@ -1,6 +1,6 @@
 [package]
 name = "nd-chromecast"
-description = "Chromecast discovery over mDNS, the Cast control channel and the mirroring and HTTP streaming paths"
+description = "Discovery over mDNS, the Cast control channel, the mirroring and HTTP streaming paths, and the file queues of every receiver"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -36,7 +36,7 @@ tokio = { workspace = true, features = ["signal", "test-util"] }
 # Signs the local test receiver's identity answers; already in the tree via rustls.
 ring = "0.17"
 nd-capture.workspace = true
-nd-core = { workspace = true, features = ["test-media"] }
+nd-core = { workspace = true, features = ["test-support"] }
 tracing-subscriber.workspace = true
 
 [lints]

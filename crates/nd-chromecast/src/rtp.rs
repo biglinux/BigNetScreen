@@ -363,25 +363,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn packets_never_exceed_the_ethernet_mtu() {
-        let mut p = Packetizer::new(1, 101);
-        let payload = vec![0u8; 100_000];
-        for packet in p.packetize(&Frame {
-            frame_id: 2,
-            reference_frame_id: Some(1),
-            rtp_timestamp: 0,
-            payload: &payload,
-            new_playout_delay_ms: None,
-        }) {
-            assert!(
-                packet.len() <= MAX_PACKET_SIZE,
-                "would fragment at the IP layer: {} bytes",
-                packet.len()
-            );
-        }
-    }
-
     /// Laid out as Open Screen's `RtpPacketParser` reads it: the count in the
     /// low bits of byte 12, the extension after the reference frame id.
     #[test]

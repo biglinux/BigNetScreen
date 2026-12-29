@@ -1,4 +1,5 @@
-//! Receiver discovery over mDNS, and streaming to Chromecast.
+//! Receiver discovery over mDNS, streaming to Chromecast, and the file queues
+//! of every receiver.
 //!
 //! [`MdnsProvider`] browses several service types with a single mdns-sd
 //! `ServiceDaemon`: one socket on 5353 and one copy of the multicast traffic,
@@ -171,13 +172,9 @@ impl Provider for MdnsProvider {
     }
 }
 
-/// The announced address to connect to.
-///
-/// IPv4 first, since most receivers announce nothing else, then routable IPv6,
-/// so a receiver on an IPv6-only network still appears.
-///
-/// The lowest of a family, so a receiver keeps its address between
-/// announcements. Never a link-local one: `IpAddr` has no interface index.
+/// The announced address to connect to: the lowest IPv4, or else the lowest
+/// routable IPv6, so a receiver keeps its address between announcements. Never
+/// a link-local one, since `IpAddr` has no interface index.
 fn best_address(addresses: impl Iterator<Item = IpAddr>) -> Option<IpAddr> {
     // `IpAddr` orders every IPv4 address before IPv6.
     addresses
@@ -277,6 +274,10 @@ impl Sink for MdnsSink {
         self.status.message()
     }
 
+    fn clear_error(&self) {
+        self.status.clear_error();
+    }
+
     fn link(&self) -> Option<nd_core::sink::StreamLink> {
         self.status.link()
     }
@@ -312,10 +313,8 @@ impl Sink for MdnsSink {
 }
 
 /// Mirrors to the receiver and, when it has no mirroring app, streams over
-/// HTTP instead.
-///
-/// Mirroring is tried first because its delay is of hundreds of milliseconds,
-/// not seconds. A stream that started never changes path.
+/// HTTP, whose delay is of seconds instead of hundreds of milliseconds. A
+/// stream that started never changes path.
 async fn stream_to_chromecast(
     receiver: cast::CastReceiver<'_>,
     source: CaptureSource,
@@ -421,11 +420,21 @@ mod tests {
         for good in ["Living Room", "S\u{e3}o Jos\u{e9} \u{1f4fa}"] {
             let sink = announced(good, "192.168.1.9", kind).unwrap();
             assert_eq!(sink.info().id, format!("{good}.{CHROMECAST_SERVICE}"));
+            assert_eq!(sink.info().display_name, "TV", "what it calls itself");
         }
         for name in ["a\0b", "a\nb", "a\u{7f}b", "a\u{85}b"] {
             assert!(announced(name, "192.168.1.9", kind).is_none(), "{name:?}");
         }
         assert!(announced("TV", "169.254.1.2", kind).is_none());
+    }
+
+    #[test]
+    fn settled_refusal_leaves_the_receiver() {
+        let sink = announced("TV", "192.168.1.9", SinkKind::Chromecast).unwrap();
+        sink.status.fail("another device answered");
+        sink.clear_error();
+        let left = (sink.state(), sink.error_message());
+        assert_eq!(left, (SinkState::Disconnected, None));
     }
 
     #[tokio::test]

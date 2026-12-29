@@ -2,7 +2,7 @@
 //! minutes after its last work ends. `--foreground` keeps it running.
 
 use futures::StreamExt;
-use nd_service::dbus::{Calls, idle_after};
+use nd_service::leaving::{Calls, idle_after};
 use std::process::ExitCode;
 use std::time::Duration;
 use tokio::signal::unix::{SignalKind, signal};

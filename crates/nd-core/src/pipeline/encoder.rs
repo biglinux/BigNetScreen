@@ -72,12 +72,10 @@ impl H264Profile {
     }
 }
 
-/// The H.264 encoders a session may run, hardware first.
-///
-/// `vulkanh264enc` (GStreamer 1.28) is left out: it holds four frames before
-/// emitting one whatever `num-ref-frames` and `b-frames` say, and
-/// `vulkancolorconvert`, which it needs for the capture's BGRx, crashed the
-/// process. `working_encoder` cannot step past a crash.
+/// The H.264 encoders a session may run, hardware first. `vulkanh264enc`
+/// (GStreamer 1.28) is left out: it holds four frames before emitting one, and
+/// `vulkancolorconvert`, which it needs, crashed the process, which
+/// `working_encoder` cannot step past.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum H264Encoder {
     /// `vah264enc`, from the `va` plugin: the first choice on Intel and AMD.
@@ -148,12 +146,10 @@ impl H264Encoder {
         if self.is_hardware() { "NV12" } else { "I420" }
     }
 
-    /// Every raw format this encoder takes, as a caps list.
-    ///
-    /// With a list the converter passes the capture's own format through: NVENC
-    /// converts the portal's BGRA on the card while encoding. Only NVENC's list
-    /// has been verified; the others keep one format, because with a wrong list
-    /// the receiver gets nothing.
+    /// Every raw format this encoder takes, as a caps list, so the converter
+    /// can pass the capture's own through: NVENC converts BGRA on the card.
+    /// Only NVENC's list is verified; the others keep one format, since with a
+    /// wrong list the receiver gets nothing.
     pub fn accepted_formats(self) -> &'static str {
         match self {
             H264Encoder::NvH264 => "{ BGRA, BGRx, RGBA, RGBx, NV12 }",
@@ -265,11 +261,9 @@ impl H264Encoder {
     }
 }
 
-/// How many threads the software encoder gets.
-///
-/// x264 cuts each frame into one slice per thread. Throughput stops improving
-/// after about three threads while every extra slice keeps costing bits, so
-/// four is the ceiling; machines with fewer cores use them all.
+/// How many threads the software encoder gets, four at most: x264 cuts a frame
+/// into one slice per thread, each slice costs bits, and throughput stops
+/// improving after about three.
 pub fn software_encode_threads() -> u32 {
     std::thread::available_parallelism()
         .map(|n| n.get() as u32)
@@ -445,44 +439,49 @@ mod tests {
         );
     }
 
-    #[test]
-    fn openh264_bitrate_is_bits_per_second() {
-        // `openh264enc` measures bitrate in bit/s; fed kbit/s, the software
-        // fallback sends 10 kbit/s of unrecognizable picture.
+    /// The settings of `encoder`'s line, those of V4L2 one by one too.
+    fn settings_of(encoder: H264Encoder) -> Vec<String> {
         let cfg = StreamConfig {
-            encoder: H264Encoder::OpenH264,
+            encoder,
             ..Default::default()
         };
-        let desc = cfg.encoder.encoder_description(&cfg);
-        assert!(desc.contains("bitrate=10000000"), "{desc}");
+        encoder
+            .encoder_description(&cfg)
+            .split([' ', ','])
+            .map(str::to_string)
+            .collect()
     }
 
+    /// The bitrate's unit is each element's own: a wrong one sends a thousandth
+    /// of the picture, or a thousand times what the network takes.
     #[test]
-    fn kbps_encoders_keep_kilobits() {
-        for enc in [
-            H264Encoder::X264,
-            H264Encoder::VaH264,
-            H264Encoder::VaapiH264,
-            H264Encoder::NvH264,
+    fn every_encoder_is_told_ten_megabits() {
+        for (encoder, bitrate) in [
+            (H264Encoder::X264, "bitrate=10000"),
+            (H264Encoder::VaH264, "bitrate=10000"),
+            (H264Encoder::VaapiH264, "bitrate=10000"),
+            (H264Encoder::NvH264, "bitrate=10000"),
+            (H264Encoder::V4l2H264, "video_bitrate=10000000"),
+            (H264Encoder::OpenH264, "bitrate=10000000"),
         ] {
-            let cfg = StreamConfig {
-                encoder: enc,
-                ..Default::default()
-            };
-            let desc = cfg.encoder.encoder_description(&cfg);
-            assert!(desc.contains("bitrate=10000"), "{enc:?}: {desc}");
+            let settings = settings_of(encoder);
+            assert!(settings.iter().any(|set| set == bitrate), "{settings:?}");
         }
     }
 
     #[test]
-    fn hardware_encoders_disable_b_frames() {
-        let cfg = StreamConfig {
-            encoder: H264Encoder::VaH264,
-            ..Default::default()
-        };
-        let desc = cfg.encoder.encoder_description(&cfg);
-        assert!(desc.contains("b-frames=0"), "{desc}");
-        assert!(desc.contains("rate-control=cbr"), "{desc}");
+    fn constant_rate_and_no_b_frames() {
+        for (encoder, rate, b_frames) in [
+            (H264Encoder::X264, "pass=cbr", "bframes=0"),
+            (H264Encoder::VaH264, "rate-control=cbr", "b-frames=0"),
+            (H264Encoder::VaapiH264, "rate-control=cbr", "max-bframes=0"),
+            (H264Encoder::NvH264, "rc-mode=cbr", "bframes=0"),
+        ] {
+            let settings = settings_of(encoder);
+            for wanted in [rate, b_frames] {
+                assert!(settings.iter().any(|set| set == wanted), "{settings:?}");
+            }
+        }
     }
 
     #[test]

@@ -60,9 +60,9 @@ impl Place {
 }
 
 impl SoundPass {
-    /// The run that goes on into the segment at `place`, or a new one. Taken
-    /// out: a second cut at the same time starts its own. `None` after a
-    /// silent segment, where a run would read the film for nothing.
+    /// The run that goes on into the segment at `place`, or a new one; `None`
+    /// after a silent segment, where a run would read the film for nothing. It
+    /// is taken out, so a second cut at the same time starts its own.
     pub(super) fn take(
         &self,
         place: &Place,
@@ -323,7 +323,7 @@ mod tests {
     fn cut_beside_the_last_keeps_nothing() {
         crate::pipeline::init().unwrap();
         let path = std::env::temp_dir().join(format!("nd-sound-pass-{}.mkv", std::process::id()));
-        crate::test_media::write(&format!(
+        crate::test_support::write(&format!(
             "audiotestsrc num-buffers=10 ! avenc_ac3 ! ac3parse ! matroskamux \
              ! filesink location=\"{}\"",
             path.display()

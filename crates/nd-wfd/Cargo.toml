@@ -20,7 +20,8 @@ gstreamer.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]
-nd-core = { workspace = true, features = ["test-media"] }
+nd-core = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }
 nd-capture.workspace = true
 tracing-subscriber.workspace = true
 
