@@ -7,10 +7,11 @@ use std::process::Stdio;
 use tokio::process::Command;
 
 const INSTALL_SCRIPT: &str = include_str!("install_ndi.sh");
-const TOOLS: [&str; 4] = [
+const TOOLS: [&str; 5] = [
     "/usr/bin/bash",
     "/usr/bin/pkexec",
     "/usr/bin/pacman",
+    "/usr/bin/systemctl",
     "/usr/bin/timeout",
 ];
 pub const AUR_URL: &str = "https://aur.archlinux.org/packages/ndi-sdk";
