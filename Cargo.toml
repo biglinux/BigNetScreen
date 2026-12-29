@@ -24,7 +24,7 @@ relm4 = { path = "vendor/relm4" }
 version = "1.0.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
-authors = ["Tales A. Mendonça", "BigCommunity"]
+authors = ["Tales A. Mendonça", "BigLinux"]
 repository = "https://github.com/biglinux/BigNetScreen"
 rust-version = "1.100.0"
 publish = false

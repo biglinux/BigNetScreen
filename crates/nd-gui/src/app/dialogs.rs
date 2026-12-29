@@ -345,7 +345,7 @@ pub(super) fn about(root: &adw::ApplicationWindow) {
         .application_name("BigNetScreen")
         .application_icon("br.com.biglinux.BigNetScreen")
         .version(crate::APP_VERSION)
-        .developer_name("BigCommunity")
+        .developer_name("BigLinux")
         .license_type(gtk::License::Gpl30)
         .website("https://github.com/biglinux/BigNetScreen")
         .comments(tr!(
