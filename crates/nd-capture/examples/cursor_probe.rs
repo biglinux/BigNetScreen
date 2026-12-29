@@ -22,9 +22,8 @@ use nd_core::pipeline;
 
 /// Grabs one frame with the given cursor mode.
 async fn grab(source_type: SourceType, cursor_mode: u32) -> nd_core::Result<(Vec<u8>, usize)> {
-    let backend = MutterBackend::new();
-    backend.set_cursor_mode(cursor_mode).await;
-    backend.set_virtual_size(1920, 1080).await;
+    let mut backend = MutterBackend::new();
+    backend.cursor_mode = cursor_mode;
 
     let source = backend.start(source_type).await?;
     // Raw frames, not encoded ones. Comparing H.264 output proves nothing:
@@ -188,7 +187,6 @@ async fn virtual_as_monitor() -> nd_core::Result<()> {
     let before = nd_capture::display_config::connectors(&conn).await?;
 
     let keeper = MutterBackend::new();
-    keeper.set_virtual_size(1920, 1080).await;
     let virtual_source = keeper.start(SourceType::Virtual).await?;
 
     // Something must consume the stream or the screen never materialises.
@@ -221,9 +219,8 @@ async fn virtual_as_monitor() -> nd_core::Result<()> {
     }
     eprintln!("  capturing now — keep the pointer still");
 
-    let shooter = MutterBackend::new();
-    shooter.set_monitor_connector(Some(connector)).await;
-    shooter.set_cursor_mode(1).await;
+    let mut shooter = MutterBackend::new();
+    shooter.monitor_connector = Some(connector);
     let monitor_source = shooter.start(SourceType::Monitor).await?;
 
     let png = "/tmp/bignetscreen-virtual-as-monitor.png";

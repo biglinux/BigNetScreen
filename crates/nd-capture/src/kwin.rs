@@ -212,8 +212,10 @@ struct ActiveStream {
 /// Backend based on `zkde_screencast_unstable_v1`: existing and virtual
 /// screens.
 pub struct KWinBackend {
-    size: Mutex<(u32, u32)>,
-    screen: Mutex<Option<String>>,
+    /// The size of a virtual screen.
+    pub virtual_size: (u32, u32),
+    /// The connector of the screen to stream, or the only one there is.
+    pub screen: Option<String>,
     active: Mutex<Option<ActiveStream>>,
 }
 
@@ -226,21 +228,10 @@ impl Default for KWinBackend {
 impl KWinBackend {
     pub fn new() -> Self {
         Self {
-            size: Mutex::new((1920, 1080)),
-            screen: Mutex::new(None),
+            virtual_size: (1920, 1080),
+            screen: None,
             active: Mutex::new(None),
         }
-    }
-
-    /// Sets the virtual screen's size before [`CaptureBackend::start`].
-    pub async fn set_virtual_size(&self, width: u32, height: u32) {
-        *self.size.lock().await = (width, height);
-    }
-
-    /// Chooses the screen a [`SourceType::Monitor`] capture streams, by
-    /// connector name; `None` takes the only one there is.
-    pub async fn set_screen(&self, name: Option<String>) {
-        *self.screen.lock().await = name;
     }
 }
 
@@ -436,7 +427,7 @@ impl CaptureBackend for KWinBackend {
 
 impl KWinBackend {
     async fn start_screen(&self) -> Result<CaptureSource> {
-        let name = self.screen.lock().await.clone();
+        let name = self.screen.clone();
         let (active, node_id, pipewire_serial) =
             tokio::task::spawn_blocking(move || open_screen(name.as_deref()))
                 .await
@@ -455,7 +446,7 @@ impl KWinBackend {
     }
 
     async fn start_virtual(&self) -> Result<CaptureSource> {
-        let (width, height) = *self.size.lock().await;
+        let (width, height) = self.virtual_size;
         let (active, node_id, pipewire_serial) =
             tokio::task::spawn_blocking(move || open_virtual_screen(width, height))
                 .await
