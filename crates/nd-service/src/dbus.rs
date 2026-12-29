@@ -333,9 +333,11 @@ impl Service {
             .await
             .map_err(CallError::from_engine)
     }
+
     /// Exits as soon as nothing is being shared, at once when idle, so the
     /// next call activates a fresh process. A runtime installed since this one
-    /// started (NDI) loads only in a new process; `--foreground` ignores this.
+    /// started (NDI) loads only in a new process. A service started by hand in
+    /// the foreground ignores this.
     async fn restart_when_idle(&self) -> Result<(), CallError> {
         self.engine
             .send(Command::RestartWhenIdle)

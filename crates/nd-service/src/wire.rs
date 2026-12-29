@@ -141,7 +141,7 @@ pub struct Status {
     pub kind: String,
     /// How many receivers are known, for `found`.
     pub count: u32,
-    /// The receiver a `connecting`, `streaming` or `sending` refers to.
+    /// The receiver a `connecting` or `streaming` refers to.
     pub display_name: String,
     /// The cause of an `error`, from whichever layer produced it, or what a
     /// `streaming` lacks: [`WITHOUT_SOUND`].

@@ -342,6 +342,29 @@ impl PlayerCalls {
 }
 
 /// The test binary calls, and it is not the window.
+/// zbus copies the doc comments of the interface into its introspection, where
+/// XML refuses `--` inside a comment.
+#[test]
+fn introspection_comments_are_valid_xml() {
+    let service = Service {
+        engine: engine::Handle {
+            commands: mpsc::channel(1).0,
+            snapshots: watch::channel(idle_snapshot()).1,
+        },
+    };
+    let mut xml = String::new();
+    zbus::object_server::Interface::introspect_to_writer(&service, &mut xml, 0);
+    let comments: Vec<&str> = xml
+        .split("<!--")
+        .skip(1)
+        .map(|rest| rest.split_once("-->").expect("a closed comment").0)
+        .collect();
+    assert!(!comments.is_empty());
+    for comment in comments {
+        assert!(!comment.contains("--"), "{comment}");
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires BNS_TEST_PRIVATE_BUS=1 and a private dbus-run-session"]
 async fn other_program_cast_asks_desktop() {
