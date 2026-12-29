@@ -1442,7 +1442,6 @@ dependencies = [
  "nd-core",
  "tokio",
  "tracing",
- "tracing-subscriber",
  "zbus",
 ]
 
