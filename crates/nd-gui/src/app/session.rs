@@ -17,11 +17,8 @@ impl AppModel {
         !self.state.session.is_idle() || self.state.media.active
     }
 
-    /// Calls the service, turning a refusal into something the window can say.
-    ///
-    /// Every action goes through here so that no call site has to remember
-    /// that the service may not be there yet; without it nothing is sent, as
-    /// the receiver list already says why.
+    /// Calls the service and shows a refusal in the window. Without a service
+    /// nothing is sent, as the receiver list already says why.
     pub(super) fn call<F, Fut>(&self, sender: &ComponentSender<Self>, call: F)
     where
         F: FnOnce(ServiceProxy<'static>) -> Fut + Send + 'static,

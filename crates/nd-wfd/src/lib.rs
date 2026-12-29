@@ -56,8 +56,7 @@ impl Provider for WfdP2pProvider {
 }
 
 /// Runs discovery until the consumer goes away, reopening the device with
-/// backoff after each failure: a single D-Bus failure would otherwise leave
-/// the list on "Searching…". A missing adapter, P2P device or NetworkManager
+/// backoff after each failure. A missing adapter, P2P device or NetworkManager
 /// does not come back by retrying, so it ends discovery until the next rescan.
 async fn keep_discovering(tx: tokio::sync::mpsc::Sender<DiscoveryEvent>) {
     static DISCOVERY_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -83,7 +82,7 @@ async fn keep_discovering(tx: tokio::sync::mpsc::Sender<DiscoveryEvent>) {
         tracing::warn!(%err, "P2P discovery failed; retrying");
         let unavailable = DiscoveryEvent::ProviderUnavailable {
             provider: nd_core::provider::id::WFD_P2P,
-            reason: format!("{err} — reconnecting"),
+            reason: format!("{err}; reconnecting"),
         };
         if tx.send(unavailable).await.is_err() {
             return;
@@ -232,7 +231,7 @@ pub struct WfdSink {
 
 impl WfdSink {
     fn new(peer: &P2pPeer) -> Self {
-        // The name comes off the network: sanitise it before displaying or
+        // The name comes off the network: sanitize it before displaying or
         // passing it on.
         let display_name = if peer.name.trim().is_empty() {
             peer.hw_address.clone()
@@ -339,22 +338,17 @@ pub mod cast {
     const CONNECT_ATTEMPTS: u32 = 4;
     /// Time per attempt until the group has an IP.
     const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
-    /// How long to wait for the sink to open the RTSP connection.
-    ///
-    /// A receiver that works opens RTSP within seconds of the group forming.
-    /// One that does not is cured by forming the group again, not by waiting
-    /// longer.
+    /// How long to wait for the sink to open the RTSP connection. A working
+    /// receiver opens it within seconds of the group forming; for the others a
+    /// new group helps and a longer wait does not.
     pub(crate) const ACCEPT_TIMEOUT: Duration = Duration::from_secs(20);
 
     /// How long to leave the radio alone between session attempts.
     const RETRY_SETTLE: Duration = Duration::from_secs(3);
 
-    /// How many times to form the group and wait for the receiver.
-    ///
-    /// A receiver that completes the pairing and then never joins is the
-    /// common Miracast failure, and it clears on a fresh group. Doing that
-    /// automatically is the difference between "it did not work" and "it took
-    /// a moment".
+    /// How many times to form the group and wait for the receiver. The common
+    /// Miracast failure, a receiver that pairs and then never joins, clears on
+    /// a new group.
     const SESSION_ATTEMPTS: u32 = 3;
 
     /// Runs the whole session: P2P group → firewall → RTSP → streaming.
@@ -395,11 +389,9 @@ pub mod cast {
                 return disconnect(&device, &active).await;
             }
 
-            // Radio silence once the group is formed: forming it
-            // depends on the radio being in a searching state, and silencing it
-            // earlier would be pulling the bridge out from under us. From here
-            // on, going on looking for peers would only disturb the link we
-            // just established (`nd_core::radio`).
+            // Forming the group needs a radio that is searching, so searches
+            // stop only here, where they would disturb the link
+            // (`nd_core::radio`).
             let quiet = nd_core::radio::quiet();
 
             let mut lease = FirewallLease::noop();
@@ -413,9 +405,8 @@ pub mod cast {
                 cancel.clone(),
             )
             .await;
-            // Always tear the group down, errors and cancellation included.
-            // The receiver has to see it go away before it will accept a new
-            // one, and the next attempt depends on that.
+            // Torn down after errors and cancellation too: the receiver accepts
+            // a new group only once this one is gone.
             let teardown = disconnect(&device, &active).await;
             drop(quiet);
             // After the group: firewalld may ask for a password to close them,
@@ -429,14 +420,11 @@ pub mod cast {
                 {
                     tracing::warn!(attempt, %reason, "the receiver never connected; trying again");
                     status.set(SinkState::Connecting);
-                    // Two waits, not one delay for both: NetworkManager needs
-                    // a moment to finish removing the activation, and the
-                    // receiver needs to notice the group has gone before it
-                    // will accept a new one.
+                    // NetworkManager has finished removing the activation, but
+                    // the receiver still has to notice that the group has gone.
                     tokio::select! { _ = tokio::time::sleep(RETRY_SETTLE) => {}, _ = cancel.changed() => return Ok(()) }
-                    // The capture is handed back so the next attempt can use
-                    // it: asking the portal again would put a permission
-                    // dialog in front of someone who already agreed.
+                    // The next attempt uses the same capture: a new one would
+                    // show the portal's dialog again.
                     source = *capture;
                     last = Some(NdError::Protocol(reason));
                 }
@@ -490,12 +478,12 @@ pub mod cast {
     }
 
     /// Whether a connection from `peer` came over the Wi-Fi Direct link: its
-    /// address is in the link's subnet or in the link's neighbour table.
-    fn is_link_peer(peer: IpAddr, link: LinkAddress, neighbours: &[String]) -> bool {
+    /// address is in the link's subnet or in the link's neighbor table.
+    fn is_link_peer(peer: IpAddr, link: LinkAddress, neighbors: &[String]) -> bool {
         link.contains(peer)
-            || neighbours
+            || neighbors
                 .iter()
-                .any(|neighbour| neighbour.parse::<IpAddr>() == Ok(peer))
+                .any(|neighbor| neighbor.parse::<IpAddr>() == Ok(peer))
     }
 
     /// Opens the RTSP server the sink connects to.
@@ -598,9 +586,8 @@ pub mod cast {
         }
     }
 
-    /// Why the receiver never opened RTSP. Which step failed changes the
-    /// advice, so look before speaking: did anything at all take an address
-    /// on this link?
+    /// Why the receiver never opened RTSP. The advice depends on whether
+    /// anything took an address on this link.
     fn never_connected_reason(interface: &str) -> String {
         let peers = nd_net::p2p::peers_on_link(interface);
         if peers.is_empty() {
@@ -611,7 +598,7 @@ pub mod cast {
             "the receiver paired and then never joined".to_string()
         } else {
             tracing::warn!(?peers, "the receiver joined but never opened RTSP");
-            "the receiver joined but never started mirroring — check that Screen \
+            "the receiver joined but never started mirroring: check that Screen \
              Mirroring is still open on it"
                 .to_string()
         }
@@ -688,14 +675,14 @@ pub mod cast {
                 prefix: 24,
             };
             let ip = |text: &str| text.parse::<IpAddr>().unwrap();
-            let neighbours = ["10.0.0.5".to_string()];
+            let neighbors = ["10.0.0.5".to_string()];
 
             assert!(is_link_peer(ip("192.168.49.37"), link, &[]));
             // A sink that kept an address outside the group's subnet still
             // reached us over the link.
-            assert!(is_link_peer(ip("10.0.0.5"), link, &neighbours));
+            assert!(is_link_peer(ip("10.0.0.5"), link, &neighbors));
             // The machine's LAN reaches the link address too (weak host model).
-            assert!(!is_link_peer(ip("192.168.1.66"), link, &neighbours));
+            assert!(!is_link_peer(ip("192.168.1.66"), link, &neighbors));
             assert!(!is_link_peer(ip("192.168.1.66"), link, &[]));
         }
     }

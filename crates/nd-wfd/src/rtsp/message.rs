@@ -274,7 +274,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn recognises_error_responses() {
+    async fn recognizes_error_responses() {
         let msg = parse("RTSP/1.0 400 Bad Request\r\nCSeq: 3\r\n\r\n")
             .await
             .unwrap();

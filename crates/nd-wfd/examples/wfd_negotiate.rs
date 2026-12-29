@@ -73,7 +73,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!("group formed; our address: {ip}");
 
     let listener = TcpListener::bind((ip, RTSP_PORT)).await?;
-    eprintln!("RTSP/WFD on {ip}:{RTSP_PORT} — waiting for the sink (up to 40s)…");
+    eprintln!("RTSP/WFD on {ip}:{RTSP_PORT}, waiting for the sink (up to 40s)…");
 
     let (stream, addr) = tokio::time::timeout(Duration::from_secs(40), listener.accept()).await??;
     eprintln!("the sink connected from {addr}! negotiating M1–M3…");

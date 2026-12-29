@@ -381,8 +381,8 @@ impl Component for OptionsPanel {
             }
             OptionsMsg::VirtualAvailable(available) => {
                 self.virtual_available = available;
-                // A choice the desktop cannot honour falls back to the one
-                // that always works, rather than failing at the receiver.
+                // A choice the desktop does not offer falls back to the one
+                // that always works.
                 if !available && self.share == Share::Extra {
                     self.share = Share::Screen;
                     let _ = sender.output(OptionsOutput::Share(self.share));

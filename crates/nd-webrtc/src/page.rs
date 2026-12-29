@@ -1,8 +1,6 @@
-//! The page a receiver opens: a PIN prompt, then the picture.
-//!
-//! One self-contained HTML document, no external assets, so it works on a TV
-//! browser that has never seen this network before. The texts come from the
-//! application so they follow its language.
+//! The page a receiver opens: a PIN prompt, then the picture. One HTML document
+//! with no external assets, so it opens on a network without internet access.
+//! The program passes its texts, already translated.
 
 use nd_core::xml;
 
@@ -31,12 +29,10 @@ pub struct PageText {
     pub fullscreen_hint: String,
 }
 
-/// A quoted JavaScript string literal holding `text`, safe inside `<script>`.
-///
-/// HTML entities are not decoded in a script, so HTML escaping would show a
-/// translation's apostrophe as `&apos;`; and a quote, backslash or line break
-/// would end the literal. `<` and `>` are escaped so no text can close the
-/// script element.
+/// A quoted JavaScript string literal holding `text`, safe inside `<script>`. A
+/// script does not decode HTML entities, so HTML escaping would show an
+/// apostrophe as `&apos;`. `<` and `>` are escaped so that no text can close
+/// the element.
 fn js_string(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('\'');
@@ -218,9 +214,8 @@ const TEMPLATE: &str = r#"<!DOCTYPE html>
       if (document.fullscreenElement) { document.exitFullscreen && document.exitFullscreen(); }
       else if (el.requestFullscreen) { el.requestFullscreen().catch(function () {}); }
     });
-    // Tell the computer we left, so it stops counting us at once instead of
-    // waiting for the connection to time out. Both events, because browsers
-    // disagree on which one fires when a tab or a TV app closes.
+    // Tells the computer at once instead of leaving it to a timeout. Browsers
+    // disagree on which of the two events fires when a tab or a TV app closes.
     var left = false;
     function leave() {
       if (left) { return; }

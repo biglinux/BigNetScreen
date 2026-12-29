@@ -185,7 +185,7 @@ mod tests {
         assert_eq!(parsed(&["-h"]), Ok(Invocation::Help));
         assert_eq!(parsed(&["--version"]), Ok(Invocation::Version));
         assert_eq!(parsed(&["-V"]), Ok(Invocation::Version));
-        for refused in [&["--forground"][..], &["serve"], &["--foreground", "-x"]] {
+        for refused in [&["--background"][..], &["serve"], &["--foreground", "-x"]] {
             assert!(parsed(refused).is_err(), "{refused:?}");
         }
     }

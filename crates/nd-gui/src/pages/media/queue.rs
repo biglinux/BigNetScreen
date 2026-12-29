@@ -16,7 +16,7 @@ pub(super) struct QueueList {
     /// The paths the rows show, in order, so an unchanged queue is not redrawn.
     rendered: Vec<PathBuf>,
     thumbnails: HashMap<PathBuf, gtk::Image>,
-    /// Signalled on every redraw, which cancels the previews still loading.
+    /// Signaled on every redraw, which cancels the previews still loading.
     preview_cancel: tokio::sync::watch::Sender<()>,
 }
 

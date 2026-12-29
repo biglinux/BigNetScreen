@@ -12,13 +12,13 @@
 //!   bounded window.
 //! - The peer list follows the signals; re-reading `Peers` would cost one
 //!   proxy, a `GetAll` and a match rule per peer on every read.
-//! - `group` forms the group with a chosen sink; `neighbours` tells
+//! - `group` forms the group with a chosen sink; `neighbors` tells
 //!   whether the sink joined it.
 //!
 //! Unavailable under Flatpak, which has no system bus.
 
 mod group;
-mod neighbours;
+mod neighbors;
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -33,7 +33,7 @@ use nd_core::{NdError, Result};
 use crate::networkmanager::{DeviceProxy, NetworkManagerProxy, WifiP2pPeerProxy, WifiP2pProxy};
 pub use crate::networkmanager::{LanAddress, LanAddresses, Reach};
 pub use group::{ActiveState, LinkAddress};
-pub use neighbours::peers_on_link;
+pub use neighbors::peers_on_link;
 
 /// The WFD Information Elements advertising this PC as a Wi-Fi Display
 /// source with its RTSP server on port 7236.
@@ -44,12 +44,9 @@ pub use neighbours::peers_on_link;
 /// (the declared maximum throughput, in Mbps).
 const WFD_SOURCE_IES: &[u8] = &[0x00, 0x00, 0x06, 0x00, 0x90, 0x1c, 0x44, 0x00, 0xc8];
 
-/// The duration of each scan requested from NetworkManager.
-///
-/// NM accepts 1–600 s. A short, renewed window is used (see
-/// [`P2pDevice::keep_finding`]) rather than one long one: that way the radio
-/// returns to the normal network's channel periodically and the main Wi-Fi
-/// connection suffers less.
+/// The duration of each scan requested from NetworkManager, which accepts 1 to
+/// 600 s. [`P2pDevice::keep_finding`] renews a short one, so that the radio
+/// returns to the network's channel in between.
 const FIND_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The scan renewal interval (shorter than [`FIND_TIMEOUT`], so there is no
@@ -80,11 +77,8 @@ const DEVICE_STATE_ACTIVATED: u32 = 100;
 /// the station interface's name.
 const P2P_DEVICE_PREFIX: &str = "p2p-dev-";
 
-/// wpa_supplicant's global interface.
-///
-/// NetworkManager drives discovery, but the WFD Information Elements live one
-/// layer below, on the supplicant itself, and NM exposes no way to set them
-/// for the search, only for a connection.
+/// wpa_supplicant's global interface. NetworkManager sets the WFD Information
+/// Elements of a connection but not those of a search.
 #[zbus::proxy(
     interface = "fi.w1.wpa_supplicant1",
     default_service = "fi.w1.wpa_supplicant1",
@@ -125,10 +119,9 @@ pub const NO_P2P_DEVICE: &str = "no Wi-Fi P2P device in NetworkManager";
 
 /// Why there is no Wi-Fi P2P device, in terms of what the person can do.
 fn missing_p2p_device(has_wifi: bool) -> NdError {
-    // Without any Wi-Fi the usual advice (card, driver, backend) is wrong,
-    // so that case gets its own message. With Wi-Fi but no P2P device the
-    // three causes cannot be told apart from here and call for different
-    // actions, so all three are named.
+    // Without Wi-Fi the advice about card, driver and backend is wrong. With
+    // Wi-Fi and no P2P device the three causes look the same from here, so the
+    // message names all of them.
     if !has_wifi {
         return NdError::Unsupported(format!(
             "{NO_WIFI_ADAPTER}. Wi-Fi Direct is a direct radio link between the two \
@@ -144,11 +137,9 @@ fn missing_p2p_device(has_wifi: bool) -> NdError {
     ))
 }
 
-/// Has the D-Bus object ceased to exist?
-///
-/// Telling "it vanished" from "it failed" is what lets the group-formation
-/// retry survive driver instability: the active connection disappears midway,
-/// and that must not abort the remaining attempts.
+/// Whether the D-Bus object is gone, as opposed to the call having failed. The
+/// active connection can disappear while the group forms, and that must not end
+/// the remaining attempts.
 fn is_gone(e: &zbus::Error) -> bool {
     crate::is_reply_named(
         e,
@@ -218,7 +209,7 @@ impl P2pDevice {
     pub async fn open() -> Result<Self> {
         let conn = Connection::system().await.map_err(|e| {
             NdError::Unsupported(format!(
-                "no access to the system bus ({e}) — Miracast requires the native build"
+                "no access to the system bus ({e}); Miracast needs the native build"
             ))
         })?;
 
@@ -299,26 +290,17 @@ impl P2pDevice {
 
     /// Advertises this machine as a Wi-Fi Display source during discovery.
     ///
-    /// A sink decides whether to answer with its own WFD Information Elements
-    /// based on what the probe request carries. Several receivers, Amazon Fire
-    /// TV among them, stay silent for a peer that does not identify itself as
-    /// a WFD device, and the search then finds a plain P2P peer with no WFD
-    /// IEs, which discovery filters out. The device is right there and never
-    /// appears in the list.
+    /// Some receivers, Amazon Fire TV among them, send their own WFD
+    /// Information Elements only to a peer that identifies itself as a WFD
+    /// device. Without them the search finds a plain P2P peer, which discovery
+    /// filters out. NetworkManager applies the `wfd-ies` of a connection, which
+    /// comes after the search, so this writes the property on wpa_supplicant.
     ///
-    /// NetworkManager only applies the `wfd-ies` of a *connection*, which is
-    /// too late: by then the sink already has to have been found. The property
-    /// lives one layer below, on wpa_supplicant itself.
+    /// A failure is logged and hides only those receivers. It fails when:
     ///
-    /// Best effort by design. It fails, harmlessly, when:
     /// - wpa_supplicant is not on the bus (NetworkManager running with `iwd`);
-    /// - it was built without `CONFIG_WIFI_DISPLAY`, and the property does not
-    ///   exist;
-    /// - D-Bus policy refuses the write to a non-root caller.
-    ///
-    /// In every one of those cases discovery goes on working for the sinks that
-    /// advertise unprompted; only the pickier ones stay hidden, and the log
-    /// says why.
+    /// - it was built without `CONFIG_WIFI_DISPLAY`;
+    /// - D-Bus policy refuses the write to a caller that is not root.
     async fn advertise_as_wfd_source(conn: &Connection) {
         let supplicant = match WpaSupplicantProxy::new(conn).await {
             Ok(proxy) => proxy,
@@ -437,12 +419,11 @@ impl P2pDevice {
             .map_err(|e| classify(e, "StopFind"))
     }
 
-    /// Keeps the scan alive for `FIND_WINDOW`, renewing it before it
-    /// expires, so a receiver switched on shortly after still appears.
+    /// Keeps the scan alive for `FIND_WINDOW`, renewing it before it expires,
+    /// so a receiver switched on shortly after still appears.
     ///
-    /// While a stream is running, scanning stops (see [`nd_core::radio`]).
-    /// Searching and streaming compete for the same antenna, and the scan's
-    /// channel hopping turns into choppy audio and delay on the other end.
+    /// It pauses while a stream is running (see [`nd_core::radio`]): the scan's
+    /// channel hopping makes the sound choppy and the picture late.
     pub async fn keep_finding(&self) {
         let deadline = tokio::time::Instant::now() + FIND_WINDOW;
         let mut ticker = tokio::time::interval(FIND_RENEW_INTERVAL);
@@ -456,9 +437,9 @@ impl P2pDevice {
                 nd_core::radio::until_free().await;
                 tracing::info!("P2P scanning resumed");
             } else {
-                // Do not wait for the next tick to pause: a stream may start
-                // right after a renewal, which would leave 20 s of scanning on
-                // top of it.
+                // Pausing only at the next tick would leave up to 20 s of
+                // scanning on top of a stream that starts right after a
+                // renewal.
                 tokio::select! {
                     _ = ticker.tick() => {}
                     _ = nd_core::radio::until_quiet() => continue,

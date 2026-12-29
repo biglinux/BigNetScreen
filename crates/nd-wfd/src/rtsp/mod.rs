@@ -1,19 +1,19 @@
-//! A hand-written RTSP/WFD (Miracast) source.
+//! The source side of RTSP/WFD (Miracast).
 //!
-//! Once the Wi-Fi Direct group forms, or the sink (TV/projector) is called over
-//! the local network, it connects to our RTSP server (port 7236). We, in the source role, drive the WFD
-//! negotiation over a single TCP connection where both sides exchange
-//! requests and responses:
+//! Once the Wi-Fi Direct group forms, or the sink (a TV or projector) is called
+//! over the local network, it connects to this computer's RTSP server (port
+//! 7236). The source drives the WFD negotiation over that one TCP connection,
+//! where both sides exchange requests and responses:
 //!
-//! - M1 us→sink: `OPTIONS` (Require: org.wfa.wfd1.0)
-//! - M2 sink→us: `OPTIONS` → we answer with the methods we support
-//! - M3 us→sink: `GET_PARAMETER` asking for the capabilities
-//! - M4 us→sink: `SET_PARAMETER` with the format chosen from the sink's
+//! - M1 source→sink: `OPTIONS` (Require: org.wfa.wfd1.0)
+//! - M2 sink→source: `OPTIONS`, answered with the methods supported
+//! - M3 source→sink: `GET_PARAMETER` asking for the capabilities
+//! - M4 source→sink: `SET_PARAMETER` with the format chosen from the sink's
 //!   capabilities and the presentation URL
-//! - M5 us→sink: `SET_PARAMETER wfd_trigger_method: SETUP`
-//! - M6/M7 sink→us: `SETUP`/`PLAY` → streaming begins
-//! - M13 sink→us: `SET_PARAMETER wfd_idr_request` → we force a key frame
-//! - M16 us→sink: an empty periodic `GET_PARAMETER` (keepalive)
+//! - M5 source→sink: `SET_PARAMETER wfd_trigger_method: SETUP`
+//! - M6/M7 sink→source: `SETUP`/`PLAY`, and streaming begins
+//! - M13 sink→source: `SET_PARAMETER wfd_idr_request`, which forces a key frame
+//! - M16 source→sink: an empty periodic `GET_PARAMETER` (keepalive)
 //!
 //! Capabilities and the mode chosen from them live in `capabilities`, the
 //! state of the exchange above in `negotiation`, the byte-level framing in
@@ -102,11 +102,8 @@ pub struct WfdCastConfig {
     pub sink_ip: IpAddr,
     /// The video source (a real capture, a media file, or a test pattern).
     pub video: VideoSource,
-    /// Where the sound comes from.
-    ///
-    /// Carried with the configuration rather than decided when the pipeline is
-    /// built: a file brings its own sound, and mixing the computer's system
-    /// audio over a film is not what anybody meant.
+    /// Where the sound comes from: a file brings its own, and the computer's
+    /// sound is not mixed over it.
     pub audio: nd_core::pipeline::AudioSource,
     /// The captured screen's resolution (it sets the target aspect ratio).
     pub source_size: (u32, u32),
@@ -150,8 +147,7 @@ impl WfdCastConfig {
 /// Drives the entire WFD session (M1–M7) and, on PLAY, starts the MPEG-TS/RTP
 /// streaming to the sink. Returns when the session ends.
 ///
-/// `status` is reported from here because the resolution and frame rate are
-/// settled inside this negotiation; the caller only knows what was asked for.
+/// `status` receives the resolution and frame rate settled in the negotiation.
 ///
 /// # Errors
 ///

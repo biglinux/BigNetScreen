@@ -57,11 +57,8 @@ pub enum Requester {
 
 /// A backend that tries Mutter and falls back to the portal when it fails.
 ///
-/// `org.gnome.Mutter.ScreenCast` is a private GNOME API: it carries no
-/// stability guarantee across versions and may start refusing external calls.
-/// Being "available" on the bus does not mean `start()` will work, which is
-/// why the fall back to the portal happens at the point of failure, not only
-/// in the availability check.
+/// `org.gnome.Mutter.ScreenCast` is a private GNOME API that may start refusing
+/// external calls, so its presence on the bus does not mean `start()` works.
 struct MutterWithPortalFallback {
     mutter: MutterBackend,
     portal: PortalBackend,
@@ -166,17 +163,17 @@ fn capture_path(requester: Requester, forced: Option<&std::ffi::OsStr>) -> Captu
 
 /// Selects the capture backend that suits the environment and source type.
 ///
-/// The portal is the default: it works on every desktop, it is mandatory under
-/// Flatpak, and on GNOME it uses Mutter underneath anyway. A compositor that
-/// grants `zkde_screencast` (big-compositor, KWin) streams an existing
-/// screen directly, `screen` naming its connector, and the person is asked
-/// nothing. A virtual monitor goes to the compositor whenever it can, since
-/// no portal can size one. `BIGNETSCREEN_CAPTURE=portal` or `=mutter` forces
-/// a path. Window capture is always the portal's.
+/// - A window is always the portal's, the default everywhere.
+/// - An existing screen goes straight to a compositor that grants
+///   `zkde_screencast` (big-compositor, KWin), with `screen` naming its
+///   connector and no dialog.
+/// - A virtual monitor goes to the compositor whenever it can, since no portal
+///   can size one.
 ///
-/// A [`Requester::Other`] gets the portal asking every time, whatever the
-/// desktop or `BIGNETSCREEN_CAPTURE`, and `screen` is ignored: the portal
-/// cannot be told which screen.
+/// `BIGNETSCREEN_CAPTURE=portal` or `=mutter` forces a path. A
+/// [`Requester::Other`] gets the portal asking every time, whatever the desktop
+/// or `BIGNETSCREEN_CAPTURE`, and `screen` is ignored: the portal cannot be
+/// told which screen.
 pub async fn select_backend_for(
     source_type: SourceType,
     virtual_limit: Option<(u32, u32)>,
@@ -265,12 +262,9 @@ pub async fn screens() -> Vec<Screen> {
         .unwrap_or_default()
 }
 
-/// How big to make a virtual screen.
-///
-/// The person's preference, held down to what the protocol can actually carry.
-/// Miracast tops out at 1920x1200 whatever the sink is, so a larger desktop is
-/// not extra detail on the receiver: it is a `videoscale` on every frame and a
-/// bigger screen to composite, for a picture that arrives the same size.
+/// The size of a virtual screen: the person's preference, held down to what the
+/// protocol can carry. Miracast stops at 1920x1200, so a larger screen would
+/// only be scaled down on every frame.
 fn virtual_size(limit: Option<(u32, u32)>) -> (u32, u32) {
     let (width, height) = nd_core::settings::current().resolution_limit();
     match limit {
@@ -288,20 +282,17 @@ fn virtual_size(limit: Option<(u32, u32)>) -> (u32, u32) {
     }
 }
 
-/// Are we running inside a Flatpak sandbox?
-///
-/// Inside the sandbox NetworkManager/firewalld do not exist: the app has to
-/// degrade to "Chromecast only" and say so to the user.
+/// Whether the program runs inside a Flatpak sandbox, where NetworkManager and
+/// firewalld are out of reach.
 pub fn is_sandboxed() -> bool {
     std::path::Path::new("/.flatpak-info").exists() || std::env::var_os("FLATPAK_ID").is_some()
 }
 
-/// Can a capture target this PipeWire object?
+/// Whether a capture can target this PipeWire object.
 ///
-/// A present serial decides alone, and 0 never names a stream, so a malformed
-/// one fails closed instead of falling back to the reusable node id. Without
-/// a serial, node 0 (the PipeWire core) and `u32::MAX` (`SPA_ID_INVALID`) name
-/// no stream either.
+/// A serial, when present, decides alone, and 0 never names a stream. Without
+/// one, node 0 (the PipeWire core) and `u32::MAX` (`SPA_ID_INVALID`) name no
+/// stream either.
 pub(crate) fn is_valid_pipewire_target(node_id: u32, serial: Option<u64>) -> bool {
     match serial {
         Some(serial) => serial != 0,

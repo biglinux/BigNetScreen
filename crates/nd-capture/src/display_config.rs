@@ -1,16 +1,13 @@
-//! Keeping the user's own screen out of the virtual monitor's way.
+//! Keeping the user's own screen as it was while a virtual monitor exists.
 //!
-//! Adding a virtual monitor changes the set of monitors, and Mutter reacts by
-//! looking for a stored configuration for that new set. There is none, so it
-//! generates a default one from each monitor's preferred mode and scale,
-//! discarding what the user chose: a laptop panel at scale 1.0 comes back at
-//! 1.25 with variable refresh rate off, and casting looks like it made the
-//! screen smaller.
+//! Mutter looks for a stored configuration each time the set of monitors
+//! changes. For a set with a virtual monitor there is none, so it generates one
+//! from each monitor's preferred mode and scale: a laptop panel at scale 1.0
+//! comes back at 1.25 with variable refresh rate off.
 //!
-//! So [`crate::mutter`] takes the layout over: it snapshots the arrangement
-//! before the virtual monitor appears and puts it back with the new screen
-//! appended to the right, then restores the snapshot when the session ends.
-//! The user's monitors keep the exact mode, scale and position they had.
+//! [`crate::mutter`] takes a snapshot of the arrangement before the virtual
+//! monitor appears, applies it with the new screen appended to the right, and
+//! restores it when the session ends.
 
 use std::collections::HashMap;
 
@@ -19,11 +16,8 @@ use zbus::{OwnedVariant, Variant};
 
 use nd_core::{NdError, Result};
 
-/// How `ApplyMonitorsConfig` should treat the configuration.
-///
-/// `1` = temporary: it applies now and is not written to the user's stored
-/// configuration: casting must not rewrite how someone's
-/// desktop is laid out after the session ends.
+/// The `ApplyMonitorsConfig` method that applies a configuration without
+/// writing it to the user's stored ones.
 const METHOD_TEMPORARY: u32 = 1;
 
 /// How many times to try placing the extra screen.
@@ -116,11 +110,9 @@ pub struct LayoutSnapshot {
 }
 
 impl LayoutSnapshot {
-    /// Reads the current arrangement.
-    ///
-    /// Returns `None` when `org.gnome.Mutter.DisplayConfig` is not there
-    /// (another compositor, or Flatpak); the caller then skips the layout
-    /// handling.
+    /// Reads the current arrangement. `None` when
+    /// `org.gnome.Mutter.DisplayConfig` is not there (another compositor, or
+    /// Flatpak).
     pub async fn capture(conn: &Connection) -> Option<Self> {
         let proxy = DisplayConfigProxy::new(conn).await.ok()?;
         let (_serial, monitors, logical, props) = proxy.get_current_state().await.ok()?;
@@ -147,9 +139,8 @@ impl LayoutSnapshot {
         for (x, y, scale, transform, primary, assigned, _) in logical {
             let mut connectors = Vec::new();
             for (connector, _, _, _) in &assigned {
-                // The mode the monitor is on *right now*, not its preferred
-                // one: reapplying the preferred mode is the very thing that
-                // moved the user's screen to scale 1.25.
+                // The monitor's current mode: its preferred one may have
+                // another scale and refresh rate.
                 if let Some(mode) = current_mode_of(&monitors, connector) {
                     let properties = applied_properties(&monitors, connector);
                     connectors.push((connector.clone(), mode, properties));
@@ -208,11 +199,8 @@ impl LayoutSnapshot {
     }
 
     /// Reapplies the saved arrangement, with `virtual_connector` appended to
-    /// its right at the given mode.
-    ///
-    /// The user's monitors keep the exact mode, scale and position they had.
-    /// The new screen goes in at scale 1.0: it exists to receive a video
-    /// stream, and any other scale would only make the receiver upscale.
+    /// its right at the given mode and at scale 1.0, as any other scale makes
+    /// the receiver upscale.
     ///
     /// # Errors
     ///
@@ -266,16 +254,12 @@ impl LayoutSnapshot {
         )))
     }
 
-    /// Puts the arrangement back exactly as it was.
+    /// Puts the arrangement back, since Mutter also generates a default one
+    /// when the virtual monitor goes away.
     ///
-    /// Called when the session ends: Mutter regenerates a default layout when
-    /// the virtual monitor goes away too, and that default is what changed the
-    /// user's scale in the first place.
-    ///
-    /// Retried: `ApplyMonitorsConfig` rejects a configuration whose serial is
-    /// not the current one ("the requested configuration is based on stale
-    /// information"), and the serial keeps changing while the virtual monitor
-    /// is being torn down.
+    /// Retried: `ApplyMonitorsConfig` rejects a serial that is not the current
+    /// one, and the serial keeps changing while the virtual monitor is torn
+    /// down.
     ///
     /// # Errors
     ///
@@ -391,12 +375,9 @@ fn logical_width(
 /// Waits for the virtual monitor to show up and returns its connector name
 /// (`Meta-0`, `Meta-1`, …).
 ///
-/// Waiting is not optional: the monitor is only created once PipeWire has
-/// negotiated its size, which happens when a pipeline connects to the stream,
-/// well after `Start` returns. Looking right away finds nothing.
-///
-/// There is no API that reports the connector, so it is found by elimination:
-/// the virtual one that was not there before.
+/// The monitor is created once PipeWire has negotiated its size, which happens
+/// when a pipeline connects to the stream, after `Start` returns. No API
+/// reports the connector, so it is the virtual one that was not there before.
 pub async fn wait_for_virtual_connector(
     conn: &Connection,
     before: &[String],
@@ -406,11 +387,9 @@ pub async fn wait_for_virtual_connector(
         return None;
     };
 
-    // Driven by `MonitorsChanged`: the moment the extra screen appears, Mutter
-    // has already applied its generated default layout, and the user's screen
-    // shows the wrong scale until ours goes back on. Reacting to the signal
-    // keeps that as short as the compositor allows; the timeout below only
-    // covers a missed signal.
+    // Mutter applies its default layout as the extra screen appears, and the
+    // user's screen shows the wrong scale until the saved one is back, so this
+    // follows the signal. The timeout covers a missed one.
     let mut changed = proxy.receive_monitors_changed().await.ok();
 
     let deadline = tokio::time::Instant::now() + timeout;
@@ -498,9 +477,6 @@ pub async fn logical_monitor_count(conn: &Connection) -> Option<usize> {
 }
 
 /// The preferred mode of a connector, and its size.
-///
-/// Puts the extra screen at the resolution the receiver actually has, rather
-/// than whatever PipeWire happened to negotiate.
 pub async fn preferred_mode(conn: &Connection, connector: &str) -> Option<(String, i32, i32)> {
     let proxy = DisplayConfigProxy::new(conn).await.ok()?;
     let (_, monitors, ..) = proxy.get_current_state().await.ok()?;

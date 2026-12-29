@@ -168,10 +168,8 @@ impl P2pDevice {
     /// no addresses.
     pub async fn addresses(&self, active: &OwnedObjectPath) -> Result<Vec<LinkAddress>> {
         let ac = self.active_proxy(active).await?;
-        // The connection can vanish between reading the state and this call
-        // (the Realtek driver drops the group as soon as it forms). That is
-        // not an error: it means "there is no address yet", and the caller
-        // should keep trying rather than aborting the whole retry.
+        // The Realtek driver can drop the group between reading the state and
+        // this call: there is no address yet, and the caller tries again.
         let ip4 = match ac.ip4_config().await {
             Ok(path) => path,
             Err(e) if is_gone(&e) => return Ok(Vec::new()),
@@ -214,10 +212,8 @@ impl P2pDevice {
         Ok(addresses)
     }
 
-    /// The P2P group's network interface name (e.g. `p2p-wlan0-0`).
-    ///
-    /// Needed to ask firewalld to open the port only on that link, rather
-    /// than on the whole machine.
+    /// The P2P group's network interface name (e.g. `p2p-wlan0-0`), so that
+    /// firewalld opens the port on that link only.
     ///
     /// # Errors
     ///
@@ -322,9 +318,8 @@ impl P2pDevice {
             }
             tracing::warn!(attempt, err = %failure, "the Wi-Fi Direct group attempt failed");
             last = failure;
-            // Let the teardown finish. Asking for a new group while the old
-            // activation is still being removed is how an attempt ends up
-            // watching an object that is on its way out.
+            // A group requested while the old activation is still being removed
+            // would follow an object about to disappear.
             if cancelled_during(cancel, Self::TEARDOWN_SETTLE).await {
                 return Err(NdError::Cancelled);
             }
@@ -352,10 +347,9 @@ impl P2pDevice {
                 return Err(NdError::Cancelled);
             }
 
-            // A vanished activation is this attempt failing, not a fatal
-            // error: NetworkManager removes the object as soon as it tears an
-            // activation down, and asking about it then answers
-            // `UnknownMethod`. The caller's retries exist for exactly that.
+            // NetworkManager removes the object as it tears an activation down,
+            // and then answers `UnknownMethod`: this attempt failed and the
+            // caller tries again.
             let state = self.active_state(active).await.map_err(|err| {
                 NdError::Network(format!(
                     "the Wi-Fi Direct group disappeared while it was being formed: {err}"
@@ -387,10 +381,8 @@ impl P2pDevice {
     }
 }
 
-/// Waits `duration` unless `cancel` asks to stop first; `true` means stop.
-///
-/// A dropped sender also means stop: nobody is left to use the group, and a
-/// closed channel answers `changed()` at once, which would otherwise spin.
+/// Waits `duration` unless `cancel` asks to stop first; `true` means stop. A
+/// dropped sender also means stop, as nobody is left to use the group.
 async fn cancelled_during(
     cancel: &mut tokio::sync::watch::Receiver<bool>,
     duration: Duration,

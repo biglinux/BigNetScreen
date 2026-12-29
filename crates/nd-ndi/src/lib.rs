@@ -36,7 +36,7 @@ pub fn available() -> bool {
 pub enum RuntimeCheck {
     /// No `libndi` on this system (or the plugin failed to register).
     Missing,
-    /// The library is there but refuses to initialise on this processor.
+    /// The library is there but refuses to initialize on this processor.
     ///
     /// Installing it again would not help; the message must say so.
     CpuUnsupported { version: Option<String> },
@@ -44,12 +44,9 @@ pub enum RuntimeCheck {
     Ready { version: Option<String> },
 }
 
-/// Checks the optional runtime without creating a sender or starting capture.
-///
-/// Three outcomes, because they call for three different messages: the
-/// library is absent (offer to install it), it is present but this CPU is not
-/// supported (do not offer to install it), or it works (log its version so a
-/// bug report says which one).
+/// Checks the optional runtime without creating a sender or starting capture. A
+/// library that does not support this CPU is told apart from an absent one,
+/// which the window offers to install.
 pub fn runtime_check() -> RuntimeCheck {
     if !available() {
         return RuntimeCheck::Missing;
@@ -141,9 +138,8 @@ impl NdiPublisher {
         let fps = preferences.fps;
         let (guard, mut events) = self.start_sending(&source, target, fps).await?;
         self.status.set(SinkState::Streaming);
-        // NDI publishes to whoever asks, so "streaming" alone does not mean
-        // anyone is watching. The sink counts its receivers; that count is
-        // what the interface shows.
+        // A stream with no receiver is still streaming, so the interface shows
+        // the sink's count.
         let sink = guard.pipeline().by_name("ndi-output");
         let mut poll = tokio::time::interval(RECEIVERS_POLL);
         let mut announced = false;
@@ -179,14 +175,10 @@ impl NdiPublisher {
     }
 }
 
-/// The pixel formats the sink hands to the runtime as they are.
-///
-/// Listing them all lets `videoconvert` pass the captured frames through
-/// untouched: the screen arrives as BGRx and the runtime takes BGRx, so
-/// converting it to UYVY first only spent a full pass over every frame on the
-/// CPU. The runtime folds whatever conversion it still needs into its own
-/// compression step. UYVY leads the list so that a format outside it is
-/// converted to the runtime's native one.
+/// The pixel formats the sink hands to the runtime as they are. The runtime
+/// converts while it compresses, so a pass of `videoconvert` before it is
+/// wasted. UYVY, the runtime's native format, leads the list for frames in a
+/// format outside it.
 const NATIVE_FORMATS: &str = "{ UYVY, BGRx, BGRA, RGBx, RGBA, NV12, I420 }";
 
 fn video_branch(video: &pipeline::VideoSource, target: VideoTarget, fps: u32) -> String {
@@ -201,11 +193,9 @@ fn video_branch(video: &pipeline::VideoSource, target: VideoTarget, fps: u32) ->
     )
 }
 
-/// The pipeline for publishing.
-///
-/// With audio, video and sound meet in `ndisinkcombiner`, which holds the
-/// picture back until the matching sound has arrived (two frames). Without
-/// audio the picture goes straight into the sink and pays none of that.
+/// The pipeline for publishing. With audio, `ndisinkcombiner` holds the picture
+/// back two frames for the matching sound; without it the picture goes straight
+/// into the sink.
 fn description(
     video: &pipeline::VideoSource,
     audio: Option<pipeline::AudioSource>,
@@ -494,9 +484,8 @@ mod tests {
         }
     }
 
-    /// CPU spent per frame converting to UYVY versus passing the captured
-    /// format through, both feeding a real NDI sender (so the runtime's own
-    /// compression is part of the measurement). Prints the numbers; run with
+    /// CPU per frame of converting to UYVY and of passing the captured format
+    /// through, both into a real NDI sender. Prints the numbers; run with
     /// `--ignored --nocapture`.
     #[test]
     #[ignore = "Requires the NDI runtime; prints a measurement"]

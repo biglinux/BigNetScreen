@@ -9,20 +9,15 @@ use nd_net::p2p::{LanAddress, LanAddresses, Reach};
 /// How long NetworkManager gets to list this computer's addresses.
 const NETWORK_MANAGER_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// The ports tried for the front door, in order.
-///
-/// A fixed, short port is part of the address the person types on a TV
-/// remote; those after the first only exist so a busy machine still works.
+/// The ports tried for the front door, in order. The person types the port on a
+/// TV remote, so it is short and fixed while the first one is free.
 pub const PORTS: [u16; 6] = [8080, 8081, 8082, 8083, 8084, 8085];
 
 /// The address of this machine on the network the receivers are on.
 ///
-/// NetworkManager's list leaves out VPNs, which carry the default route on
-/// some machines but no television. Where it lists several, the one the
-/// outside world is reached from is the likelier, and then the first of the
-/// list. Where that holds only the bridges of containers, the network in use is
-/// one it leaves out or does not manage: the kernel's routes decide, a VPN's
-/// last.
+/// It comes from NetworkManager's list, which leaves out VPNs: the address the
+/// outside world is reached from, else the first. When the list holds only
+/// container bridges, the kernel's routes decide, a VPN's last.
 pub async fn lan_ip() -> Result<IpAddr> {
     let route = route_ip();
     let mut lan = LanAddresses::default();
@@ -80,11 +75,8 @@ fn route_ip() -> Option<IpAddr> {
 }
 
 /// A free TCP port on the loopback interface, for the WHEP element behind the
-/// front door.
-///
-/// The port is released before being handed back, so another process could
-/// in theory take it in between; the element then fails to bind and the
-/// session reports it, rather than silently serving nothing.
+/// front door. Another process could take it before the element binds, which
+/// the session reports as an error.
 pub fn free_loopback_port() -> Result<u16> {
     let listener =
         std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(NdError::network)?;
@@ -111,7 +103,7 @@ pub async fn bind_front_door(ip: IpAddr) -> Result<tokio::net::TcpListener> {
 /// A four-digit PIN, uniformly distributed.
 pub fn random_pin() -> Result<String> {
     // Rejection sampling keeps every PIN equally likely: a plain modulo of a
-    // 16-bit value would favour the low ones.
+    // 16-bit value would favor the low ones.
     loop {
         let mut bytes = [0u8; 2];
         nd_core::secret::random_bytes(&mut bytes)?;

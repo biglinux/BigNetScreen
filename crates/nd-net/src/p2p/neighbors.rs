@@ -1,24 +1,21 @@
-//! Who joined a Wi-Fi Direct group, according to the kernel's neighbour table.
+//! Who joined a Wi-Fi Direct group, according to the kernel's neighbor table.
 
-/// Which peers took an address on this link, according to the kernel.
+/// The peers that took an address on this link, according to the kernel.
 ///
-/// Tells two failures apart when the receiver never opens the RTSP
-/// connection:
+/// Tells two failures apart when the receiver never opens the RTSP connection:
 ///
-/// - nothing here: the receiver completed the pairing and then never
-///   joined the group. Re-forming the group is worth a try; telling the person
-///   to check their mirroring menu is not, because the receiver never got far
-///   enough for that to matter.
-/// - something here: it joined, took an address, and then went quiet, which
-///   usually means the mirroring screen was closed on the device.
+/// - no peer: the receiver paired and never joined the group, so forming the
+///   group again may help;
+/// - a peer: it joined and went quiet, usually because the mirroring screen was
+///   closed on the device.
 ///
-/// An entry appears only once there has been traffic with that peer, so an
-/// empty result is evidence, not proof.
+/// An entry appears only after traffic with that peer, so an empty result is
+/// evidence, not proof.
 pub fn peers_on_link(interface: &str) -> Vec<String> {
     match std::fs::read_to_string("/proc/net/arp") {
         Ok(table) => parse_arp(&table, interface),
         Err(err) => {
-            tracing::debug!(%err, "could not read the neighbour table");
+            tracing::debug!(%err, "could not read the neighbor table");
             Vec::new()
         }
     }
@@ -65,9 +62,8 @@ mod tests {
 
     #[test]
     fn unanswered_entry_is_skipped() {
-        // Flags `0x0` is an address the kernel asked about and never heard
-        // back from. Counting it would report a receiver that joined when
-        // nothing did, and turn a useful retry into a misleading message.
+        // Flags `0x0` is an address the kernel asked about and never heard back
+        // from, so no receiver joined.
         assert!(!parse_arp(TABLE, "p2p-wlp2s0-0").contains(&"10.42.0.99".to_string()));
     }
 
