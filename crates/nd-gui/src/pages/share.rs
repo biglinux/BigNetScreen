@@ -318,8 +318,8 @@ impl Component for SharePage {
                                 set_valign: gtk::Align::Center,
                                 #[watch]
                                 set_sensitive: !model.discovery.awaits_service(),
-                                gtk::Label { set_label: &tr!("Share") },
-                                update_property: &[gtk::accessible::Property::Label(&tr!("Share with a web browser"))],
+                                set_label: &tr!("Share"),
+                                big_gtk_kit::accessible::name: &tr!("Share with a web browser"),
                                 connect_clicked => ShareMsg::Web,
                             },
                         },
@@ -336,8 +336,8 @@ impl Component for SharePage {
                                 set_valign: gtk::Align::Center,
                                 #[watch]
                                 set_sensitive: !model.discovery.awaits_service(),
-                                gtk::Label { set_label: &tr!("Share") },
-                                update_property: &[gtk::accessible::Property::Label(&tr!("Publish with NDI"))],
+                                set_label: &tr!("Share"),
+                                big_gtk_kit::accessible::name: &tr!("Publish with NDI"),
                                 connect_clicked => ShareMsg::Ndi,
                             },
                         },
@@ -449,7 +449,8 @@ impl Component for SharePage {
                 self.retrusted.push(id);
                 self.show_devices(widgets, &sender);
                 let _ = sender.output(ShareOutput::Retrusted);
-                root.announce(
+                big_gtk_kit::announce::announce_from_window(
+                    root,
                     &tr!("The device that answers on the next connection will be trusted"),
                     gtk::AccessibleAnnouncementPriority::Medium,
                 );
@@ -522,7 +523,8 @@ impl SharePage {
     fn copy_url(&self, root: &gtk::ScrolledWindow, sender: &ComponentSender<Self>) {
         if let Some(access) = self.access() {
             root.clipboard().set_text(&access.url);
-            root.announce(
+            big_gtk_kit::announce::announce_from_window(
+                root,
                 &tr!("Address copied"),
                 gtk::AccessibleAnnouncementPriority::Medium,
             );

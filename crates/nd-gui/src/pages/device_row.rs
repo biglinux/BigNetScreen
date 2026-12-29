@@ -77,15 +77,10 @@ impl FactoryComponent for DeviceRow {
                 set_valign: gtk::Align::Center,
                 #[watch]
                 set_visible: self.action().is_some(),
-                // A label child, so the accessible name below is the one read:
-                // `set_label` would name the button after its text.
-                #[wrap(Some)]
-                set_child = &gtk::Label {
-                    #[watch]
-                    set_label: &match self.action() {
-                        Some(RowAction::TrustAgain) => tr!("Trust again"),
-                        _ => tr!("Share"),
-                    },
+                #[watch]
+                set_label: &match self.action() {
+                    Some(RowAction::TrustAgain) => tr!("Trust again"),
+                    _ => tr!("Share"),
                 },
                 #[watch]
                 set_sensitive: self.offers_action(),
@@ -97,10 +92,7 @@ impl FactoryComponent for DeviceRow {
                     _ => self.entry.blocked.clone(),
                 }.as_deref(),
                 #[watch]
-                update_property: &[gtk::accessible::Property::Label(&match self.action() {
-                    Some(RowAction::TrustAgain) => tr!("Trust {} again"),
-                    _ => tr!("Share to {}"),
-                }.replace("{}", &self.entry.name))],
+                Self::name_button: self,
                 connect_clicked => DeviceRowMsg::Act,
             },
         }
@@ -150,6 +142,16 @@ impl DeviceRow {
         } else {
             None
         }
+    }
+
+    /// Names the button after its action and the receiver; its text says only
+    /// the action.
+    fn name_button(button: &gtk::Button, row: &Self) {
+        let name = match row.action() {
+            Some(RowAction::TrustAgain) => tr!("Trust {} again"),
+            _ => tr!("Share to {}"),
+        };
+        big_gtk_kit::accessible::name(button, &name.replace("{}", &row.entry.name));
     }
 
     /// The row's button can act.

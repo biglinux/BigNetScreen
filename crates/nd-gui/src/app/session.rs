@@ -77,7 +77,8 @@ impl AppModel {
     pub(super) fn refused(&mut self, reason: String, root: &adw::ApplicationWindow) {
         self.pending = None;
         self.status = self.state.describe();
-        root.announce(
+        big_gtk_kit::announce::announce(
+            root,
             &banner_refusal(&reason),
             gtk::AccessibleAnnouncementPriority::Medium,
         );
@@ -240,8 +241,12 @@ impl AppModel {
             self.state.status.kind(),
             Some(StatusKind::Connecting | StatusKind::Streaming | StatusKind::Error)
         );
-        if matters && let Some(window) = self.share_page.widget().root() {
-            window.announce(&self.status, gtk::AccessibleAnnouncementPriority::Medium);
+        if matters {
+            big_gtk_kit::announce::announce_from_window(
+                self.share_page.widget(),
+                &self.status,
+                gtk::AccessibleAnnouncementPriority::Medium,
+            );
         }
     }
 
