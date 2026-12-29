@@ -273,6 +273,10 @@ impl Sink for MdnsSink {
         self.status.message()
     }
 
+    fn clear_error(&self) {
+        self.status.clear_error();
+    }
+
     fn link(&self) -> Option<nd_core::sink::StreamLink> {
         self.status.link()
     }

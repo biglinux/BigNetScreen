@@ -708,7 +708,7 @@ msgstr "Leita"
 msgid "Search for devices again (F5)"
 msgstr "Leita aftur að tækjum (F5)"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs
 msgid "Searching…"
 msgstr "Leitar…"
 
@@ -824,7 +824,7 @@ msgstr "Hættu að deila til að breyta þessu"
 msgid "Stop the current sharing?"
 msgstr "Stöðva núverandi deilingu?"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
+#: crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/app/session.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Stöðva…"
@@ -879,7 +879,7 @@ msgstr "Sjálfgefið"
 msgid "The details below say what went wrong."
 msgstr "Nánari upplýsingar hér fyrir neðan segja hvað fór úrskeiðis."
 
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/app/mod.rs
 msgid "The device that answers on the next connection will be trusted"
 msgstr "Tækinu sem svarar við næstu tengingu verður treyst"
 

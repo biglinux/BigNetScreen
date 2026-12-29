@@ -59,6 +59,7 @@ A share that starts and then fails answers the call first. Its cause, ending wit
 | `Rescan()` | Looks for receivers again. |
 | `SetAutoDiscovery(b on)` | Changes the person's setting. Do not change it to fill a list of receivers: call `Rescan`. |
 | `ReloadSettings()` | Reads the settings file again. |
+| `ForgetIdentity(s id)` | Forgets the device remembered for a Chromecast refused with `IdentityChanged`, so the next one that answers is trusted. Only the window may call it, after asking the person: that one may be [an impostor](../SECURITY.md#chromecast-identity). |
 | `Screens() → a(ss)` | The connector and description of each screen the window can name in `Cast`. Empty where the compositor does not stream screens directly. |
 | `Cast(s id, s source, a(ss) page_text)` | Shares `monitor`, `window` or `virtual`. |
 | `SendMedia(s target, as paths)` | Sends 1 to 1000 files, by absolute path. |

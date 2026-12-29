@@ -65,7 +65,7 @@ fn main() -> ExitCode {
 
     tracing::info!(
         version = APP_VERSION,
-        sandboxed = nd_capture::is_sandboxed(),
+        sandboxed = nd_core::is_sandboxed(),
         "BigNetScreen starting"
     );
 

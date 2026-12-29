@@ -82,6 +82,15 @@ impl AppModel {
         self.call(sender, |service| async move { service.rescan().await });
     }
 
+    pub(super) fn forget_identity(&self, id: String, sender: &ComponentSender<Self>) {
+        self.call_then(
+            sender,
+            |service| async move { service.forget_identity(&id).await },
+            AppCmd::IdentityForgotten,
+            AppCmd::ForgetFailed,
+        );
+    }
+
     pub(super) fn control_media(
         &mut self,
         command: &nd_core::media::MediaCommand,
@@ -231,13 +240,11 @@ impl AppModel {
         let virtual_changed = state.virtual_available != self.state.virtual_available;
         let ndi_missing = state.status.is(StatusKind::NdiRuntimeMissing)
             && !self.state.status.is(StatusKind::NdiRuntimeMissing);
+        let was_busy = self.is_busy();
         let was_streaming = !self.state.session.is_idle();
         // A refusal is about what ran when it came. Unsaved settings stay so.
         if running(&state) != running(&self.state) && !self.settings_unsaved() {
             self.failure = None;
-        }
-        if state.status != self.state.status {
-            self.error_settled = false;
         }
         self.state = state;
         self.status = self.state.describe();
@@ -269,10 +276,10 @@ impl AppModel {
                 AppCmd::NdiInstallOffer(crate::ndi_setup::can_install().await)
             });
         }
-        if was_streaming && self.state.session.is_idle() {
-            tracing::info!("the session ended");
-        }
         if !self.is_busy() {
+            if was_busy {
+                tracing::info!("the session ended");
+            }
             self.begin_pending(sender);
         }
     }
@@ -387,10 +394,11 @@ impl AppModel {
     /// The untranslated reason behind the failure banner, while it applies.
     pub(super) fn refusal(&self) -> Option<&str> {
         let published = &self.state.status;
-        let error = published.is(StatusKind::Error) && !self.error_settled;
-        self.failure
-            .as_deref()
-            .or_else(|| error.then_some(published.detail.as_str()))
+        self.failure.as_deref().or_else(|| {
+            published
+                .is(StatusKind::Error)
+                .then_some(published.detail.as_str())
+        })
     }
 
     /// The header's title: the status, unless the empty receiver list
@@ -411,7 +419,7 @@ impl AppModel {
                             | StatusKind::DiscoveryOff
                     )
                 ));
-        if said_below || (self.error_settled && self.failure.is_none()) {
+        if said_below {
             "BigNetScreen".into()
         } else {
             self.status.clone()

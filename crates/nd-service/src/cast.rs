@@ -7,7 +7,7 @@ use tokio::sync::watch;
 use nd_capture::Requester;
 use nd_core::NdError;
 use nd_core::capture::SourceType;
-use nd_core::sink::Sink;
+use nd_core::sink::{Sink, SinkKind};
 
 /// How a cast ended.
 pub struct Outcome {
@@ -18,7 +18,7 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    fn ok() -> Self {
+    pub fn ok() -> Self {
         Self {
             error: None,
             ndi_runtime_unavailable: false,
@@ -35,13 +35,12 @@ impl Outcome {
 
 pub async fn run(
     sink: Arc<dyn Sink>,
-    id: String,
     source_type: SourceType,
     screen: Option<String>,
     requester: Requester,
     mut cancel: watch::Receiver<bool>,
 ) -> Outcome {
-    if id == nd_ndi::ID {
+    if sink.info().kind == SinkKind::Ndi {
         match ndi_ready(&mut cancel).await {
             Ok(true) => {}
             Ok(false) => return Outcome::ok(),

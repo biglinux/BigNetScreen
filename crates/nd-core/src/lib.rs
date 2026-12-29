@@ -41,3 +41,9 @@ pub mod virtual_sink;
 pub mod xml;
 
 pub use error::{NdError, Result};
+
+/// Whether the program runs inside a Flatpak sandbox, where NetworkManager and
+/// firewalld are out of reach.
+pub fn is_sandboxed() -> bool {
+    std::path::Path::new("/.flatpak-info").exists() || std::env::var_os("FLATPAK_ID").is_some()
+}

@@ -241,10 +241,15 @@ impl SinkStatus {
 
     /// Returns to idle, clearing any previous error (a fresh attempt).
     pub fn reset(&self) {
+        *self.inner.lock().unwrap_or_else(PoisonError::into_inner) = StatusInner::default();
+    }
+
+    /// Returns to idle from an error; any other state stays.
+    pub fn clear_error(&self) {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.state = SinkState::Disconnected;
-        guard.message = None;
-        guard.link = None;
+        if guard.state == SinkState::Error {
+            *guard = StatusInner::default();
+        }
     }
 }
 
@@ -377,6 +382,10 @@ pub trait Sink: Send + Sync {
     fn error_message(&self) -> Option<String> {
         None
     }
+
+    /// Leaves [`SinkState::Error`], whose cause the person has dealt with.
+    /// Nothing by default, for a protocol whose errors only an attempt settles.
+    fn clear_error(&self) {}
 
     /// What the running session negotiated, once it has.
     ///

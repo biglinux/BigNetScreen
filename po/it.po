@@ -714,7 +714,7 @@ msgstr "Cerca"
 msgid "Search for devices again (F5)"
 msgstr "Cerca di nuovo i dispositivi (F5)"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs
 msgid "Searching…"
 msgstr "Ricerca…"
 
@@ -831,7 +831,7 @@ msgstr "Interrompi la condivisione per modificarlo"
 msgid "Stop the current sharing?"
 msgstr "Interrompere la condivisione in corso?"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
+#: crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/app/session.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Arresto…"
@@ -887,7 +887,7 @@ msgstr "Predefinito"
 msgid "The details below say what went wrong."
 msgstr "I dettagli qui sotto indicano cosa non ha funzionato."
 
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/app/mod.rs
 msgid "The device that answers on the next connection will be trusted"
 msgstr ""
 "Il dispositivo che risponde alla prossima connessione sarà considerato "

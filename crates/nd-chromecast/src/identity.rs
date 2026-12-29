@@ -23,10 +23,9 @@ pub const IDENTITY_UNANSWERED: &str = "the receiver did not answer in time, try 
 /// Receivers remembered; past this the oldest are forgotten.
 const MAX_REMEMBERED: usize = 256;
 
-/// Serializes read-modify-write of the store at `path`, between sessions and
-/// between the window and the service, until the file returned is dropped. The
-/// lock, which blocks, is on a file beside the store, since each write replaces
-/// the store.
+/// Serializes read-modify-write of the store at `path` until the file returned
+/// is dropped. The lock, which blocks, is on a file beside the store, since each
+/// write replaces the store.
 fn hold_store(path: &Path) -> Result<File> {
     let hold = || {
         let folder = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
@@ -260,8 +259,8 @@ mod tests {
         );
     }
 
-    /// The window and the service each rewrite the store in a process of its
-    /// own: the one that waits must not write back what it read before.
+    /// Two sessions may rewrite the store at once: the one that waits must not
+    /// write back what it read before.
     #[test]
     fn concurrent_writes_keep_every_receiver() {
         use std::time::Duration;
@@ -280,7 +279,7 @@ mod tests {
             });
             let early = written.recv_timeout(Duration::from_millis(200));
             assert!(early.is_err(), "wrote while the store was held");
-            // What the other process writes meanwhile.
+            // What the other session writes meanwhile.
             let name = nd_core::secret::hex(format!("other-{forgetting}").as_bytes());
             let text = read_store(&path).unwrap() + &format!("{name} 6b6579\n");
             nd_core::persistence::write_private(&path, text.as_bytes()).unwrap();

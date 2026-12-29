@@ -21,6 +21,7 @@ pub(super) const LOW_LATENCY_TIMESTAMP_SLIP: Duration = Duration::from_millis(40
 pub(super) const TIMESTAMP_DRIFT_DIVISOR: u32 = 200;
 /// When the slip starts, after the first frame: once the receiver plays.
 pub(super) const TIMESTAMP_SLIP_START: Duration = Duration::from_secs(2);
+
 /// The encoded timestamp in the pipeline's running-time domain.
 ///
 /// x264 and NVENC offset PTS by 1000 hours to allow negative DTS; sending that

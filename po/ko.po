@@ -696,7 +696,7 @@ msgstr "검색"
 msgid "Search for devices again (F5)"
 msgstr "기기 다시 검색(F5)"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs
 msgid "Searching…"
 msgstr "검색 중…"
 
@@ -811,7 +811,7 @@ msgstr "변경하려면 공유를 중지하세요"
 msgid "Stop the current sharing?"
 msgstr "현재 공유를 중지하시겠습니까?"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
+#: crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/app/session.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "중지 중…"
@@ -865,7 +865,7 @@ msgstr "기본값"
 msgid "The details below say what went wrong."
 msgstr "아래 세부 정보에서 무엇이 잘못되었는지 확인할 수 있습니다."
 
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/app/mod.rs
 msgid "The device that answers on the next connection will be trusted"
 msgstr "다음 연결에서 응답하는 기기를 신뢰합니다"
 

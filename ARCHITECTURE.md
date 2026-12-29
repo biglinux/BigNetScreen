@@ -44,7 +44,7 @@ portal / Mutter / KWin ─► CaptureSource ─► GStreamer pipeline
 | `nd-dlna` | SSDP discovery and UPnP playback. |
 | `nd-ndi`, `nd-webrtc` | Publishing through their GStreamer plugins. |
 | `nd-service` | The sessions, the D-Bus interface, and the request that the desktop neither suspends nor, for a screen, turns idle during one. |
-| `nd-gui` | The window. No codec policy. |
+| `nd-gui` | The window. It knows `nd-core` and `nd-service` only: what a protocol needs, the service does. |
 
 The local `vendor/gst-plugin-ndi` is tracked, licensed source with local changes. An offline Cargo vendor directory used to build without network is a different thing and is not part of a source release.
 

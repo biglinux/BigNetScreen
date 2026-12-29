@@ -709,7 +709,7 @@ msgstr "Otsi"
 msgid "Search for devices again (F5)"
 msgstr "Otsi seadmeid uuesti (F5)"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs
 msgid "Searching…"
 msgstr "Otsin…"
 
@@ -825,7 +825,7 @@ msgstr "Muutmiseks lõpetage jagamine"
 msgid "Stop the current sharing?"
 msgstr "Kas lõpetada praegune jagamine?"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
+#: crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/app/session.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Peatan…"
@@ -879,7 +879,7 @@ msgstr "Vaikimisi"
 msgid "The details below say what went wrong."
 msgstr "Allolevad üksikasjad ütlevad, mis läks valesti."
 
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/app/mod.rs
 msgid "The device that answers on the next connection will be trusted"
 msgstr "Järgmisel ühendusel vastavat seadet usaldatakse"
 

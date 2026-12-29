@@ -728,7 +728,7 @@ msgstr "Αναζήτηση"
 msgid "Search for devices again (F5)"
 msgstr "Νέα αναζήτηση συσκευών (F5)"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs
 msgid "Searching…"
 msgstr "Αναζήτηση…"
 
@@ -850,7 +850,7 @@ msgstr "Διακόψτε την κοινή χρήση για να το αλλά�
 msgid "Stop the current sharing?"
 msgstr "Διακοπή της τρέχουσας κοινής χρήσης;"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
+#: crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/app/session.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Διακοπή…"
@@ -906,7 +906,7 @@ msgstr "Η προεπιλογή"
 msgid "The details below say what went wrong."
 msgstr "Οι παρακάτω λεπτομέρειες εξηγούν τι πήγε στραβά."
 
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/app/mod.rs
 msgid "The device that answers on the next connection will be trusted"
 msgstr "Η συσκευή που θα απαντήσει στην επόμενη σύνδεση θα θεωρηθεί αξιόπιστη"
 

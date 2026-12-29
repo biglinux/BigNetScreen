@@ -9,18 +9,21 @@
 
 use std::collections::HashMap;
 
-use futures::{FutureExt, StreamExt, TryStreamExt};
-use zbus::fdo::RequestNameFlags;
+use futures::StreamExt;
 
 use nd_capture::Requester;
-use nd_chromecast::file_server::MediaFile;
 use nd_chromecast::media::MediaItem;
-use nd_core::media::{MediaCommand, PlaybackStart, Subtitle, TrackChoice};
-use nd_core::subtitles::{MAX_SUBTITLE_BYTES, StyleValue, SubtitleStyle};
+use nd_core::media::PlaybackStart;
 
 use crate::engine::{self, Command};
 use crate::wire::{Issue, Media, PlayerSession, Receiver, Refusal, Session, Status};
 use crate::{BUS_NAME, OBJECT_PATH};
+
+mod arguments;
+
+use arguments::{
+    check_screen_request, inspect_media, media_command, playback_start, take_tracks, track_choice,
+};
 
 /// The interface name. The trailing `1` is the version, as D-Bus convention
 /// has it: a second incompatible shape becomes `…BigNetScreen2` and both can
@@ -86,158 +89,6 @@ impl zbus::DBusError for CallError {
             Self::Bus(error) => error.description(),
         }
     }
-}
-
-/// How many files one call reads at once, for a long list to be ready in the
-/// time a caller waits.
-const INSPECTED_AT_ONCE: usize = 8;
-
-/// Reads the files to send, codecs included, off the bus's thread.
-async fn inspect_media(paths: Vec<String>) -> zbus::fdo::Result<Vec<MediaFile>> {
-    if paths.is_empty() || paths.len() > nd_core::media::MAX_FILES {
-        return Err(zbus::fdo::Error::InvalidArgs(format!(
-            "select between 1 and {} files",
-            nd_core::media::MAX_FILES
-        )));
-    }
-    futures::stream::iter(paths)
-        .map(|path| async move {
-            tokio::task::spawn_blocking(move || {
-                MediaFile::inspect(std::path::Path::new(&path))
-                    .map(MediaFile::check_streams)
-                    .map_err(|err| zbus::fdo::Error::InvalidArgs(format!("{path}: {err}")))
-            })
-            .await
-            .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?
-        })
-        .buffered(INSPECTED_AT_ONCE)
-        .try_collect()
-        .await
-}
-
-/// The subtitle formats `subparse` reads, by extension.
-const SUBTITLE_EXTENSIONS: [&str; 7] = ["srt", "sub", "smi", "sami", "ssa", "ass", "vtt"];
-
-/// Reads the player's subtitle style: its `sub-*` settings by the names
-/// [`SubtitleStyle::set`] takes, each left as the player's default when the
-/// caller does not send it.
-fn subtitle_style(
-    settings: &HashMap<String, zbus::OwnedVariant>,
-) -> zbus::fdo::Result<SubtitleStyle> {
-    let mut style = SubtitleStyle::default();
-    for (key, value) in settings {
-        let value = match &**value {
-            zbus::Variant::Str(text) => StyleValue::Text(text.as_str()),
-            zbus::Variant::I32(number) => StyleValue::Integer(i64::from(*number)),
-            zbus::Variant::I64(number) => StyleValue::Integer(*number),
-            zbus::Variant::F64(number) => StyleValue::Number(*number),
-            zbus::Variant::Bool(flag) => StyleValue::Flag(*flag),
-            other => {
-                return Err(zbus::fdo::Error::InvalidArgs(format!(
-                    "subtitle style {key}: a {} value is not taken",
-                    other.value_signature()
-                )));
-            }
-        };
-        style
-            .set(key, value)
-            .map_err(|err| zbus::fdo::Error::InvalidArgs(err.to_string()))?;
-    }
-    Ok(style)
-}
-
-/// Reads the player's track choice: the audio track's place or -1 for none,
-/// the subtitle track's place or -1 for none, and a subtitle file, which
-/// wins over a subtitle track when not empty.
-async fn track_choice(
-    (audio, subtitle, subtitle_file): (i32, i32, String),
-    subtitle_style: SubtitleStyle,
-) -> zbus::fdo::Result<TrackChoice> {
-    let place = |place: i32| {
-        u32::try_from(place)
-            .ok()
-            .filter(|place| *place <= nd_core::media::MAX_TRACK_PLACE)
-            .ok_or_else(|| {
-                zbus::fdo::Error::InvalidArgs(format!(
-                    "track place {place} is not between -1 and {}",
-                    nd_core::media::MAX_TRACK_PLACE
-                ))
-            })
-    };
-    let audio = if audio == -1 {
-        None
-    } else {
-        Some(place(audio)?)
-    };
-    let subtitle = if !subtitle_file.is_empty() {
-        Some(Subtitle::File(subtitle_path(subtitle_file).await?))
-    } else if subtitle == -1 {
-        None
-    } else {
-        Some(Subtitle::Track(place(subtitle)?))
-    };
-    Ok(TrackChoice {
-        audio,
-        subtitle,
-        subtitle_style,
-    })
-}
-
-/// A subtitle file a caller named: an absolute path to a regular file of a
-/// format `subparse` reads, within [`MAX_SUBTITLE_BYTES`].
-async fn subtitle_path(path: String) -> zbus::fdo::Result<std::path::PathBuf> {
-    let path = std::path::PathBuf::from(path);
-    let invalid = |why: &str| zbus::fdo::Error::InvalidArgs(format!("{}: {why}", path.display()));
-    if !path.is_absolute() {
-        return Err(invalid("not an absolute path"));
-    }
-    let extension = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .map(str::to_ascii_lowercase);
-    if !extension.is_some_and(|extension| SUBTITLE_EXTENSIONS.contains(&extension.as_str())) {
-        return Err(invalid("not a subtitle file"));
-    }
-    let checked = path.clone();
-    let metadata = tokio::task::spawn_blocking(move || std::fs::metadata(checked))
-        .await
-        .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?
-        .map_err(|err| invalid(&err.to_string()))?;
-    if !metadata.is_file() {
-        return Err(invalid("not a regular file"));
-    }
-    if metadata.len() > MAX_SUBTITLE_BYTES {
-        return Err(invalid("too large for a subtitle file"));
-    }
-    Ok(path)
-}
-
-/// Only the window may name a screen: any other caller captures through the
-/// portal, which asks the person and cannot be told one.
-fn check_screen_request(requester: Requester, screen: Option<&str>) -> Result<(), Refusal> {
-    if requester == Requester::Other && screen.is_some() {
-        return Err(Refusal::ScreenNeedsWindow);
-    }
-    Ok(())
-}
-
-fn media_command(command: &str, argument: f64, path: &str) -> zbus::fdo::Result<MediaCommand> {
-    crate::wire::media_command_from_args(command, argument, path)
-        .ok_or_else(|| zbus::fdo::Error::InvalidArgs(format!("unknown media command `{command}`")))
-}
-
-fn playback_start(
-    (seconds, paused, volume, muted, height): (f64, bool, f64, bool, u32),
-) -> zbus::fdo::Result<PlaybackStart> {
-    PlaybackStart {
-        seconds,
-        paused,
-        volume,
-        muted,
-        height,
-    }
-    .validate()
-    .map_err(|err| zbus::fdo::Error::InvalidArgs(err.to_string()))
 }
 
 struct Service {
@@ -400,6 +251,26 @@ impl Service {
             .map_err(CallError::from_engine)
     }
 
+    /// Forgets the device remembered for a Chromecast that was refused for
+    /// proving another identity. The next one that answers is trusted, so only
+    /// the window, which asks the person, may call this.
+    async fn forget_identity(
+        &self,
+        id: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(connection)] connection: &zbus::Connection,
+    ) -> Result<(), CallError> {
+        if crate::caller::requester(&header, connection).await != Requester::Window {
+            let why = "only the BigNetScreen window forgets an identity";
+            return Err(zbus::fdo::Error::AccessDenied(why.into()).into());
+        }
+        self.engine
+            .ask(|reply| Command::ForgetIdentity(id, reply))
+            .await
+            .flatten()
+            .map_err(CallError::from_engine)
+    }
+
     /// Re-reads the preferences file and applies what changed.
     async fn reload_settings(&self) -> Result<(), CallError> {
         self.engine
@@ -463,7 +334,7 @@ impl Service {
 
     /// [`Self::start_player`] with the tracks of the first file, the one the
     /// player shows (see [`track_choice`]), and how the player draws
-    /// subtitles (see [`subtitle_style`]).
+    /// subtitles (see [`arguments::subtitle_style`]).
     #[expect(
         clippy::too_many_arguments,
         reason = "zbus injects the header and connection after the D-Bus arguments"
@@ -479,35 +350,12 @@ impl Service {
         #[zbus(connection)] connection: &zbus::Connection,
     ) -> Result<String, CallError> {
         let start = playback_start(start)?;
-        let subtitle_style = self::subtitle_style(&subtitle_style)?;
+        let subtitle_style = arguments::subtitle_style(&subtitle_style)?;
         self.with_files(target, true, async |stops| {
             let tracks = track_choice(tracks, subtitle_style).await?;
             let mut files = inspect_media(paths).await?;
             if let Some(first) = files.first_mut() {
-                if let Some(Subtitle::Track(place)) = tracks.subtitle {
-                    let source = nd_core::media::MediaSource::File(first.path.clone());
-                    first.text_subtitle = tokio::task::spawn_blocking(move || {
-                        nd_core::media::subtitle_is_text(&source, place)
-                    })
-                    .await
-                    .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?
-                    .ok_or_else(|| {
-                        zbus::fdo::Error::InvalidArgs(format!(
-                            "the file has no subtitle track {place}"
-                        ))
-                    })?;
-                }
-                let replan = tracks.audio != first.tracks.audio;
-                first.tracks = tracks;
-                if replan {
-                    let mut file = first.clone();
-                    *first = tokio::task::spawn_blocking(move || {
-                        file.plan_remux();
-                        file
-                    })
-                    .await
-                    .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?;
-                }
+                take_tracks(first, tracks).await?;
             }
             let files = files.into_iter().map(MediaItem::File).collect();
             self.start_items(target, files, start, Some(stops), header, connection)
@@ -650,6 +498,7 @@ pub trait Service {
     fn stop(&self) -> zbus::Result<()>;
     fn rescan(&self) -> zbus::Result<()>;
     fn set_auto_discovery(&self, on: bool) -> zbus::Result<()>;
+    fn forget_identity(&self, id: &str) -> zbus::Result<()>;
     fn reload_settings(&self) -> zbus::Result<()>;
     fn send_media(&self, target: &str, paths: &[String]) -> zbus::Result<()>;
     fn start_player(
@@ -725,94 +574,6 @@ pub async fn serve(engine: engine::Handle) -> zbus::Result<zbus::Connection> {
     Ok(connection)
 }
 
-/// How long a call may take to reach the engine: `Cast` first asks the bus who
-/// called.
-const CALL_ON_ITS_WAY: std::time::Duration = std::time::Duration::from_secs(1);
-
-/// The calls to the service that arrive on its connection. Every wait goes on
-/// reading them: a full queue would hold back the bus's answers.
-pub struct Calls {
-    messages: zbus::MessageStream,
-    last: Option<std::time::Instant>,
-}
-
-impl Calls {
-    pub fn on(connection: &zbus::Connection) -> Self {
-        Self {
-            messages: connection.into(),
-            last: None,
-        }
-    }
-
-    /// Follows the calls until the bus disconnects. Cancel safe.
-    pub async fn follow(&mut self) {
-        while let Some(Ok(message)) = self.messages.next().await {
-            self.note(&message);
-        }
-    }
-
-    /// Follows the calls while `work` runs.
-    pub async fn during<T>(&mut self, work: impl Future<Output = T>) -> T {
-        let mut work = std::pin::pin!(work);
-        loop {
-            tokio::select! {
-                done = &mut work => return done,
-                Some(Ok(message)) = self.messages.next() => self.note(&message),
-            }
-        }
-    }
-
-    /// Reading a property or asking for a restart is no reason to stay.
-    fn note(&mut self, message: &zbus::Message) {
-        let header = message.header();
-        if message.message_type() == zbus::message::Type::MethodCall
-            && header.interface().is_none_or(|name| name == INTERFACE)
-            && header.member().is_none_or(|name| name != "RestartWhenIdle")
-        {
-            self.last = Some(std::time::Instant::now());
-        }
-    }
-
-    /// The time left for the last call to reach the engine.
-    fn on_its_way(&self) -> Option<std::time::Duration> {
-        CALL_ON_ITS_WAY
-            .checked_sub(self.last?.elapsed())
-            .filter(|rest| !rest.is_zero())
-    }
-
-    /// Gives the bus name up, for the next call to start another service, and
-    /// tells whether this one can leave. It stays for a call on its way to the
-    /// engine: leaving would end what the call is starting.
-    ///
-    /// # Errors
-    ///
-    /// The bus's, when it can neither release the name nor give it back.
-    pub async fn release_name(&mut self, connection: &zbus::Connection) -> zbus::Result<bool> {
-        if self.on_its_way().is_none() {
-            self.during(connection.release_name(BUS_NAME)).await?;
-            // The bus delivers in order: every call to the name is here by now.
-            while let Some(Some(Ok(message))) = self.messages.next().now_or_never() {
-                self.note(&message);
-            }
-            if self.on_its_way().is_none() {
-                return Ok(true);
-            }
-            let flags = RequestNameFlags::ALLOW_REPLACEMENT | RequestNameFlags::DO_NOT_QUEUE;
-            let taken_back = connection.request_name_with_flags(BUS_NAME, flags);
-            match self.during(taken_back).await {
-                Ok(_) => {}
-                // A service just started has it, and clients reach only that one.
-                Err(zbus::Error::NameTaken) => return Ok(true),
-                Err(err) => return Err(err),
-            }
-        }
-        if let Some(rest) = self.on_its_way() {
-            let _ = tokio::time::timeout(rest, self.follow()).await;
-        }
-        Ok(false)
-    }
-}
-
 /// Tells the engine about every client connection that leaves the bus, so a
 /// player's session ends with its owner.
 async fn forward_disconnects(
@@ -884,53 +645,6 @@ async fn emit_property_changes(connection: &zbus::Connection) -> zbus::Result<()
         }
     });
     Ok(())
-}
-
-/// Returns once the service has had nothing to do for `grace`, or at once when
-/// idle after a client asked for a restart. Sessions and a client's keepalive
-/// extend its stay; receivers appearing do not, or a busy network would keep it
-/// running for nobody.
-pub async fn idle_after(
-    mut snapshots: tokio::sync::watch::Receiver<engine::Snapshot>,
-    grace: std::time::Duration,
-) {
-    fn idle(snapshot: &engine::Snapshot) -> bool {
-        snapshot.session.is_idle() && !snapshot.media.active && snapshot.reading == 0
-    }
-
-    loop {
-        while !idle(&snapshots.borrow()) {
-            if snapshots.changed().await.is_err() {
-                return;
-            }
-        }
-        if snapshots.borrow().restart_requested {
-            return;
-        }
-        let mut deadline = tokio::time::Instant::now() + grace;
-        loop {
-            tokio::select! {
-                _ = tokio::time::sleep_until(deadline) => {
-                    if idle(&snapshots.borrow()) {
-                        return;
-                    }
-                    break;
-                }
-                result = snapshots.changed() => {
-                    if result.is_err() {
-                        return;
-                    }
-                    let current = snapshots.borrow();
-                    if !idle(&current) || current.restart_requested {
-                        break;
-                    }
-                    if let Some(activity) = current.last_client_activity {
-                        deadline = deadline.max(activity + grace);
-                    }
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]

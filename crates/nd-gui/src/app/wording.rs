@@ -132,7 +132,7 @@ pub(super) fn known_refusal(reason: &str) -> Option<String> {
 /// Turns a provider's untranslated error into something a person can act on.
 pub(super) fn friendly_reason(provider: &str, reason: &str) -> String {
     if provider == nd_core::provider::id::WFD_P2P {
-        if nd_capture::is_sandboxed() {
+        if nd_core::is_sandboxed() {
             return tr!(
                 "Miracast (Wi-Fi Direct) does not work in the Flatpak build (it needs the system \
                  NetworkManager)"
@@ -140,13 +140,13 @@ pub(super) fn friendly_reason(provider: &str, reason: &str) -> String {
         }
         // Checked before the Wi-Fi Direct case: a computer with no Wi-Fi
         // adapter has no card to blame.
-        if reason.contains(nd_net::p2p::NO_WIFI_ADAPTER) {
+        if reason.contains(wire::NO_WIFI_ADAPTER) {
             return tr!(
                 "Miracast (Wi-Fi Direct) needs a Wi-Fi adapter, and this computer has none. \
                  Casting over the network still works."
             );
         }
-        if reason.contains(nd_net::p2p::NO_P2P_DEVICE) {
+        if reason.contains(wire::NO_P2P_DEVICE) {
             return tr!(
                 "Miracast (Wi-Fi Direct) unavailable: this Wi-Fi card does not support Wi-Fi Direct"
             );

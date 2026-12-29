@@ -1,10 +1,11 @@
 //! The published state: one value a client can draw from.
 
-use nd_chromecast::media::MediaStatus;
+use nd_chromecast::media::{MediaSession, MediaStatus};
 use nd_core::settings::Settings;
 use nd_core::sink::SinkState;
 
 use super::Engine;
+use super::session::{MediaOwner, Running, Share};
 use crate::wire::{self, Issue, Media, Receiver, Refusal, Session, Status, StatusKind};
 
 /// Everything a client needs to draw, in one value.
@@ -74,14 +75,6 @@ fn takes_player_controls(receiver: &Receiver) -> bool {
     wire::kind_from_name(&receiver.kind).is_some_and(|kind| kind.takes_player_controls())
 }
 
-/// The D-Bus connection and session that may issue player controls.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MediaOwner {
-    pub id: String,
-    pub sender: String,
-    pub receiver: String,
-}
-
 impl Engine {
     /// The receivers in the order they are shown, a refused one with its reason.
     fn published_receivers(&self) -> Vec<Receiver> {
@@ -102,26 +95,24 @@ impl Engine {
     }
 
     fn published_session(&self) -> Session {
-        match &self.active_sink {
-            Some(sink) => wire::session_of(
-                sink.as_ref(),
-                // Files decoded here are no capture.
-                if self.media_session.is_some() {
-                    ""
-                } else {
-                    self.cast_source.as_str()
-                },
-                self.measured
-                    .flatten()
-                    .map(|rtt| rtt.as_millis() as u64)
-                    .unwrap_or(0),
-            ),
-            None => Session::idle(),
-        }
+        let Some(running) = &self.running else {
+            return Session::idle();
+        };
+        let Some(sink) = running.streaming() else {
+            return Session::idle();
+        };
+        let source = match &running.share {
+            Share::Screen { source, .. } => source.as_str(),
+            // Files decoded here are no capture.
+            Share::Files { .. } => "",
+        };
+        let round_trip = running.measured.flatten().unwrap_or_default();
+        wire::session_of(sink.as_ref(), source, round_trip.as_millis() as u64)
     }
 
     pub(super) fn publish(&mut self) {
-        let media_status = self.media_session.as_ref().map(|s| s.status());
+        let running = self.running.as_ref();
+        let media_status = running.and_then(Running::files).map(MediaSession::status);
         let media_volume = media_status
             .as_ref()
             .and_then(|status| status.playback.volume);
@@ -132,7 +123,7 @@ impl Engine {
         let next = Snapshot {
             receivers: self.published_receivers(),
             session: self.published_session(),
-            link_probe: match self.measured {
+            link_probe: match running.and_then(|running| running.measured) {
                 None => wire::link_probe::PENDING,
                 Some(None) => wire::link_probe::UNREACHABLE,
                 Some(Some(_)) => wire::link_probe::AVAILABLE,
@@ -141,7 +132,7 @@ impl Engine {
             status: self.status.clone(),
             issues: self.issues.clone(),
             media,
-            media_owner: self.media_owner.clone(),
+            media_owner: running.and_then(Running::owner).cloned(),
             media_volume,
             media_muted,
             reading: self.reading,
@@ -193,21 +184,18 @@ fn published_media(status: MediaStatus) -> Media {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::sync::watch;
-
-    use crate::engine::tests::sink;
+    use crate::engine::tests::{engine, sink};
 
     #[test]
     fn file_refusal_shows_on_row() {
-        let (tx, snapshots) = watch::channel(Snapshot::initial(Settings::default()));
-        let mut engine = Engine::new(tx, Settings::default());
+        let mut engine = engine();
         engine.registry.insert("a".into(), sink("a"));
         engine.registry.insert("b".into(), sink("b"));
         engine.order = vec!["a".into(), "b".into()];
         let why = format!("protocol: changed: {}", Refusal::IdentityChanged.text());
         engine.refused = Some(("a".into(), why.clone()));
         engine.publish();
-        let receivers = snapshots.borrow().receivers.clone();
+        let receivers = engine.snapshots.borrow().receivers.clone();
         assert_eq!(
             (receivers[0].state.as_str(), receivers[0].detail.as_str()),
             ("error", why.as_str())

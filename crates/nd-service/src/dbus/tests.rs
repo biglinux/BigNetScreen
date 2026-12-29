@@ -2,209 +2,15 @@ use super::*;
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 
+use nd_capture::Requester;
+use nd_core::media::{MediaCommand, Subtitle, TrackChoice};
 use nd_core::settings::Settings;
+use nd_core::subtitles::SubtitleStyle;
 
-#[test]
-fn screen_named_by_window_only() {
-    assert!(check_screen_request(Requester::Window, Some("DP-1")).is_ok());
-    assert!(check_screen_request(Requester::Window, None).is_ok());
-    assert!(check_screen_request(Requester::Other, None).is_ok());
-    assert_eq!(
-        check_screen_request(Requester::Other, Some("DP-1")),
-        Err(Refusal::ScreenNeedsWindow)
-    );
-}
-
-/// Bounds from the D-Bus contract: an absolute seek is a finite position
-/// from the start, a volume a finite level from 0 to 1.
-#[test]
-fn media_arguments_bounded() {
-    let cases = [
-        ("seek-to", 0.0, Some(MediaCommand::SeekTo(0.0))),
-        ("seek-to", 90.5, Some(MediaCommand::SeekTo(90.5))),
-        ("seek-to", -1.0, None),
-        ("seek-to", f64::NAN, None),
-        ("seek-to", f64::INFINITY, None),
-        ("volume", 0.0, Some(MediaCommand::SetVolume(0.0))),
-        ("volume", 1.0, Some(MediaCommand::SetVolume(1.0))),
-        ("volume", 0.4, Some(MediaCommand::SetVolume(0.4))),
-        ("volume", -0.1, None),
-        ("volume", 1.1, None),
-        ("volume", f64::NAN, None),
-        ("volume", f64::NEG_INFINITY, None),
-        ("seek", -10.0, Some(MediaCommand::SeekRelative(-10.0))),
-        ("seek", f64::NAN, None),
-        ("seek", f64::INFINITY, None),
-        ("pause", f64::NAN, Some(MediaCommand::SetPaused(true))),
-        ("play", 0.0, Some(MediaCommand::SetPaused(false))),
-        ("mute", 0.0, Some(MediaCommand::SetMute(true))),
-        ("unmute", 0.0, Some(MediaCommand::SetMute(false))),
-        ("toggle-pause", 0.0, Some(MediaCommand::TogglePause)),
-        ("next", 0.0, Some(MediaCommand::Next)),
-        ("rewind", 0.0, None),
-    ];
-    for (command, argument, expected) in cases {
-        assert_eq!(
-            media_command(command, argument, "").ok(),
-            expected,
-            "{command} {argument}"
-        );
-    }
-    assert_eq!(
-        media_command("remove", 0.0, "/music/a.mp3").ok(),
-        Some(MediaCommand::Remove("/music/a.mp3".into()))
-    );
-}
-
-#[tokio::test]
-async fn unusable_file_lists_refused() {
-    for count in [0, nd_core::media::MAX_FILES + 1] {
-        let refused = inspect_media(vec!["/nonexistent.mp3".into(); count]).await;
-        assert!(
-            refused.is_err_and(|err| err.to_string().contains("select between")),
-            "{count}"
-        );
-    }
-    let missing = inspect_media(vec!["/nonexistent.mp3".into()]).await;
-    assert!(missing.is_err_and(|err| err.to_string().contains("/nonexistent.mp3")));
-}
-
-#[tokio::test]
-async fn subtitle_files_checked_before_reading() {
-    let folder = std::env::temp_dir().join(format!("bns-subtitles-{}", std::process::id()));
-    std::fs::create_dir_all(folder.join("folder.srt")).unwrap();
-    for (name, size) in [
-        ("at-the-limit.srt", MAX_SUBTITLE_BYTES),
-        ("over.srt", MAX_SUBTITLE_BYTES + 1),
-        ("letter.txt", 10),
-    ] {
-        let file = std::fs::File::create(folder.join(name)).unwrap();
-        file.set_len(size).unwrap();
-    }
-    for (path, why) in [
-        ("relative.srt".into(), "not an absolute path"),
-        (folder.join("letter.txt"), "not a subtitle file"),
-        (folder.join("folder.srt"), "not a regular file"),
-        (folder.join("over.srt"), "too large"),
-    ] {
-        let refused = subtitle_path(path.display().to_string()).await;
-        assert!(
-            refused.is_err_and(|err| err.to_string().contains(why)),
-            "{why}"
-        );
-    }
-    let accepted = folder.join("at-the-limit.srt");
-    assert_eq!(
-        subtitle_path(accepted.display().to_string()).await.unwrap(),
-        accepted
-    );
-    std::fs::remove_dir_all(folder).unwrap();
-}
+use crate::leaving::Calls;
 
 fn idle_snapshot() -> engine::Snapshot {
     engine::Snapshot::initial(Settings::default())
-}
-
-#[tokio::test(start_paused = true)]
-async fn idle_service_exits_despite_receivers() {
-    // Receivers appear and vanish the whole time a machine is idle; a
-    // deadline restarted by every change would never expire.
-    let (tx, rx) = watch::channel(idle_snapshot());
-    let churn = tokio::spawn(async move {
-        for n in 0..50u32 {
-            tokio::time::sleep(Duration::from_millis(400)).await;
-            let mut snapshot = idle_snapshot();
-            snapshot.status = crate::wire::Status::found(n % 3);
-            if tx.send(snapshot).is_err() {
-                return;
-            }
-        }
-    });
-    tokio::time::timeout(
-        Duration::from_secs(30),
-        idle_after(rx, Duration::from_secs(10)),
-    )
-    .await
-    .expect("an idle service must leave while discovery churns");
-    churn.abort();
-}
-
-#[tokio::test(start_paused = true)]
-async fn running_session_keeps_service_alive() {
-    let mut casting = idle_snapshot();
-    casting.session.id = "receiver".into();
-    // Files a receiver fetches itself have no stream of this computer.
-    let mut playing = idle_snapshot();
-    playing.media.active = true;
-    for busy in [casting, playing] {
-        let (tx, rx) = watch::channel(idle_snapshot());
-        tx.send(busy).unwrap();
-        let leaving = idle_after(rx, Duration::from_secs(10));
-        let result = tokio::time::timeout(Duration::from_secs(30), leaving).await;
-        assert!(result.is_err(), "a live session must hold the service open");
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn files_being_read_hold_the_service() {
-    let mut reading = idle_snapshot();
-    reading.reading = 1;
-    reading.restart_requested = true;
-    let (tx, rx) = watch::channel(reading);
-    let waiting = tokio::spawn(idle_after(rx, Duration::from_secs(180)));
-    tokio::time::sleep(Duration::from_secs(600)).await;
-    assert!(!waiting.is_finished());
-    tx.send_modify(|state| state.reading = 0);
-    tokio::time::timeout(Duration::from_secs(1), waiting)
-        .await
-        .expect("nothing is left to read")
-        .unwrap();
-}
-
-#[tokio::test(start_paused = true)]
-async fn open_client_keeps_discovery_alive() {
-    let (tx, rx) = watch::channel(idle_snapshot());
-    let waiting = tokio::spawn(idle_after(rx, Duration::from_secs(10)));
-    tokio::task::yield_now().await;
-    for _ in 0..3 {
-        tokio::time::advance(Duration::from_secs(8)).await;
-        tx.send_modify(|state| state.last_client_activity = Some(tokio::time::Instant::now()));
-        tokio::task::yield_now().await;
-        assert!(!waiting.is_finished());
-    }
-    tokio::time::advance(Duration::from_secs(11)).await;
-    waiting.await.unwrap();
-}
-
-#[tokio::test(start_paused = true)]
-async fn restart_request_exits_idle_service() {
-    let (tx, rx) = watch::channel(idle_snapshot());
-    let waiting = tokio::spawn(idle_after(rx, Duration::from_secs(180)));
-    tokio::time::advance(Duration::from_secs(5)).await;
-    tx.send_modify(|state| state.restart_requested = true);
-    tokio::time::timeout(Duration::from_secs(1), waiting)
-        .await
-        .expect("an idle service asked to restart must exit without its grace")
-        .unwrap();
-}
-
-#[tokio::test(start_paused = true)]
-async fn restart_request_waits_for_running_session() {
-    let mut busy = idle_snapshot();
-    busy.session.id = "receiver".into();
-    busy.restart_requested = true;
-    let (tx, rx) = watch::channel(busy);
-    let waiting = tokio::spawn(idle_after(rx, Duration::from_secs(180)));
-    tokio::time::advance(Duration::from_secs(600)).await;
-    assert!(
-        !waiting.is_finished(),
-        "a restart must never cut a running share"
-    );
-    tx.send_modify(|state| state.session = crate::wire::Session::idle());
-    tokio::time::timeout(Duration::from_secs(1), waiting)
-        .await
-        .expect("the service must restart as soon as the share ends")
-        .unwrap();
 }
 
 #[tokio::test]
@@ -367,7 +173,7 @@ fn introspection_comments_are_valid_xml() {
 
 #[tokio::test]
 #[ignore = "requires BNS_TEST_PRIVATE_BUS=1 and a private dbus-run-session"]
-async fn other_program_cast_asks_desktop() {
+async fn other_programs_are_no_window() {
     let (service, mut incoming, _snapshots) = living_room().await;
     let client = zbus::Connection::session().await.unwrap();
     let proxy = ServiceProxy::new(&client).await.unwrap();
@@ -398,6 +204,12 @@ async fn other_program_cast_asks_desktop() {
         assert!(
             matches!(&refused, zbus::Error::MethodError(name, ..)
                 if name.as_str() == Refusal::ScreenNeedsWindow.error_name()),
+            "{refused:?}"
+        );
+        let refused = proxy.forget_identity("living-room").await.unwrap_err();
+        assert!(
+            matches!(&refused, zbus::Error::MethodError(name, ..)
+                if name.as_str() == "org.freedesktop.DBus.Error.AccessDenied"),
             "{refused:?}"
         );
         proxy.cast("living-room", "monitor", &[]).await.unwrap();

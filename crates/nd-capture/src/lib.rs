@@ -249,7 +249,7 @@ async fn virtual_monitor_backend(size: (u32, u32)) -> Option<Box<dyn CaptureBack
 /// The screens a capture can name, when the compositor streams them directly;
 /// empty where the portal asks the person instead.
 pub async fn screens() -> Vec<Screen> {
-    if is_sandboxed() {
+    if nd_core::is_sandboxed() {
         return Vec::new();
     }
     tokio::task::spawn_blocking(kwin::screens)
@@ -277,12 +277,6 @@ fn virtual_size(limit: Option<(u32, u32)>) -> (u32, u32) {
         }
         _ => (width, height),
     }
-}
-
-/// Whether the program runs inside a Flatpak sandbox, where NetworkManager and
-/// firewalld are out of reach.
-pub fn is_sandboxed() -> bool {
-    std::path::Path::new("/.flatpak-info").exists() || std::env::var_os("FLATPAK_ID").is_some()
 }
 
 /// Whether a capture can target this PipeWire object. A serial, when present,

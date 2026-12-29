@@ -713,7 +713,7 @@ msgstr "Etsi"
 msgid "Search for devices again (F5)"
 msgstr "Etsi laitteita uudelleen (F5)"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs
 msgid "Searching…"
 msgstr "Haetaan…"
 
@@ -829,7 +829,7 @@ msgstr "Lopeta jakaminen muuttaaksesi tätä"
 msgid "Stop the current sharing?"
 msgstr "Lopetetaanko nykyinen jakaminen?"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
+#: crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/app/session.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Pysäytetään…"
@@ -883,7 +883,7 @@ msgstr "Oletus"
 msgid "The details below say what went wrong."
 msgstr "Alla olevat tiedot kertovat, mikä meni vikaan."
 
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/app/mod.rs
 msgid "The device that answers on the next connection will be trusted"
 msgstr "Seuraavalla yhteyskerralla vastaavaan laitteeseen luotetaan"
 

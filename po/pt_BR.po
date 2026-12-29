@@ -717,7 +717,7 @@ msgstr "Procurar"
 msgid "Search for devices again (F5)"
 msgstr "Procurar dispositivos de novo (F5)"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs
 msgid "Searching…"
 msgstr "Procurando…"
 
@@ -835,7 +835,7 @@ msgstr "Pare o compartilhamento para mudar"
 msgid "Stop the current sharing?"
 msgstr "Parar o compartilhamento atual?"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
+#: crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/app/session.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Encerrando…"
@@ -891,7 +891,7 @@ msgstr "O padrão"
 msgid "The details below say what went wrong."
 msgstr "Os detalhes abaixo dizem o que deu errado."
 
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/app/mod.rs
 msgid "The device that answers on the next connection will be trusted"
 msgstr "O aparelho que responder na próxima conexão será considerado confiável"
 

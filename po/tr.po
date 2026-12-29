@@ -709,7 +709,7 @@ msgstr "Ara"
 msgid "Search for devices again (F5)"
 msgstr "Cihazları yeniden ara (F5)"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs
 msgid "Searching…"
 msgstr "Aranıyor…"
 
@@ -825,7 +825,7 @@ msgstr "Değiştirmek için paylaşımı durdurun"
 msgid "Stop the current sharing?"
 msgstr "Mevcut paylaşım durdurulsun mu?"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
+#: crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/app/session.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Durduruluyor…"
@@ -879,7 +879,7 @@ msgstr "Varsayılan"
 msgid "The details below say what went wrong."
 msgstr "Neyin yanlış gittiği aşağıdaki ayrıntılarda yazıyor."
 
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/app/mod.rs
 msgid "The device that answers on the next connection will be trusted"
 msgstr "Bir sonraki bağlantıda yanıt veren cihaza güvenilecek"
 

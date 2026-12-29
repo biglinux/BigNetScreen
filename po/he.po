@@ -686,7 +686,7 @@ msgstr "חיפוש"
 msgid "Search for devices again (F5)"
 msgstr "חיפוש מכשירים מחדש (F5)"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs
 msgid "Searching…"
 msgstr "מחפש…"
 
@@ -801,7 +801,7 @@ msgstr "יש להפסיק את השיתוף כדי לשנות זאת"
 msgid "Stop the current sharing?"
 msgstr "להפסיק את השיתוף הנוכחי?"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
+#: crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/app/session.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "מפסיק…"
@@ -852,7 +852,7 @@ msgstr "ברירת המחדל"
 msgid "The details below say what went wrong."
 msgstr "הפרטים שלהלן מתארים מה השתבש."
 
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/app/mod.rs
 msgid "The device that answers on the next connection will be trusted"
 msgstr "המכשיר שיענה בחיבור הבא ייחשב מהימן"
 

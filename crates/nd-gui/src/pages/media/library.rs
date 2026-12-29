@@ -7,7 +7,8 @@
 use super::MediaMsg;
 use crate::{tr, tr_n};
 use big_os_kit::settings::{UserDir, home_dir, user_dir};
-use nd_chromecast::file_server::{MediaFile, MediaKind};
+use nd_core::media::MediaKind;
+use nd_service::MediaFile;
 use relm4::gtk::{self, prelude::*};
 use std::path::{Path, PathBuf};
 

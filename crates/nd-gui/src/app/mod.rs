@@ -26,9 +26,9 @@ use relm4::adw::{self, prelude::*};
 use relm4::gtk;
 use relm4::prelude::*;
 
-use nd_chromecast::file_server::MediaFile;
 use nd_core::capture::SourceType;
 use nd_core::settings::{self, Settings};
+use nd_service::MediaFile;
 use nd_service::dbus::ServiceProxy;
 use nd_service::wire::{self, Refusal, StatusKind};
 
@@ -62,8 +62,6 @@ pub struct AppModel {
     /// The sentence under the window title, in the person's language.
     status: String,
     failure: Option<String>,
-    /// The person dealt with the error the service still publishes.
-    error_settled: bool,
     /// What was asked for while something else ran, until the person says
     /// whether to switch.
     switch_to: Option<Request>,
@@ -118,10 +116,8 @@ pub enum AppMsg {
     Cast(String),
     /// Stream the screen with this connector to this receiver.
     CastOnScreen(String, String),
-    /// A refused receiver's identity was forgotten, so its refusal is dealt with.
-    Retrusted,
-    /// A refused receiver's identity could not be forgotten, and why.
-    ForgetFailed(String),
+    /// Forget the device remembered for this receiver.
+    ForgetIdentity(String),
     Stop,
     /// Stop the running session, then start the one asked for meanwhile.
     SwitchStream,
@@ -158,8 +154,7 @@ impl From<ShareOutput> for AppMsg {
             ShareOutput::Cast(id) => AppMsg::Cast(id),
             ShareOutput::Web => AppMsg::PublishWeb,
             ShareOutput::Ndi => AppMsg::PublishNdi,
-            ShareOutput::Retrusted => AppMsg::Retrusted,
-            ShareOutput::ForgetFailed(reason) => AppMsg::ForgetFailed(reason),
+            ShareOutput::ForgetIdentity(id) => AppMsg::ForgetIdentity(id),
             ShareOutput::Stop => AppMsg::Stop,
         }
     }
@@ -210,6 +205,8 @@ pub enum AppCmd {
     /// The share asked for has begun.
     Started,
     Done,
+    IdentityForgotten,
+    ForgetFailed(String),
     PreferencesFlushed(Result<(), String>),
 }
 
@@ -367,7 +364,6 @@ impl Component for AppModel {
 
         let model = AppModel {
             failure: None,
-            error_settled: false,
             switch_to: None,
             pending: None,
             starting: false,
@@ -449,10 +445,10 @@ impl Component for AppModel {
             // status line explains.
             AppMsg::PublishNdi => {
                 if !self.ndi_installing.get() {
-                    self.begin(Request::Cast(nd_ndi::ID.into()), &sender);
+                    self.begin(Request::Cast(wire::NDI_ID.into()), &sender);
                 }
             }
-            AppMsg::PublishWeb => self.begin(Request::Cast(nd_webrtc::ID.into()), &sender),
+            AppMsg::PublishWeb => self.begin(Request::Cast(wire::WEB_ID.into()), &sender),
             AppMsg::InstallNdi => self.install_ndi(root, &sender),
             // The service keeps a failed load of the runtime until it exits; the
             // next one finds what was installed meanwhile.
@@ -478,11 +474,7 @@ impl Component for AppModel {
                 self.cast(id, format!("{monitor}:{screen}"), &sender);
             }
             AppMsg::SwitchStream => self.switch_stream(&sender),
-            AppMsg::Retrusted => {
-                self.error_settled =
-                    Refusal::of(&self.state.status.detail) == Some(Refusal::IdentityChanged);
-            }
-            AppMsg::ForgetFailed(reason) => dialogs::forget_failure(root, &reason),
+            AppMsg::ForgetIdentity(id) => self.forget_identity(id, &sender),
             AppMsg::Stop => self.stop(&sender),
             // F5 reaches here with the Search button insensitive.
             AppMsg::Rescan if self.service.is_none() => {}
@@ -539,6 +531,12 @@ impl Component for AppModel {
         match message {
             AppCmd::Done => return,
             AppCmd::Started => self.starting = false,
+            AppCmd::IdentityForgotten => big_gtk_kit::announce::announce_from_window(
+                root,
+                &tr!("The device that answers on the next connection will be trusted"),
+                gtk::AccessibleAnnouncementPriority::Medium,
+            ),
+            AppCmd::ForgetFailed(reason) => dialogs::forget_failure(root, &reason),
             AppCmd::PreferencesFlushed(result) => match result {
                 Ok(()) => {
                     self.allow_close.set(true);
@@ -592,6 +590,8 @@ impl AppCmd {
             AppCmd::Refused(_) | AppCmd::ShareRefused(_) => "refused",
             AppCmd::Started => "started",
             AppCmd::Done => "done",
+            AppCmd::IdentityForgotten => "identity-forgotten",
+            AppCmd::ForgetFailed(_) => "forget-failed",
             AppCmd::PreferencesFlushed(_) => "preferences-flushed",
         }
     }

@@ -18,14 +18,9 @@ path = "src/main.rs"
 gstreamer.workspace = true
 gstreamer-video = "0.25"
 nd-core.workspace = true
-nd-capture.workspace = true
-nd-chromecast.workspace = true
-nd-ndi.workspace = true
-nd-webrtc.workspace = true
 nd-service.workspace = true
 # The window talks to the session service over the bus.
 zbus.workspace = true
-nd-net.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 # The QR code with the page's address; only the matrix, drawn by hand into a texture.

@@ -12,8 +12,8 @@ use std::time::Duration;
 use futures::StreamExt;
 use relm4::prelude::*;
 
-use nd_chromecast::media::MediaStatus;
 use nd_core::media::PlaybackState;
+use nd_service::MediaStatus;
 use nd_service::dbus::ServiceProxy;
 use nd_service::wire::{self, StatusKind};
 

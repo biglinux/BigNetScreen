@@ -24,7 +24,7 @@ BigNetScreen is for trusted local networks. Never forward its ports to the Inter
 
 ### Chromecast identity
 
-The first time a Chromecast is used, BigNetScreen remembers the device key it proves, under the identity discovery gave it (`$XDG_DATA_HOME/bignetscreen/cast-receivers`). A later connection that proves another key, or none, is refused. The proof is a signature over a fresh number and the session's TLS certificate.
+The first time a Chromecast is used, BigNetScreen remembers the device key it proves, under the identity discovery gave it (`$XDG_DATA_HOME/bignetscreen/cast-receivers`). A later connection that proves another key, or none, is refused until you tell the window to trust the device again; no other program can. The proof is a signature over a fresh number and the session's TLS certificate.
 
 The first connection is not checked against Google's certificate authority, and revocation is never checked: an impostor present that first time is remembered in place of the real device. A receiver that never answered the challenge is accepted without an identity check.
 

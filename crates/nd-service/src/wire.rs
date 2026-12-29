@@ -15,6 +15,14 @@ use nd_core::capture::SourceType;
 use nd_core::media::MediaCommand;
 use nd_core::sink::{Sink, SinkAccess, SinkKind, SinkState, StreamLink};
 
+/// The ids `Cast` takes for what has no receiver to find: web browsers and NDI.
+pub const WEB_ID: &str = nd_webrtc::ID;
+pub const NDI_ID: &str = nd_ndi::ID;
+
+/// How the reason of a Wi-Fi Direct [`Issue`] begins when the computer lacks
+/// what it needs.
+pub use nd_net::p2p::{NO_P2P_DEVICE, NO_WIFI_ADAPTER};
+
 /// A receiver, as a client sees it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type, Variant, OwnedVariant)]
 pub struct Receiver {

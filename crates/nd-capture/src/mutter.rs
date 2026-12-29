@@ -552,7 +552,7 @@ impl CaptureBackend for MutterBackend {
     }
 
     async fn is_available(&self) -> bool {
-        if crate::is_sandboxed() {
+        if nd_core::is_sandboxed() {
             return false;
         }
         match Connection::session().await {

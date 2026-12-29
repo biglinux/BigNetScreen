@@ -39,7 +39,6 @@ Never run the service, firewall or sound tests against the session or host you w
 - `window_tree_finalizes_after_close` opens the real window, its options and a dialog, destroys it and requires every widget to be freed. `BIGNETSCREEN_LEAK_CYCLES=25` raises the default of five cycles. When it fails, look for a signal handler on a child that holds its ancestor.
 - `save_error_dialog_releases_its_window` needs `XDG_CONFIG_HOME=/proc/bns-leak-test`: that path cannot be written, so saving fails for real without touching anyone's settings.
 - `missing_service_named_and_search_off` needs a bus that cannot start `bignetscreend`.
-- `retrust_forgets_only_identity` needs `XDG_DATA_HOME` under the temporary directory.
 
 ### Layout screenshots
 

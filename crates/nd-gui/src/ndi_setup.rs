@@ -57,7 +57,7 @@ pub async fn can_install() -> bool {
             .is_ok_and(|release| {
                 installable(
                     process.uid() == 0,
-                    nd_capture::is_sandboxed(),
+                    nd_core::is_sandboxed(),
                     &release,
                     |path| Path::new(path).is_file(),
                 )
