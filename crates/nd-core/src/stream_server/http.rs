@@ -1,6 +1,16 @@
 //! The HTTP side of the stream server: reading a request head within bounds,
 //! deciding what it may have, and the response headers for that.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 use std::net::IpAddr;
 use std::time::Duration;
 
@@ -12,6 +22,8 @@ use crate::{NdError, Result};
 
 /// Cap on a request's header size.
 const MAX_REQUEST_BYTES: usize = 8 * 1024;
+/// The byte past the cap is what tells a header that is too large.
+const REQUEST_READ_LIMIT: u64 = MAX_REQUEST_BYTES as u64 + 1;
 /// How long the client gets to finish sending the request.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// Pause after a failed accept: out of descriptors, it fails again at once.
@@ -81,12 +93,9 @@ pub(super) fn triage(request: &str, expected_path: &str, allowed: IpAddr, from: 
     }
 }
 
-/// Builds the response's header block.
-///
-/// No `Content-Length` and no `Transfer-Encoding`: the body ends when the
-/// connection closes (the equivalent of the C code's `SOUP_ENCODING_EOF`).
-/// That is what allows streaming indefinitely without knowing the size up
-/// front.
+/// Builds the response's header block. It has no `Content-Length` and no
+/// `Transfer-Encoding`: a stream's size is unknown, and the body ends when the
+/// connection closes.
 pub(super) fn response_headers(verdict: Verdict, media: MediaType) -> String {
     let status = verdict.status_line();
     match verdict {
@@ -178,33 +187,23 @@ fn token_char(b: u8) -> bool {
 /// [`NdError::Network`] when the head is late, cut short or too large, and
 /// [`NdError::Protocol`] when it is not HTTP.
 pub async fn read_request<R: AsyncRead + Unpin>(stream: &mut R) -> Result<String> {
-    read_request_with_timeout(stream, REQUEST_TIMEOUT).await
-}
-
-async fn read_request_with_timeout<R: AsyncRead + Unpin>(
-    stream: &mut R,
-    timeout: Duration,
-) -> Result<String> {
-    let deadline = tokio::time::Instant::now() + timeout;
+    let mut stream = stream.take(REQUEST_READ_LIMIT);
     let mut buffer = Vec::with_capacity(1024);
-    let mut chunk = [0u8; 512];
-    loop {
-        let read = tokio::time::timeout_at(deadline, stream.read(&mut chunk))
-            .await
-            .map_err(|_| NdError::Network("the client did not finish the request in time".into()))?
-            .map_err(NdError::network)?;
-        if read == 0 {
-            return Err(NdError::Network("incomplete HTTP headers".into()));
+    let head = async {
+        while !buffer.windows(4).any(|w| w == b"\r\n\r\n") {
+            let read = stream.read_buf(&mut buffer).await;
+            if read.map_err(NdError::network)? == 0 {
+                return Err(NdError::Network("incomplete HTTP headers".into()));
+            }
+            if buffer.len() > MAX_REQUEST_BYTES {
+                return Err(NdError::Network("HTTP request too large".into()));
+            }
         }
-        buffer.extend_from_slice(&chunk[..read]);
-        // Checked before the delimiter, so an oversized last chunk is refused.
-        if buffer.len() > MAX_REQUEST_BYTES {
-            return Err(NdError::Network("HTTP request too large".into()));
-        }
-        if buffer.windows(4).any(|w| w == b"\r\n\r\n") {
-            break;
-        }
-    }
+        Ok(())
+    };
+    tokio::time::timeout(REQUEST_TIMEOUT, head)
+        .await
+        .map_err(|_| NdError::Network("the client did not finish the request in time".into()))??;
     // Bytes that are not UTF-8 stay non-ASCII, which `request_line` takes only
     // in a header's value (RFC 9110, 5.5).
     let request = String::from_utf8_lossy_owned(buffer);
@@ -263,7 +262,7 @@ mod tests {
 
     #[test]
     fn foreign_host_is_rejected() {
-        // Defence in depth: even with the token leaked, only the session's
+        // Defense in depth: even with the token leaked, only the session's
         // receiver is served.
         assert_eq!(
             triage(&get("/secret"), "/secret", CAST, STRANGER),
@@ -316,10 +315,9 @@ mod tests {
     #[test]
     fn dlna_renderer_sees_live_stream() {
         // A renderer that gets no `transferMode` treats the body as a file to
-        // download, and one that gets no flags has no way to know the content
-        // never ends. Both were verified against a Panasonic VIErA, which
-        // probes with `HEAD` and `getcontentFeatures.dlna.org: 1` before it
-        // fetches a single byte.
+        // download, and one that gets no flags does not know that the content
+        // never ends. Seen on a Panasonic VIErA, which probes with `HEAD` and
+        // `getcontentFeatures.dlna.org: 1` before it fetches a byte.
         let headers = response_headers(Verdict::Stream, DLNA_MEDIA);
         assert!(headers.contains("Content-Type: video/mpeg"), "{headers}");
         assert!(
@@ -417,17 +415,23 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn partial_header_times_out() {
-        let (mut writer, mut reader) = tokio::io::duplex(64);
-        writer
-            .write_all(b"GET /secret HTTP/1.1\r\nHost: a")
-            .await
-            .unwrap();
-        assert!(
-            read_request_with_timeout(&mut reader, Duration::from_millis(20))
-                .await
-                .is_err()
-        );
+    #[tokio::test(start_paused = true)]
+    async fn dripping_header_times_out() {
+        const PAUSE: Duration = Duration::from_secs(1);
+        let (mut client, mut server) = tokio::io::duplex(64);
+        let dripping = async {
+            client.write_all(b"GET /secret HTTP/1.1\r\nHost: ").await?;
+            for _ in 0..60 {
+                tokio::time::sleep(PAUSE).await;
+                client.write_all(b"a").await?;
+            }
+            std::io::Result::Ok(())
+        };
+        let started = tokio::time::Instant::now();
+        tokio::select! {
+            read = read_request(&mut server) => assert!(read.is_err()),
+            sent = dripping => panic!("still reading after a minute: {sent:?}"),
+        }
+        assert!(started.elapsed() < REQUEST_TIMEOUT + PAUSE);
     }
 }

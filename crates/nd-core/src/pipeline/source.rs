@@ -2,7 +2,7 @@
 //! fragments that end in raw video or raw audio.
 //!
 //! The PipeWire capture must target exactly the node the portal or Mutter
-//! authorised (see `crate::capture`); a file replaces the capture with a
+//! authorized (see `crate::capture`); a file replaces the capture with a
 //! decoder whose audio and video branches share one `decodebin`.
 
 use std::os::fd::RawFd;
@@ -10,23 +10,17 @@ use std::os::fd::RawFd;
 use gstreamer::{self as gst, prelude::*};
 
 use super::init;
+use crate::overrides;
 
-/// The device buffer asked of `pulsesrc`, in milliseconds.
-///
-/// A pipeline adopts the largest latency any source reports, and `pulsesrc`
-/// reports its buffer: its 200 ms default made the sound decide how late the
-/// picture arrived. Ten milliseconds is a single read period and breaks up on
-/// slow machines; four periods is the usual floor for low-latency capture.
-/// `BIGNETSCREEN_AUDIO_BUFFER_MS` overrides it within 5..=500.
+/// The buffer asked of `pulsesrc`, in milliseconds: the whole pipeline adopts
+/// its latency, 200 ms by default, while a single 10 ms period breaks up on
+/// slow machines. `BIGNETSCREEN_AUDIO_BUFFER_MS` overrides it within 5..=500.
 const CAPTURE_AUDIO_BUFFER_MS: u32 = 40;
 
 /// The ` buffer-time=` property, in the microseconds `pulsesrc` expects.
 fn audio_buffer_property() -> String {
-    let ms = std::env::var("BIGNETSCREEN_AUDIO_BUFFER_MS")
-        .ok()
-        .and_then(|value| value.parse::<u32>().ok())
-        .unwrap_or(CAPTURE_AUDIO_BUFFER_MS)
-        .clamp(5, 500);
+    let ms = overrides::number("BIGNETSCREEN_AUDIO_BUFFER_MS", 5..=500)
+        .unwrap_or(CAPTURE_AUDIO_BUFFER_MS);
     format!(" buffer-time={}", ms * 1_000)
 }
 
@@ -47,55 +41,45 @@ pub const FILE_SUBTITLES_NAME: &str = "file-subtitles";
 /// The parser of a subtitle file read beside the video, which a seek moves
 /// with the decoder.
 pub const FILE_SUBTITLE_PARSER_NAME: &str = "file-subtitle-parser";
+/// What lets the file's own picture out on time.
+pub(crate) const FILE_VIDEO_SYNC_NAME: &str = "file-video-sync";
+/// What lets the file's own sound out on time.
+pub(crate) const FILE_AUDIO_SYNC_NAME: &str = "file-audio-sync";
+/// What repeats a photo's picture.
+pub(crate) const FILE_PHOTO_NAME: &str = "file-photo";
+/// The picture drawn for a song.
+pub(super) const FILE_PICTURE_NAME: &str = "file-picture";
+/// The silence under a file's sound.
+pub(super) const FILE_SILENCE_NAME: &str = "file-silence";
 /// The subtitle formats the file decoder hands out: text, the pictures of DVD,
 /// DVB and Blu-ray subtitles, and closed captions, which are not drawn but have
 /// a place among the tracks.
 const SUBTITLE_CAPS: &str = "capsfilter caps=\"text/x-raw; subpicture/x-dvd; \
      subpicture/x-dvb; subpicture/x-pgs; closedcaption/x-cea-608; closedcaption/x-cea-708\"";
 
-/// Pins the captured frames to square pixels.
-///
-/// The compositor does not say what shape its pixels are, so `pipewiresrc`
-/// offers the whole range `[1/2147483647, 2147483647/1]`. Against a ranged
-/// size (`VideoTarget::UpTo`) the scaler derives the output from the input
-/// aspect, and fixation picks the range's minimum: `vapostproc` overflows and
-/// `videoscale` settles on 2x2, ending the session in a negotiation error.
-///
-/// `(ANY)` keeps whatever memory the compositor offers: caps without features
-/// mean system memory, and the frames arrive as DMA-BUFs. Files do not get
-/// this filter, because a film's pixel shape is real.
+/// Pins the captured frames to square pixels, since `pipewiresrc` offers every
+/// ratio and against a ranged size (`VideoTarget::UpTo`) fixation takes the
+/// smallest: `videoscale` settles on 2x2 and `vapostproc` overflows. `(ANY)`
+/// keeps the DMA-BUFs the compositor offers; files are left out, because a
+/// film's pixel shape is real.
 pub const SQUARE_PIXELS: &str = "capsfilter caps=\"video/x-raw(ANY),pixel-aspect-ratio=1/1\"";
 
-/// How long `pipewiresrc` waits before resending the last frame, in ms.
-///
-/// A compositor repaints only what changed, so on a still screen this is the
-/// frame rate: one frame at 30 Hz keeps the encoder fed and a typed character
-/// on the receiver within a frame, at the price of duplicates a P-frame codes
-/// in a few bytes.
-///
-/// `BIGNETSCREEN_CAPTURE_KEEPALIVE_MS` overrides it within 1..=5000. A resent
-/// frame carries the clock's timestamp where a real one keeps the
-/// compositor's, so comparing values while typing tells a timestamp problem
-/// from a compositor that sends no damage.
+/// How long `pipewiresrc` waits before resending the last frame, in ms, which
+/// on a still screen is the frame rate: one frame at 30 FPS.
+/// `BIGNETSCREEN_CAPTURE_KEEPALIVE_MS` overrides it within 1..=5000.
 const CAPTURE_KEEPALIVE_MS: u32 = 33;
 
 fn capture_keepalive_ms() -> u32 {
-    std::env::var("BIGNETSCREEN_CAPTURE_KEEPALIVE_MS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .map(|ms: u32| ms.clamp(1, 5_000))
+    overrides::number("BIGNETSCREEN_CAPTURE_KEEPALIVE_MS", 1..=5_000)
         .unwrap_or(CAPTURE_KEEPALIVE_MS)
 }
 
 /// Where the video frames come from.
 #[derive(Clone, Debug)]
 pub enum VideoSource {
-    /// The PipeWire stream handed over by the portal or Mutter.
-    ///
-    /// `fd` is the portal's PipeWire remote, which holds only the authorised
-    /// node (required under Flatpak); Mutter's node lives in the session's own
-    /// daemon and has no `fd`. See [`Self::description`] for how the node is
-    /// targeted.
+    /// The PipeWire stream handed over by the portal or Mutter. `fd` is the
+    /// portal's PipeWire remote, which holds only the authorized node; Mutter's
+    /// node lives in the session's own daemon and has none.
     PipeWire {
         fd: Option<RawFd>,
         /// The node ID, targeted only when there is no serial.
@@ -103,22 +87,16 @@ pub enum VideoSource {
         /// The node's `object.serial`, which unlike a node ID is never
         /// reused for another object.
         serial: Option<u64>,
-        /// The smallest buffer pool to accept from the producer.
-        ///
-        /// `None` leaves `pipewiresrc`'s default of one, and the producer
-        /// settles anywhere in the range it offers (KWin: two to four, decided
-        /// once per stream). A small pool starves the compositor, which can only
-        /// paint into a buffer given back while `videorate` holds one. Set it
-        /// only where the producer's range is known: asking for more than it
-        /// offers fails the allocation instead of being clamped.
+        /// The smallest buffer pool to accept from the producer; `None` leaves
+        /// `pipewiresrc`'s default of one. A small pool starves the compositor
+        /// and one above the producer's range fails the allocation, so it is
+        /// set only where the range is known.
         min_buffers: Option<u32>,
     },
-    /// A media file or URL played to the receiver in place of the screen.
-    ///
-    /// A Miracast receiver is only a display, so the file is decoded and
-    /// re-encoded here. The decoder is named [`FILE_DECODER_NAME`] because
-    /// [`AudioSource::MediaFile`] takes the sound from the same one rather than
-    /// decoding the file twice.
+    /// A media file or URL played in place of the screen, decoded and encoded
+    /// again here, since a Miracast receiver is only a display.
+    /// [`AudioSource::MediaFile`] takes the sound from the same decoder, by
+    /// [`FILE_DECODER_NAME`].
     Media {
         source: crate::media::MediaSource,
         kind: crate::media::MediaKind,
@@ -136,10 +114,9 @@ pub enum VideoSource {
 }
 
 impl VideoSource {
-    /// Is this local or online media, rather than a captured desktop?
-    ///
-    /// A capture arrives at the pace of what it captures; a file arrives as
-    /// fast as it can be read, so it is paced and its queues never drop data.
+    /// Whether this is a file or a URL. A capture arrives at the pace of what
+    /// it captures; a file arrives as fast as it can be read, so it is paced
+    /// and its queues never drop data.
     pub fn is_media(&self) -> bool {
         matches!(self, VideoSource::Media { .. })
     }
@@ -199,15 +176,10 @@ pub(super) fn hold_to_virtual_card(pipeline: &gst::Pipeline) {
     });
 }
 
-/// `pipewiresrc` on exactly the node the capture session authorised.
-///
-/// No caps are forced on the producer. `pipewiresrc` defaults `autoconnect` to
-/// true, and when the authorised node could not satisfy forced caps it went
-/// looking for another video peer and streamed the laptop's webcam. Turning
-/// `autoconnect` off is not the fix either: the element then never connects.
-/// `node.dont-fallback` is for a node gone before the capture starts (a screen
-/// unplugged while the receiver connects), whose place the session manager
-/// would also give to the webcam.
+/// `pipewiresrc` on exactly the node the capture session authorized. No caps
+/// are forced and `node.dont-fallback` is set, since PipeWire replaces a node
+/// that is gone or cannot satisfy them by another video peer, the webcam;
+/// `autoconnect` stays on, without which it never connects.
 fn pipewire_description(
     fd: Option<RawFd>,
     node_id: u32,
@@ -256,19 +228,19 @@ fn media_description(
         // stream, so `imagefreeze` repeats it for the whole session.
         crate::media::MediaKind::Photo => {
             format!(
-                "{decoder} {FILE_DECODER_NAME}. ! queue ! imagefreeze name=file-photo ! videoconvert"
+                "{decoder} {FILE_DECODER_NAME}. ! queue ! imagefreeze name={FILE_PHOTO_NAME} ! videoconvert"
             )
         }
         crate::media::MediaKind::Video => match subtitle {
             None => format!(
                 "{decoder} \
-                 {FILE_DECODER_NAME}. ! queue ! identity name=file-video-sync sync=true ! videoconvert"
+                 {FILE_DECODER_NAME}. ! queue ! identity name={FILE_VIDEO_SYNC_NAME} sync=true ! videoconvert"
             ),
             // The subtitle branch comes before the picture's, which ends the
             // fragment for the caller to continue.
             Some(subtitle) => format!(
                 "{decoder} {input} \
-                 {FILE_DECODER_NAME}. ! queue ! identity name=file-video-sync sync=true ! videoconvert \
+                 {FILE_DECODER_NAME}. ! queue ! identity name={FILE_VIDEO_SYNC_NAME} sync=true ! videoconvert \
                  ! subtitleoverlay name={FILE_SUBTITLES_NAME} ! videoconvert",
                 input = subtitle_input(subtitle),
             ),
@@ -277,7 +249,7 @@ fn media_description(
         // branch, and the screen shows what is playing.
         crate::media::MediaKind::Music => format!(
             "{decoder} \
-             videotestsrc name=file-picture is-live=true pattern=black \
+             videotestsrc name={FILE_PICTURE_NAME} is-live=true pattern=black \
              ! textoverlay text={title} halignment=center valignment=center \
                font-desc=\"Sans 32\" ! videoconvert",
             // The element reads its text as Pango markup.
@@ -319,18 +291,13 @@ fn skipped_tracks(count: u32, caps: &str) -> String {
 /// Where the streamed programme's audio comes from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AudioSource {
-    /// Synthesised silence.
-    ///
-    /// Required on WFD: the sink declares an audio and video session and
-    /// discards a programme that arrives with video alone.
+    /// Synthesized silence. WFD requires a sound track: the sink discards a
+    /// program that arrives with video alone.
     Silence,
     /// System audio: an output's *monitor*, that is, what is playing through
     /// it. Which output is [`Monitor`].
     System(Monitor),
     /// The microphone alone, at the given gain (`1.0` = as captured).
-    ///
-    /// For narrating over what is on screen without sending the computer's own
-    /// sound back through the receiver's speakers.
     Mic { volume: f64 },
     /// The computer's sound and the microphone, mixed.
     SystemAndMic { monitor: Monitor, volume: f64 },
@@ -378,11 +345,9 @@ impl AudioSource {
         Self::for_settings(&crate::settings::current())
     }
 
-    /// The source the person asked for, or the closest thing this machine can
-    /// actually produce.
-    ///
-    /// Silence when `pulsesrc` is missing or both switches are off: the audio
-    /// branch always exists, because WFD discards a video-only programme.
+    /// The source the person asked for, or the closest this machine can
+    /// produce. Silence when `pulsesrc` is missing or both switches are off,
+    /// because WFD discards a program with video alone.
     pub fn for_settings(settings: &crate::settings::Settings) -> Self {
         if init().is_err() || gst::ElementFactory::find("pulsesrc").is_none() {
             tracing::info!("no `pulsesrc`; the cast will go without audio");
@@ -443,16 +408,14 @@ impl AudioSource {
                 device = monitor.device(),
                 buffer = audio_buffer_property()
             ),
-            // A film without sound and every photo leave the decoder's audio
-            // unlinked, and a muxer would wait forever for that track; the
-            // mixed-in silence keeps the branch producing. Not
-            // `ignore-inactive-pads`: before any pad has data, it ends the mix.
-            // No track: no branch for the file's sound, the silence alone.
+            // Without a track (a photo, a silent film) the muxer would wait
+            // forever for one, so silence is mixed in; `ignore-inactive-pads`
+            // would end the mix before any pad has data.
             AudioSource::MediaFile { track } => {
                 let file_sound = match track {
                     Some(place) => format!(
                         "{skipped}{FILE_DECODER_NAME}. ! queue name={FILE_AUDIO_QUEUE_NAME} \
-                         ! identity name=file-audio-sync sync=true ! audioconvert ! audioresample \
+                         ! identity name={FILE_AUDIO_SYNC_NAME} sync=true ! audioconvert ! audioresample \
                          ! audio/x-raw,rate=48000,channels=2 ! {FILE_MIXER_NAME}. ",
                         skipped = skipped_tracks(*place, "audio/x-raw")
                     ),
@@ -460,7 +423,7 @@ impl AudioSource {
                 };
                 format!(
                     "audiomixer name={FILE_MIXER_NAME} latency=20000000 \
-                     audiotestsrc name=file-silence is-live=true wave=silence samplesperbuffer=480 \
+                     audiotestsrc name={FILE_SILENCE_NAME} is-live=true wave=silence samplesperbuffer=480 \
                      ! audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! {FILE_MIXER_NAME}. \
                      {file_sound}{FILE_MIXER_NAME}. ! volume name={FILE_VOLUME_NAME}"
                 )
@@ -469,10 +432,9 @@ impl AudioSource {
     }
 }
 
-/// Quotes a string property's value for `gst_parse_launch`.
-///
-/// The launch syntax cannot escape a backslash before the closing quote, so
-/// each unsafe byte is written in octal. A value that is not UTF-8 fails to parse.
+/// Quotes a string property's value for `gst_parse_launch`, each unsafe byte in
+/// octal, since the launch syntax cannot escape a backslash before the closing
+/// quote. A value that is not UTF-8 fails to parse.
 pub(super) fn quoted(value: impl AsRef<std::ffi::OsStr>) -> String {
     use std::os::unix::ffi::OsStrExt;
     let mut out = String::from(r#""\""#);
@@ -559,17 +521,27 @@ mod tests {
     }
 
     #[test]
-    fn switch_chooses_the_monitor() {
-        let off = crate::settings::Settings {
-            virtual_audio: false,
-            ..Default::default()
-        };
-        assert_eq!(Monitor::from_settings(&off), Monitor::Default);
-        let on = crate::settings::Settings {
-            virtual_audio: true,
-            ..Default::default()
-        };
-        assert_eq!(Monitor::from_settings(&on), Monitor::Virtual);
+    fn switches_choose_the_sound() {
+        let volume = 0.4;
+        let mixed = |monitor| AudioSource::SystemAndMic { monitor, volume };
+        for (system_audio, virtual_audio, microphone, sound) in [
+            (false, false, false, AudioSource::Silence),
+            (false, true, false, AudioSource::Silence),
+            (false, true, true, AudioSource::Mic { volume }),
+            (true, false, false, AudioSource::System(Monitor::Default)),
+            (true, true, false, AudioSource::System(Monitor::Virtual)),
+            (true, false, true, mixed(Monitor::Default)),
+            (true, true, true, mixed(Monitor::Virtual)),
+        ] {
+            let settings = crate::settings::Settings {
+                system_audio,
+                virtual_audio,
+                microphone,
+                mic_volume: 40,
+                ..Default::default()
+            };
+            assert_eq!(AudioSource::for_settings(&settings), sound);
+        }
     }
 
     #[test]
@@ -596,11 +568,10 @@ mod tests {
 
     #[test]
     fn capture_source_has_no_forced_caps() {
-        // A privacy contract. `pipewiresrc` defaults `autoconnect` to true:
-        // when forced caps left the authorised node unable to negotiate, it
-        // found another video peer and streamed the webcam. The portal's `fd`
-        // holds only the authorised node, but the Mutter path has no `fd` and
-        // shares the session daemon with the camera.
+        // Privacy: with forced caps, `pipewiresrc` found another video peer and
+        // streamed the webcam. The portal's `fd` holds only the authorized
+        // node, but the Mutter path has no `fd` and shares the session daemon
+        // with the camera.
         let desc = VideoSource::PipeWire {
             fd: None,
             node_id: 42,

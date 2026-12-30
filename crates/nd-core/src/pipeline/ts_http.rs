@@ -3,14 +3,12 @@
 //! The stream ends in `multisocketsink`; `crate::stream_server` writes the
 //! HTTP headers and then hands it the receiver's socket by name.
 
-use super::{StreamConfig, VideoSource, VideoTarget};
+use super::{MUX_NAME, StreamConfig, VideoSource, VideoTarget};
 
-/// How `multisocketsink` positions a client that has just connected.
-///
-/// `latest-keyframe` would hand over up to a whole GOP of data already sent,
-/// which becomes permanent delay because the receiver keeps what it buffered.
-/// `next-keyframe` costs a few frames before the first picture and nothing
-/// after. `BIGNETSCREEN_CC_SYNC_METHOD` overrides it, for comparison.
+/// How `multisocketsink` positions a client that has just connected:
+/// `latest-keyframe` would hand over up to a GOP of old data, which the
+/// receiver keeps as delay for good. `BIGNETSCREEN_CC_SYNC_METHOD` overrides
+/// it, for comparison.
 fn chromecast_sync_method() -> String {
     std::env::var("BIGNETSCREEN_CC_SYNC_METHOD").unwrap_or_else(|_| "next-keyframe".to_string())
 }
@@ -49,17 +47,10 @@ pub fn dlna_backlog_bytes(mux_bitrate_bps: u64) -> i64 {
 const MAX_BACKLOG_BYTES: i64 = 33_554_432;
 
 /// Builds an H.264 + AAC transport stream for a receiver that fetches it over
-/// HTTP: the Cast fallback and every DLNA renderer.
-///
-/// MPEG-TS is a supported Cast container and the one DLNA profile family a
-/// television is certain to have. Short mux and queue batches bound what the
-/// sender holds; the receiver may still prebuffer seconds.
-///
-/// `mux_bitrate_bps` pads the multiplex with null packets to a constant rate;
-/// `None`, for Cast, sends only real data. A DLNA renderer needs the padding:
-/// some prebuffer a fixed number of bytes, so a stream that compresses well
-/// arrives seconds late. Padding to the encoder's target removes most of that
-/// delay without spending the network on more null packets.
+/// HTTP: the Cast fallback and every DLNA renderer. `mux_bitrate_bps` pads it
+/// to a constant rate, for renderers that prebuffer a fixed number of bytes,
+/// which would be seconds of a picture that compresses well; `None`, for Cast,
+/// sends only real data.
 pub fn ts_http_pipeline_description(
     cfg: &StreamConfig,
     source: &VideoSource,
@@ -90,7 +81,7 @@ pub fn ts_http_pipeline_description(
         "{src} ! {convert} ! {vqueue} ! \
          {enc} ! h264parse config-interval=-1 ! \
          video/x-h264,stream-format=byte-stream,alignment=au ! \
-         mpegtsmux name=mux alignment={alignment}{padding} ! \
+         mpegtsmux name={MUX_NAME} alignment={alignment}{padding} ! \
          queue max-size-buffers=0 max-size-bytes=0 max-size-time=50000000 silent=true ! \
          multisocketsink name={sink} sync=false async=false blocksize=8192 \
          burst-format=buffers {sink_policy} \
@@ -102,9 +93,9 @@ pub fn ts_http_pipeline_description(
         src = source.description(),
         convert = cfg.convert_scale(target),
         vqueue = cfg.video_queue(source),
-        enc = cfg.encoder_stage(false),
+        enc = cfg.encoder_stage(),
         sink = TS_HTTP_SINK_NAME,
-        audio = cfg.audio_branch(source, "mux."),
+        audio = cfg.audio_branch(source, &format!("{MUX_NAME}.")),
     )
 }
 
@@ -252,7 +243,7 @@ mod tests {
             .field("stream-format", "byte-stream")
             .field("alignment", "au")
             .build();
-        let mux = guard.pipeline().by_name("mux").unwrap();
+        let mux = guard.pipeline().by_name(MUX_NAME).unwrap();
         assert!(
             mux.sink_pads()
                 .iter()

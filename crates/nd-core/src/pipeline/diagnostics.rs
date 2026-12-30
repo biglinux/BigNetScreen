@@ -31,15 +31,12 @@ pub fn log_min_latency(pipeline: &gst::Pipeline) {
     );
 }
 
-/// Logs, once a second, the frame rate arriving from the compositor and
-/// leaving the encoder, when `BIGNETSCREEN_FPS_LOG=1`.
-///
-/// Both ends, because a stuttering receiver may be losing frames on the
-/// network or never have been sent them, and a still screen legitimately
-/// produces almost no capture buffers. Only the pair tells a quiet compositor
-/// from an encoder that cannot keep up.
+/// Logs, once a second, the frame rate arriving from the compositor and leaving
+/// the encoder, when `BIGNETSCREEN_FPS_LOG=1`. A still screen produces almost
+/// no capture buffers, so only the pair tells a quiet compositor from an
+/// encoder that cannot keep up.
 pub(crate) fn instrument_framerate(pipeline: &gst::Pipeline) {
-    if std::env::var("BIGNETSCREEN_FPS_LOG").as_deref() != Ok("1") {
+    if crate::overrides::switch("BIGNETSCREEN_FPS_LOG") != Some(true) {
         return;
     }
     for (element, label) in [
@@ -75,11 +72,9 @@ pub(crate) fn instrument_framerate(pipeline: &gst::Pipeline) {
     }
 }
 
-/// Counts buffers leaving a named element, for as long as the pipeline lives.
-///
-/// Cheap enough to install on every session, so a report of a slow picture
-/// already says whether the frames were ever made. `None` when the element is
-/// not in this pipeline: not every path has a capture.
+/// Counts buffers leaving a named element, for as long as the pipeline lives;
+/// `None` when the element is not in it. Every session installs it, so a report
+/// of a slow picture says whether the frames were made.
 pub fn count_buffers(pipeline: &gst::Pipeline, element: &str) -> Option<Arc<AtomicU64>> {
     let pad = pipeline.by_name(element)?.static_pad("src")?;
     let count = Arc::new(AtomicU64::new(0));
@@ -118,12 +113,9 @@ struct AgeWindow {
     worst_ms: u64,
 }
 
-/// Logs every five seconds how old frames are as they leave each element,
-/// when `BIGNETSCREEN_LATENCY` is set.
-///
-/// Every element gets a probe, so the step between two neighbours is the cost
-/// of that stage. The ages cover this machine only: no network transit and no
-/// receiver buffering.
+/// Logs every five seconds how old frames are as they leave each element, when
+/// `BIGNETSCREEN_LATENCY=1`; two neighbors differ by the cost of a stage.
+/// Network transit and receiver buffering are not in it.
 pub(crate) fn instrument_latency(pipeline: &gst::Pipeline) {
     let mut found = 0;
     for element in pipeline.iterate_elements().into_iter().flatten() {
@@ -173,12 +165,10 @@ pub(crate) fn instrument_latency(pipeline: &gst::Pipeline) {
 
 /// The capture's negotiated caps, and what it offers when asked for a DMA-BUF.
 ///
-/// Plain `video/x-raw` caps say the frame is in system memory but not why:
-/// the compositor may offer nothing else, or the scaler may have forced the
-/// download. `pipewiresrc` builds the `memory:DMABuf` feature from the
-/// modifiers the producer advertises (`gstpipewireformat.c`), so `"none"`
-/// means there is nothing to import and anything else means an import was
-/// available.
+/// `pipewiresrc` builds the `memory:DMABuf` feature from the modifiers the
+/// producer advertises (`gstpipewireformat.c`), so `"none"` means that the
+/// compositor offers only system memory, and anything else that the scaler
+/// forced the download.
 pub fn capture_memory(pipeline: &gst::Pipeline) -> Option<(String, String)> {
     let pad = pipeline.by_name(CAPTURE_SOURCE_NAME)?.static_pad("src")?;
     let negotiated = pad.current_caps()?.to_string();

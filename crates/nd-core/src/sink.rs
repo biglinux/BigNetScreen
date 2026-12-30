@@ -1,13 +1,15 @@
 //! The sink (receiver) abstraction: the lifecycle of a cast session as a
 //! state machine ([`SinkState`]) behind an async trait ([`Sink`]).
 
+use std::mem::DropGuard;
 use std::net::SocketAddr;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
+use tokio::sync::watch;
 
-use crate::Result;
 use crate::capture::CaptureSource;
+use crate::{NdError, Result};
 
 /// The receiver's protocol.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,7 +29,7 @@ pub enum SinkKind {
     WfdP2p,
     /// Wi-Fi Display over infrastructure (MICE, ordinary LAN).
     WfdMice,
-    /// Fake sink for testing (`NETWORK_DISPLAYS_DUMMY`).
+    /// Fake sink for testing (`BIGNETSCREEN_DUMMY=1`).
     Dummy,
 }
 
@@ -41,10 +43,8 @@ impl SinkKind {
             _ => false,
         }
     }
-    /// Whether streaming to this kind is implemented.
-    ///
-    /// The UI uses this so it never offers "Cast" where only an error awaits:
-    /// receivers that are merely discovered still show up, but disabled.
+    /// Whether streaming to this kind is implemented. The window lists the
+    /// others with their button disabled.
     pub fn is_castable(self) -> bool {
         match self {
             SinkKind::Ndi
@@ -80,10 +80,9 @@ impl SinkKind {
     }
 }
 
-/// The possible states of a session.
-///
-/// [`SinkState::Error`] is terminal: a later `Disconnected` must not hide the
-/// cause from the person. [`SinkStatus::set`] enforces that.
+/// The possible states of a session. [`SinkState::Error`] is terminal, which
+/// [`SinkStatus::set`] enforces: a later `Disconnected` must not hide the
+/// cause.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SinkState {
     /// Idle, available to connect.
@@ -115,48 +114,29 @@ impl SinkState {
     }
 }
 
-/// A sink's shared state, poisoning-proof.
-///
-/// Every write leaves the contents consistent, so a lock poisoned by a panic
-/// elsewhere is recovered rather than turned into a panic on every read.
+/// A sink's shared state. Every write leaves the contents consistent, so a lock
+/// poisoned by a panic elsewhere is recovered.
 #[derive(Debug, Default)]
 pub struct SinkStatus {
     inner: Mutex<StatusInner>,
 }
 
-/// What the session actually settled on, once it has settled on it.
-///
-/// Every field is what was negotiated rather than requested: a receiver that
-/// agreed to 1280x720 while the preference asked for 1080p is described by
-/// 1280x720, because that is what is on the wall.
+/// What the session settled on, which may be less than what the preferences
+/// asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StreamLink {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
-    /// Where the receiver is reached, and on which control port.
-    ///
-    /// Kept because it is the only address that is certainly reachable: a
-    /// Miracast receiver is announced by MAC and only acquires an IP once the
-    /// Wi-Fi Direct group exists.
+    /// Where the receiver is reached, and on which control port. A Miracast
+    /// receiver is announced by MAC and has an IP only once the Wi-Fi Direct
+    /// group exists.
     pub endpoint: Option<SocketAddr>,
-    /// How many receivers are pulling the stream, when the protocol can tell.
-    ///
-    /// NDI and the browser page serve whoever asks, so they know this. `None`
-    /// on the point-to-point protocols, where "streaming" already means one
-    /// receiver is on the other end.
+    /// How many receivers are pulling the stream. `None` on the protocols that
+    /// serve the one receiver picked.
     pub receivers: Option<u32>,
     /// There is sound to send and the receiver takes the picture alone.
     pub without_sound: bool,
-}
-
-impl StreamLink {
-    /// "1920 × 1080 · 60 Hz", for showing.
-    ///
-    /// The multiplication sign is the typographic one, not the letter x.
-    pub fn describe(&self) -> String {
-        format!("{} × {} · {} Hz", self.width, self.height, self.fps)
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -206,10 +186,8 @@ impl SinkStatus {
             .link
     }
 
-    /// Records what the session negotiated.
-    ///
-    /// Called by the protocol once, after negotiation and before the first
-    /// frame, when the numbers stop being a request.
+    /// Records what the session negotiated. Called once, before the first
+    /// frame.
     pub fn set_link(&self, link: StreamLink) {
         tracing::info!(?link, "session negotiated");
         self.inner
@@ -231,11 +209,8 @@ impl SinkStatus {
         }
     }
 
-    /// Changes the state.
-    ///
-    /// An error state is kept over `Disconnected`, so the reason for a failure
-    /// survives long enough for the user to read it. Use
-    /// [`Self::reset`] to clear it explicitly.
+    /// Changes the state, keeping an error over `Disconnected` so the person
+    /// can read its cause; [`Self::reset`] clears it.
     pub fn set(&self, state: SinkState) {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         if guard.state == SinkState::Error && state == SinkState::Disconnected {
@@ -246,7 +221,7 @@ impl SinkStatus {
             guard.message = None;
         }
         // The negotiated mode describes a running session; kept past the end,
-        // "1920 × 1080 · 60 Hz" would stay on screen beside an idle receiver.
+        // "1920 × 1080 · 60 FPS" would stay on screen beside an idle receiver.
         if matches!(state, SinkState::Disconnected | SinkState::Error) {
             guard.link = None;
         }
@@ -266,60 +241,72 @@ impl SinkStatus {
 
     /// Returns to idle, clearing any previous error (a fresh attempt).
     pub fn reset(&self) {
+        *self.inner.lock().unwrap_or_else(PoisonError::into_inner) = StatusInner::default();
+    }
+
+    /// Returns to idle from an error; any other state stays.
+    pub fn clear_error(&self) {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.state = SinkState::Disconnected;
-        guard.message = None;
-        guard.link = None;
+        if guard.state == SinkState::Error {
+            *guard = StatusInner::default();
+        }
     }
 }
 
-/// The publication of a sink that streams until told to stop (NDI, the web
-/// page, Miracast over the local network): [`Self::run`] reports its end on the
-/// status, [`Self::stop`] ends it.
+/// The one session a sink runs at a time. [`Self::run`] reports its end on the
+/// status, and [`Self::stop`] asks for it.
 #[derive(Default)]
-pub struct Publication {
-    cancel: Mutex<Option<tokio::sync::watch::Sender<bool>>>,
+pub struct SessionSlot {
+    cancel: Mutex<Option<watch::Sender<bool>>>,
 }
 
-impl Publication {
-    /// Runs `publish` until it ends or [`Self::stop`] flips the receiver it
-    /// is handed. The status waits for streaming meanwhile, then reads
-    /// disconnected on success or carries the error.
+impl SessionSlot {
+    /// Runs `session` until it ends or [`Self::stop`] flips the receiver it is
+    /// handed, then sets `status` to disconnected or to the error. The slot
+    /// stays taken until `session` returns or this future is dropped, so a
+    /// stopped session still tearing down holds it.
     ///
     /// # Errors
     ///
-    /// Whatever `publish` returns.
-    pub async fn run<F, Fut>(&self, status: &SinkStatus, publish: F) -> Result<()>
+    /// [`NdError::Protocol`] when the slot is taken, which leaves the status to
+    /// the session that holds it; otherwise whatever `session` returns.
+    pub async fn run<F, Fut>(&self, status: &SinkStatus, session: F) -> Result<()>
     where
-        F: FnOnce(tokio::sync::watch::Receiver<bool>) -> Fut,
-        Fut: std::future::Future<Output = Result<()>>,
+        F: FnOnce(watch::Receiver<bool>) -> Fut,
+        Fut: Future<Output = Result<()>>,
     {
+        let (cancel, cancelled) = watch::channel(false);
+        {
+            let mut slot = self.lock();
+            if slot.is_some() {
+                return Err(NdError::Protocol(
+                    "a session with this receiver is still active or ending".into(),
+                ));
+            }
+            *slot = Some(cancel);
+        }
+        let _taken = DropGuard::new(self, |slot| {
+            slot.stop();
+            slot.lock().take();
+        });
         status.reset();
-        status.set(SinkState::WaitStreaming);
-        let (cancel, cancelled) = tokio::sync::watch::channel(false);
-        *self.cancel.lock().unwrap_or_else(PoisonError::into_inner) = Some(cancel);
-        let result = publish(cancelled).await;
-        self.cancel
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let result = session(cancelled).await;
         match &result {
-            Ok(()) => status.reset(),
+            Ok(()) => status.set(SinkState::Disconnected),
             Err(err) => status.fail(err.to_string()),
         }
         result
     }
 
-    /// Asks the running publication to end; nothing when none runs.
+    /// Asks the running session to end; nothing when none runs.
     pub fn stop(&self) {
-        if let Some(cancel) = self
-            .cancel
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-        {
+        if let Some(cancel) = self.lock().as_ref() {
             cancel.send_replace(true);
         }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<watch::Sender<bool>>> {
+        self.cancel.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -328,7 +315,7 @@ impl Publication {
 pub struct SinkInfo {
     /// Unique, stable identifier for the instance.
     pub id: String,
-    /// Friendly name announced by the receiver (already sanitised).
+    /// Friendly name announced by the receiver (already sanitized).
     pub display_name: String,
     /// The protocol.
     pub kind: SinkKind,
@@ -336,11 +323,8 @@ pub struct SinkInfo {
     pub address: Option<String>,
 }
 
-/// How a receiver joins a session that we host.
-///
-/// Most protocols push to a receiver the person picked. A published stream
-/// works the other way round: the receiver comes to us, and needs an address
-/// to come to and a code to be let in. Both are per session.
+/// How a receiver joins a session this computer hosts: the address it opens and
+/// the code that lets it in, both per session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SinkAccess {
     /// Where to point the receiver, e.g. `http://192.168.1.20:8080`.
@@ -399,6 +383,10 @@ pub trait Sink: Send + Sync {
         None
     }
 
+    /// Leaves [`SinkState::Error`], whose cause the person has dealt with.
+    /// Nothing by default, for a protocol whose errors only an attempt settles.
+    fn clear_error(&self) {}
+
     /// What the running session negotiated, once it has.
     ///
     /// `None` for a receiver that is idle, still connecting, or of a protocol
@@ -415,12 +403,9 @@ pub trait Sink: Send + Sync {
         None
     }
 
-    /// The largest capture this protocol can carry, when it has a fixed limit.
-    ///
-    /// Read before the capture opens, so it is the protocol's own ceiling and
-    /// not the mode a particular receiver negotiated; that is only known once
-    /// the session is up, and by then the screen exists. `None` for a protocol
-    /// that carries whatever it is given.
+    /// The largest capture this protocol can carry, or `None` when it carries
+    /// whatever it is given. Read before the capture opens, so it is the
+    /// protocol's ceiling and not the mode a receiver negotiated.
     fn max_source_size(&self) -> Option<(u32, u32)> {
         None
     }
@@ -432,7 +417,7 @@ pub trait Sink: Send + Sync {
     async fn stop_stream(&self) -> Result<()>;
 }
 
-/// Sanitises a name coming off the network (mDNS/P2P) before displaying it or
+/// Sanitizes a name coming off the network (mDNS/P2P) before displaying it or
 /// passing it as an argument to another process: any machine on the LAN
 /// chooses what it announces.
 pub fn sanitize_name(raw: &str) -> String {
@@ -457,42 +442,53 @@ pub fn sanitize_name(raw: &str) -> String {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn publication_stops_and_reports() {
-        let publication = std::sync::Arc::new(Publication::default());
-        let status = SinkStatus::new();
-        let running = {
-            let publication = publication.clone();
-            tokio::spawn(async move {
-                let status = SinkStatus::new();
-                let result = publication
-                    .run(&status, |mut cancelled| async move {
-                        cancelled
-                            .changed()
-                            .await
-                            .map_err(|_| crate::NdError::Cancelled)
-                    })
-                    .await;
-                (result, status.state())
-            })
-        };
-        // The cancel sender is in place once the publish future first polls.
-        while publication
-            .cancel
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_none()
-        {
-            tokio::task::yield_now().await;
-        }
-        publication.stop();
-        let (result, state) = running.await.unwrap();
-        assert!(result.is_ok());
-        assert_eq!(state, SinkState::Disconnected);
+    /// A session that lasts until it is cancelled.
+    async fn until_stopped(mut cancelled: watch::Receiver<bool>) -> Result<()> {
+        cancelled.changed().await.map_err(|_| NdError::Cancelled)
+    }
 
-        let failed = publication
+    #[tokio::test]
+    async fn second_session_is_refused_and_the_first_still_stops() {
+        let (slot, status) = (SessionSlot::default(), SinkStatus::new());
+        let mut first = std::pin::pin!(slot.run(&status, |cancelled| {
+            status.set(SinkState::Streaming);
+            until_stopped(cancelled)
+        }));
+        assert!(futures::poll!(&mut first).is_pending());
+
+        let refused = slot.run(&status, |_| async { Ok(()) }).await;
+        assert!(matches!(refused, Err(NdError::Protocol(_))), "{refused:?}");
+        assert_eq!(status.state(), SinkState::Streaming);
+
+        slot.stop();
+        let refused = slot.run(&status, |_| async { Ok(()) }).await;
+        assert!(refused.is_err(), "the first is still ending");
+        assert!(first.await.is_ok());
+        assert_eq!(status.state(), SinkState::Disconnected);
+        assert!(slot.run(&status, |_| async { Ok(()) }).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn dropped_session_is_cancelled_and_frees_the_slot() {
+        let (slot, status) = (SessionSlot::default(), SinkStatus::new());
+        let worker = std::cell::Cell::new(None);
+        {
+            let mut session = std::pin::pin!(slot.run(&status, |cancelled| {
+                worker.set(Some(cancelled.clone()));
+                until_stopped(cancelled)
+            }));
+            assert!(futures::poll!(&mut session).is_pending());
+        }
+        assert!(*worker.take().unwrap().borrow());
+        assert!(slot.run(&status, |_| async { Ok(()) }).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn failed_session_leaves_its_reason() {
+        let (slot, status) = (SessionSlot::default(), SinkStatus::new());
+        let failed = slot
             .run(&status, |_| async {
-                Err(crate::NdError::Gst("no encoder".into()))
+                Err(NdError::Gst("no encoder".into()))
             })
             .await;
         assert!(failed.is_err());
@@ -502,6 +498,8 @@ mod tests {
                 .message()
                 .is_some_and(|message| message.contains("no encoder"))
         );
+        assert!(slot.run(&status, |_| async { Ok(()) }).await.is_ok());
+        assert_eq!(status.message(), None);
     }
 
     #[test]
@@ -537,6 +535,7 @@ mod tests {
     #[test]
     fn progress_clears_stale_message() {
         let status = SinkStatus::new();
+        status.fail("it failed");
         status.set(SinkState::Connecting);
         assert!(status.state().is_busy());
         assert!(status.message().is_none());
@@ -554,9 +553,18 @@ mod tests {
     }
 
     #[test]
-    fn only_airplay_is_uncastable() {
-        assert!(!SinkKind::AirPlay.is_castable());
-        assert!(SinkKind::Chromecast.is_castable());
-        assert!(SinkKind::WfdP2p.is_castable());
+    fn airplay_is_only_listed() {
+        for (kind, castable) in [
+            (SinkKind::Ndi, true),
+            (SinkKind::WebRtc, true),
+            (SinkKind::Chromecast, true),
+            (SinkKind::Dlna, true),
+            (SinkKind::WfdP2p, true),
+            (SinkKind::WfdMice, true),
+            (SinkKind::AirPlay, false),
+            (SinkKind::Dummy, false),
+        ] {
+            assert_eq!(kind.is_castable(), castable, "{kind:?}");
+        }
     }
 }

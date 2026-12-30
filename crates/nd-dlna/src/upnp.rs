@@ -1,19 +1,23 @@
 //! Talking to a UPnP device: fetching its description and invoking SOAP.
 //!
-//! ## Why a hand-written HTTP client
+//! The HTTP client is hand-written: hyper would send `SOAPAction` as
+//! `Soapaction` or in lower case, and a device that compares header names byte
+//! for byte would not find it.
 //!
-//! The whole conversation with a renderer is a `GET` for each description, the
-//! device's and its volume service's, and SOAP `POST`s of roughly 600 bytes. A
-//! general HTTP client would be the largest dependency in the workspace for
-//! that, and the crate already hand-writes the server side of HTTP for the
-//! same reason.
-//!
-//! ## The XML is untrusted
-//!
-//! Everything parsed here arrives from a device on the LAN, and the friendly
-//! name ends up in the interface. Sizes are capped before reading, the name
-//! goes through [`nd_core::sink::sanitize_name`], and the extraction is a
-//! plain tag scan that resolves no entity a document declares itself.
+//! Everything parsed here comes from a device on the network, and its name is
+//! shown in the window. Sizes are capped before reading, the name goes through
+//! [`nd_core::sink::sanitize_name`], and a plain tag scan extracts the values
+//! without resolving any entity a document declares.
+
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
 
 use std::borrow::Cow;
 use std::net::SocketAddr;
@@ -29,6 +33,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 /// Descriptions run to a few kilobytes; SOAP replies to a few hundred bytes.
 /// `GetProtocolInfo` is the outlier and still under 64 KiB on every set seen.
 const MAX_RESPONSE_BYTES: usize = 512 * 1024;
+/// The byte past the cap is what tells a response that is too large.
+const RESPONSE_READ_LIMIT: u64 = MAX_RESPONSE_BYTES as u64 + 1;
 
 /// An absolute `http://host:port/path` split into the parts a request needs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,10 +51,9 @@ impl Endpoint {
     /// something that asked for TLS is the wrong way to find that out.
     pub fn parse(url: &str) -> Option<Self> {
         let rest = url.strip_prefix("http://")?;
-        let (authority, path) = match rest.find('/') {
-            Some(at) => (&rest[..at], &rest[at..]),
-            None => (rest, "/"),
-        };
+        let (authority, path) = rest
+            .find('/')
+            .map_or((rest, "/"), |path_start| rest.split_at(path_start));
         if !is_request_target(path) {
             return None;
         }
@@ -66,13 +71,10 @@ impl Endpoint {
         })
     }
 
-    /// Resolves a `controlURL` from a description against this endpoint.
-    ///
-    /// The value may be absolute, root-relative, or relative; all three occur
-    /// in the wild, and a Panasonic uses the root-relative form. An absolute
-    /// one must stay on this device: the description is the device's own
-    /// word, and following it to another address would let any host on the
-    /// network aim our requests at a third machine or a loopback service.
+    /// Resolves a `controlURL` (absolute, root-relative or relative) from a
+    /// description against this endpoint. An absolute one must stay on this
+    /// device, or a description could aim these requests at a third machine or
+    /// a loopback service.
     pub fn resolve(&self, target: &str) -> Option<Self> {
         if target.starts_with("http://") {
             return Self::parse(target).filter(|other| other.addr.ip() == self.addr.ip());
@@ -106,10 +108,8 @@ fn is_request_target(path: &str) -> bool {
     path.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
-/// Performs one request and returns the body.
-///
-/// `extra` holds any header lines beyond the standard block, each ending in
-/// CRLF. An empty `body` makes this a `GET`.
+/// Performs one request and returns the body; an empty `body` makes it a `GET`.
+/// `extra` holds header lines beyond the standard block, each ending in CRLF.
 async fn request(endpoint: &Endpoint, extra: &str, body: &str) -> Result<String> {
     let (method, framing) = if body.is_empty() {
         ("GET", String::new())
@@ -170,48 +170,40 @@ fn truncated(text: &str) -> String {
     text.chars().take(400).collect()
 }
 
-/// Reads one response, framed the way the device actually framed it.
-///
-/// `Content-Length` first, EOF only as the fallback. We ask for
-/// `Connection: close`, and a Panasonic answers with a length and then holds
-/// the connection open anyway: reading to EOF against it blocks for the whole
-/// request timeout and every SOAP call fails. A response longer than
-/// [`MAX_RESPONSE_BYTES`], or one that ends before its declared length, is
-/// refused rather than cut short.
+/// Reads one response, up to its `Content-Length` or, without one, to the end
+/// of the connection, which a Panasonic asked for `Connection: close` holds
+/// open. A response past [`MAX_RESPONSE_BYTES`] or shorter than it declared is
+/// refused.
 async fn read_response<R: AsyncRead + Unpin>(stream: &mut R) -> Result<String> {
-    let mut raw = Vec::with_capacity(4096);
-    let mut chunk = [0u8; 4096];
-
+    let mut stream = stream.take(RESPONSE_READ_LIMIT);
     // Headers first: the body cannot be framed before they are known.
-    let head_end = read_head(stream, &mut raw, &mut chunk).await?;
+    let (mut reply, mut body) = read_head(&mut stream).await?;
 
-    let head = String::from_utf8_lossy(&raw[..head_end]).into_owned();
+    let head = String::from_utf8_lossy(&reply);
     let chunked = header(&head, "transfer-encoding")
         .is_some_and(|coding| coding.eq_ignore_ascii_case("chunked"));
     // RFC 9112, 6.3: the chunks frame the body whatever length is declared.
     let want = header(&head, "content-length")
         .and_then(|length| length.parse::<usize>().ok())
         .filter(|_| !chunked);
-    let body_start = head_end + 4;
     let oversized = || NdError::Protocol("the device sent an oversized response".into());
-    if want.is_some_and(|length| length > MAX_RESPONSE_BYTES.saturating_sub(body_start)) {
+    let body_limit = MAX_RESPONSE_BYTES.saturating_sub(reply.len());
+    if want.is_some_and(|length| length > body_limit) {
         return Err(oversized());
     }
 
     loop {
-        if want.is_some_and(|length| raw.len() - body_start >= length) {
+        if want.is_some_and(|length| body.len() >= length) {
             break;
         }
-        if chunked && let Some(body) = joined_chunks(&raw[body_start..])? {
-            raw.truncate(body_start);
-            raw.extend_from_slice(&body);
+        if chunked && let Some(joined) = joined_chunks(&body)? {
+            body = joined;
             break;
         }
-        if raw.len() > MAX_RESPONSE_BYTES {
+        if body.len() > body_limit {
             return Err(oversized());
         }
-        let read = stream.read(&mut chunk).await.map_err(NdError::network)?;
-        if read == 0 {
+        if stream.read_buf(&mut body).await.map_err(NdError::network)? == 0 {
             if chunked || want.is_some() {
                 return Err(NdError::Network(
                     "the device closed the connection mid-reply".into(),
@@ -219,38 +211,32 @@ async fn read_response<R: AsyncRead + Unpin>(stream: &mut R) -> Result<String> {
             }
             break;
         }
-        raw.extend_from_slice(&chunk[..read]);
     }
-    Ok(String::from_utf8_lossy(&raw).into_owned())
+    reply.append(&mut body);
+    Ok(String::from_utf8_lossy_owned(reply))
 }
 
-/// Reads into `raw` until the headers are whole and returns where they end.
-async fn read_head<R: AsyncRead + Unpin>(
-    stream: &mut R,
-    raw: &mut Vec<u8>,
-    chunk: &mut [u8],
-) -> Result<usize> {
+/// Reads until the headers are whole and returns them, blank line included,
+/// with what came of the body.
+async fn read_head<R: AsyncRead + Unpin>(stream: &mut R) -> Result<(Vec<u8>, Vec<u8>)> {
+    const BLANK_LINE: &[u8] = b"\r\n\r\n";
+    let mut head = Vec::with_capacity(4096);
     loop {
-        if let Some(at) = find_blank_line(raw) {
-            return Ok(at);
+        if let Some(at) = head.windows(BLANK_LINE.len()).position(|w| w == BLANK_LINE) {
+            let body = head.split_off(at.saturating_add(BLANK_LINE.len()));
+            return Ok((head, body));
         }
-        let read = stream.read(chunk).await.map_err(NdError::network)?;
-        if read == 0 {
+        if stream.read_buf(&mut head).await.map_err(NdError::network)? == 0 {
             return Err(NdError::Network(
                 "the device closed the connection mid-header".into(),
             ));
         }
-        raw.extend_from_slice(&chunk[..read]);
-        if raw.len() > MAX_RESPONSE_BYTES {
+        if head.len() > MAX_RESPONSE_BYTES {
             return Err(NdError::Protocol(
                 "the device sent oversized headers".into(),
             ));
         }
     }
-}
-
-fn find_blank_line(bytes: &[u8]) -> Option<usize> {
-    bytes.windows(4).position(|w| w == b"\r\n\r\n")
 }
 
 /// The value of the header `name`, if the device sent it.
@@ -264,13 +250,15 @@ fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
 /// The body sent as `chunks` (RFC 9112, 7.1), or `None` until the last one
 /// has arrived.
 fn joined_chunks(mut chunks: &[u8]) -> Result<Option<Vec<u8>>> {
+    const LINE_END: &[u8; 2] = b"\r\n";
     let malformed = || NdError::Protocol("the device sent a malformed chunk".into());
     let mut body = Vec::new();
     loop {
-        let Some(line_end) = chunks.windows(2).position(|pair| pair == b"\r\n") else {
+        let Some(line_length) = chunks.windows(2).position(|pair| pair == LINE_END) else {
             return Ok(None);
         };
-        let size = std::str::from_utf8(&chunks[..line_end])
+        let (line, rest) = chunks.split_at(line_length);
+        let size = std::str::from_utf8(line)
             .ok()
             .and_then(|line| line.split(';').next())
             .and_then(|size| usize::from_str_radix(size.trim(), 16).ok())
@@ -279,14 +267,17 @@ fn joined_chunks(mut chunks: &[u8]) -> Result<Option<Vec<u8>>> {
         if size == 0 {
             return Ok(Some(body));
         }
-        let content = &chunks[line_end + 2..];
-        if content.len() < size + 2 {
+        let Some((content, rest)) = rest.trim_prefix(LINE_END).split_at_checked(size) else {
             return Ok(None);
+        };
+        let Some((line_end, rest)) = rest.split_first_chunk() else {
+            return Ok(None);
+        };
+        if line_end != LINE_END {
+            return Err(malformed());
         }
-        body.extend_from_slice(&content[..size]);
-        chunks = content[size..]
-            .strip_prefix(b"\r\n")
-            .ok_or_else(malformed)?;
+        body.extend_from_slice(content);
+        chunks = rest;
     }
 }
 
@@ -300,11 +291,9 @@ pub async fn describe(location: &Endpoint) -> Result<String> {
     request(location, "", "").await
 }
 
-/// Invokes one SOAP action and returns the response body.
-///
-/// `arguments` is the already-built XML of the action's children: each caller
-/// has a small fixed set, built and escaped by hand. The action is sent under
-/// the service's announced type, in `SOAPACTION` and in the namespace alike.
+/// Invokes one SOAP action, under the service's announced type, and returns the
+/// response body. `arguments` is the XML of the action's children, already
+/// escaped by the caller.
 pub(crate) async fn soap(service: &Service, action: &str, arguments: &str) -> Result<String> {
     let service_type = service.service_type();
     let body = format!(
@@ -325,25 +314,23 @@ const CDATA_START: &str = "<![CDATA[";
 const CDATA_END: &str = "]]>";
 
 /// The text of the first `<tag>` in `xml`, trimmed, its entities decoded
-/// outside of CDATA sections.
-///
-/// Namespace prefixes are ignored on purpose: devices send `<friendlyName>`,
-/// `<dlna:friendlyName>` and worse, and matching the suffix is what makes the
-/// same scan work across them.
+/// outside of CDATA sections. Namespace prefixes are ignored: devices send both
+/// `<friendlyName>` and `<dlna:friendlyName>`.
 pub fn tag_text<'a>(xml: &'a str, tag: &str) -> Option<Cow<'a, str>> {
-    let mut cursor = 0usize;
-    let mut body_start = None;
-    while let Some(offset) = xml[cursor..].find('<') {
-        let open = cursor + offset;
-        if xml[open..].starts_with(CDATA_START) {
-            cursor = open + xml[open..].find(CDATA_END)? + CDATA_END.len();
+    let mut rest = xml;
+    // From after the opening tag to the end of the document.
+    let mut body: Option<&str> = None;
+    while let Some(at) = rest.find('<') {
+        let (_, markup) = rest.split_at(at);
+        if let Some(section) = markup.strip_prefix(CDATA_START) {
+            (_, rest) = section.split_once(CDATA_END)?;
             continue;
         }
-        let close = open + xml[open..].find('>')?;
-        let inner = &xml[open + 1..close];
-        let closing = inner.starts_with('/');
+        let (element, after) = markup.split_once('>')?;
+        let element = element.trim_prefix('<');
+        let closing = element.starts_with('/');
         // Stop at whatever ends the name: attributes, or a self-closing slash.
-        let name = inner
+        let name = element
             .trim_start_matches('/')
             .split([' ', '\t', '\r', '\n', '/'])
             .next()
@@ -351,15 +338,16 @@ pub fn tag_text<'a>(xml: &'a str, tag: &str) -> Option<Cow<'a, str>> {
         // `<dlna:friendlyName>` is the same element as `<friendlyName>`, and
         // `<myFriendlyName>` is not: the whole part after the colon must match.
         if name.rsplit(':').next() == Some(tag) {
-            match (closing, body_start) {
-                (false, None) => body_start = Some(close + 1),
-                (true, Some(start)) => {
-                    return Some(character_data(xml[start..open].trim()));
+            match (closing, body) {
+                (false, None) => body = Some(after),
+                (true, Some(body)) => {
+                    let text = body.get(..body.len().checked_sub(markup.len())?)?;
+                    return Some(character_data(text.trim()));
                 }
                 _ => {}
             }
         }
-        cursor = close + 1;
+        rest = after;
     }
     None
 }
@@ -382,19 +370,13 @@ fn character_data(body: &str) -> Cow<'_, str> {
     Cow::Owned(text.trim().to_owned())
 }
 
-/// The prefix of every service type the UPnP Forum standardised.
+/// The prefix of every service type the UPnP Forum standardized.
 const STANDARD_SERVICE: &str = "urn:schemas-upnp-org:service:";
 
-/// A standard service of a renderer: where its actions are posted, and the
-/// service type the renderer announced for it, version included.
-///
-/// Actions go out under the announced type. The UPnP Device Architecture
-/// (2.0, §3.1.1) lets a control point name any version the device supports,
-/// at or above the one that defined the action, and requires `SOAPACTION` and
-/// the action element's namespace to name the same one. A device announces
-/// the highest version it supports (§2.3), and every action sent here dates
-/// from version 1, so the announced type is always valid: a television
-/// announcing `AVTransport:3`, as Philips models do, is addressed as version 3.
+/// A standard service of a renderer: where its actions are posted, and the type
+/// it announced, version included. Actions go out under that type, which is
+/// valid because every one sent here dates from version 1 (UPnP Device
+/// Architecture 2.0, §3.1.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Service {
     pub endpoint: Endpoint,
@@ -408,12 +390,8 @@ pub struct Service {
 impl Service {
     /// The standard service `name`, such as `AVTransport`, in a description
     /// fetched from `location`, in whichever version the device announces.
-    ///
-    /// A renderer's description lists several services and only their order
-    /// tells them apart, so this walks the `<service>` blocks: a search of the
-    /// whole document can return RenderingControl's URL for an AVTransport
-    /// request. Relative URLs are resolved against `URLBase` where the
-    /// description names one (UDA 1.0, 2.1), and `location` where not.
+    /// Relative URLs resolve against `URLBase` where the description has one
+    /// (UDA 1.0, 2.1).
     pub fn find(description: &str, location: &Endpoint, name: &str) -> Option<Self> {
         let base = tag_text(description, "URLBase").and_then(|base| location.resolve(&base));
         let base = base.as_ref().unwrap_or(location);
@@ -483,12 +461,13 @@ fn is_standard_service(service_type: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fake_renderer::{answer, next_request};
 
     #[tokio::test]
     async fn reply_framed_by_content_length() {
         // We ask for `Connection: close`, and the Panasonic answers with a
         // length and holds the socket open anyway. The writer here is never
-        // dropped, so the read only returns if the length was honoured.
+        // dropped, so the read only returns if the length was honored.
         let (mut device, mut ours) = tokio::io::duplex(4096);
         let body = "<ok/>";
         tokio::io::AsyncWriteExt::write_all(
@@ -603,6 +582,20 @@ mod tests {
         let endless = "x".repeat(MAX_RESPONSE_BYTES + 1);
         let err = read_response(&mut endless.as_bytes()).await.unwrap_err();
         assert!(matches!(err, NdError::Protocol(_)), "{err}");
+    }
+
+    #[tokio::test]
+    async fn framed_reply_is_whole_or_refused() {
+        for reply in [
+            "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n<ok/>",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n<ok/>\r\n0\r\n",
+        ] {
+            assert!(read_response(&mut reply.as_bytes()).await.is_ok());
+            for end in 0..reply.len() {
+                let cut = &reply[..end];
+                assert!(read_response(&mut cut.as_bytes()).await.is_err(), "{cut:?}");
+            }
+        }
     }
 
     /// Trimmed from the real Panasonic 75GX880 at `/dmr/ddd.xml`.
@@ -769,40 +762,21 @@ mod tests {
         let service_type = "urn:schemas-upnp-org:service:AVTransport:3";
         let service = Service::from_parts(&url, service_type, "AVTransport").unwrap();
         let device = async {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut request = Vec::new();
-            let mut chunk = [0; 4096];
-            while !String::from_utf8_lossy(&request).contains("</s:Envelope>") {
-                let read = tokio::io::AsyncReadExt::read(&mut socket, &mut chunk)
-                    .await
-                    .unwrap();
-                assert!(read > 0, "request ended early");
-                request.extend_from_slice(&chunk[..read]);
-            }
-            let body = "<ok/>";
-            tokio::io::AsyncWriteExt::write_all(
-                &mut socket,
-                format!(
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
-                    body.len()
-                )
-                .as_bytes(),
-            )
-            .await
-            .unwrap();
-            String::from_utf8(request).unwrap()
+            let (mut socket, headers, body) = next_request(&listener).await;
+            answer(&mut socket, "200 OK", "<ok/>").await;
+            (headers, body)
         };
-        let (request, response) =
+        let ((headers, body), response) =
             tokio::join!(device, soap(&service, "Play", "<InstanceID>0</InstanceID>"));
         assert_eq!(response.unwrap(), "<ok/>");
         // UDA 2.0 §3.1.1: the header and the namespace name the same version.
         assert!(
-            request.contains(&format!("SOAPAction: \"{service_type}#Play\"\r\n")),
-            "{request}"
+            headers.contains(&format!("SOAPAction: \"{service_type}#Play\"\r\n")),
+            "{headers}"
         );
         assert!(
-            request.contains(&format!("<u:Play xmlns:u=\"{service_type}\">")),
-            "{request}"
+            body.contains(&format!("<u:Play xmlns:u=\"{service_type}\">")),
+            "{body}"
         );
     }
 
@@ -851,7 +825,11 @@ mod tests {
             None
         );
         assert_eq!(tag_text("", "friendlyName"), None);
-        assert_eq!(found("<service><serviceType>x", "AVTransport"), None);
+        let whole = found(PANASONIC, "AVTransport");
+        for end in 0..PANASONIC.len() {
+            let cut = found(&PANASONIC[..end], "AVTransport");
+            assert!(cut.is_none() || cut == whole, "{end}: {cut:?}");
+        }
     }
 
     #[test]

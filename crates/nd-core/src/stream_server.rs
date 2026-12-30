@@ -1,21 +1,13 @@
-//! The HTTP server that delivers the stream to a receiver that fetches it.
-//!
-//! Cast (`LOAD`) and DLNA (`SetAVTransportURI`) both hand the receiver a URL,
-//! and the receiver opens a `GET` back to us; this module is that other side,
-//! shared by both. They differ only in how the response describes the body,
-//! which is [`MediaType`].
-//!
-//! HTTP is hand-written because the pipeline's `multisocketsink` writes
-//! straight into the receiver's socket, which means handing GStreamer the
-//! descriptor once the headers are out; an HTTP framework does not give the
-//! raw connection back halfway through a response. The surface is one `GET`
-//! and one response that ends when the connection closes.
+//! The HTTP server that delivers the stream to a receiver given its URL, by
+//! Cast's `LOAD` or DLNA's `SetAVTransportURI`; the two differ only in the
+//! [`MediaType`] of the response. HTTP is hand-written because the pipeline's
+//! `multisocketsink` takes over the receiver's socket once the headers are out,
+//! which an HTTP framework does not hand back.
 //!
 //! The stream is the person's screen, so it is guarded three ways: a random
-//! 128-bit token in the path (a wrong path gets `404`, never revealing that a
-//! protected one exists), an allowlist of the one receiver address the session
-//! was opened with, and a listener bound only to the interface that reaches
-//! that receiver.
+//! 128-bit token in the path (a wrong path gets `404`), an allowlist of the one
+//! receiver address, and a listener bound only to the interface that reaches
+//! it.
 
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -43,10 +35,8 @@ pub use http::{after_accept_error, read_request, request_line, write_bounded};
 use join_points::mark_join_points;
 pub use join_points::ts_payload;
 
-/// What the response says about the body it is about to stream.
-///
-/// The body itself is the same H.264 + AAC transport stream in both cases; the
-/// receivers just need to be told about it in their own vocabulary.
+/// What the response says about its body. The body is the same H.264 and AAC
+/// transport stream for every receiver.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MediaType {
     pub content_type: &'static str,
@@ -72,23 +62,11 @@ pub const CAST_MEDIA: MediaType = MediaType {
     extra_headers: "",
 };
 
-/// The same stream, described the way a DLNA renderer expects.
-///
-/// `transferMode.dlna.org: Streaming` is what the renderer asks for in its
-/// `GET`; answering it is what separates a live stream from a file download.
-/// The flags are the ones a Panasonic VIErA advertised for its own AVC_TS
-/// profiles, and they decode to sender-paced (bit 31) plus s0-increasing and
-/// sn-increasing (bits 27 and 26), DLNA's signature for content with no fixed
-/// start and no end, plus streaming transfer mode and DLNA 1.5.
-///
-/// `DLNA.ORG_OP=00` says neither seek mode is available, which is the truth
-/// for a live screen and stops a renderer from probing for byte ranges.
-///
-/// No `DLNA.ORG_PN`: the renderer's own `GetProtocolInfo` lists `video/mpeg:*`
-/// and naming an exact profile only narrows what it will accept. Tested
-/// against the explicit `AVC_TS_HD_60_AC3_T` profile with timestamped
-/// 192-byte packets, which the same set also advertises: it played, and the
-/// delay was identical. The simpler stream wins on a tie.
+/// The same stream, described the way a DLNA renderer expects: the flags a
+/// Panasonic VIErA advertises for its own AVC_TS profiles, sender-paced with no
+/// fixed start or end, and no seek mode (`DLNA.ORG_OP=00`). There is no
+/// `DLNA.ORG_PN`: an exact profile only narrows what a renderer listing
+/// `video/mpeg:*` accepts.
 pub const DLNA_MEDIA: MediaType = MediaType {
     content_type: "video/mpeg",
     extra_headers: "transferMode.dlna.org: Streaming\r\n\
@@ -96,13 +74,10 @@ pub const DLNA_MEDIA: MediaType = MediaType {
                     DLNA.ORG_FLAGS=8d100000000000000000000000000000\r\n",
 };
 
-/// The same stream when it carries a file: [`DLNA_MEDIA`] plus the
-/// connection-stalling flag (bit 21), which lets the renderer pause by no
-/// longer reading. Measured on a Panasonic TX-75GX880: without it the set
-/// lists only `Stop,Play` and answers `Pause` with 500; with it, it lists and
-/// accepts `Pause` and keeps the connection through it. A screen keeps the
-/// plain flags: paused from the remote, it would go on producing into a
-/// connection nobody reads until the queue limit ended the session.
+/// [`DLNA_MEDIA`] plus the connection-stalling flag (bit 21), for a file:
+/// without it a Panasonic TX-75GX880 refuses `Pause`, and with it keeps the
+/// connection through one. A screen keeps the plain flags, or a pause from the
+/// remote would leave it producing into a connection nobody reads.
 pub const DLNA_FILE_MEDIA: MediaType = MediaType {
     content_type: "video/mpeg",
     extra_headers: "transferMode.dlna.org: Streaming\r\n\
@@ -110,12 +85,10 @@ pub const DLNA_FILE_MEDIA: MediaType = MediaType {
                     DLNA.ORG_FLAGS=8d300000000000000000000000000000\r\n",
 };
 
-/// Finds the local IP of the interface that reaches `peer`.
-///
-/// A "connected" UDP socket sends nothing, but it makes the kernel pick the
-/// route and with it the source address. The first interface is not enough:
-/// on a machine with a VPN (Tailscale, say) the wrong IP leaves the Chromecast
-/// unable to connect back.
+/// Finds the local IP of the interface that reaches `peer`, from the kernel's
+/// routes, by connecting a UDP socket, which sends nothing. The first interface
+/// is not enough: with a VPN it gives an address the receiver cannot connect
+/// back to.
 ///
 /// # Errors
 ///
@@ -288,15 +261,10 @@ impl StreamServer {
         self.local_addr
     }
 
-    /// Serves connections until `cancel` fires.
-    ///
-    /// On every valid `GET` the socket is handed to the pipeline's
-    /// `multisocketsink`: from then on the bytes go from GStreamer straight to
-    /// the receiver, never passing through here.
-    ///
-    /// `on_first_client` is called when the first client is accepted: the
-    /// hook for putting the pipeline into `Playing` (before that there is
-    /// nowhere to write).
+    /// Serves connections until `cancel` fires, handing the socket of every
+    /// valid `GET` to the pipeline's `multisocketsink`. `on_first_client` is
+    /// where the pipeline goes to `Playing`, since before it there is nowhere
+    /// to write.
     ///
     /// # Errors
     ///
@@ -513,13 +481,11 @@ fn watch_clients(
     slow_client_rx
 }
 
-/// The kernel's share of a slow reader's backlog.
-///
-/// Left to autotuning, the send buffer grows toward `net.ipv4.tcp_wmem`'s
-/// maximum (32 MiB on BigLinux), where a stopped reader's backlog piles up
-/// out of `multisocketsink`'s sight and its queue limit fires tens of seconds
-/// late. Fixed, the sink's own limit is the bound. 256 KiB, which the kernel
-/// doubles, covers a 21 Mbit/s stream over a 150 ms round trip.
+/// The kernel's share of a slow reader's backlog: autotuned, it grows to
+/// `net.ipv4.tcp_wmem`'s maximum (32 MiB on BigLinux) out of
+/// `multisocketsink`'s sight, whose queue limit then fires tens of seconds
+/// late. 256 KiB, which the kernel doubles, covers a 21 Mbit/s stream over a
+/// 150 ms round trip.
 const SEND_BUFFER_BYTES: i32 = 256 * 1024;
 
 /// How many connections are read at once: a television opens several while it
@@ -542,12 +508,9 @@ impl StreamServer {
         true
     }
 
-    /// Transfers ownership of the TCP socket to `multisocketsink`.
-    ///
-    /// tokio's descriptor is non-blocking, but `multisocketsink` writes from its
-    /// own streaming thread and treats `EAGAIN` as a client error, so the socket
-    /// is made blocking first. The `gio::Socket` takes ownership of the
-    /// descriptor; if building it fails, the descriptor is closed there.
+    /// Transfers ownership of the TCP socket to `multisocketsink`, made
+    /// blocking first: the sink writes from its own streaming thread and treats
+    /// `EAGAIN` as a client error.
     fn hand_socket_to_sink(&self, stream: TcpStream, sink: &gst::Element) -> Result<()> {
         let std_stream = stream.into_std().map_err(NdError::network)?;
         let connection = Connection {
