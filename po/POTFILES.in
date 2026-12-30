@@ -13,5 +13,3 @@ crates/nd-gui/src/pages/mod.rs
 crates/nd-gui/src/pages/options.rs
 crates/nd-gui/src/pages/settings.rs
 crates/nd-gui/src/pages/share.rs
-data/br.com.biglinux.BigNetScreen.desktop
-data/br.com.biglinux.BigNetScreen.metainfo.xml

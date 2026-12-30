@@ -1,20 +1,15 @@
-//! The front door: the page, the PIN check, and the WHEP proxy.
+//! The front door: the page, the PIN check and the WHEP proxy. The WHEP element
+//! listens on the loopback interface only, and receivers reach it through here
+//! once their PIN is accepted:
 //!
-//! The WHEP element listens on the loopback interface only. Receivers never
-//! reach it directly; they talk to this server, which lets them through once
-//! the PIN has been accepted:
-//!
-//! 1. `GET /`: the page (no secret needed; it is only a form).
-//! 2. `POST /pin`: the four digits. Right: `200` and the session token.
-//!    Wrong: `403`. Too many wrong ones: `429` for a while, because four
-//!    digits are only a lock if they cannot be tried ten thousand times.
+//! 1. `GET /`: the page, which holds no secret.
+//! 2. `POST /pin`: the four digits. `200` with the session token, `403`, or
+//!    `429` for a while after too many wrong ones.
 //! 3. `POST /whep?token=…`, `PATCH`/`DELETE /whep/resource/<id>?token=…`:
-//!    forwarded to the element. A missing or wrong token is a `404`, so the
-//!    server does not even confirm what lives here.
+//!    forwarded to the element; a wrong token is a `404`.
 //!
-//! No TLS: the page stays on the local network, and a certificate a TV would
-//! trust cannot be had for a private address. The token in the query string
-//! is the same barrier the Chromecast path uses.
+//! No TLS: no authority certifies a private address, so a TV would reject the
+//! page.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -42,10 +37,9 @@ const REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(60);
 /// Wrong PINs tolerated from one address before it is locked out.
 const PIN_ATTEMPTS: u32 = 5;
-/// Wrong PINs tolerated from all addresses together before the door locks
-/// for everyone: per-address lockouts alone let many addresses guess in
-/// parallel. One address that waits out its own lockouts reaches it too: the
-/// picture stays closed to a guesser at the cost of closing it to everyone.
+/// Wrong PINs tolerated from all addresses together before the door locks for
+/// everyone, since lockouts per address let many addresses guess in parallel. A
+/// single address that waits out its own lockouts reaches it too.
 const PIN_ATTEMPTS_ALL: u32 = 4 * PIN_ATTEMPTS;
 /// Addresses whose attempts are remembered; past this, addresses that are
 /// not locked out are forgotten, and the shared limit still applies.
@@ -56,11 +50,9 @@ const PIN_LOCKOUT: Duration = Duration::from_secs(30);
 const PIN_LOCKOUT_MAX: Duration = Duration::from_secs(15 * 60);
 /// Time given to the element behind the door to answer.
 const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(15);
-/// How long to keep knocking while the element is still starting up.
-///
-/// `webrtcsink` only opens its WHEP server once it has seen the first frames
-/// and settled on a codec, a moment after the pipeline starts. A receiver
-/// that arrives in that window should wait, not be turned away.
+/// How long to retry while the element starts. `webrtcsink` opens its WHEP
+/// server only after the first frames, and a receiver that arrives before that
+/// has to wait.
 const UPSTREAM_STARTUP: Duration = Duration::from_secs(8);
 const UPSTREAM_RETRY: Duration = Duration::from_millis(200);
 
@@ -411,11 +403,9 @@ fn record_pin_attempt(
     }
 }
 
-/// Forwards one request to the WHEP element on the loopback interface.
-///
-/// Only the headers that matter for WHEP travel: content type, `If-Match` for
-/// trickle ICE, and back the content type and the resource `Location`, which
-/// is rewritten to carry the token so the browser can `PATCH`/`DELETE` it.
+/// Forwards one request to the WHEP element on the loopback interface, with the
+/// headers WHEP uses: content type, `If-Match` for trickle ICE and, on the way
+/// back, the resource `Location`, rewritten to carry the token.
 async fn forward(shared: &Shared, request: Request<Incoming>, upstream_path: &str) -> Reply {
     let mut builder = Request::builder()
         .method(request.method().clone())
@@ -505,11 +495,11 @@ fn reply_from_upstream(answer: Response<Bytes>, token: &str) -> Reply {
 
 /// Connects to the element, retrying while it is still coming up.
 async fn connect_upstream(port: u16) -> std::result::Result<TcpStream, String> {
-    let deadline = Instant::now() + UPSTREAM_STARTUP;
+    let deadline = tokio::time::Instant::now() + UPSTREAM_STARTUP;
     loop {
         match TcpStream::connect(("127.0.0.1", port)).await {
             Ok(stream) => return Ok(stream),
-            Err(err) if Instant::now() < deadline => {
+            Err(err) if tokio::time::Instant::now() < deadline => {
                 tracing::trace!(%err, "WHEP element not up yet; retrying");
                 tokio::time::sleep(UPSTREAM_RETRY).await;
             }
@@ -610,36 +600,39 @@ mod tests {
         );
     }
 
+    /// Stands in for the WHEP element: its port, and the one request it gets,
+    /// answered with `answer`.
+    async fn element(answer: String) -> (u16, tokio::task::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let asked = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = vec![0; 8192];
+            let read = stream.read(&mut request).await.unwrap();
+            stream.write_all(answer.as_bytes()).await.unwrap();
+            String::from_utf8(request[..read].to_vec()).unwrap()
+        });
+        (port, asked)
+    }
+
     #[tokio::test]
     async fn forwarded_location_carries_token() {
-        // A stand-in for the WHEP element: answers any POST with 201 + Location.
-        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let whep_port = upstream.local_addr().unwrap().port();
-        tokio::spawn(async move {
-            loop {
-                let (mut stream, _) = upstream.accept().await.unwrap();
-                tokio::spawn(async move {
-                    let mut buf = vec![0u8; 8192];
-                    let n = stream.read(&mut buf).await.unwrap();
-                    let seen = String::from_utf8_lossy(&buf[..n]).to_string();
-                    assert!(seen.starts_with("POST /whep/endpoint HTTP/1.1"), "{seen}");
-                    assert!(seen.contains("content-type: application/sdp"), "{seen}");
-                    assert!(seen.ends_with("v=0 offer"), "{seen}");
-                    let body = "v=0 answer";
-                    let reply = format!(
-                        "HTTP/1.1 201 Created\r\nContent-Type: application/sdp\r\nLocation: /whep/resource/abc\r\nContent-Length: {}\r\n\r\n{body}",
-                        body.len()
-                    );
-                    stream.write_all(reply.as_bytes()).await.unwrap();
-                });
-            }
-        });
+        let (whep_port, asked) = element(
+            "HTTP/1.1 201 Created\r\nContent-Type: application/sdp\r\n\
+             Location: /whep/resource/abc\r\nContent-Length: 10\r\n\r\nv=0 answer"
+                .into(),
+        )
+        .await;
         let door = door("1234", whep_port).await;
         let (status, headers, body) = request(
             door.local_addr(),
             &post("/whep?token=feedface", "application/sdp", "v=0 offer"),
         )
         .await;
+        let asked = asked.await.unwrap();
+        assert!(asked.starts_with("POST /whep/endpoint HTTP/1.1"), "{asked}");
+        assert!(asked.contains("content-type: application/sdp"), "{asked}");
+        assert!(asked.ends_with("v=0 offer"), "{asked}");
         assert_eq!(status, 201);
         assert!(
             headers.contains("location: /whep/resource/abc?token=feedface"),
@@ -652,6 +645,29 @@ mod tests {
         assert_eq!(body, "v=0 answer");
     }
 
+    /// Trickle ICE, and a browser that leaves.
+    #[tokio::test]
+    async fn resource_requests_reach_the_element() {
+        for (method, body) in [("PATCH", "a=candidate"), ("DELETE", "")] {
+            let (whep_port, asked) = element("HTTP/1.1 204 No Content\r\n\r\n".into()).await;
+            let door = door("1234", whep_port).await;
+            let sent = format!(
+                "{method} /whep/resource/abc?token=feedface HTTP/1.1\r\nHost: x\r\n\
+                 If-Match: \"tag\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let (status, ..) = request(door.local_addr(), &sent).await;
+            assert_eq!(status, 204, "{method}");
+            let asked = asked.await.unwrap();
+            assert!(
+                asked.starts_with(&format!("{method} /whep/resource/abc HTTP/1.1")),
+                "{asked}"
+            );
+            assert!(asked.contains("if-match: \"tag\""), "{asked}");
+            assert!(asked.ends_with(&format!("\r\n\r\n{body}")), "{asked}");
+        }
+    }
+
     #[tokio::test]
     async fn unusual_location_is_bad_gateway() {
         for location in [
@@ -662,17 +678,10 @@ mod tests {
             "whep/resource/abc",
             "/whep/resource/\u{e9}",
         ] {
-            let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let whep_port = upstream.local_addr().unwrap().port();
-            let answer = format!(
+            let (whep_port, _) = element(format!(
                 "HTTP/1.1 201 Created\r\nLocation: {location}\r\nContent-Length: 0\r\n\r\n"
-            );
-            tokio::spawn(async move {
-                let (mut stream, _) = upstream.accept().await.unwrap();
-                let mut buf = vec![0u8; 8192];
-                let _ = stream.read(&mut buf).await.unwrap();
-                stream.write_all(answer.as_bytes()).await.unwrap();
-            });
+            ))
+            .await;
             let door = door("1234", whep_port).await;
             let (status, headers, _) = request(
                 door.local_addr(),
@@ -750,10 +759,28 @@ mod tests {
         assert!(answer.is_empty(), "a client past the limit was served");
     }
 
+    /// Clients that hold a connection without finishing a request, before and
+    /// after its headers, would otherwise keep browsers out.
+    #[tokio::test(start_paused = true)]
+    async fn silent_clients_are_let_go() {
+        let door = door("1234", 1).await;
+        for sent in [
+            "GET / HTTP/1.1\r\n",
+            "POST /pin HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\n12",
+        ] {
+            let mut client = TcpStream::connect(door.local_addr()).await.unwrap();
+            client.write_all(sent.as_bytes()).await.unwrap();
+            let connected = tokio::time::Instant::now();
+            let _ = client.read_to_end(&mut Vec::new()).await;
+            let held = connected.elapsed().as_secs();
+            assert_eq!(held, REQUEST_READ_TIMEOUT.as_secs(), "{sent}");
+        }
+    }
+
     #[tokio::test]
     async fn whep_needs_the_token() {
         // Without the token the PIN hands out, the stream is not there at all.
-        let door = door("1234", free_port()).await;
+        let door = door("1234", 1).await;
         for raw in [
             post("/whep", "application/sdp", "v=0"),
             post("/whep?token=deadbeef", "application/sdp", "v=0"),
@@ -766,9 +793,12 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn absent_element_is_bad_gateway() {
-        let door = door("1234", free_port()).await;
+        // Bound and never listening: no other program can answer there.
+        let absent = tokio::net::TcpSocket::new_v4().unwrap();
+        absent.bind(([127, 0, 0, 1], 0).into()).unwrap();
+        let door = door("1234", absent.local_addr().unwrap().port()).await;
         let (status, _, _) = request(
             door.local_addr(),
             &post("/whep?token=feedface", "application/sdp", "v=0"),
@@ -777,13 +807,6 @@ mod tests {
         assert_eq!(status, 502);
     }
 
-    fn free_port() -> u16 {
-        std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port()
-    }
     const PEER: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 168, 1, 20));
 
     fn peer(last: u8) -> IpAddr {
@@ -834,6 +857,10 @@ mod tests {
         for attempt in 0..PIN_ATTEMPTS_ALL {
             let from = peer(100 + (attempt / (PIN_ATTEMPTS - 1)) as u8);
             record_pin_attempt(&mut guards, from, "0000", "1234", now);
+            // Someone who has the PIN gives the others no more attempts.
+            if attempt == PIN_ATTEMPTS {
+                record_pin_attempt(&mut guards, PEER, "1234", "1234", now);
+            }
         }
         assert_eq!(
             record_pin_attempt(&mut guards, PEER, "1234", "1234", now),
@@ -845,6 +872,9 @@ mod tests {
     fn remembered_guessers_are_bounded() {
         let now = Instant::now();
         let mut guards = PinGuards::default();
+        for _ in 0..PIN_ATTEMPTS {
+            record_pin_attempt(&mut guards, peer(66), "0000", "1234", now);
+        }
         for host in 0..2 * MAX_TRACKED_PEERS as u32 {
             let from = IpAddr::V4(std::net::Ipv4Addr::from_bits(0x0a00_0000 + host));
             // The shared lockout would refuse the attempt before it is counted.
@@ -852,6 +882,7 @@ mod tests {
             record_pin_attempt(&mut guards, from, "0000", "1234", now);
             assert!(guards.peers.len() <= MAX_TRACKED_PEERS);
         }
+        assert!(guards.locked(peer(66), now), "forgotten while locked out");
     }
 
     #[test]

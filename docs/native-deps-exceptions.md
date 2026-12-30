@@ -1,8 +1,7 @@
 # Native dependency exceptions
 
 Native code BigNetScreen builds from source rather than taking from a system
-package, and why. `node ~/.agents/scripts/native-deps.mjs --strict-transitive .`
-reads this file; each entry names its owner, reason, pacman search, license,
+package, and why. Each entry names its owner, reason, pacman search, license,
 update path and removal trigger.
 
 ## ring

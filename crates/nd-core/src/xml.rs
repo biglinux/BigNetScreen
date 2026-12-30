@@ -1,5 +1,15 @@
 //! Text placed in XML or HTML markup, and read back.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 use std::borrow::Cow;
 
 /// Escapes text for an XML or HTML attribute value or element body.
@@ -30,19 +40,17 @@ pub fn unescape(text: &str) -> Cow<'_, str> {
     }
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(at) = rest.find('&') {
-        let (before, reference) = rest.split_at(at);
+    while let Some((before, reference)) = rest.split_once('&') {
         out.push_str(before);
-        let reference = &reference[1..];
         // Searched up to the next `&` only, or text full of them would cost its
         // length squared.
-        let named = reference
-            .find(['&', ';'])
-            .filter(|end| reference.as_bytes()[*end] == b';')
-            .and_then(|end| Some((character(&reference[..end])?, end)));
-        if let Some((character, end)) = named {
+        let named = reference.find(['&', ';']).and_then(|end| {
+            let (name, after) = reference.split_at(end);
+            Some((after.strip_prefix(';')?, character(name)?))
+        });
+        if let Some((after, character)) = named {
             out.push(character);
-            rest = &reference[end + 1..];
+            rest = after;
         } else {
             out.push('&');
             rest = reference;

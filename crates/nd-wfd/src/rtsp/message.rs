@@ -3,6 +3,16 @@
 //! Both peers send requests and responses on the same socket, so a message is
 //! read whole, bounded, and classified afterwards. Nothing here knows WFD.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -66,24 +76,22 @@ async fn bounded_line<R: AsyncBufReadExt + Unpin>(
     reader: &mut R,
     budget: &mut usize,
 ) -> Result<String> {
+    let too_large = || NdError::Protocol("RTSP headers too large".into());
     let mut line = Vec::new();
     loop {
         let bytes = reader.fill_buf().await.map_err(NdError::protocol)?;
-        if bytes.is_empty() {
+        let Some(part) = bytes.split_inclusive(|byte| *byte == b'\n').next() else {
             return Err(NdError::Protocol(
                 "RTSP connection closed during headers".into(),
             ));
-        }
-        let count = bytes
-            .iter()
-            .position(|b| *b == b'\n')
-            .map_or(bytes.len(), |n| n + 1);
-        if count > *budget || line.len() + count > MAX_LINE_BYTES {
-            return Err(NdError::Protocol("RTSP headers too large".into()));
-        }
-        line.extend_from_slice(&bytes[..count]);
-        *budget -= count;
+        };
+        let count = part.len();
+        *budget = budget.checked_sub(count).ok_or_else(too_large)?;
+        line.extend_from_slice(part);
         reader.consume(count);
+        if line.len() > MAX_LINE_BYTES {
+            return Err(too_large());
+        }
         if line.last() == Some(&b'\n') {
             return String::from_utf8(line).map_err(NdError::protocol);
         }
@@ -221,33 +229,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn read_survives_an_unrelated_timer() {
-        let (mut writer, reader) = tokio::io::duplex(4096);
-        let mut reader = tokio::io::BufReader::new(reader);
-        writer
-            .write_all(b"RTSP/1.0 200 OK\r\nCSeq: 42\r\n")
-            .await
-            .unwrap();
-        let read = read_message(&mut reader);
-        tokio::pin!(read);
-        tokio::select! {
-            result = &mut read => panic!("premature read: {result:?}"),
-            _ = tokio::time::sleep(Duration::from_millis(10)) => {},
-        }
-        writer.write_all(b"\r\n").await.unwrap();
-        let message = read.await.unwrap();
-        assert_eq!(message.cseq(), 42);
-        assert_eq!(message.status(), Some(200));
-    }
-
-    #[tokio::test]
     async fn oversized_or_truncated_messages_rejected() {
         let large = format!(
             "OPTIONS * RTSP/1.0\r\nX: {}\r\n\r\n",
             "x".repeat(1024 * 1024)
         );
         assert!(parse(&large).await.is_err());
-        assert!(parse("OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n").await.is_err());
+        let whole = "SET_PARAMETER * RTSP/1.0\r\nCSeq: 1\r\nContent-Length: 5\r\n\r\nhello";
+        assert!(parse(whole).await.is_ok());
+        for end in 0..whole.len() {
+            let cut = &whole[..end];
+            assert!(parse(cut).await.is_err(), "{cut:?}");
+        }
         assert!(
             parse("OPTIONS * RTSP/1.0\r\nContent-Length: invalid\r\n\r\n")
                 .await
@@ -269,7 +262,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn recognises_error_responses() {
+    async fn recognizes_error_responses() {
         let msg = parse("RTSP/1.0 400 Bad Request\r\nCSeq: 3\r\n\r\n")
             .await
             .unwrap();

@@ -1,16 +1,17 @@
 //! Publishing the screen to any web browser on the network.
 //!
-//! No app on the receiver: a TV, a phone or a laptop opens a short address,
-//! types the four-digit PIN shown on this computer, and the picture appears.
-//! OBS gets it the same way through a *Browser Source*.
+//! A TV, a phone or a laptop opens a short address, types the four-digit PIN
+//! shown on this computer and sees the picture, with no app installed. OBS gets
+//! it the same way through a *Browser Source*.
 //!
-//! Under the hood this is WebRTC with WHEP signalling. `whepserversink`, from
-//! the system's gst-plugins-rs `rswebrtc` plugin, encodes with the best encoder it
-//! finds, adapts the bitrate to the network and retransmits what gets lost;
-//! `server` is the front door in front of it, serving the page and holding
-//! the PIN. The element itself listens on the loopback interface only.
-//! `net` holds the addresses, ports and secrets of a session, and `page` the
-//! document a receiver opens.
+//! The picture travels by WebRTC with WHEP signaling. `whepserversink`, from
+//! the system's gst-plugins-rs `rswebrtc` plugin, encodes it, adapts the
+//! bitrate to the network and retransmits what is lost. It listens on the
+//! loopback interface only.
+//!
+//! - `server` stands in front of it, serving the page and checking the PIN.
+//! - `net` holds the addresses, ports and secrets of a session.
+//! - `page` is the document a receiver opens.
 
 mod net;
 mod page;
@@ -26,7 +27,7 @@ use nd_core::pipeline::{
     self, GpuDriver, H264Encoder, PipelineEvent, PipelineGuard, SCALE_CAPS, VideoTarget,
 };
 use nd_core::sink::{
-    Publication, Sink, SinkAccess, SinkInfo, SinkKind, SinkState, SinkStatus, StreamLink,
+    SessionSlot, Sink, SinkAccess, SinkInfo, SinkKind, SinkState, SinkStatus, StreamLink,
 };
 use nd_core::{NdError, Result};
 use tokio::sync::watch;
@@ -56,15 +57,9 @@ pub fn available() -> bool {
         .all(|name| gst::ElementFactory::find(name).is_some())
 }
 
-/// Bends `webrtcsink`'s encoder choice to this project's policy, once.
-///
-/// The element takes the highest-ranked encoder that produces the codec. Our
-/// own choice (see `nd_core::pipeline::encoder_candidates`) already knows
-/// which hardware encoders cannot work on this driver and in what order the
-/// rest deserve a try, so those ranks are written into the registry before
-/// the element reads them. The list is read on the first element, which is
-/// why this must run before the first pipeline and only ever changes ranks
-/// in this process.
+/// Makes the order of `nd_core::pipeline::encoder_candidates` the ranks
+/// `webrtcsink` picks its encoder by, once per process. The element reads them
+/// when the first one is created, so this runs before the first pipeline.
 fn apply_encoder_policy(driver: GpuDriver) {
     static APPLIED: OnceLock<()> = OnceLock::new();
     APPLIED.get_or_init(|| {
@@ -89,12 +84,9 @@ fn apply_encoder_policy(driver: GpuDriver) {
     });
 }
 
-/// Bitrate targets for the encoder, in bits per second.
-///
-/// A screen is mostly still with sharp edges: about 0.08 bit per pixel per
-/// frame keeps text readable (1080p60 lands near 10 Mbit/s), with room above
-/// for the adaptive controller to climb when the network allows and a floor
-/// below which the picture would stop being a screen.
+/// Bitrate targets for the encoder, in bits per second: about 0.08 bit per
+/// pixel per frame keeps text readable (1080p60 lands near 10 Mbit/s), with
+/// room above for the adaptive controller and a floor below.
 fn bitrates(size: (u32, u32), fps: u32) -> (u32, u32, u32) {
     let pixels_per_second = u64::from(size.0) * u64::from(size.1) * u64::from(fps.max(1));
     let start = (pixels_per_second * 8 / 100).clamp(1_000_000, 20_000_000) as u32;
@@ -103,10 +95,9 @@ fn bitrates(size: (u32, u32), fps: u32) -> (u32, u32, u32) {
     (min, start, max)
 }
 
-/// The pipeline: the capture scaled and paced, sound if any, both into the
-/// element. Pixel format is left to the element, which converts to whatever
-/// its encoder needs. Square pixels, or a picture of another shape would be
-/// stretched instead of framed.
+/// The pipeline: the capture scaled and paced, and sound if any, into the
+/// element, which converts the pixel format for its encoder. Without square
+/// pixels a picture of another shape would be stretched.
 fn description(
     video: &pipeline::VideoSource,
     audio: Option<pipeline::AudioSource>,
@@ -140,7 +131,7 @@ pub struct WebRtcPublisher {
     text: PageText,
     status: SinkStatus,
     access: Mutex<Option<SinkAccess>>,
-    publication: Publication,
+    session: SessionSlot,
 }
 
 impl WebRtcPublisher {
@@ -153,7 +144,7 @@ impl WebRtcPublisher {
             text,
             status: SinkStatus::new(),
             access: Mutex::new(None),
-            publication: Publication::default(),
+            session: SessionSlot::default(),
         }
     }
 
@@ -230,9 +221,6 @@ impl WebRtcPublisher {
 }
 
 /// A running publication: the pipeline, the front door and the secrets.
-///
-/// [`WebRtcPublisher`] drives one of these; it is public so an example can
-/// publish a test pattern for trying the page on real receivers.
 /// Dropping it takes the pipeline to `Null` and closes the door.
 pub struct Session {
     guard: PipelineGuard,
@@ -269,11 +257,8 @@ impl Session {
         &mut self.events
     }
 
-    /// Takes everything down.
-    ///
-    /// `webrtcsink` refuses to be set to `Null` from inside the async runtime
-    /// (it would block it while its own tasks wind down), so the drop runs on
-    /// a blocking thread.
+    /// Takes everything down, on a blocking thread: `webrtcsink` cannot be set
+    /// to `Null` from inside the async runtime.
     pub async fn close(self) {
         if let Err(err) = tokio::task::spawn_blocking(move || drop(self)).await {
             tracing::error!(%err, "the WebRTC publication failed to shut down");
@@ -301,14 +286,25 @@ impl Session {
                     .into(),
             ));
         }
+        let listener = net::bind_front_door(net::lan_ip().await?).await?;
+        Self::start_at(listener, video, audio, target, fps, driver, text).await
+    }
+
+    /// [`Self::start`] for receivers that come to `listener`.
+    async fn start_at(
+        listener: tokio::net::TcpListener,
+        video: &pipeline::VideoSource,
+        audio: Option<pipeline::AudioSource>,
+        target: VideoTarget,
+        fps: u32,
+        driver: GpuDriver,
+        text: &PageText,
+    ) -> Result<Self> {
         apply_encoder_policy(driver);
 
-        // Where the receivers come to, and what lets them in.
-        let ip = net::lan_ip().await?;
         let whep_port = net::free_loopback_port()?;
         let token = nd_core::secret::random_token()?;
         let pin = net::random_pin()?;
-        let listener = net::bind_front_door(ip).await?;
         let door = server::serve(
             listener,
             server::FrontDoorConfig {
@@ -357,8 +353,14 @@ fn configure_sink(
         .ok_or_else(|| NdError::Gst("WebRTC sink missing".into()))?;
     let (VideoTarget::Exact(size) | VideoTarget::UpTo(size)) = target;
     set_bitrates(&sink, size, fps);
-    // Local network only: no STUN round trip, no outside address.
+    // Local network only: no STUN round trip, no outside address, no port
+    // opened on the router.
     sink.set_property("stun-server", None::<String>);
+    sink.connect("consumer-added", false, |values| {
+        let webrtcbin = values[2].get::<gst::Element>();
+        keep_off_the_router(&webrtcbin.expect("the element that serves the viewer"));
+        None
+    });
     sink.set_property("do-retransmission", true);
     // H.264 first: hardware encoders and every TV decode it. VP8 stays as the
     // fallback for a browser that offers nothing else.
@@ -372,6 +374,15 @@ fn configure_sink(
     let signaller = sink.property::<gst::glib::Object>("signaller");
     signaller.set_property("host-addr", format!("http://127.0.0.1:{whep_port}"));
     Ok(())
+}
+
+/// Without this, the ICE agent asks the router by UPnP to open a port to the
+/// Internet for each address of this computer.
+fn keep_off_the_router(webrtcbin: &gst::Element) {
+    webrtcbin
+        .property::<gst::glib::Object>("ice-agent")
+        .property::<gst::glib::Object>("agent")
+        .set_property("upnp", false);
 }
 
 fn set_bitrates(sink: &gst::Element, size: (u32, u32), fps: u32) {
@@ -426,12 +437,15 @@ impl Sink for WebRtcPublisher {
             .clone()
     }
     async fn start_stream(&self, source: CaptureSource) -> Result<()> {
-        self.publication
-            .run(&self.status, |cancelled| self.publish(source, cancelled))
+        self.session
+            .run(&self.status, |cancelled| {
+                self.status.set(SinkState::WaitStreaming);
+                self.publish(source, cancelled)
+            })
             .await
     }
     async fn stop_stream(&self) -> Result<()> {
-        self.publication.stop();
+        self.session.stop();
         Ok(())
     }
 }
@@ -478,6 +492,31 @@ mod tests {
             assert!(count.has_changed().unwrap(), "{signal} notified nobody");
             assert_eq!(*count.borrow_and_update(), expected, "after {signal}");
         }
+    }
+
+    /// The publishing element, behind port 8123.
+    fn configured_sink() -> gst::Element {
+        let target = VideoTarget::UpTo((640, 360));
+        let desc = description(&pipeline::VideoSource::Test, None, target, 30);
+        gst::init().unwrap();
+        let built = gst::parse::launch(&desc).unwrap().downcast().unwrap();
+        configure_sink(&built, target, 30, 8123).unwrap();
+        built.by_name(SINK_NAME).unwrap()
+    }
+
+    /// Reached from elsewhere, the element would hand out the stream without
+    /// the PIN.
+    #[test]
+    fn element_listens_on_this_computer_only() {
+        let sink = configured_sink();
+        let signaller = sink.property::<gst::glib::Object>("signaller");
+        assert_eq!(
+            signaller
+                .property::<String>("host-addr")
+                .trim_end_matches('/'),
+            "http://127.0.0.1:8123"
+        );
+        assert_eq!(sink.property::<Option<String>>("stun-server"), None);
     }
 
     fn text() -> PageText {
@@ -540,6 +579,35 @@ mod tests {
         String::from_utf8(body.to_bytes().to_vec()).unwrap()
     }
 
+    /// Has `webrtcbin` connect over the loopback, which it leaves out of the
+    /// addresses it finds, so that the test needs no network.
+    fn stay_on_this_computer(webrtcbin: &gst::Element) {
+        let ice = webrtcbin.property::<gst::glib::Object>("ice-agent");
+        assert!(ice.emit_by_name::<bool>("add-local-ip-address", &[&"127.0.0.1"]));
+    }
+
+    /// Whether each viewer's element was still to look for addresses, and
+    /// whether it was to ask the router for ports.
+    fn watch_viewers(session: &Session) -> Arc<Mutex<Vec<(bool, bool)>>> {
+        let viewers = Arc::new(Mutex::new(Vec::new()));
+        let added = viewers.clone();
+        session
+            .sink
+            .connect("consumer-added", false, move |values| {
+                let webrtcbin = values[2].get::<gst::Element>().unwrap();
+                stay_on_this_computer(&webrtcbin);
+                let state = webrtcbin.property_value("ice-gathering-state");
+                let untouched = state.transform::<i32>().unwrap().get::<i32>() == Ok(0);
+                let agent = webrtcbin
+                    .property::<gst::glib::Object>("ice-agent")
+                    .property::<gst::glib::Object>("agent");
+                let upnp = agent.property::<bool>("upnp");
+                added.lock().unwrap().push((untouched, upnp));
+                None
+            });
+        viewers
+    }
+
     /// A receiver playing `endpoint`, and the count of frames it decoded.
     fn play_endpoint(endpoint: &str) -> (PipelineGuard, Arc<AtomicUsize>) {
         let receiver = gst::parse::launch(
@@ -559,6 +627,15 @@ mod tests {
         sink.connect("handoff", false, move |_| {
             counted.fetch_add(1, Ordering::Relaxed);
             None
+        });
+        receiver.connect_deep_element_added(|_, _, element| {
+            if element
+                .factory()
+                .is_some_and(|made| made.name() == "webrtcbin")
+            {
+                keep_off_the_router(element);
+                stay_on_this_computer(element);
+            }
         });
         let guard = PipelineGuard::new(receiver);
         guard.pipeline().set_state(gst::State::Playing).unwrap();
@@ -582,12 +659,8 @@ mod tests {
     /// through the front door with the PIN and gets decoded video.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn receiver_with_pin_gets_video() {
-        assert!(available());
-        if net::lan_ip().await.is_err() {
-            eprintln!("no network; skipping the end-to-end check");
-            return;
-        }
-        let session = Session::start(
+        let session = Session::start_at(
+            tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(),
             &pipeline::VideoSource::Test,
             None,
             VideoTarget::UpTo((3840, 2160)),
@@ -600,6 +673,7 @@ mod tests {
         session.rate_for(measured_picture(&session).await, 30);
         // After the encoders the element tries out on its own.
         let encoders = watch_encoders(&session);
+        let viewers = watch_viewers(&session);
 
         let token = token_for_pin(&session.access).await;
         let endpoint = format!("{}/whep?token={token}", session.access.url);
@@ -618,6 +692,11 @@ mod tests {
         session.close().await;
         assert!(received >= 10, "decoded frames received: {received}");
         assert_eq!(receivers, 1, "the publisher counts its receiver");
+        assert_eq!(
+            *viewers.lock().unwrap(),
+            [(true, false)],
+            "the router is left alone from before the first address"
+        );
         // The rate of a 320x240 picture, in kbit/s or bit/s as the element
         // counts; a 4K ceiling would start at 20 Mbit/s.
         assert!(!rates.is_empty());

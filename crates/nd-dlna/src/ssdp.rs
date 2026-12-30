@@ -1,12 +1,17 @@
-//! Finding DLNA renderers with SSDP.
-//!
-//! SSDP is UPnP's discovery half: an `M-SEARCH` to the multicast group
+//! Finding DLNA renderers with SSDP: an `M-SEARCH` goes to the multicast group
 //! `239.255.255.250:1900`, and every device that matches answers by unicast
-//! with a `LOCATION` pointing at its description.
-//!
-//! The Chromecast and AirPlay providers use mDNS instead. `avahi-browse` cannot
-//! see a DLNA television, so a network that looks empty to it may be full of
-//! renderers.
+//! with a `LOCATION` pointing at its description. `avahi-browse` shows mDNS
+//! services only, never a DLNA television.
+
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
 
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -26,10 +31,8 @@ use nd_net::p2p::{LanAddress, LanAddresses, Reach};
 use crate::DlnaSink;
 use crate::upnp::Endpoint;
 
-/// The device type worth answering: something that can be played to.
-///
-/// A television usually also announces `MediaServer`, which offers its own
-/// content in the opposite direction.
+/// The device type searched for. A television usually also announces
+/// `MediaServer`, which offers its own content.
 const MEDIA_RENDERER: &str = "urn:schemas-upnp-org:device:MediaRenderer:1";
 
 /// How long a device may wait before answering, in seconds. It staggers
@@ -40,10 +43,8 @@ const MX: u32 = 3;
 const LISTEN: Duration = Duration::from_secs(5);
 /// Gap between sweeps.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(20);
-/// Sweeps a device may miss before it is reported gone.
-///
-/// Two, not one: a single lost UDP datagram is ordinary, and dropping a
-/// television off the list because of it makes the list flicker.
+/// Sweeps a device may miss before it is reported gone: losing one UDP datagram
+/// is ordinary.
 const MISSES_BEFORE_REMOVAL: u32 = 2;
 /// A reply is a few hundred bytes; anything larger is not an SSDP reply.
 const MAX_REPLY_BYTES: usize = 2048;
@@ -59,10 +60,8 @@ pub struct Announcement {
     pub location: String,
 }
 
-/// Pulls `USN` and `LOCATION` out of a reply, if it is one worth having.
-///
-/// Header names are matched case-insensitively because devices genuinely
-/// disagree on the spelling.
+/// Pulls `USN` and `LOCATION` out of a reply, if it is a renderer's. Devices
+/// disagree on the case of header names.
 pub(crate) fn parse_reply(reply: &str) -> Option<Announcement> {
     let mut lines = reply.split("\r\n");
     if !lines.next()?.starts_with("HTTP/1.1 200") {
@@ -98,13 +97,9 @@ pub(crate) fn parse_reply(reply: &str) -> Option<Announcement> {
     })
 }
 
-/// Whether the reply's `LOCATION` is on the host that sent it.
-///
-/// Discovery fetches every description it hears of, unprompted. A reply
-/// naming another address would make any host on the network, or anything
-/// able to spoof a datagram, aim that fetch at a third machine or at a
-/// loopback service here. A renderer describes itself from the address it
-/// answers from.
+/// Whether the reply's `LOCATION` is on the host that sent it. Otherwise any
+/// host on the network could aim the description fetch at a third machine or at
+/// a loopback service here.
 fn describes_itself(announcement: &Announcement, sender: SocketAddr) -> bool {
     Endpoint::parse(&announcement.location)
         .is_some_and(|location| location.addr.ip() == sender.ip())
@@ -209,8 +204,8 @@ async fn search_on(
 ) -> Result<Vec<Announcement>> {
     let mut sockets = send_search(addresses, target).await?;
     let mut found: Vec<Announcement> = Vec::new();
-    let deadline = Instant::now() + LISTEN;
-    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+    let started = Instant::now();
+    while let Some(remaining) = LISTEN.checked_sub(started.elapsed()) {
         if sockets.is_empty() {
             break;
         }
@@ -219,8 +214,9 @@ async fn search_on(
                 let mut buffer = [0u8; MAX_REPLY_BYTES];
                 let (read, sender) = socket.recv_from(&mut buffer).await?;
                 Ok::<_, std::io::Error>(
-                    std::str::from_utf8(&buffer[..read])
-                        .ok()
+                    buffer
+                        .get(..read)
+                        .and_then(|reply| std::str::from_utf8(reply).ok())
                         .and_then(parse_reply)
                         .filter(|announcement| describes_itself(announcement, sender)),
                 )
@@ -321,24 +317,29 @@ async fn sweep(
     if events.send(ready).await.is_err() {
         return false;
     }
-    let mut gone = Vec::new();
-    for (usn, (sink, misses)) in known.iter_mut() {
-        if found.iter().any(|a| &a.usn == usn) {
-            *misses = 0;
-            continue;
-        }
-        *misses += 1;
-        if *misses >= MISSES_BEFORE_REMOVAL {
-            gone.push((usn.clone(), sink.info().id));
-        }
-    }
-    for (usn, id) in gone {
-        known.remove(&usn);
+    for id in take_silent(known, &found) {
         if events.send(DiscoveryEvent::Removed(id)).await.is_err() {
             return false;
         }
     }
     true
+}
+
+/// Counts a sweep that `found` these against the renderers listed, and takes
+/// out those silent for too long, whose receiver ids it returns.
+fn take_silent(known: &mut Known, found: &[Announcement]) -> Vec<String> {
+    known
+        .extract_if(|usn, (_, misses)| {
+            let answered = found.iter().any(|announcement| &announcement.usn == usn);
+            *misses = if answered {
+                0
+            } else {
+                misses.saturating_add(1)
+            };
+            *misses >= MISSES_BEFORE_REMOVAL
+        })
+        .map(|(_, (sink, _))| sink.info().id)
+        .collect()
 }
 
 /// Describes each renderer as its reply arrives, skipping those already
@@ -389,6 +390,7 @@ async fn describe_announced(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fake_renderer::{answer, next_request};
 
     /// The real reply from a Panasonic 75GX880.
     const REPLY: &str = "HTTP/1.1 200 OK\r\n\
@@ -459,7 +461,7 @@ mod tests {
             )
             .await
         });
-        let first = tokio::time::timeout(Duration::from_secs(1), events.recv())
+        let first = tokio::time::timeout(LISTEN / 2, events.recv())
             .await
             .unwrap()
             .unwrap();
@@ -495,51 +497,86 @@ mod tests {
         assert!(found.is_empty(), "{found:?}");
     }
 
-    #[tokio::test]
-    async fn new_renderers_stop_at_cap() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    /// The address of a renderer that describes itself at any path.
+    async fn describing_renderer() -> SocketAddr {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let location = format!("http://{}/dmr.xml", listener.local_addr().unwrap());
-        let device = tokio::spawn(async move {
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
             let description = "<root><device><serviceList><service>\
                 <serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>\
                 <controlURL>/control</controlURL></service></serviceList></device></root>";
             loop {
-                let (mut socket, _) = listener.accept().await.unwrap();
-                let mut request = Vec::new();
-                let mut chunk = [0; 1024];
-                while !request.ends_with(b"\r\n\r\n") {
-                    let read = socket.read(&mut chunk).await.unwrap();
-                    assert!(read > 0, "request ended early");
-                    request.extend_from_slice(&chunk[..read]);
-                }
-                let reply = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{description}",
-                    description.len()
-                );
-                socket.write_all(reply.as_bytes()).await.unwrap();
+                let (mut socket, ..) = next_request(&listener).await;
+                answer(&mut socket, "200 OK", description).await;
             }
         });
-        let announce = |usn: &str| Announcement {
+        address
+    }
+
+    fn announcement(usn: &str, renderer: SocketAddr, path: &str) -> Announcement {
+        Announcement {
             usn: usn.into(),
-            location: location.clone(),
-        };
-        let filler = Arc::new(DlnaSink::describe(&announce("uuid:filler")).await.unwrap());
+            location: format!("http://{renderer}/{path}"),
+        }
+    }
+
+    /// What is reported once `announcement` is the only reply of a sweep.
+    async fn report(announcement: Announcement, known: &mut Known) -> Option<DiscoveryEvent> {
+        let (deliver, announcements) = mpsc::channel(1);
+        deliver.send(announcement).await.unwrap();
+        drop(deliver);
+        let (events, mut heard) = mpsc::channel(1);
+        assert!(describe_announced(announcements, known, &events).await);
+        drop(events);
+        heard.recv().await
+    }
+
+    #[tokio::test]
+    async fn new_renderers_stop_at_cap() {
+        let renderer = describing_renderer().await;
+        let filler = announcement("uuid:filler", renderer, "dmr.xml");
+        let filler = Arc::new(DlnaSink::describe(&filler).await.unwrap());
         let mut known: Known = (1..nd_core::provider::MAX_RECEIVERS)
             .map(|index| (format!("uuid:{index}"), (filler.clone(), 0)))
             .collect();
         for (usn, listed) in [("uuid:last", true), ("uuid:over", false)] {
-            let (deliver, announcements) = mpsc::channel(1);
-            deliver.send(announce(usn)).await.unwrap();
-            drop(deliver);
-            let (events, mut heard) = mpsc::channel(1);
-            assert!(describe_announced(announcements, &mut known, &events).await);
-            drop(events);
-            assert_eq!(heard.recv().await.is_some(), listed, "{usn} event");
+            let event = report(announcement(usn, renderer, "dmr.xml"), &mut known).await;
+            assert_eq!(event.is_some(), listed, "{usn} event");
             assert_eq!(known.contains_key(usn), listed, "{usn} kept");
         }
         assert_eq!(known.len(), nd_core::provider::MAX_RECEIVERS);
-        device.abort();
+    }
+
+    #[tokio::test]
+    async fn moved_renderer_is_updated() {
+        let renderer = describing_renderer().await;
+        let mut known = Known::new();
+        let first = report(announcement("uuid:tv", renderer, "dmr.xml"), &mut known).await;
+        assert!(matches!(first, Some(DiscoveryEvent::Added(_))), "{first:?}");
+        let again = report(announcement("uuid:tv", renderer, "dmr.xml"), &mut known).await;
+        assert!(again.is_none(), "{again:?}");
+        let moved = report(announcement("uuid:tv", renderer, "new.xml"), &mut known).await;
+        assert!(
+            matches!(moved, Some(DiscoveryEvent::Updated(_))),
+            "{moved:?}"
+        );
+        assert!(known["uuid:tv"].0.location().ends_with("/new.xml"));
+    }
+
+    #[tokio::test]
+    async fn renderer_leaves_after_two_silent_sweeps() {
+        let renderer = describing_renderer().await;
+        let television = announcement("uuid:tv", renderer, "dmr.xml");
+        let mut known = Known::new();
+        report(television.clone(), &mut known).await;
+        let id = known["uuid:tv"].0.info().id;
+        let silence: &[Announcement] = &[];
+        let answered = std::slice::from_ref(&television);
+        for (sweep, found) in [silence, answered, silence].into_iter().enumerate() {
+            assert!(take_silent(&mut known, found).is_empty(), "sweep {sweep}");
+        }
+        assert_eq!(take_silent(&mut known, silence), [id]);
+        assert!(known.is_empty());
     }
 
     #[test]
@@ -547,6 +584,36 @@ mod tests {
         let a = parse_reply(REPLY).expect("a well-formed reply");
         assert_eq!(a.location, "http://192.168.1.59:55000/dmr/ddd.xml");
         assert!(a.usn.starts_with("uuid:4D454930-0100"), "{}", a.usn);
+    }
+
+    #[test]
+    fn cut_reply_never_aims_elsewhere() {
+        let sender = "192.168.1.59:1900".parse().unwrap();
+        let reply = "HTTP/1.1 200 OK\r\nUSN: uuid:x\r\n\
+            LOCATION: http://192.168.1.59:55/d.xml\r\n\r\n";
+        let (own, elsewhere): (Vec<_>, Vec<_>) = (0..reply.len())
+            .filter_map(|end| parse_reply(&reply[..end]))
+            .partition(|announcement| describes_itself(announcement, sender));
+        let locations = |announcements: Vec<Announcement>| {
+            let mut locations: Vec<_> = announcements.into_iter().map(|a| a.location).collect();
+            locations.dedup();
+            locations
+        };
+        assert_eq!(locations(elsewhere), ["http://192.168.1.5"]);
+        assert_eq!(
+            locations(own),
+            [
+                "http://192.168.1.59",
+                "http://192.168.1.59:5",
+                "http://192.168.1.59:55",
+                "http://192.168.1.59:55/",
+                "http://192.168.1.59:55/d",
+                "http://192.168.1.59:55/d.",
+                "http://192.168.1.59:55/d.x",
+                "http://192.168.1.59:55/d.xm",
+                "http://192.168.1.59:55/d.xml",
+            ]
+        );
     }
 
     #[test]

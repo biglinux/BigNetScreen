@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use gstreamer::{self as gst, prelude::*};
 
 use super::{MediaCommand, PlaybackStart, PlaybackState};
+use crate::pipeline::{FILE_AUDIO_SYNC_NAME, FILE_PHOTO_NAME, FILE_VIDEO_SYNC_NAME};
 
 /// `seconds + offset`, clamped to `0..=duration`; `None` for a non-finite
 /// position or offset.
@@ -27,13 +28,9 @@ pub fn seek_target(seconds: f64, offset: f64, duration: Option<f64>) -> Option<f
     )
 }
 
-/// Where playback is, from the clock that paces it.
-///
-/// The decoder answers a position query with how far it has read, and its
-/// queues read seconds ahead of the picture being sent. The `identity
-/// sync=true` elements release each buffer at its running time, so the
-/// segment they carry and the pipeline's running time give the position
-/// actually leaving.
+/// Where playback is, from the running time of the pipeline and the segment of
+/// the `identity sync=true` elements that pace it. The decoder's own position
+/// runs seconds ahead, by what its queues have read.
 fn played_position(pipeline: &gst::Pipeline) -> Option<gst::ClockTime> {
     let running = if pipeline.current_state() == gst::State::Playing {
         pipeline
@@ -52,9 +49,7 @@ fn played_position(pipeline: &gst::Pipeline) -> Option<gst::ClockTime> {
 }
 
 /// The elements that let the file's own picture and sound out on time.
-const FILE_SYNCS: [&str; 2] = ["file-video-sync", "file-audio-sync"];
-/// What repeats a photo's picture.
-const FILE_PHOTO: &str = "file-photo";
+const FILE_SYNCS: [&str; 2] = [FILE_VIDEO_SYNC_NAME, FILE_AUDIO_SYNC_NAME];
 
 /// Weak access to a file pipeline; never keeps a stopped session alive.
 #[derive(Clone, Debug, Default)]
@@ -149,7 +144,7 @@ impl FilePlaybackControl {
         self.began.store(false, Ordering::Relaxed);
         for output in FILE_SYNCS
             .iter()
-            .chain([&FILE_PHOTO])
+            .chain([&FILE_PHOTO_NAME])
             .filter_map(|name| pipeline.by_name(name)?.static_pad("src"))
         {
             let began = self.began.clone();

@@ -5,6 +5,16 @@
 //! the one Wi-Fi Direct carries ([`crate::rtsp`]). The PIN and the encryption
 //! that the protocol leaves optional are not offered.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 use std::net::SocketAddr;
 use std::pin::pin;
 use std::sync::Arc;
@@ -17,7 +27,7 @@ use tokio::sync::watch;
 
 use nd_core::capture::CaptureSource;
 use nd_core::sink::{
-    Publication, Sink, SinkInfo, SinkState, SinkStatus, StreamLink, sanitize_name,
+    SessionSlot, Sink, SinkInfo, SinkState, SinkStatus, StreamLink, sanitize_name,
 };
 use nd_core::stream_server::local_ip_towards;
 use nd_core::{NdError, Result};
@@ -51,7 +61,7 @@ pub struct MiceSink {
     /// Where the receiver listens for senders.
     endpoint: SocketAddr,
     status: SinkStatus,
-    session: Publication,
+    session: SessionSlot,
 }
 
 impl MiceSink {
@@ -63,7 +73,7 @@ impl MiceSink {
                 info,
                 endpoint,
                 status: SinkStatus::new(),
-                session: Publication::default(),
+                session: SessionSlot::default(),
             }) as Arc<dyn Sink>
         })
     }
@@ -94,6 +104,7 @@ impl Sink for MiceSink {
     async fn start_stream(&self, source: CaptureSource) -> Result<()> {
         self.session
             .run(&self.status, |cancelled| {
+                self.status.set(SinkState::Connecting);
                 run(self.endpoint, source, &self.status, cancelled)
             })
             .await
@@ -226,16 +237,19 @@ fn friendly_name(name: &str) -> Vec<u8> {
 
 /// A control message: its size, version and command, then each value after its
 /// type and length. Numbers go high byte first.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the longest value is a name, far below 64 KiB"
+)]
 fn message(command: u8, values: &[(u8, &[u8])]) -> Vec<u8> {
-    let mut message = vec![0, 0, PROTOCOL_VERSION, command];
+    let mut body = Vec::new();
     for (kind, value) in values {
-        message.push(*kind);
-        message.extend((value.len() as u16).to_be_bytes());
-        message.extend(*value);
+        body.push(*kind);
+        body.extend((value.len() as u16).to_be_bytes());
+        body.extend(*value);
     }
-    let size = message.len() as u16;
-    message[..2].copy_from_slice(&size.to_be_bytes());
-    message
+    let [high, low] = (body.len().saturating_add(4) as u16).to_be_bytes();
+    [&[high, low, PROTOCOL_VERSION, command], body.as_slice()].concat()
 }
 
 /// Reads the receiver's messages until one asks for the end.
@@ -292,8 +306,9 @@ mod tests {
         assert!(ends(&stop).await);
         assert!(ends(&[other.clone(), stop.clone()].concat()).await);
         assert!(!ends(&other).await);
-        assert!(!ends(&[]).await, "closed");
-        assert!(!ends(&stop[..stop.len() - 1]).await, "cut short");
+        for end in 0..stop.len() {
+            assert!(!ends(&stop[..end]).await, "cut after {end} bytes");
+        }
         assert!(!ends(&[0, 0, 1, 2]).await, "smaller than its own header");
     }
 
@@ -325,6 +340,7 @@ mod tests {
             },
             (1920, 1080),
         );
+        nd_core::test_support::use_plain_settings();
         let status = SinkStatus::new();
         let (cancel, cancelled) = watch::channel(false);
         let both = async {
@@ -363,6 +379,28 @@ mod tests {
             .await
             .unwrap();
         }
+    }
+
+    /// Whoever connects gets the screen, so it must be the receiver called.
+    #[tokio::test]
+    async fn another_host_is_not_the_receiver() {
+        project_to(async |mut control, rtsp, cancel| {
+            let stranger = tokio::net::TcpSocket::new_v4().unwrap();
+            stranger.bind(([127, 0, 0, 2], 0).into()).unwrap();
+            let mut stranger = stranger.connect(rtsp).await.unwrap();
+            let mut sent = Vec::new();
+            let closed = stranger.read_to_end(&mut sent).await;
+            assert!(closed.is_err() || sent.is_empty(), "spoke to a stranger");
+
+            let mut session = TcpStream::connect(rtsp).await.unwrap();
+            let mut request = [0; 7];
+            session.read_exact(&mut request).await.unwrap();
+            assert_eq!(&request, b"OPTIONS");
+            cancel.send_replace(true);
+            assert_eq!(hear(&mut control).await, STOP_PROJECTION);
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]

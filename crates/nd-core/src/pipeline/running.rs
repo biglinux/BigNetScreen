@@ -34,10 +34,10 @@ pub(crate) fn change_state(pipeline: &gst::Pipeline, state: gst::State) -> Resul
         .map_err(|err| NdError::Gst(err.to_string()))
 }
 
-/// Takes `pipeline` to `Null`. `pipewiresrc` holds that for half a minute
-/// when its node was gone at the start: past `STOP_LIMIT` the rest happens
-/// on a thread of its own. The locked state, which has no other meaning
-/// without a parent, tells `change_state` that it comes too late.
+/// Takes `pipeline` to `Null`, past `STOP_LIMIT` on a thread of its own, since
+/// `pipewiresrc` holds that for half a minute when its node was gone at the
+/// start. The locked state, which means nothing else without a parent, tells
+/// `change_state` that it comes too late.
 pub fn stop(pipeline: &gst::Pipeline) {
     pipeline.set_locked_state(true);
     let owned = pipeline.clone();
@@ -68,11 +68,9 @@ fn release(pipeline: &gst::Pipeline) {
     tracing::warn!("the pipeline did not reach NULL");
 }
 
-/// Takes the pipeline to `Null` when it goes out of scope.
-///
-/// A pipeline dropped while `Playing` logs a GStreamer critical warning and
-/// leaves its elements running. Tied to a scope, the teardown also runs on an early `?`
-/// return and when a cancelled future is dropped mid-await.
+/// Takes the pipeline to `Null` when it goes out of scope, on an early `?`
+/// return or a cancelled future too. Dropped while `Playing`, it would log a
+/// critical warning and leave its elements running.
 #[derive(Debug)]
 pub struct PipelineGuard {
     pipeline: gst::Pipeline,

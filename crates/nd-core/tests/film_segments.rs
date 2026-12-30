@@ -6,8 +6,9 @@ use gst::prelude::*;
 use gstreamer as gst;
 use nd_core::pipeline;
 use nd_core::remux::{RemuxPlan, RemuxSound, SoundFormat, SoundPass};
+use nd_core::test_support::{self, launch, play};
 
-use support::{first_pmt_stream_types, launch, play, pull, write_fixture, write_fixture_with};
+use support::{first_pmt_stream_types, pull};
 
 mod support;
 
@@ -18,7 +19,7 @@ mod support;
 fn matroska_film_is_cut_into_segments() {
     pipeline::init().unwrap();
     let film = std::env::temp_dir().join(format!("nd-remux-{}.mkv", std::process::id()));
-    write_fixture(&format!(
+    test_support::write(&format!(
         "matroskamux name=mux ! filesink location=\"{}\" \
          videotestsrc num-buffers=300 ! video/x-raw,width=320,height=180,framerate=30/1,format=I420 \
          ! x264enc key-int-max=60 bframes=2 ! h264parse ! mux. \
@@ -73,7 +74,7 @@ fn matroska_film_is_cut_into_segments() {
 fn encoded_sound_keeps_picture_time() {
     pipeline::init().unwrap();
     let film = std::env::temp_dir().join(format!("nd-remux-sync-{}.mkv", std::process::id()));
-    write_fixture(&format!(
+    test_support::write(&format!(
         "matroskamux name=mux ! filesink location=\"{}\" \
          videotestsrc num-buffers=450 ! video/x-raw,width=320,height=180,framerate=30/1,format=I420 \
          ! x264enc key-int-max=50 bframes=2 ! h264parse ! mux. \
@@ -154,7 +155,7 @@ fn ticks_after_first_picture(file: &std::path::Path, demuxer: &str, decoder: &st
 fn segments_join_without_gaps() {
     pipeline::init().unwrap();
     let film = std::env::temp_dir().join(format!("nd-remux-join-{}.mkv", std::process::id()));
-    write_fixture(&format!(
+    test_support::write(&format!(
         "matroskamux name=mux ! filesink location=\"{}\" \
          videotestsrc num-buffers=300 ! video/x-raw,width=320,height=180,framerate=30/1,format=I420 \
          ! x264enc key-int-max=60 bframes=2 option-string=open-gop=1 ! h264parse ! mux. \
@@ -228,7 +229,7 @@ fn undecodable_film_has_no_plan() {
         "video/x-raw,format=I420 ! vp8enc deadline=1",
     ]
     .map(|picture| {
-        write_fixture(&format!(
+        test_support::write(&format!(
             "matroskamux name=mux ! filesink location=\"{}\" \
              videotestsrc num-buffers=30 ! video/x-raw,width=64,height=48,framerate=30/1 \
              ! videoconvert ! {picture} ! mux.",
@@ -276,7 +277,7 @@ fn sound_shorter_than_film_is_cut() {
     pipeline::init().unwrap();
     let film = std::env::temp_dir().join(format!("nd-remux-short-{}.mkv", std::process::id()));
     let write = |film_start: u64, sound: &str| {
-        write_fixture(&format!(
+        test_support::write(&format!(
             "matroskamux name=mux ! filesink location=\"{}\" \
              videotestsrc num-buffers=250 timestamp-offset={film_start} \
              ! video/x-raw,width=64,height=64,framerate=10/1,format=I420 \
@@ -363,7 +364,7 @@ fn late_sound_is_heard() {
             Some([0x50, 0x40]),
         ),
     ] {
-        write_fixture(&format!(
+        test_support::write(&format!(
             "matroskamux name=mux ! filesink location=\"{}\" \
              videotestsrc num-buffers=250 ! video/x-raw,width=64,height=64,framerate=10/1,format=I420 \
              ! x264enc key-int-max=50 bframes=2 ! h264parse ! mux. \
@@ -406,7 +407,7 @@ fn late_sound_is_heard() {
 fn empty_sound_track_is_silent() {
     pipeline::init().unwrap();
     let film = std::env::temp_dir().join(format!("nd-remux-empty-{}.mkv", std::process::id()));
-    write_fixture_with(
+    test_support::write_with(
         &format!(
             "matroskamux name=mux ! filesink location=\"{}\" \
              videotestsrc num-buffers=150 ! video/x-raw,width=64,height=64,framerate=10/1,format=I420 \
@@ -439,7 +440,7 @@ fn uneven_sound_times_stay_smooth() {
     pipeline::init().unwrap();
     let film = std::env::temp_dir().join(format!("nd-remux-uneven-{}.mkv", std::process::id()));
     let cut = film.with_extension("ts");
-    write_fixture_with(
+    test_support::write_with(
         &format!(
             "matroskamux name=mux ! filesink location=\"{}\" \
              videotestsrc num-buffers=150 ! video/x-raw,width=64,height=64,framerate=10/1,format=I420 \
@@ -469,7 +470,7 @@ fn uneven_sound_times_stay_smooth() {
     for index in 0..3 {
         let segment = plan.segment(&film, index, &sound_pass, &AtomicBool::new(false));
         std::fs::write(&cut, segment.unwrap()).unwrap();
-        write_fixture(&format!(
+        test_support::write(&format!(
             "filesrc location=\"{}\" ! tsdemux ! audio/mpeg ! filesink append=true location=\"{}\"",
             cut.display(),
             sound.display()
@@ -497,7 +498,7 @@ fn uneven_sound_times_stay_smooth() {
 fn lost_packets_keep_picture_time() {
     pipeline::init().unwrap();
     let film = std::env::temp_dir().join(format!("nd-remux-lossy-{}.mkv", std::process::id()));
-    write_fixture_with(
+    test_support::write_with(
         &format!(
             "matroskamux name=mux ! filesink location=\"{}\" \
              videotestsrc num-buffers=15 ! video/x-raw,width=64,height=64,framerate=10/1,format=I420 \
@@ -562,7 +563,7 @@ fn decoded_sound(file: &std::path::Path) -> Vec<f32> {
 fn lone_sound_packet_leaves_the_segment() {
     pipeline::init().unwrap();
     let film = std::env::temp_dir().join(format!("nd-remux-lone-{}.mkv", std::process::id()));
-    write_fixture(&format!(
+    test_support::write(&format!(
         "matroskamux name=mux ! filesink location=\"{}\" \
          videotestsrc num-buffers=250 ! video/x-raw,width=64,height=64,framerate=10/1,format=I420 \
          ! x264enc key-int-max=50 bframes=2 ! h264parse ! mux. \
@@ -585,7 +586,7 @@ fn lone_sound_packet_leaves_the_segment() {
 fn frame_on_a_bound_plays_once() {
     pipeline::init().unwrap();
     let film = std::env::temp_dir().join(format!("nd-remux-bound-{}.mkv", std::process::id()));
-    write_fixture(&format!(
+    test_support::write(&format!(
         "matroskamux name=mux ! filesink location=\"{}\" \
          videotestsrc num-buffers=160 ! video/x-raw,width=64,height=64,framerate=10/1,format=I420 \
          ! x264enc key-int-max=40 bframes=2 ! h264parse ! mux. \

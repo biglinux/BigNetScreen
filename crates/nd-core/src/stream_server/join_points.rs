@@ -7,17 +7,9 @@ use gst::prelude::*;
 use gstreamer as gst;
 
 /// Makes every key frame of a DLNA stream a place a reader can start, for
-/// `multisocketsink`'s `sync-method=latest-keyframe`.
-///
-/// A television's first connections last a few tens of milliseconds and are
-/// how it recognises the stream: one that starts mid-picture, or before any
-/// video, makes it give up. The muxer pushes each table or frame as a list of
-/// 188-byte packets; each list becomes one buffer (`multisocketsink` walks a
-/// slow reader's whole queue for every buffer, so tens of thousands of packets
-/// would stall the pipeline). A buffer that opens a key frame gets the PAT
-/// and PMT last seen in front of it and is the only kind without
-/// `DELTA_UNIT`. The muxer's own `HEADER` flags come off: `multisocketsink`
-/// would drop those buffers instead of sending them.
+/// `multisocketsink`'s `sync-method=latest-keyframe`. A television's first
+/// connections last a few tens of milliseconds, and one that starts mid-picture
+/// makes it give up.
 pub(super) fn mark_join_points(sink: &gst::Element) {
     let Some(pad) = sink.static_pad("sink") else {
         return;
@@ -26,6 +18,8 @@ pub(super) fn mark_join_points(sink: &gst::Element) {
     pad.add_probe(
         gst::PadProbeType::BUFFER | gst::PadProbeType::BUFFER_LIST,
         move |_, info| {
+            // One buffer for each list of packets: `multisocketsink` walks a slow
+            // reader's whole queue for every buffer.
             let joined = match &info.data {
                 Some(gst::PadProbeData::Buffer(buffer)) => {
                     join_buffers(std::iter::once(buffer.as_ref()))
@@ -50,7 +44,8 @@ pub(super) fn mark_join_points(sink: &gst::Element) {
     );
 }
 
-/// The packets of `buffers` as one buffer, timed like the first.
+/// The packets of `buffers` as one buffer, timed like the first and without the
+/// muxer's `HEADER` flag, for which `multisocketsink` would drop it.
 fn join_buffers<'a>(buffers: impl Iterator<Item = &'a gst::BufferRef>) -> gst::Buffer {
     let mut data = Vec::new();
     let mut timing = None;
@@ -77,12 +72,11 @@ struct Tables {
 }
 
 impl Tables {
-    /// Remembers the tables in `buffer`, and makes a buffer that opens a key
-    /// frame a join point: tables of its own when they come first, or else the
-    /// last ones put in front, even of tables the buffer repeats further in.
-    /// Every other buffer becomes `DELTA_UNIT`. Null and PCR-only packets do
-    /// not count: a padded multiplex writes them ahead of a frame in the same
-    /// buffer.
+    /// Remembers the tables in `buffer` and makes a buffer that opens a key
+    /// frame a join point, with the last tables in front unless it begins with
+    /// its own; every other buffer becomes `DELTA_UNIT`. Null and PCR-only
+    /// packets do not count: a padded multiplex writes them ahead of a frame in
+    /// the same buffer.
     fn mark(&mut self, buffer: gst::Buffer) -> gst::Buffer {
         let mut key_frame = None;
         if let Ok(map) = buffer.map_readable() {

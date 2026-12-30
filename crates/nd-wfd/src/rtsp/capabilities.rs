@@ -5,6 +5,16 @@
 //! and RTP port. M4 names exactly one bit of one table back. The tables are
 //! the Wi-Fi Display 1.1 specification's; a bit's meaning is its index.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 /// A WFD resolution table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResolutionTable {
@@ -27,8 +37,13 @@ pub struct WfdMode {
 
 impl WfdMode {
     fn pixels(&self) -> u64 {
-        u64::from(self.width) * u64::from(self.height)
+        area(self.width, self.height)
     }
+}
+
+/// `width` times `height`, which always fits.
+fn area(width: u32, height: u32) -> u64 {
+    u64::from(width).saturating_mul(u64::from(height))
 }
 
 /// The CEA table (bit → mode). Source: Wi-Fi Display 1.1 spec, table 5-9.
@@ -102,30 +117,28 @@ const HH_MODES: &[(u32, u32, u32, bool)] = &[
     (848, 480, 60, false),
 ];
 
-/// The largest picture Wi-Fi Display can carry, over every table.
-///
-/// A sink advertises its modes as bits into the three tables above, so nothing
-/// larger than this can be negotiated with any sink that exists. It is what a
-/// virtual screen should be created at: making a 3440x1440 desktop for a
-/// protocol whose ceiling is 1920x1200 only buys a `videoscale` on every frame.
-///
-/// Computed rather than written down, so adding a mode cannot leave it stale.
+/// The largest picture Wi-Fi Display can carry, over every table, and so the
+/// size of a virtual screen: a larger one would only be scaled down on every
+/// frame.
 pub const MAX_SOURCE_SIZE: (u32, u32) = {
     let (width, height) = widest(CEA_MODES, 0, 0);
     let (width, height) = widest(VESA_MODES, width, height);
     widest(HH_MODES, width, height)
 };
 
-const fn widest(modes: &[(u32, u32, u32, bool)], mut width: u32, mut height: u32) -> (u32, u32) {
-    let mut index = 0;
-    while index < modes.len() {
-        if modes[index].0 > width {
-            width = modes[index].0;
+const fn widest(
+    mut modes: &[(u32, u32, u32, bool)],
+    mut width: u32,
+    mut height: u32,
+) -> (u32, u32) {
+    while let [(mode_width, mode_height, ..), rest @ ..] = modes {
+        if *mode_width > width {
+            width = *mode_width;
         }
-        if modes[index].1 > height {
-            height = modes[index].1;
+        if *mode_height > height {
+            height = *mode_height;
         }
-        index += 1;
+        modes = rest;
     }
     (width, height)
 }
@@ -135,9 +148,8 @@ fn decode_table(
     table: ResolutionTable,
     modes: &[(u32, u32, u32, bool)],
 ) -> Vec<WfdMode> {
-    modes
-        .iter()
-        .enumerate()
+    (0u8..)
+        .zip(modes)
         .filter(|(index, _)| bitmap & (1u32 << index) != 0)
         .map(|(index, (width, height, fps, interlaced))| WfdMode {
             width: *width,
@@ -145,7 +157,7 @@ fn decode_table(
             fps: *fps,
             interlaced: *interlaced,
             table,
-            index: index as u8,
+            index,
         })
         .collect()
 }
@@ -165,12 +177,10 @@ pub struct SinkCaps {
     pub audio_codecs: Option<String>,
     /// The RTP port where the sink wants to receive the stream.
     pub rtp_port: u16,
-    /// The mode the sink calls native, usually its panel; `None` for `00`.
-    ///
-    /// The first field of `wfd_video_formats`, index in the high 5 bits and
-    /// table in the low 3. Its aspect ratio guides the choice: without it, a
-    /// 16:10 source screen would pick 1680x1050 (VESA) for a Full HD
-    /// projector, which then rescales everything. Its size is not a limit.
+    /// The mode the sink calls native, usually its panel; `None` for `00`. Its
+    /// aspect ratio guides the choice, and its size is not a limit: by the
+    /// source's ratio a 16:10 screen would pick 1680x1050 for a Full HD
+    /// projector, which then rescales everything.
     pub native: Option<WfdMode>,
 }
 
@@ -213,26 +223,16 @@ impl SinkCaps {
             .or_else(|| self.best_mode())
     }
 
-    /// The best mode for the sink's native aspect, or for `source` when the
-    /// sink declares no native mode.
-    ///
-    /// The criteria, in order:
-    /// 1. the aspect ratio closest to the sink's native mode, or to the
-    ///    captured screen when the sink declares none. A mode
-    ///    with another aspect forces letterboxing or distorts the picture,
-    ///    which is worse than losing a few pixels;
-    /// 2. the largest area, without exceeding the requested cap;
-    /// 3. the highest frame rate.
-    ///
-    /// Without criterion (1), a sink that advertises the whole VESA table
-    /// leads to 1920x1200p30 on a 16:9 screen: more pixels, but with bars and
-    /// half the smoothness of 1920x1080p60.
+    /// The best mode for the sink's native aspect, or for `source` when it
+    /// declares none: the closest aspect ratio, then the largest area within
+    /// `max`, then the highest frame rate. Without the first, a sink that lists
+    /// the whole VESA table gives a 16:9 screen 1920x1200p30, with bars,
+    /// instead of 1920x1080p60.
     pub fn best_mode_for(&self, source: (u32, u32), max: (u32, u32)) -> Option<WfdMode> {
-        // The sink's native mode gives the panel's shape, a better aspect
-        // target than the captured screen. It is not a ceiling: the
-        // specification leaves the choice among advertised modes to the
-        // source, and a 4K TV may declare 1280x720p30 native while
-        // advertising 1920x1080p60.
+        // The native mode gives the panel's shape and is not a ceiling: the
+        // specification leaves the choice among the advertised modes to the
+        // source, and a 4K TV may declare 1280x720p30 native while advertising
+        // 1920x1080p60.
         let (src_w, src_h) = self
             .native
             .map_or(source, |native| (native.width, native.height));
@@ -258,9 +258,10 @@ impl SinkCaps {
 
         pool.into_iter().min_by_key(|m| {
             // |m.width / m.height - src_w / src_h| in thousandths, in integers.
-            let cross =
-                (i64::from(m.width) * i64::from(src_h)) - (i64::from(src_w) * i64::from(m.height));
-            let aspect_diff = cross.abs() * 1000 / (i64::from(m.height) * i64::from(src_h));
+            let cross = area(m.width, src_h).abs_diff(area(src_w, m.height));
+            let aspect_diff = cross
+                .saturating_mul(1000)
+                .checked_div(area(m.height, src_h));
             (
                 aspect_diff,
                 std::cmp::Reverse(m.pixels()),
@@ -281,26 +282,26 @@ pub fn parse_video_formats(value: &str) -> SinkCaps {
     };
 
     let fields: Vec<&str> = value.split_whitespace().collect();
-    if fields.len() < 7 {
+    let [native, _, profile, level, cea, vesa, hh, ..] = *fields else {
         tracing::warn!(?value, "wfd_video_formats with too few fields");
         return caps;
-    }
+    };
 
-    caps.profile = u8::from_str_radix(fields[2], 16).unwrap_or(0x01);
-    caps.level = u8::from_str_radix(fields[3], 16).unwrap_or(0x02);
+    caps.profile = u8::from_str_radix(profile, 16).unwrap_or(0x01);
+    caps.level = u8::from_str_radix(level, 16).unwrap_or(0x02);
 
     // `00` is CEA 640x480p60, the mode every sink must support and the value
     // the specification asks of a source in M4: it says nothing about the
     // panel, and as an aspect target it would pick 4:3 for a 16:9 screen.
-    if let Ok(native) = u8::from_str_radix(fields[0], 16)
+    if let Ok(native) = u8::from_str_radix(native, 16)
         && native != 0
     {
         caps.native = mode_from_native(native);
     }
 
-    let cea = u32::from_str_radix(fields[4], 16).unwrap_or(0);
-    let vesa = u32::from_str_radix(fields[5], 16).unwrap_or(0);
-    let hh = u32::from_str_radix(fields[6], 16).unwrap_or(0);
+    let cea = u32::from_str_radix(cea, 16).unwrap_or(0);
+    let vesa = u32::from_str_radix(vesa, 16).unwrap_or(0);
+    let hh = u32::from_str_radix(hh, 16).unwrap_or(0);
 
     caps.modes
         .extend(decode_table(cea, ResolutionTable::Cea, CEA_MODES));
@@ -314,21 +315,21 @@ pub fn parse_video_formats(value: &str) -> SinkCaps {
 
 /// Decodes the `native` field: index in the high 5 bits, table in the low 3.
 pub fn mode_from_native(native: u8) -> Option<WfdMode> {
-    let index = (native >> 3) as usize;
+    let index = native >> 3;
     let (table, modes) = match native & 0b111 {
         0 => (ResolutionTable::Cea, CEA_MODES),
         1 => (ResolutionTable::Vesa, VESA_MODES),
         2 => (ResolutionTable::Handheld, HH_MODES),
         _ => return None,
     };
-    let (width, height, fps, interlaced) = *modes.get(index)?;
+    let (width, height, fps, interlaced) = *modes.get(usize::from(index))?;
     Some(WfdMode {
         width,
         height,
         fps,
         interlaced,
         table,
-        index: index as u8,
+        index,
     })
 }
 
@@ -340,7 +341,8 @@ pub(crate) fn m4_video_formats(mode: &WfdMode, profile: u8, level: u8) -> String
         ResolutionTable::Vesa => (0, bit, 0),
         ResolutionTable::Handheld => (0, 0, bit),
     };
-    // `native` = the mode's index (5 bits) + the table (3 bits).
+    // The mode's index (5 bits) and its table (3 bits), where the specification
+    // asks a source for `00`: see docs/miracast.md.
     let native = (mode.index << 3) | (mode.table as u8);
     // We only advertise Constrained Baseline, which is what the pipeline produces.
     let profile = if profile & 0x01 != 0 { 0x01 } else { profile };
@@ -397,16 +399,11 @@ mod tests {
 
     #[test]
     fn advertised_modes_fit_the_ceiling() {
-        // MAX_SOURCE_SIZE decides how big a virtual screen gets made, so a new
-        // table entry that outgrew it would silently cost a scale on every
-        // frame instead of failing here.
-        for modes in [CEA_MODES, VESA_MODES, HH_MODES] {
-            for (width, height, _, _) in modes {
-                assert!(
-                    *width <= MAX_SOURCE_SIZE.0 && *height <= MAX_SOURCE_SIZE.1,
-                    "{width}x{height} is outside {MAX_SOURCE_SIZE:?}"
-                );
-            }
+        // A larger screen would be scaled on every frame, a smaller ceiling
+        // would leave the 16:10 modes unused.
+        assert_eq!(MAX_SOURCE_SIZE, (1920, 1200));
+        for (width, height, ..) in [CEA_MODES, VESA_MODES, HH_MODES].concat() {
+            assert!(width <= 1920 && height <= 1200, "{width}x{height}");
         }
     }
 
@@ -478,7 +475,7 @@ mod tests {
         let mode = caps
             .best_mode_for((1920, 1080), (1280, 720))
             .expect("some mode");
-        assert!(mode.width <= 1280 && mode.height <= 720, "{mode:?}");
+        assert_eq!((mode.width, mode.height, mode.fps), (1280, 720, 60));
     }
 
     #[test]
@@ -532,9 +529,11 @@ mod tests {
     }
 
     #[test]
-    fn source_size_zero_falls_back_gracefully() {
-        let caps = parse_caps(M3_BODY);
-        assert!(caps.best_mode_for((0, 0), (1920, 1080)).is_some());
+    fn unknown_source_size_takes_the_largest_mode() {
+        let mut caps = parse_caps(M3_BODY);
+        caps.native = None;
+        let mode = caps.best_mode_for((0, 0), (1920, 1080)).expect("some mode");
+        assert_eq!((mode.width, mode.height, mode.fps), (1920, 1080, 60));
     }
 
     #[test]
@@ -579,45 +578,42 @@ mod tests {
 
     #[test]
     fn m4_encodes_exactly_one_mode() {
-        let mode = WfdMode {
-            width: 1280,
-            height: 720,
+        let mode = |width, height, table, index| WfdMode {
+            width,
+            height,
             fps: 60,
             interlaced: false,
-            table: ResolutionTable::Cea,
-            index: 6,
+            table,
+            index,
         };
-        let value = m4_video_formats(&mode, 0x01, 0x02);
-        let fields: Vec<&str> = value.split_whitespace().collect();
-        let cea = u32::from_str_radix(fields[4], 16).unwrap();
-        assert_eq!(cea, 1 << 6, "only the chosen mode's bit");
-        assert_eq!(u32::from_str_radix(fields[5], 16).unwrap(), 0, "VESA empty");
-        assert_eq!(u32::from_str_radix(fields[6], 16).unwrap(), 0, "HH empty");
-        // `native` = index<<3 | table.
-        assert_eq!(u8::from_str_radix(fields[0], 16).unwrap(), 6 << 3);
-    }
-
-    #[test]
-    fn m4_marks_vesa_table() {
-        let mode = WfdMode {
-            width: 1280,
-            height: 800,
-            fps: 60,
-            interlaced: false,
-            table: ResolutionTable::Vesa,
-            index: 9,
-        };
-        let value = m4_video_formats(&mode, 0x01, 0x02);
-        let fields: Vec<&str> = value.split_whitespace().collect();
-        assert_eq!(u32::from_str_radix(fields[4], 16).unwrap(), 0);
-        assert_eq!(u32::from_str_radix(fields[5], 16).unwrap(), 1 << 9);
-        assert_eq!(u8::from_str_radix(fields[0], 16).unwrap(), (9 << 3) | 1);
+        for (mode, formats) in [
+            (
+                mode(1280, 720, ResolutionTable::Cea, 6),
+                "30 00 01 02 00000040 00000000 00000000 00 0000 0000 00 none none",
+            ),
+            (
+                mode(1280, 800, ResolutionTable::Vesa, 9),
+                "49 00 01 02 00000000 00000200 00000000 00 0000 0000 00 none none",
+            ),
+            (
+                mode(960, 540, ResolutionTable::Handheld, 9),
+                "4a 00 01 02 00000000 00000000 00000200 00 0000 0000 00 none none",
+            ),
+        ] {
+            assert_eq!(m4_video_formats(&mode, 0x01, 0x02), formats, "{mode:?}");
+        }
     }
 
     #[test]
     fn malformed_video_formats_are_tolerated() {
         for value in ["", "garbage", "00 00", "zz zz zz zz zz zz zz"] {
             assert!(parse_video_formats(value).modes.is_empty(), "{value}");
+        }
+        for end in 0..M3_BODY.len() {
+            let caps = parse_caps(&M3_BODY[..end]);
+            if let Some(mode) = caps.best_mode_for((1920, 1200), (1920, 1080)) {
+                assert!(mode.width <= 1920 && mode.height <= 1080, "{mode:?}");
+            }
         }
     }
 

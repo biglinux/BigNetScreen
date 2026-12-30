@@ -17,12 +17,13 @@ tracing.workspace = true
 futures.workspace = true
 tokio.workspace = true
 gstreamer.workspace = true
-zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "tracing"] }
+zbus.workspace = true
 
 [dev-dependencies]
+nd-core = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }
 nd-capture.workspace = true
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

@@ -1,9 +1,6 @@
-//! Drives a renderer through one session by hand, printing each step.
-//!
-//! The session path has three places where a television can disagree with us
-//! and only one of them shows up in the service's log as anything but a
-//! timeout: discovery, the description, and each SOAP action. This runs them
-//! in order and prints what came back.
+//! Tries the control of the first renderer found, printing each step: the
+//! search, the description, then `Stop`, `SetAVTransportURI` and
+//! `GetTransportInfo`. What that renderer was playing stops.
 //!
 //! ```sh
 //! cargo run -p nd-dlna --example dlna_probe
@@ -17,7 +14,7 @@ async fn report<T: std::fmt::Debug>(name: &str, action: impl Future<Output = nd_
     let at = std::time::Instant::now();
     match action.await {
         Ok(answer) => println!("{name}: {answer:?} in {:?}", at.elapsed()),
-        Err(err) => println!("{name}: FAILED — {err}"),
+        Err(err) => println!("{name}: FAILED: {err}"),
     }
 }
 
@@ -54,8 +51,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         control.service_type()
     );
 
-    // A URL that answers nothing: this probe is about whether the *control*
-    // conversation works, and a renderer will still accept and report on one.
+    // Nothing serves this address: a renderer that fetches it at once answers
+    // UPnP error 716, which still proves the control works.
     let url = "http://127.0.0.1:1/probe.ts";
 
     report("Stop", avtransport::stop(&control)).await;
