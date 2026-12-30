@@ -282,6 +282,25 @@ async fn unread_settings_refuse_a_share() {
     assert!(engine.running.is_none());
 }
 
+#[tokio::test]
+async fn forgotten_identity_clears_both_sinks() {
+    if ran_alone("engine::tests::forgotten_identity_clears_both_sinks", &[]) {
+        return;
+    }
+    let failed = || {
+        let sink = test_sink("tv", SinkKind::Chromecast);
+        sink.1.fail("another device answered");
+        Arc::new(sink)
+    };
+    let (held, announced) = (failed(), failed());
+    let mut engine = engine();
+    casting(&mut engine, held.clone());
+    engine.registry.insert("tv".into(), announced.clone());
+    engine.forget_identity("tv".into()).await.unwrap();
+    assert_eq!(held.state(), SinkState::Disconnected);
+    assert_eq!(announced.state(), SinkState::Disconnected);
+}
+
 #[tokio::test(start_paused = true)]
 async fn shutdown_waits_for_session_cleanup() {
     use std::sync::atomic::{AtomicBool, Ordering};

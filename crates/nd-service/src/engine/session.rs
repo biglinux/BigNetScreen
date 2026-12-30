@@ -389,7 +389,12 @@ impl Engine {
             .map_err(|err| err.to_string())?
             .map_err(|err| err.to_string())?;
         self.refused.take_if(|(refused, _)| *refused == id);
-        if let Some(sink) = self.registry.get(&id) {
+        // Discovery may have replaced the sink the session still holds.
+        for sink in self
+            .running_sink(&id)
+            .into_iter()
+            .chain(self.registry.get(&id))
+        {
             sink.clear_error();
         }
         if self.status.is(StatusKind::Error)
