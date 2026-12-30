@@ -2,7 +2,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: bignetscreen 0.1.0\n"
-"Report-Msgid-Bugs-To: https://github.com/big-comm/BigNetScreen/issues\n"
+"Report-Msgid-Bugs-To: https://github.com/biglinux/BigNetScreen/issues\n"
 "POT-Creation-Date: 2026-09-19 16:52-0300\n"
 "PO-Revision-Date: 2026-09-17 00:44-0300\n"
 "Last-Translator: Translation Automator <auto@translator.ai>\n"
@@ -459,6 +459,10 @@ msgstr "Microfoonvolume"
 msgid "Miracast"
 msgstr "Miracast"
 
+#: crates/nd-gui/src/pages/mod.rs
+msgid "Miracast (LAN)"
+msgstr "Miracast (LAN)"
+
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Miracast (Wi-Fi Direct) does not work in the Flatpak build (it needs the "
@@ -483,10 +487,6 @@ msgstr ""
 "Miracast (Wi-Fi Direct) heeft een Wi-Fi-adapter nodig, en deze computer "
 "heeft er geen. Casten via het netwerk werkt nog steeds."
 
-#: crates/nd-gui/src/pages/settings.rs
-msgid "Miracast only"
-msgstr "Alleen Miracast"
-
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Miracast (Wi-Fi Direct) unavailable: this Wi-Fi card does not support Wi-Fi "
@@ -494,6 +494,10 @@ msgid ""
 msgstr ""
 "Miracast (Wi-Fi Direct) niet beschikbaar: deze Wi-Fi-kaart ondersteunt geen "
 "Wi-Fi Direct"
+
+#: crates/nd-gui/src/pages/settings.rs
+msgid "Miracast only"
+msgstr "Alleen Miracast"
 
 #: crates/nd-gui/src/pages/options.rs
 msgid "Mix your voice into what is sent"
@@ -525,13 +529,15 @@ msgstr "NDI geïnstalleerd"
 #: crates/nd-gui/src/app/dialogs.rs
 msgid ""
 "NDI needs a proprietary library that is not included with BigNetScreen. "
-"Install ndi-sdk from the AUR and the required build tools? Your system will "
-"ask for administrator authentication. Other sharing methods work without it."
+"Install ndi-sdk from the AUR, its build tools, and Avahi, the service that "
+"lets receivers find this computer? Your system will ask for administrator "
+"authentication. Other sharing methods work without it."
 msgstr ""
 "NDI vereist een propriëtaire bibliotheek die niet bij BigNetScreen is "
-"inbegrepen. Wil je ndi-sdk uit de AUR en de benodigde bouwgereedschappen "
-"installeren? Je systeem vraagt om beheerdersverificatie. Andere manieren van "
-"delen werken ook zonder deze bibliotheek."
+"inbegrepen. Wil je ndi-sdk uit de AUR, de benodigde bouwgereedschappen en "
+"Avahi installeren, de service waarmee ontvangers deze computer vinden? Je "
+"systeem vraagt om beheerdersverificatie. Andere manieren van delen werken "
+"ook zonder deze bibliotheek."
 
 #: crates/nd-gui/src/app/dialogs.rs
 msgid ""
@@ -718,7 +724,7 @@ msgstr "Zoeken"
 msgid "Search for devices again (F5)"
 msgstr "Opnieuw naar apparaten zoeken (F5)"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs
 msgid "Searching…"
 msgstr "Zoeken…"
 
@@ -834,7 +840,7 @@ msgstr "Stop het delen om dit te wijzigen"
 msgid "Stop the current sharing?"
 msgstr "Huidige deelsessie stoppen?"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
+#: crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/app/session.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Stoppen…"
@@ -890,7 +896,7 @@ msgstr "Standaard"
 msgid "The details below say what went wrong."
 msgstr "De details hieronder vertellen wat er misging."
 
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/app/mod.rs
 msgid "The device that answers on the next connection will be trusted"
 msgstr "Het apparaat dat bij de volgende verbinding antwoordt, wordt vertrouwd"
 
@@ -1120,323 +1126,3 @@ msgstr ""
 #: crates/nd-gui/src/pages/media/library.rs
 msgid "{}: this is not a photo, video or music file that can be sent."
 msgstr "{}: dit is geen foto, video of muziekbestand dat kan worden verzonden."
-
-#: crates/nd-gui/src/pages/mod.rs
-msgid "Miracast (LAN)"
-msgstr "Miracast (LAN)"
-
-#~ msgid "Local network only (Chromecast, DLNA, AirPlay)"
-#~ msgstr "Alleen lokaal netwerk (Chromecast, DLNA, AirPlay)"
-
-#~ msgid "Preferred protocol"
-#~ msgstr "Voorkeursprotocol"
-
-#~ msgid "Got it"
-#~ msgstr "Begrepen"
-
-#~ msgid "Restart BigNetScreen to use NDI."
-#~ msgstr "Herstart BigNetScreen om NDI te gebruiken."
-
-#, fuzzy
-#~ msgid "Before sharing"
-#~ msgstr "Verzenden stoppen"
-
-#~ msgid "Choose a device…"
-#~ msgstr "Kies een apparaat…"
-
-#~ msgid "Choose which device to send to."
-#~ msgstr "Kies naar welk apparaat je wilt verzenden."
-
-#~ msgid "Nothing selected"
-#~ msgstr "Niets geselecteerd"
-
-#~ msgid "Send to"
-#~ msgstr "Verzenden naar"
-
-#~ msgid "Send to device"
-#~ msgstr "Verzenden naar apparaat"
-
-#~ msgid "24 FPS"
-#~ msgstr "24 FPS"
-
-#~ msgid "25 FPS"
-#~ msgstr "25 FPS"
-
-#~ msgid "30 FPS"
-#~ msgstr "30 FPS"
-
-#~ msgid "50 FPS"
-#~ msgstr "50 FPS"
-
-#~ msgid "60 FPS"
-#~ msgstr "60 FPS"
-
-#, fuzzy
-#~ msgid ""
-#~ "60 is smoother and costs about half as much again in bandwidth. Many "
-#~ "Chromecast models mirror at 30 and will hold it there."
-#~ msgstr "60 is vloeiender en kost ongeveer de helft meer bandbreedte"
-
-#, fuzzy
-#~ msgid ""
-#~ "A ceiling: a smaller screen is sent as it is. Above 1080p is sent only if "
-#~ "the receiver accepts it — many Chromecast models mirror at 1080p and will "
-#~ "hold it there."
-#~ msgstr ""
-#~ "Een limiet: een kleiner scherm wordt verzonden zoals het is. Boven 1080p "
-#~ "accepteert niet elke ontvanger het."
-
-#~ msgid "All protocols"
-#~ msgstr "Alle protocollen"
-
-#, fuzzy
-#~ msgid "All system audio"
-#~ msgstr "Systeemaudio opnemen"
-
-#~ msgid "An extra desktop, just for this"
-#~ msgstr "Een extra bureaublad, alleen hiervoor"
-
-#~ msgid ""
-#~ "Aspect ratio is preserved. Miracast uses a supported mode within these "
-#~ "limits."
-#~ msgstr ""
-#~ "De beeldverhouding blijft behouden. Miracast gebruikt een ondersteunde "
-#~ "modus binnen deze limieten."
-
-#~ msgid "Back"
-#~ msgstr "Terug"
-
-#~ msgid "Choose the device to send to."
-#~ msgstr "Kies het apparaat waarnaar u wilt verzenden."
-
-#, fuzzy
-#~ msgid "Choose the sound to share"
-#~ msgstr "Kies het apparaat waarnaar u wilt verzenden."
-
-#~ msgid ""
-#~ "Choose this computer in OBS or another NDI receiver. Uses the name and "
-#~ "audio options in Settings."
-#~ msgstr ""
-#~ "Selecteer deze computer in OBS of een andere NDI-ontvanger. Hierbij "
-#~ "worden de naam en audioopties uit Instellingen gebruikt."
-
-#~ msgid "Connection"
-#~ msgstr "Verbinding"
-
-#~ msgid "Find and connect to nearby wireless receivers."
-#~ msgstr "Zoek en maak verbinding met draadloze ontvangers in de buurt."
-
-#, fuzzy
-#~ msgid ""
-#~ "For Miracast, open screen mirroring on the TV or projector, then refresh "
-#~ "the device list."
-#~ msgstr ""
-#~ "Schakel scherm spiegelen in op je tv of projector voordat je verbinding "
-#~ "maakt."
-
-#~ msgid "Frame rate"
-#~ msgstr "Framesnelheid"
-
-#~ msgid "Home"
-#~ msgstr "Startscherm"
-
-#~ msgid "Include system audio"
-#~ msgstr "Systeemaudio opnemen"
-
-#~ msgid "Include the microphone"
-#~ msgstr "Microfoon opnemen"
-
-#~ msgid "Media"
-#~ msgstr "Media"
-
-#, fuzzy
-#~ msgid "Microphone off"
-#~ msgstr "Microfoonvolume"
-
-#~ msgid "Mirror screen"
-#~ msgstr "Scherm spiegelen"
-
-#, fuzzy
-#~ msgid "Network response"
-#~ msgstr "snelle reactie"
-
-#, fuzzy
-#~ msgid "No receivers match this filter"
-#~ msgstr "Geen ontvangers gevonden"
-
-#~ msgid "One window only"
-#~ msgstr "Slechts één venster"
-
-#~ msgid "Pick files and choose where to play them."
-#~ msgstr "Selecteer bestanden en kies waar u ze wilt afspelen."
-
-#~ msgid "Protocol"
-#~ msgstr "Protocol"
-
-#~ msgid "Ready"
-#~ msgstr "Gereed"
-
-#~ msgid "Receivers found"
-#~ msgstr "Ontvangers gevonden"
-
-#~ msgid "Resolution limit"
-#~ msgstr "Maximale resolutie"
-
-#~ msgid "Screen"
-#~ msgstr "Scherm"
-
-#~ msgid "Send media"
-#~ msgstr "Media verzenden"
-
-#~ msgid "Share your screen wirelessly"
-#~ msgstr "Deel uw scherm draadloos"
-
-#~ msgid ""
-#~ "Sharing a window opens your desktop’s own picker. Only visible windows "
-#~ "can be shared."
-#~ msgstr ""
-#~ "Bij het delen van een venster opent de eigen kiezer van uw bureaublad. "
-#~ "Alleen zichtbare vensters kunnen worden gedeeld."
-
-#~ msgid "Status"
-#~ msgstr "Status"
-
-#~ msgid "Streaming at"
-#~ msgstr "Streamen op"
-
-#, fuzzy
-#~ msgid "System audio off"
-#~ msgstr "Systeemaudio opnemen"
-
-#~ msgid "These apply to your next session."
-#~ msgstr "Deze zijn van toepassing op uw volgende sessie."
-
-#~ msgid "What do you want to share?"
-#~ msgstr "Wat wilt u delen?"
-
-#, fuzzy
-#~ msgid "Where do you want to share?"
-#~ msgstr "Wat wilt u delen?"
-
-#~ msgid "Window"
-#~ msgstr "Venster"
-
-#~ msgid "not published yet"
-#~ msgstr "nog niet gepubliceerd"
-
-#~ msgid "{} device found"
-#~ msgid_plural "{} devices found"
-#~ msgstr[0] "{} apparaat gevonden"
-#~ msgstr[1] "{} apparaten gevonden"
-
-#, fuzzy
-#~ msgid "The receiver of your files"
-#~ msgstr "{} ontvanger gevonden"
-
-#~ msgid "A new screen"
-#~ msgstr "Een nieuw scherm"
-
-#~ msgid "Connected to"
-#~ msgstr "Verbonden met"
-
-#~ msgid "Disconnect"
-#~ msgstr "Verbinding verbreken"
-
-#~ msgid "Find compatible devices"
-#~ msgstr "Compatibele apparaten zoeken"
-
-#~ msgid "NDI unavailable. See the NDI setup guide."
-#~ msgstr ""
-#~ "NDI is niet beschikbaar. Raadpleeg de handleiding voor NDI-configuratie."
-
-#~ msgid "No device found yet. Turn your TV, projector or Chromecast on."
-#~ msgstr ""
-#~ "Nog geen apparaat gevonden. Schakel uw tv, projector of Chromecast in."
-
-#~ msgid "Refresh"
-#~ msgstr "Vernieuwen"
-
-#~ msgid "Scan again"
-#~ msgstr "Opnieuw scannen"
-
-#, fuzzy
-#~ msgid "Sound routed to BigNetScreen"
-#~ msgstr "Over BigNetScreen"
-
-#~ msgid "Stop"
-#~ msgstr "Stoppen"
-
-#~ msgid "item"
-#~ msgstr "item"
-
-#~ msgid "shows up in discovery only"
-#~ msgstr "wordt alleen weergegeven tijdens het zoeken"
-
-#~ msgid "Can't find your device?"
-#~ msgstr "Kun je je apparaat niet vinden?"
-
-#~ msgid "Chromecast / AirPlay"
-#~ msgstr "Chromecast / AirPlay"
-
-#~ msgid "Chromecast / AirPlay only"
-#~ msgstr "Alleen Chromecast / AirPlay"
-
-#~ msgid ""
-#~ "Chromecasts show up on their own. A TV or projector only appears while it "
-#~ "is in screen mirroring mode — on Fire TV, under Settings › Display and "
-#~ "Sounds › Display Mirroring."
-#~ msgstr ""
-#~ "Chromecasts verschijnen vanzelf. Een tv of projector verschijnt alleen "
-#~ "terwijl deze in de schermspiegelmodus staat — op Fire TV onder "
-#~ "Instellingen › Beeld en geluid › Schermspiegeling."
-
-#~ msgid "Excellent"
-#~ msgstr "Uitstekend"
-
-#~ msgid "Good"
-#~ msgstr "Goed"
-
-#~ msgid "Keep every device on the same Wi-Fi network for the best results."
-#~ msgstr ""
-#~ "Zorg dat alle apparaten op hetzelfde wifi-netwerk zitten voor de beste "
-#~ "resultaten."
-
-#~ msgid "Keep the receiver ready"
-#~ msgstr "Houd de ontvanger gereed"
-
-#~ msgid "Miracast unavailable"
-#~ msgstr "Miracast niet beschikbaar"
-
-#~ msgid "Refresh the device list and check that your receiver is turned on."
-#~ msgstr "Vernieuw de apparatenlijst en controleer of de ontvanger aan staat."
-
-#~ msgid "Saved as you change them"
-#~ msgstr "Opgeslagen terwijl u ze wijzigt"
-
-#~ msgid "Send whatever this computer is playing"
-#~ msgstr "Verzenden wat deze computer afspeelt"
-
-#~ msgid "Settings cannot be saved on this system."
-#~ msgstr "Instellingen kunnen op dit systeem niet worden opgeslagen."
-
-#~ msgid ""
-#~ "Sound goes to the receiver and to this computer. Mute this computer if "
-#~ "you hear an echo."
-#~ msgstr ""
-#~ "Het geluid gaat naar de ontvanger en naar deze computer. Demp deze "
-#~ "computer als u een echo hoort."
-
-#~ msgid "Tips"
-#~ msgstr "Tips"
-
-#~ msgid "Weak signal"
-#~ msgstr "Zwak signaal"
-
-#~ msgid "instant response"
-#~ msgstr "onmiddellijke reactie"
-
-#~ msgid "ms round trip"
-#~ msgstr "ms retourtijd"
-
-#~ msgid "Stop sharing your screen before sending files"
-#~ msgstr "Stop met het delen van uw scherm voordat u bestanden verzendt"

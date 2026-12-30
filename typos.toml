@@ -1,0 +1,25 @@
+[default]
+locale = "en-us"
+
+[default.extend-words]
+# Project and protocol names
+nd = "nd"
+relm = "relm"
+pn = "pn"
+trak = "trak"
+clos = "clos"
+ded = "ded"
+# Exp-Golomb codes and fraction parts
+ue = "ue"
+ues = "ues"
+numer = "numer"
+# The property webrtcsink calls it by
+signaller = "signaller"
+
+[default.extend-identifiers]
+LabelledBy = "LabelledBy"
+# The H.264 specification spells it so
+separate_colour_plane_flag = "separate_colour_plane_flag"
+
+[files]
+extend-exclude = ["vendor/", "crates/*/tests/fixtures/", "po/*.po", "po/*.pot", "*.svg", "*.pt-BR.md", "data/*.metainfo.xml", "data/*.desktop"]

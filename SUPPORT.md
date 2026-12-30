@@ -1,30 +1,54 @@
-# Help and compatibility reports
+# Help
 
 ## A receiver is not listed
 
-Check its Cast/Screen Mirroring mode, the selected protocol and whether automatic discovery is enabled. Cast and Miracast over the local network (mDNS) and DLNA (SSDP) need local multicast discovery and a route back from the receiver; guest Wi-Fi isolation or VPN routing can prevent both. Miracast over Wi-Fi Direct needs compatible NetworkManager/hardware on a native installation. Over the local network the receiver connects back to TCP port 7236. A native installation opens it in firewalld; under Flatpak, or with any other firewall, allow it yourself. The browser page is served on the first free TCP port from 8080 to 8085; a firewall must let the viewer reach it. Do not disable your firewall globally as a troubleshooting step.
+1. Put it in its Cast or screen mirroring mode, check that **Receivers to look for** in Settings is **Automatic**, and press **Search**.
+2. Connect both to the same network. A guest network, a VPN or a firewall can hide the receiver or stop it from connecting back.
+3. Run `bignetscreenctl rescan`, then `bignetscreenctl list`, to see what this computer finds.
 
-## Video is slow, freezes, or is black
+What each kind needs:
 
-Record which path is active: Cast mirroring, Cast HTTP, Miracast, DLNA, browser or NDI. For Cast HTTP and DLNA, seconds of receiver buffering are possible. Try a modest resolution and compare a still desktop with motion. Record the negotiated resolution/FPS and encoder; available CPU/GPU capacity alone does not prove network/decoder capacity. Test the same receiver after Stop and a new connection.
+- **Chromecast** answers mDNS and **DLNA** televisions answer SSDP: the network has to carry multicast.
+- **Miracast over Wi-Fi Direct** needs NetworkManager and a Wi-Fi card that supports it.
+- **Miracast over the local network**: the receiver connects back to TCP port 7236. BigNetScreen opens it for the share when the firewall is firewalld; with another firewall, allow it yourself.
+- **DLNA, files and a Chromecast without mirroring**: the receiver fetches the stream from a TCP port the system picks. With a firewall, set **Fixed port** in Settings and allow that port.
+- **Browser**: the page is served on the first free TCP port from 8080 to 8085, which the firewall must let the viewer reach.
 
-A missing GStreamer factory is a dependency problem. WebRTC needs `whepserversink` from the gst-plugins-rs WebRTC plugin (`gst-plugin-rswebrtc` on Arch) and `nicesink`/`nicesrc` from the GStreamer libnice plugin, not just the shared libnice library. NDI needs its separate runtime; [NDI setup](docs/ndi.md) describes that optional path. Portal/virtual-screen failures need the desktop, compositor and portal backend versions.
+Do not turn the whole firewall off to test.
 
-## A Cast receiver "did not prove it is the same device"
+## The picture is slow, freezes or is black
 
-BigNetScreen remembers the device key each Cast receiver proves the first time it is used, and refuses to send the screen when a later connection proves another key or none. Treat it first as someone on the network impersonating the receiver. If the receiver was really replaced and nobody else is on the network, choose **Trust again** on that receiver's row; the device that answers next is remembered in its place. Deleting `$XDG_DATA_HOME/bignetscreen/cast-receivers` (usually `~/.local/share/bignetscreen/cast-receivers`) forgets every receiver at once.
+A few seconds of delay are normal on DLNA and on the HTTP fallback of a Chromecast, because the receiver buffers. Otherwise:
 
-## Safe diagnostic commands
+1. Lower the quality to 720p and compare a still screen with a moving one. If that helps, the network or the receiver is the limit.
+2. Turn **Hardware acceleration** off in Settings. If that helps, the graphics driver is the cause; include its version in the report.
+3. Stop, wait a few seconds and share again.
+
+An error naming a GStreamer element means a missing package. Browser sharing needs `gst-plugin-rswebrtc` and `libnice`; NDI needs [its own runtime](docs/ndi.md).
+
+## A Chromecast "did not prove it is the same device"
+
+BigNetScreen remembers the key each Chromecast proves the first time, and refuses to send the screen when another key, or none, answers later. Someone on the network may be impersonating it. A speaker group can also cause this, when another of its speakers answers.
+
+If you replaced the device and trust everyone on the network, choose **Trust again** on its row. Deleting `~/.local/share/bignetscreen/cast-receivers` forgets every Chromecast at once.
+
+## Reporting a problem
+
+Open an [issue](https://github.com/biglinux/BigNetScreen/issues) with:
+
+- `bignetscreen --version`, the distribution and the desktop;
+- the receiver's model and firmware, and how it is connected (Wi-Fi, cable, Wi-Fi Direct);
+- the graphics card and driver, and the size and frame rate the window shows during the share;
+- the steps, what you expected and what happened.
+
+The service does the sharing, so the log is its own. Run it in a terminal, where it takes over from the one already running and ends its share. Then share again from the window and copy what the terminal shows:
 
 ```sh
-bignetscreen --version
-rustc --version   # only for source-build reports
-# GStreamer tools, when installed:
-gst-inspect-1.0 --version
-gst-inspect-1.0 pipewiresrc
-gst-inspect-1.0 nicesink
+BIGNETSCREEN_FPS_LOG=1 bignetscreend --foreground
 ```
 
-For a short, private reproduction, enable `BIGNETSCREEN_FPS_LOG=1` and/or `BIGNETSCREEN_LATENCY=1` ([configuration](docs/configuration.md) lists these and the other diagnostic variables, and the settings file). These report sender-side diagnostics, not display latency. Review logs before attaching them; addresses, filenames, device names and selected content can be sensitive. Avoid trace-level packet dumps in public reports.
+`bignetscreenctl status` tells in one line what the service is doing.
 
-Include the exact commit/package version, distribution, desktop/portal, encoder/driver, receiver model and firmware, source/negotiated mode, transport, network arrangement and steps to reproduce. State whether Stop, window close, reconnection, network loss and a sustained session were tested. A result against one receiver is not a result against all firmware generations.
+[Configuration](docs/configuration.md#diagnostic-environment-variables) lists the other diagnostic variables. Read the log before attaching it: addresses, file names and device names can be private.
+
+A receiver that works is worth reporting too; choose **Receiver compatibility** when opening the issue.

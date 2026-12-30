@@ -81,8 +81,9 @@ checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 [[package]]
 name = "big-gtk-kit"
 version = "0.1.0"
-source = "git+https://github.com/biglinux/big-gtk-kit?rev=91d2bd4ea25b362526b3e2db19466a56bd25508f#91d2bd4ea25b362526b3e2db19466a56bd25508f"
+source = "git+https://github.com/biglinux/big-gtk-kit?rev=e170f77ca0e1266d07c9216cfe07d9c0e2e77d9f#e170f77ca0e1266d07c9216cfe07d9c0e2e77d9f"
 dependencies = [
+ "cairo-rs",
  "futures-channel",
  "gdk4-wayland",
  "gtk4",
@@ -93,7 +94,7 @@ dependencies = [
 [[package]]
 name = "big-os-kit"
 version = "0.1.0"
-source = "git+https://github.com/biglinux/big-gtk-kit?rev=91d2bd4ea25b362526b3e2db19466a56bd25508f#91d2bd4ea25b362526b3e2db19466a56bd25508f"
+source = "git+https://github.com/biglinux/big-gtk-kit?rev=e170f77ca0e1266d07c9216cfe07d9c0e2e77d9f#e170f77ca0e1266d07c9216cfe07d9c0e2e77d9f"
 dependencies = [
  "base64",
  "bon",
@@ -1203,9 +1204,9 @@ dependencies = [
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libloading"
@@ -1214,7 +1215,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a1832accd5a4ca2795ace4d05d15c4039be15b62d3b950eff99746a990e3cc10"
 dependencies = [
  "cfg-if",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -1271,9 +1272,9 @@ dependencies = [
 
 [[package]]
 name = "mdns-sd"
-version = "0.23.0"
+version = "0.23.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "62552fe208f2f580a1912a735a1db6e8ae1b92e1336e66b414985024f9688e66"
+checksum = "8f8b7c8adf0f20ef79dcd97e3d53ef9b733ed47496611a9abbccd2f8fd4eeaef"
 dependencies = [
  "fastrand",
  "flume",
@@ -1319,7 +1320,7 @@ checksum = "956787520e75e9bd233246045d19f42fb73242759cc57fba9611d940ae96d4b0"
 
 [[package]]
 name = "nd-capture"
-version = "0.1.4"
+version = "1.0.0"
 dependencies = [
  "ashpd",
  "async-trait",
@@ -1338,7 +1339,7 @@ dependencies = [
 
 [[package]]
 name = "nd-chromecast"
-version = "0.1.4"
+version = "1.0.0"
 dependencies = [
  "aes",
  "async-trait",
@@ -1364,7 +1365,7 @@ dependencies = [
 
 [[package]]
 name = "nd-core"
-version = "0.1.4"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "big-os-kit",
@@ -1372,6 +1373,7 @@ dependencies = [
  "gio",
  "gstreamer",
  "gstreamer-pbutils",
+ "nd-core",
  "thiserror",
  "tokio",
  "tracing",
@@ -1380,7 +1382,7 @@ dependencies = [
 
 [[package]]
 name = "nd-dlna"
-version = "0.1.4"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -1394,7 +1396,7 @@ dependencies = [
 
 [[package]]
 name = "nd-gui"
-version = "0.1.4"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "big-gtk-kit",
@@ -1405,13 +1407,8 @@ dependencies = [
  "gstreamer-video",
  "gtk4",
  "libadwaita",
- "nd-capture",
- "nd-chromecast",
  "nd-core",
- "nd-ndi",
- "nd-net",
  "nd-service",
- "nd-webrtc",
  "qrcode",
  "relm4",
  "tokio",
@@ -1422,7 +1419,7 @@ dependencies = [
 
 [[package]]
 name = "nd-ndi"
-version = "0.1.4"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -1435,19 +1432,18 @@ dependencies = [
 
 [[package]]
 name = "nd-net"
-version = "0.1.4"
+version = "1.0.0"
 dependencies = [
  "futures",
  "nd-core",
  "tokio",
  "tracing",
- "tracing-subscriber",
  "zbus",
 ]
 
 [[package]]
 name = "nd-service"
-version = "0.1.4"
+version = "1.0.0"
 dependencies = [
  "ashpd",
  "async-trait",
@@ -1469,7 +1465,7 @@ dependencies = [
 
 [[package]]
 name = "nd-webrtc"
-version = "0.1.4"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1488,7 +1484,7 @@ dependencies = [
 
 [[package]]
 name = "nd-wfd"
-version = "0.1.4"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -2118,9 +2114,9 @@ dependencies = [
 
 [[package]]
 name = "tokio"
-version = "1.54.2"
+version = "1.55.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
+checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
 dependencies = [
  "bytes",
  "libc",
@@ -2130,7 +2126,7 @@ dependencies = [
  "socket2",
  "tokio-macros",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -2457,6 +2453,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
 
 [[package]]
+name = "windows-link"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
+
+[[package]]
 name = "windows-sys"
 version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2471,7 +2473,16 @@ version = "0.61.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-sys"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
+dependencies = [
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -2549,9 +2560,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "6.6.0"
+version = "6.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e0ea2f1a9da0558d47969ca08a4bb5397aa0a2d1e700e599c72f2064b2c0abe"
+checksum = "e4adc72f1c326825fe21d3f56b348c70f0c300910f33154204b9b661f0803142"
 dependencies = [
  "async-trait",
  "bitflags",
@@ -2560,27 +2571,27 @@ dependencies = [
  "hex",
  "libc",
  "ordered-stream",
- "rustix",
  "serde",
  "serde_repr",
- "socket2",
  "tokio",
  "tracing",
  "uds_windows",
  "uuid",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "winnow",
  "zbus_macros",
  "zbus_utils",
  "zcheapstr",
+ "zocket",
+ "zoter",
  "zruntime",
 ]
 
 [[package]]
 name = "zbus_macros"
-version = "6.6.0"
+version = "6.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6101224e3a5ff01f23f19510837e30aae926060869781b79f7b230203420c26"
+checksum = "20a1d9475002d1c9c4384c132dc115c530a26780472885d271202e1c7366e375"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2621,6 +2632,27 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zocket"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c1011bb7a399425406a26c6f596feccb54832e0aa26faec7281561a5c514cc1"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "zoter"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f443372a23cd604c033c0ada0ac496fab76f72d77bc994ab6a25b71a293bb71b"
+dependencies = [
+ "libc",
+ "tracing",
+ "zocket",
+]
 
 [[package]]
 name = "zruntime"

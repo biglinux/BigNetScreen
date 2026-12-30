@@ -70,8 +70,7 @@ modules:
       env:
         CARGO_NET_OFFLINE: 'true'
     build-commands:
-      # `install` builds the binaries and the translations first.
-      - make PREFIX=/app install CARGO_FLAGS="--release --offline --locked"
+      - make PREFIX=/app all install CARGO_FLAGS="--release --offline --locked"
     sources:
       - type: dir
         path: ../..

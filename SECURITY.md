@@ -1,29 +1,58 @@
 # Security
 
-## Intended deployment
+## Reporting a vulnerability
 
-BigNetScreen is for trusted local networks, not an Internet-facing screen-sharing service. Desktop content can include confidential material; review the selected source and receiver before authorizing capture. No component should be run as root to share a screen.
+[Open a private report](https://github.com/biglinux/BigNetScreen/security/advisories/new). Do not open a public issue.
 
-Cast receivers are identified by trust on first use, as VLC does. After TLS, the sender sends a DeviceAuth challenge and verifies that the receiver's device certificate key signed a fresh nonce together with this session's TLS certificate. The first key a receiver proves is remembered under the identity chosen from discovery (`$XDG_DATA_HOME/bignetscreen/cast-receivers`); a later connection proving another key, or none, is refused. The device certificate is not chained to Google's Cast root CA and revocation is not checked, so the first connection is not authenticated: an impostor present then would be remembered instead of the genuine receiver. A receiver that never answered the challenge is accepted without an identity check. Cast RTP payload encryption is not a substitute for authenticated receiver identity. These remain explicit security limitations.
+Say which version (`bignetscreen --version`), which receiver type, what an attacker needs and how to reproduce it. Leave out captured screens, stream addresses, PINs, passwords, private keys and full packet captures.
 
-The HTTP stream and file servers used by Cast and DLNA bind to the interface toward the receiver and require a random path token plus the expected source IP. These restrictions do not provide TLS or protect against a hostile LAN/on-path adversary. Miracast over the local network sends the picture and sound as plain RTP and does not prove who the receiver is: whoever answers under a television's name gets the screen. Only the called receiver's address may open the session. The browser page, PIN exchange and WHEP control front door use HTTP; WebRTC media uses its own DTLS-SRTP transport. A PIN controls access, not confidentiality of the HTTP exchange. Five wrong PINs from one address lock that address out for 30 s, and twenty from all addresses together lock the page for everyone; each later lockout in the same publication lasts twice as long, up to 15 minutes. The WHEP element behind the front door listens on 127.0.0.1 without the token, so on a computer shared by several accounts another local user can watch a browser share. The PIN is published to the session's own D-Bus clients. Do not port-forward these services.
+Only the latest release gets security fixes. BigLinux publishes rolling builds, so an update brings them.
+
+## Where it is safe to use
+
+BigNetScreen is for trusted local networks. Never forward its ports to the Internet, and never run it as root.
+
+| Path | Is the receiver proved? | Is the content encrypted? |
+| --- | --- | --- |
+| Chromecast mirroring | From the second connection on | Yes |
+| Chromecast over HTTP, files included | From the second connection on | No |
+| DLNA | No | No |
+| Miracast over Wi-Fi Direct | No | By the Wi-Fi link only |
+| Miracast over the local network | No | No |
+| Web browser | The viewer types a PIN | Picture and sound yes; the page and the PIN no |
+| NDI | No: anyone on the network can watch | No |
+
+### Chromecast identity
+
+The first time a Chromecast is used, BigNetScreen remembers the device key it proves, under the identity discovery gave it (`$XDG_DATA_HOME/bignetscreen/cast-receivers`). A later connection that proves another key, or none, is refused until you choose **Trust again** in the window, the only program the service takes that from. The proof is a signature over a fresh number and the session's TLS certificate.
+
+The first connection is not checked against Google's certificate authority, and revocation is never checked: an impostor present that first time is remembered in place of the real device. A receiver that never answered the challenge is accepted without an identity check.
+
+### Streams and files over HTTP
+
+The servers for Cast and DLNA listen only on the interface facing the receiver, and answer only its IP address and an address containing a random token. They serve the files you chose, never a path from the request. Someone able to read the network's traffic can still read the stream.
+
+### Miracast over the local network
+
+The receiver connects back to this computer, and only the address that was called may open the session. Whoever answers under a television's name gets the picture.
+
+### Browser
+
+Picture and sound go straight from this computer to the viewer: no outside server takes part, and the router is not asked to open a port.
+
+Five wrong PINs from one address lock that address out for 30 seconds, and twenty from all addresses lock the page for everyone. Each later lockout of the same share lasts twice as long, up to 15 minutes. The media server behind the page listens on 127.0.0.1 without the PIN, so on a computer with several accounts another local user can watch.
 
 ## Programs on the same desktop
 
-Programs the same user runs outside a sandbox are inside the trust boundary. They can read the settings and restore tokens, load code into the window or the service (`LD_PRELOAD`, ptrace), drive the desktop's dialogs through accessibility, or call the compositor's capture APIs themselves; BigNetScreen does not contain them.
+Programs you run outside a sandbox are trusted. They can already read your settings, load code into BigNetScreen, press the desktop's dialogs through accessibility or capture the screen themselves; BigNetScreen does not contain them.
 
-What it adds is consent against scripts and session-bus clients. The service casts without a dialog only for the window: the caller whose executable, as the bus identifies its process, is `bignetscreen` in the directory of `bignetscreend`. A cast from any other program, `bignetscreenctl` included, or from a caller it cannot identify, goes through the desktop's ScreenCast portal with no restore token, so the desktop asks every time; such a cast cannot name a screen. No setting turns this off, because the settings file and `ReloadSettings` are open to the same programs.
+It does ask for consent. Only the window shares without a dialog: the service recognizes it by its executable, `bignetscreen` in the directory of `bignetscreend`. A share asked by any other program, `bignetscreenctl` included, goes through the desktop's screen-sharing dialog every time and cannot name a screen. No setting turns this off, because those programs can change the settings.
 
-A Flatpak application cannot reach the service unless it was granted `--talk-name=br.com.biglinux.BigNetScreen.Service` or the whole session bus.
+A Flatpak application cannot reach the service unless it was granted `--talk-name=br.com.biglinux.BigNetScreen.Service` or the whole session bus. The PIN of a browser share is visible to every program on the session bus.
 
-## Defensive boundaries
+## Limits kept in the code
 
-Network messages and HTTP headers/bodies have size limits. Sessions and queues need deadlines/capacity limits; cancellation must not leave a partial Cast control frame followed by another message. Files are served from the explicit selected list, not arbitrary URL paths. Persistent restore tokens use private file permissions and must not be copied into bug reports. Firewall rules are runtime-scoped and pre-existing user rules are not ours to remove.
-
-Flatpak uses portal authorization and the minimum declared permissions for its supported paths. NDI's proprietary runtime is optional and not shipped with BigNetScreen. The optional AUR installation flow executes a third-party recipe only after a user action; users must trust that recipe and its upstream before authorizing installation.
-
-## Reporting a vulnerability
-
-Use the repository's private vulnerability-reporting feature when enabled. Otherwise contact the maintainer identified in `pkgbuild/PKGBUILD` privately before opening a public issue. Include commit, affected transport, prerequisites and a minimal non-sensitive reproduction. Do not post private screens, HTTP stream tokens, portal restore tokens, passwords, certificates containing private keys or full packet captures publicly.
-
-Fixes should include a regression test and a statement of which threat is addressed. Unknown receiver identity, missing hardware validation and dependency advisories must remain visible in release notes until resolved. No audit here is a security certification.
+- Every message, header and body read from the network has a maximum size, and every wait on a receiver has a deadline.
+- A firewall rule BigNetScreen adds is temporary and removed after the share; a rule that existed before is never removed.
+- The permission tokens the desktop gives for screen capture are stored in files only you can read.
+- The NDI runtime is proprietary and not included. **Install** in the window builds a third-party recipe from the AUR; review it first if you do not trust its author.

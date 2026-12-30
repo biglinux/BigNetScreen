@@ -1,12 +1,20 @@
 # Architecture
 
-BigNetScreen separates capture, transport and presentation. Ten Rust crates share a GUI-free core. Capture authorization, protocol-specific media contracts and orderly session cleanup must survive changes to the interface.
+How BigNetScreen is divided, who owns a session and what each protocol needs, for whoever changes the code.
 
 Build the window and service with `cargo build --locked -p nd-gui -p nd-service`. Validate changes across these boundaries with `cargo test --locked --workspace`; see [testing](docs/testing.md) for graphical and hardware checks.
 
----
+Closing the window does not end a presentation. The session service owns discovery and transmission, and the GTK window is a client that can leave and reconnect.
 
-Closing a window should not end a presentation. The session service owns discovery and transmission; the GTK window is a client that can leave and reconnect.
+The crates start with `nd-`, for network display. Five words have one meaning in the code:
+
+| Word | Meaning |
+| --- | --- |
+| Receiver | The television, projector, player or browser, as a person sees it. |
+| Sink | The receiver in the code (`nd_core::sink::Sink`): what starts and stops a stream to it. |
+| Provider | A way to find receivers, one per discovery protocol. |
+| Session | One share, from the request to the end of its cleanup. |
+| Session slot | The one session a sink runs at a time (`SessionSlot`): it refuses a second one, stops the first and reports how it ended. |
 
 ## Ownership and flow
 
@@ -26,7 +34,17 @@ portal / Mutter / KWin ─► CaptureSource ─► GStreamer pipeline
                                             └─ WebRTC/WHEP browser publishing
 ```
 
-`nd-core` owns SourceType, CaptureSource, Provider/Sink traits, configuration and pipeline construction. `nd-capture` implements the ScreenCast portal and, for the window's own casts, the Mutter API (virtual screens on GNOME) and the KWin one (existing and virtual screens). `nd-net` owns NetworkManager LAN addresses, Wi-Fi Direct and temporary firewalld leases; `nd-wfd` handles RTSP negotiation and starts Miracast sessions over the local network. `nd-chromecast` owns mDNS discovery for every protocol and both Cast transports; `nd-dlna` owns SSDP and UPnP playback. `nd-ndi` and `nd-webrtc` adapt their GStreamer plugins. `nd-service` owns session lifetime, exports state through D-Bus and asks the Inhibit portal to hold off suspend during a session, and the idle screen too unless files are being sent. `nd-gui` owns presentation, never codec policy copied into widgets.
+| Crate | Owns |
+| --- | --- |
+| `nd-core` | The capture, provider and sink types, the settings and the GStreamer pipelines. No interface. |
+| `nd-capture` | The ScreenCast portal and, for the window's own casts, Mutter's API (virtual screens on GNOME) and KWin's (existing and virtual screens). |
+| `nd-net` | The network addresses, Wi-Fi Direct and the temporary firewalld openings. |
+| `nd-wfd` | Miracast: the RTSP negotiation, over Wi-Fi Direct and over the local network. |
+| `nd-chromecast` | mDNS discovery for every protocol, both Cast transports, and the file server and file queues of every receiver, DLNA and Miracast included. |
+| `nd-dlna` | SSDP discovery and UPnP playback. |
+| `nd-ndi`, `nd-webrtc` | Publishing through their GStreamer plugins. |
+| `nd-service` | The sessions, the D-Bus interface, and the request that the desktop neither suspends nor, for a screen, turns idle during one. |
+| `nd-gui` | The window. It knows `nd-core` and `nd-service` only: what a protocol needs, the service does. |
 
 The local `vendor/gst-plugin-ndi` is tracked, licensed source with local changes. An offline Cargo vendor directory used to build without network is a different thing and is not part of a source release.
 
@@ -49,13 +67,7 @@ The service retains the active sink even if discovery refreshes its record. Stop
 
 Preferences are applied in memory immediately and saved off the GTK thread. Writers serialize before reading the latest values, so an older delayed save cannot restore stale preferences. Starting a transmission waits for publication and service reload. Changing the virtual sound output is deferred until the current session ends; selective audio never falls back to capturing all computer sound.
 
-External players use the `PlayerApi = 4` contract on `br.com.biglinux.BigNetScreen1`, at `/br/com/biglinux/BigNetScreen` under bus name `br.com.biglinux.BigNetScreen.Service`. `StartPlayer(target, paths, start)` starts only while idle and returns a random session ID; `StartPlayerWithTracks(target, paths, start, tracks, subtitle_style)` does the same with the tracks and subtitle style the player uses. `ControlPlayer(id, command, argument, path)` accepts `play`, `pause`, `seek-to` (seconds), `volume` (0–1), `mute`, `unmute`, `stop`, and the existing queue commands. The engine checks both the ID and the caller's unique D-Bus name. Players must use this scoped stop, not the GUI's global `Stop`. A successful control reply means the command was queued; receiver state and control errors arrive through properties.
-
-`PlayerSession` reports the ID, owner, receiver and optional volume/mute capabilities alongside the unchanged `Media` tuple. Clients inspect `PlayerApi` before using the extension and consume property changes instead of repeatedly rediscovering devices. Checking `ListActivatableNames`/`ListNames` does not start discovery; opening a proxy can activate the service. Do not change the global discovery preference just to open a player picker. A player-owned session ends when its D-Bus connection disappears, whereas a session started by the BigNetScreen GUI retains the window-independent lifetime described above. Loss of the session bus shuts down the daemon after bounded protocol cleanup.
-
-`StartPlayerUrl(target, uri, content_type, title, audio, start)` accepts HTTP(S) media. `tracks` is `(audio, subtitle, subtitle_file)` for the first file, the one the player shows: the audio track's place among the file's audio tracks or -1 for none, the subtitle track's place among its subtitle tracks or -1 for none, and the path of a subtitle file, which wins over a subtitle track when not empty. Places count in the container's order, up to 63. `subtitle_style` is an `a{sv}` of the player's subtitle settings: `font` (s), `size` and `margin` (i, mpv's scaled pixels of a 720-line picture), `bold` (b), `color`, `outline-color` and `shadow-color` (s, `#AARRGGBB`), `backdrop` (s, `outline` or `box`), `outline-size` and `shadow-offset` (d); a missing key keeps the player's default, an unknown one is ignored, a bad value refuses the call. A Chromecast that plays the file itself gets a text subtitle (a subtitle file, or a text track the file's index leads to, read whole otherwise) as WebVTT beside it in that style; the file starts at once and is loaded again at the same point when lines that took over a second arrive. Any other choice than the first audio track, except in a film sent in segments (below), and every subtitle for a DLNA television or of pictures, goes through the decoder, which draws the subtitle into the picture in that style. Both start calls carry `(seconds, paused, volume, muted, height)` as a D-Bus structure; volume is 0–1. `height` picks the 16:9 frame a decoded file is sent in (240–2160, or 0 for the smallest frame that holds the file's own picture); a receiver that fetches the file itself ignores it. Cast loads without autoplay, confirms the requested per-media volume/mute, then plays if requested. DLNA has no paused start: a file the renderer fetches itself is played and then paused, and a decoded one is handed over only at Play, its decoder having the initial volume/mute and seek before the renderer receives buffers. Queue transitions retain the last effective volume/mute and pause state. URLs are omitted from public file lists and normal diagnostic messages because they can carry access tokens.
-
-A Chromecast fetches a file itself only when every stream in it is one every Cast receiver plays by Google's list for the oldest: 8-bit H.264 up to High at level 4.1 or VP8, both up to 1080p, and AAC, MP3, Opus, Vorbis, FLAC or PCM sound, read from the file rather than its extension. A receiver cannot be asked what it decodes. A DLNA renderer fetches a file itself when it lists the file's content type, and for a film also a DLNA profile that names its streams (or any profile): 8-bit H.264 with AAC or MP3. A Matroska film whose picture is on the Chromecast list goes to a Chromecast as HLS: MPEG-TS segments cut on request from one key frame listed in the file's Cues to the next, the picture copied, AAC or MP3 sound copied and other sound encoded to AAC. Segments keep the film's timestamps, encoded sound is stamped 1024 samples earlier for the encoder's start, which MPEG-TS cannot signal, and each segment is read from the previous one's start so decode times run on across the cut. Anything else is decoded here and streamed as H.264. The player extension accepts local files supported by `MediaFile::inspect` and online media. It does not yet expose transcoding options or player effects. Client integrations must resolve those requirements before replacing paths that already provide them. D-Bus contract tests prove activation, wire compatibility and ownership; they do not prove compatibility with physical Chromecast or DLNA receivers.
+Programs reach the service through the [D-Bus interface](docs/dbus-api.md). A session a player starts ends when that player leaves the bus; one started from the window outlives it. Losing the session bus stops the service after a bounded cleanup.
 
 Discovery providers initialize independently with a deadline. Receiver registries and event queues have bounds. DLNA description requests run as announcements arrive, with four concurrent requests; dropping its stream cancels the scan. SSDP binds one source per active LAN connection reported by NetworkManager and refreshes that list each sweep; when NetworkManager is unavailable it uses the kernel-selected route. VPN/tunnel profiles are excluded from enumeration. Wi-Fi Direct scanning hops radio channels, so its scan is renewed for two minutes after discovery starts; a rescan opens a new window. The window reads all D-Bus properties once, then applies changed properties and reconnects after service loss.
 
@@ -74,8 +86,20 @@ Cast STOP addresses only the session this sender launched. Heartbeat continues w
 
 Encoded PTS is not necessarily running time. Segment conversion and coherent RTCP clock mapping are required; encoder offsets can be extremely large. Queue limits, frame-ID windows and pacing bound local backlog. Cast adjusts encoder bitrate from retransmissions and dropped frames, within negotiated limits; this is not a bandwidth estimate or proof of sustained FPS. The GUI's TCP response measurement is network response, not Wi-Fi signal strength or end-to-end picture delay.
 
-## Contracts and remaining limits
+## Media files
 
-See [testing](docs/testing.md) for deterministic and hardware gates, [Cast](docs/chromecast.md) for protocol-specific notes and [security](SECURITY.md) for trust boundaries. Receiver authentication, network behavior and compositor integration must not be inferred from a successful compile.
+A receiver plays a file itself when it can, and the rest is decoded here and streamed as H.264. The choice is read from the file's streams, never from its extension. The queues are in `nd-chromecast/src/media`, one file for each way to play, and `nd-chromecast/src/file_server` hands the files over.
 
-When changing behavior, ask: who owns the session after the window closes (Execution and lifecycle)? Which authorized PipeWire object is captured (Capture identity)? Which protocol owns the media constraints (Media paths are not interchangeable)?
+- **Chromecast.** A receiver cannot be asked what it decodes, so only what Google lists for the oldest one is handed over: 8-bit H.264 up to High at level 4.1 or VP8, both up to 1080p, with AAC, MP3, Opus, Vorbis, FLAC or PCM sound.
+- **Matroska on a Chromecast.** A film whose picture is on that list goes as HLS. MPEG-TS segments are cut on request between the key frames in the file's Cues. The picture is copied, AAC and MP3 sound too, and other sound is encoded to AAC. Segments keep the film's timestamps. Encoded sound is stamped 1024 samples earlier, for the encoder's start, which MPEG-TS cannot signal. Each segment is read from the start of the one before, so decode times run on across the cut.
+- **DLNA.** The renderer has to list the file's content type and, for a film, a DLNA profile that names its streams (or any profile): 8-bit H.264 with AAC or MP3.
+
+A Chromecast that plays the file itself gets a text subtitle as WebVTT beside it. The film starts at once, and is loaded again at the same point when the lines took over a second to read. The decoder draws every other subtitle into the picture: those made of pictures, and all of them for DLNA. A choice of another audio track goes through the decoder too, except in a film sent as HLS.
+
+Cast loads a file paused, confirms the volume, then plays. DLNA has no paused start: a file the renderer fetches is played and then paused, and a decoded one is handed over at Play. Volume, mute and pause carry over to the next file of the queue.
+
+## Where to look next
+
+[Testing](docs/testing.md) has the automated and hardware checks, [Cast](docs/chromecast.md), [Miracast](docs/miracast.md) and [DLNA](docs/dlna.md) the rules of each protocol, and [security](SECURITY.md) the trust boundaries.
+
+Before changing behavior, find who owns the session after the window closes (Execution and lifecycle), which authorized PipeWire object is captured (Capture identity) and which protocol sets the media limits (Media paths are not interchangeable).
