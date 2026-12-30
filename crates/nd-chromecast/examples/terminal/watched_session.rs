@@ -4,12 +4,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use nd_chromecast::session::SessionHandle;
 use nd_core::sink::{SinkState, SinkStatus};
+use tokio::sync::watch;
 
 /// Ends the session after `secs` or on Ctrl-C, so that the app on the TV is
 /// shut down rather than left stuck.
-pub fn stop_later(handle: SessionHandle, secs: u64) {
+pub fn stop_later(cancel: watch::Sender<bool>, secs: u64) {
     tokio::spawn(async move {
         tokio::select! {
             () = tokio::time::sleep(Duration::from_secs(secs)) => {
@@ -17,7 +17,7 @@ pub fn stop_later(handle: SessionHandle, secs: u64) {
             }
             _ = tokio::signal::ctrl_c() => eprintln!("\n>>> interrupted; closing the session…"),
         }
-        handle.stop();
+        cancel.send_replace(true);
     });
 }
 

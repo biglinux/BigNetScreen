@@ -13,21 +13,18 @@ use nd_core::{NdError, Result};
 use super::WfdCastConfig;
 use super::negotiation::Format;
 
-/// The window in which an encoder must prove it produces frames.
-///
-/// Short enough not to delay the picture noticeably, long enough for a
-/// hardware encoder to initialise its driver.
+/// The window in which an encoder must produce frames: enough for a hardware
+/// encoder to initialize its driver, and short beside the time a session takes
+/// to start.
 const ENCODER_PROBE: Duration = Duration::from_millis(1200);
 /// How long a file gets to show its first picture: one started far from a key
 /// frame decodes everything from there on first.
 const FIRST_PICTURE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Brings the streaming pipeline up, choosing the encoder from evidence.
-///
-/// Tries the candidates in order, hardware before software, and accepts the
-/// first one that actually produces frames within [`ENCODER_PROBE`]. A static
-/// driver blocklist would age: a driver that hangs while encoding in one
-/// release works in the next.
+/// Brings the streaming pipeline up with the first candidate, hardware before
+/// software, that produces frames within [`ENCODER_PROBE`]. A list of bad
+/// drivers would age: one that hangs while encoding in one release works in the
+/// next.
 pub(super) async fn start_pipeline(
     cfg: &WfdCastConfig,
     Format { mode, sound }: Format,
@@ -53,11 +50,8 @@ pub(super) async fn start_pipeline(
         width: mode.width,
         height: mode.height,
         fps: mode.fps,
-        // No endpoint: in Miracast we are the RTSP server and the sink
-        // listens on nothing we may rely on, so there is no address to
-        // measure a round trip against. The sink's IP on our own port
-        // would read as "the receiver is not answering" all through a
-        // healthy session.
+        // The sink connects to this computer and listens on nothing known, so
+        // there is no address to time a round trip against.
         endpoint: None,
         receivers: None,
         without_sound: !sound
@@ -183,27 +177,10 @@ mod tests {
 
     use crate::rtsp::negotiation::tests::MODE;
 
-    /// A 30 s film with sound, written for a test.
+    /// A 30 s film with sound.
     fn test_film(name: &str) -> std::path::PathBuf {
-        pipeline::init().unwrap();
-        let path = std::env::temp_dir().join(format!("nd-wfd-{name}-{}.webm", std::process::id()));
-        let film = gst::parse::launch(&format!(
-            "webmmux name=mux ! filesink location=\"{}\" \
-             videotestsrc num-buffers=900 ! video/x-raw,width=160,height=90,framerate=30/1 \
-             ! vp8enc deadline=1 ! mux. \
-             audiotestsrc num-buffers=1407 ! audio/x-raw,rate=48000 ! vorbisenc ! mux.",
-            path.display()
-        ))
-        .unwrap()
-        .downcast::<gst::Pipeline>()
-        .unwrap();
-        let _writing = pipeline::PipelineGuard::new(film.clone());
-        film.set_state(gst::State::Playing).unwrap();
-        let end = film.bus().unwrap().timed_pop_filtered(
-            gst::ClockTime::from_seconds(20),
-            &[gst::MessageType::Eos, gst::MessageType::Error],
-        );
-        assert_eq!(end.unwrap().type_(), gst::MessageType::Eos);
+        let path = std::env::temp_dir().join(format!("nd-wfd-{name}-{}.mkv", std::process::id()));
+        nd_core::test_support::film(&path, 30, 30);
         path
     }
 

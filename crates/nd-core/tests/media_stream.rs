@@ -11,8 +11,9 @@ use nd_core::pipeline::{
     self, AudioSource, PipelineGuard, StreamConfig, VideoSource, VideoTarget, WfdTransport,
 };
 use nd_core::subtitles::{Argb, SubtitleStyle};
+use nd_core::test_support::{self, play};
 
-use support::{first_pmt_stream_types, play, pull, write_fixture, write_fixture_with};
+use support::{first_pmt_stream_types, pull};
 
 mod support;
 
@@ -23,7 +24,7 @@ mod support;
 fn first_pmt_lists_every_track() {
     pipeline::init().unwrap();
     let path = std::env::temp_dir().join(format!("nd-first-pmt-{}.webm", std::process::id()));
-    write_fixture(&format!(
+    test_support::write(&format!(
         "webmmux name=mux ! filesink location=\"{}\" \
          videotestsrc num-buffers=60 ! video/x-raw,width=320,height=240,framerate=30/1 \
          ! vp8enc deadline=1 ! mux. \
@@ -127,7 +128,7 @@ fn position_tracks_playback() {
     use nd_core::media::{FilePlaybackControl, MediaKind, MediaSource, PlaybackStart};
     pipeline::init().unwrap();
     let path = std::env::temp_dir().join(format!("nd-position-{}.webm", std::process::id()));
-    write_fixture(&format!(
+    test_support::write(&format!(
         "webmmux name=mux ! filesink location=\"{}\" \
          videotestsrc num-buffers=600 ! video/x-raw,width=160,height=90,framerate=30/1 \
          ! vp8enc deadline=1 ! mux. \
@@ -159,7 +160,9 @@ fn position_tracks_playback() {
             height: 0,
         })
         .unwrap();
-    guard.pipeline().set_state(gst::State::Playing).unwrap();
+    play(&guard);
+    let (started, ..) = guard.pipeline().state(gst::ClockTime::from_seconds(20));
+    started.unwrap();
     std::thread::sleep(std::time::Duration::from_millis(1500));
     let seconds = control.state().seconds;
     drop(guard);
@@ -178,7 +181,7 @@ fn position_tracks_playback() {
 fn seek_moves_sound_with_picture() {
     pipeline::init().unwrap();
     let path = std::env::temp_dir().join(format!("nd-seek-{}.webm", std::process::id()));
-    write_fixture(&format!(
+    test_support::write(&format!(
         "webmmux name=mux ! filesink location=\"{}\" \
          videotestsrc num-buffers=600 ! video/x-raw,width=160,height=90,framerate=30/1 \
          ! vp8enc deadline=1 ! mux. \
@@ -186,7 +189,7 @@ fn seek_moves_sound_with_picture() {
         path.display()
     ));
     let silent = std::env::temp_dir().join(format!("nd-seek-silent-{}.webm", std::process::id()));
-    write_fixture(&format!(
+    test_support::write(&format!(
         "videotestsrc num-buffers=600 ! video/x-raw,width=160,height=90,framerate=30/1 \
          ! vp8enc deadline=1 ! webmmux ! filesink location=\"{}\"",
         silent.display()
@@ -278,7 +281,7 @@ fn subtitle_text_takes_the_style() {
     let dir = std::env::temp_dir();
     let film = dir.join(format!("nd-styled-{}.webm", std::process::id()));
     let lines = dir.join(format!("nd-styled-{}.srt", std::process::id()));
-    write_fixture(&format!(
+    test_support::write(&format!(
         "videotestsrc num-buffers=60 pattern=black ! video/x-raw,width=640,height=360,framerate=30/1 \
          ! vp8enc deadline=1 ! webmmux ! filesink location=\"{}\"",
         film.display()
@@ -339,7 +342,7 @@ fn original_size_comes_from_file() {
     use nd_core::media::{MediaSource, tv_frame};
     pipeline::init().unwrap();
     let path = std::env::temp_dir().join(format!("nd-tv-frame-{}.webm", std::process::id()));
-    write_fixture(&format!(
+    test_support::write(&format!(
         "videotestsrc num-buffers=5 ! video/x-raw,width=640,height=268,framerate=24/1 \
          ! vp8enc deadline=1 ! webmmux ! filesink location=\"{}\"",
         path.display()
@@ -374,7 +377,7 @@ fn chosen_tracks_are_sent() {
         "1\n00:00:00,000 --> 00:00:04,000\nEARLY\n\n2\n00:00:04,000 --> 00:00:20,000\nLATE\n",
     )
     .unwrap();
-    write_fixture(&format!(
+    test_support::write(&format!(
         "matroskamux name=mux ! filesink location=\"{}\" \
          videotestsrc num-buffers=300 ! video/x-raw,width=160,height=90,framerate=30/1 \
          ! vp8enc deadline=1 ! mux. \
@@ -424,7 +427,7 @@ fn captions_keep_their_place() {
         film.display(),
         lines.display()
     );
-    write_fixture_with(&description, |writer| {
+    test_support::write_with(&description, |writer| {
         let captions = writer.by_name("captions").unwrap();
         for frame in 0..150 {
             // CTA-608's "resume caption loading", in its first field.

@@ -1,19 +1,19 @@
-//! A hand-written RTSP/WFD (Miracast) source.
+//! The source side of RTSP/WFD (Miracast).
 //!
-//! Once the Wi-Fi Direct group forms, or the sink (TV/projector) is called over
-//! the local network, it connects to our RTSP server (port 7236). We, in the source role, drive the WFD
-//! negotiation over a single TCP connection where both sides exchange
-//! requests and responses:
+//! Once the Wi-Fi Direct group forms, or the sink (a TV or projector) is called
+//! over the local network, it connects to this computer's RTSP server (port
+//! 7236). The source drives the WFD negotiation over that one TCP connection,
+//! where both sides exchange requests and responses:
 //!
-//! - M1 us→sink: `OPTIONS` (Require: org.wfa.wfd1.0)
-//! - M2 sink→us: `OPTIONS` → we answer with the methods we support
-//! - M3 us→sink: `GET_PARAMETER` asking for the capabilities
-//! - M4 us→sink: `SET_PARAMETER` with the format chosen from the sink's
+//! - M1 source→sink: `OPTIONS` (Require: org.wfa.wfd1.0)
+//! - M2 sink→source: `OPTIONS`, answered with the methods supported
+//! - M3 source→sink: `GET_PARAMETER` asking for the capabilities
+//! - M4 source→sink: `SET_PARAMETER` with the format chosen from the sink's
 //!   capabilities and the presentation URL
-//! - M5 us→sink: `SET_PARAMETER wfd_trigger_method: SETUP`
-//! - M6/M7 sink→us: `SETUP`/`PLAY` → streaming begins
-//! - M13 sink→us: `SET_PARAMETER wfd_idr_request` → we force a key frame
-//! - M16 us→sink: an empty periodic `GET_PARAMETER` (keepalive)
+//! - M5 source→sink: `SET_PARAMETER wfd_trigger_method: SETUP`
+//! - M6/M7 sink→source: `SETUP`/`PLAY`, and streaming begins
+//! - M13 sink→source: `SET_PARAMETER wfd_idr_request`, which forces a key frame
+//! - M16 source→sink: an empty periodic `GET_PARAMETER` (keepalive)
 //!
 //! Capabilities and the mode chosen from them live in `capabilities`, the
 //! state of the exchange above in `negotiation`, the byte-level framing in
@@ -102,11 +102,8 @@ pub struct WfdCastConfig {
     pub sink_ip: IpAddr,
     /// The video source (a real capture, a media file, or a test pattern).
     pub video: VideoSource,
-    /// Where the sound comes from.
-    ///
-    /// Carried with the configuration rather than decided when the pipeline is
-    /// built: a file brings its own sound, and mixing the computer's system
-    /// audio over a film is not what anybody meant.
+    /// Where the sound comes from: a file brings its own, and the computer's
+    /// sound is not mixed over it.
     pub audio: nd_core::pipeline::AudioSource,
     /// The captured screen's resolution (it sets the target aspect ratio).
     pub source_size: (u32, u32),
@@ -147,11 +144,9 @@ impl WfdCastConfig {
     }
 }
 
-/// Drives the entire WFD session (M1–M7) and, on PLAY, starts the MPEG-TS/RTP
-/// streaming to the sink. Returns when the session ends.
-///
-/// `status` is reported from here because the resolution and frame rate are
-/// settled inside this negotiation; the caller only knows what was asked for.
+/// Drives the entire WFD session (M1–M7) and, on PLAY, the MPEG-TS/RTP stream
+/// to the sink, until it ends. `status` receives the resolution and frame rate
+/// settled in the negotiation.
 ///
 /// # Errors
 ///
@@ -344,6 +339,76 @@ mod tests {
         }
     }
 
+    /// The two ends of a connection a sink opened.
+    async fn connected() -> (TcpStream, TcpStream) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (sink, source) = tokio::join!(TcpStream::connect(address), listener.accept());
+        (sink.unwrap(), source.unwrap().0)
+    }
+
+    /// A pattern sent to this computer without sound.
+    fn silent_pattern() -> WfdCastConfig {
+        nd_core::test_support::use_plain_settings();
+        let here = [127, 0, 0, 1].into();
+        WfdCastConfig {
+            source_size: (1280, 720),
+            max_resolution: (1280, 720),
+            ..WfdCastConfig::new(here, here, VideoSource::Test)
+        }
+        .with_audio(pipeline::AudioSource::Silence)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn silent_sink_ends_the_negotiation() {
+        let (_sink, source) = connected().await;
+        let begun = tokio::time::Instant::now();
+        let ended = cast_to_sink(source, silent_pattern(), &SinkStatus::new()).await;
+        assert!(matches!(ended, Err(NdError::Protocol(_))), "{ended:?}");
+        assert_eq!(begun.elapsed().as_secs(), NEGOTIATION_TIMEOUT.as_secs());
+    }
+
+    /// While something plays, a keepalive goes out in the middle of a message
+    /// from the sink, and the sink that leaves the next ones unanswered is gone.
+    #[tokio::test(start_paused = true)]
+    async fn keepalives_go_out_while_a_message_comes_in() {
+        let (mut sink, source) = connected().await;
+        let cfg = silent_pattern();
+        let status = SinkStatus::new();
+        pipeline::init().unwrap();
+        let (read_half, writer) = source.into_split();
+        let mut session = WfdSession {
+            cfg: &cfg,
+            status: &status,
+            writer,
+            negotiation: Negotiation::default(),
+            playing: Some(pipeline::PipelineGuard::new(gstreamer::Pipeline::new())),
+            pipeline_events: None,
+        };
+        let mut reader = BufReader::new(read_half);
+        let begun = tokio::time::Instant::now();
+        let mut keepalive =
+            tokio::time::interval_at(begun + KEEPALIVE_INTERVAL, KEEPALIVE_INTERVAL);
+        let slow_sink = async {
+            sink.write_all(b"SET_PARAMETER * RTSP/1.0\r\nCSeq: 4")
+                .await
+                .unwrap();
+            hear(&mut sink, "GET_PARAMETER").await;
+            sink.write_all(b"2\r\n\r\n").await.unwrap();
+        };
+        let received = session.next_message(&mut reader, &mut keepalive, begun);
+        let both = async { tokio::join!(received, slow_sink) };
+        let (message, ()) = tokio::time::timeout(KEEPALIVE_INTERVAL * 3, both)
+            .await
+            .expect("a keepalive must go out");
+        assert_eq!(message.unwrap().unwrap().cseq(), 42);
+        let gone = session
+            .next_message(&mut reader, &mut keepalive, begun)
+            .await;
+        assert!(matches!(gone, Err(NdError::Protocol(_))), "{gone:?}");
+        assert_eq!(begun.elapsed(), KEEPALIVE_INTERVAL * 2);
+    }
+
     /// The PIDs in the first 200 RTP packets to reach `rtp`.
     async fn received_pids(rtp: &tokio::net::UdpSocket) -> std::collections::BTreeSet<u16> {
         let mut pids = std::collections::BTreeSet::new();
@@ -363,21 +428,9 @@ mod tests {
     async fn silent_sink_streams_picture_alone() {
         let rtp = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let port = rtp.local_addr().unwrap().port();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let (sink, source) = tokio::join!(TcpStream::connect(address), listener.accept());
-        let (mut sink, (source, _)) = (sink.unwrap(), source.unwrap());
+        let (mut sink, source) = connected().await;
         let status = SinkStatus::new();
-        let cfg = WfdCastConfig {
-            media: None,
-            our_ip: address.ip(),
-            sink_ip: address.ip(),
-            video: VideoSource::Test,
-            audio: pipeline::AudioSource::Silence,
-            source_size: (1280, 720),
-            max_resolution: (1280, 720),
-            shared_radio: false,
-        };
+        let cfg = silent_pattern();
         let watching = async {
             negotiate_picture(&mut sink, port).await;
             while status.state() != SinkState::Streaming {

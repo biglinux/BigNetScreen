@@ -15,8 +15,6 @@ mod recording_sink;
 #[cfg(test)]
 mod television;
 
-pub(crate) use playing_item::{active_status, idle_reason};
-
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -31,7 +29,7 @@ use nd_core::{NdError, Result};
 use nd_dlna::avtransport;
 use nd_dlna::renderer::{Accepted, Renderer, accepts, accepts_film};
 
-use crate::cast::{CastChannel, DEFAULT_MEDIA_RECEIVER, Held};
+use crate::cast::{CastChannel, CastReceiver, DEFAULT_MEDIA_RECEIVER, Held};
 use crate::file_server::{FileServer, MediaFile, MediaKind};
 use cast_queue::CastQueue;
 use decoded_queue::DecodedQueue;
@@ -383,7 +381,7 @@ impl MediaSession {
         start: Option<PlaybackStart>,
     ) -> Result<Self> {
         let start = start.map(PlaybackStart::validate).transpose()?;
-        Self::spawn(
+        let session = Self::spawn(
             files,
             move |files, shared, mut cancelled, commands| async move {
                 // The receiver fetches over the air a Wi-Fi Direct scan leaves.
@@ -394,21 +392,20 @@ impl MediaSession {
                         .and_then(MediaItem::file)
                         .and_then(read_subtitles);
                     let server = serve_files(receiver, port, &files).await?;
-                    let opened = CastChannel::open_app(
-                        receiver,
-                        &identity,
-                        DEFAULT_MEDIA_RECEIVER,
-                        &mut cancelled,
-                    );
-                    let Some((channel, app)) = opened.await? else {
+                    let receiver = CastReceiver {
+                        address: receiver,
+                        identity: &identity,
+                    };
+                    let opened =
+                        CastChannel::open_app(receiver, DEFAULT_MEDIA_RECEIVER, &mut cancelled);
+                    let Some(connected) = opened.await? else {
                         return Ok(());
                     };
                     let outcome = if shared.stopping.load(Ordering::SeqCst) {
                         Ok(Held::Ours)
                     } else {
                         let queue = CastQueue {
-                            channel: &channel,
-                            app: &app,
+                            connected: &connected,
                             server: server.as_ref(),
                             shared: &shared,
                             sender_name: &sender_name,
@@ -422,12 +419,15 @@ impl MediaSession {
                         }
                     };
                     drop(server);
-                    channel.finish_app(&app, outcome).await
+                    connected.channel.finish_app(&connected.app, outcome).await
                 }
                 .await;
                 shared.finish(outcome);
             },
-        )
+        )?;
+        let fetches = &session.shared.receiver_fetches;
+        fetches.store(true, Ordering::Relaxed);
+        Ok(session)
     }
 
     /// Decodes the files here and streams them through `sink`, for a
@@ -574,8 +574,8 @@ impl MediaSession {
         })
     }
 
-    /// Whether a DLNA television fetches the files itself, so no stream of
-    /// this computer carries them and the session is under way without one.
+    /// Whether the receiver fetches the files itself, so no stream of this
+    /// computer carries them.
     pub fn receiver_fetches(&self) -> bool {
         self.shared.receiver_fetches.load(Ordering::Relaxed)
     }
@@ -589,7 +589,11 @@ impl MediaSession {
     }
 
     pub fn is_finished(&self) -> bool {
-        self.status().finished
+        self.shared
+            .status
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .finished
     }
 }
 

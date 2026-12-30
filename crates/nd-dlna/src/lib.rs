@@ -1,22 +1,14 @@
 //! Casting to DLNA/UPnP renderers: the televisions that predate Chromecast.
 //!
-//! An SSDP M-SEARCH finds the renderer, and its description gives the friendly
-//! name and the AVTransport control URL. Capture feeds the pipeline into a
-//! `multisocketsink`; `SetAVTransportURI` and `Play` make the television open
-//! the GET, and the stream server hands that socket to the sink.
+//! [`ssdp`] finds the renderer, and [`upnp`] fetches its description, which
+//! gives the name and the AVTransport control URL. [`avtransport`] tells the
+//! television to open the stream's URL. The transport stream, the HTTP server
+//! and the socket handover are the Cast fallback's: [`nd_core::stream_server`]
+//! and [`nd_core::pipeline::ts_http_pipeline_description`].
 //!
-//! The media half is shared: the transport stream, the HTTP server and the
-//! socket handover are the same [`nd_core::stream_server`] and
-//! [`nd_core::pipeline::ts_http_pipeline_description`] the Cast fallback uses.
-//! What this crate adds is the two halves DLNA does differently: finding the
-//! device ([`ssdp`]) and driving it ([`avtransport`]). [`upnp`] fetches the
-//! description and invokes the actions, [`renderer`] is the device they
-//! describe, and [`session`] runs one transmission.
-//!
-//! DLNA reaches receivers over the existing LAN without a Wi-Fi Direct
-//! adapter. End-to-end delay depends on both sender and receiver buffering;
-//! one television's measured delay is not a protocol-wide floor. See
-//! `docs/dlna.md` for the transport choices and their validation limits.
+//! [`session`] runs one transmission, and [`renderer`] is a device that plays a
+//! file itself. See `docs/dlna.md` for what a television needs and the delay to
+//! expect.
 
 pub mod avtransport;
 #[cfg(test)]
@@ -27,12 +19,11 @@ pub mod ssdp;
 pub mod upnp;
 
 use std::net::IpAddr;
-use std::sync::{Mutex, PoisonError};
 
 use async_trait::async_trait;
 
 use nd_core::capture::CaptureSource;
-use nd_core::sink::{Sink, SinkInfo, SinkKind, SinkState, SinkStatus, sanitize_name};
+use nd_core::sink::{SessionSlot, Sink, SinkInfo, SinkKind, SinkState, SinkStatus, sanitize_name};
 use nd_core::{NdError, Result};
 
 use crate::ssdp::Announcement;
@@ -53,18 +44,13 @@ pub struct DlnaSink {
     connection_manager: Option<Service>,
     address: IpAddr,
     status: SinkStatus,
-    /// Cancels the running session, when there is one, with the number that
-    /// tells it apart from the next.
-    session: Mutex<Option<(u64, tokio::sync::watch::Sender<bool>)>>,
-    sessions: std::sync::atomic::AtomicU64,
+    session: SessionSlot,
 }
 
 impl DlnaSink {
-    /// Fetches a renderer's description and builds a sink from it.
-    ///
-    /// Fails for a device that cannot be played to. That is the point: SSDP
-    /// answers come from anything that speaks UPnP, and offering the user a
-    /// row that can only ever produce an error is worse than not listing it.
+    /// Fetches a renderer's description and builds a sink from it. SSDP answers
+    /// come from anything that speaks UPnP; a device that cannot be played to
+    /// is refused here and never listed.
     ///
     /// # Errors
     ///
@@ -83,7 +69,7 @@ impl DlnaSink {
         let rendering_control = service(renderer::RENDERING_CONTROL);
         let connection_manager = service(renderer::CONNECTION_MANAGER);
 
-        // Off the network and straight into a label, so it is sanitised like
+        // Off the network and straight into a label, so it is sanitized like
         // every other announced name.
         let display_name = sanitize_name(
             &upnp::tag_text(&description, "friendlyName").unwrap_or("DLNA renderer".into()),
@@ -104,8 +90,7 @@ impl DlnaSink {
             rendering_control,
             connection_manager,
             status: SinkStatus::new(),
-            session: Mutex::new(None),
-            sessions: std::sync::atomic::AtomicU64::new(0),
+            session: SessionSlot::default(),
         })
     }
 
@@ -147,147 +132,21 @@ impl Sink for DlnaSink {
     }
 
     async fn start_stream(&self, source: CaptureSource) -> Result<()> {
-        let (cancel_tx, cancel) = tokio::sync::watch::channel(false);
-        let number = self
-            .sessions
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        {
-            let mut slot = self.session.lock().unwrap_or_else(PoisonError::into_inner);
-            // A second session would take over the same television and leave
-            // the first one serving a screen nobody is watching.
-            if slot.as_ref().is_some_and(|(_, tx)| !*tx.borrow()) {
-                return Err(NdError::Protocol(
-                    "this screen is already receiving a transmission".into(),
-                ));
-            }
-            *slot = Some((number, cancel_tx));
-        }
-        self.status.reset();
-
-        let result = Box::pin(session::run(
-            self.address,
-            &self.control,
-            source,
-            &self.status,
-            cancel,
-        ))
-        .await;
-        // Cleared however it ended: a session that ended on its own (the file
-        // finished, the viewer stopped it on the remote) must not refuse the
-        // next one. Only ours: a stopped session may still be finishing when
-        // the next one starts.
-        {
-            let mut slot = self.session.lock().unwrap_or_else(PoisonError::into_inner);
-            if slot.as_ref().is_some_and(|(current, _)| *current == number) {
-                *slot = None;
-            }
-        }
-
-        match result {
-            Ok(()) => {
-                self.status.set(SinkState::Disconnected);
-                Ok(())
-            }
-            Err(err) => {
-                self.status.fail(err.to_string());
-                Err(err)
-            }
-        }
+        self.session
+            .run(&self.status, |cancelled| {
+                Box::pin(session::run(
+                    self.address,
+                    &self.control,
+                    source,
+                    &self.status,
+                    cancelled,
+                ))
+            })
+            .await
     }
 
     async fn stop_stream(&self) -> Result<()> {
-        // Signal only: `session::run` is what tells the renderer to stop and
-        // what tears the pipeline down, and it has to finish doing that before
-        // anything reports the sink idle.
-        if let Some(cancel) = self
-            .session
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .map(|(_, cancel)| cancel)
-        {
-            let _ = cancel.send(true);
-        }
+        self.session.stop();
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A television where nobody answers: each session ends by itself, with
-    /// an error.
-    fn silent_sink() -> DlnaSink {
-        let control = Service::from_parts(
-            "http://127.0.0.1:1/control",
-            "urn:schemas-upnp-org:service:AVTransport:1",
-            avtransport::SERVICE,
-        )
-        .unwrap();
-        DlnaSink {
-            info: SinkInfo {
-                id: "test".into(),
-                display_name: "Test".into(),
-                kind: SinkKind::Dlna,
-                address: Some("127.0.0.1".into()),
-            },
-            location: String::new(),
-            address: control.endpoint.addr.ip(),
-            control,
-            rendering_control: None,
-            connection_manager: None,
-            status: SinkStatus::new(),
-            session: Mutex::new(None),
-            sessions: std::sync::atomic::AtomicU64::new(0),
-        }
-    }
-
-    fn missing_film() -> CaptureSource {
-        CaptureSource::media_file(
-            nd_core::capture::MediaPlayback {
-                control: None,
-                start: None,
-                source: nd_core::media::MediaSource::File("/nonexistent.mkv".into()),
-                kind: nd_core::media::MediaKind::Video,
-                title: "gone".into(),
-                tracks: nd_core::media::TrackChoice::default(),
-            },
-            (320, 180),
-        )
-    }
-
-    #[tokio::test]
-    async fn busy_television_refuses_a_session() {
-        let sink = silent_sink();
-        let (running, _cancelled) = tokio::sync::watch::channel(false);
-        *sink.session.lock().unwrap() = Some((7, running));
-        let err = sink.start_stream(missing_film()).await.unwrap_err();
-        assert!(err.to_string().contains("already receiving"), "{err}");
-        assert!(sink.session.lock().unwrap().is_some(), "the first goes on");
-    }
-
-    #[tokio::test]
-    async fn ended_session_frees_the_slot() {
-        nd_core::pipeline::init().unwrap();
-        nd_core::settings::set_in_memory(&nd_core::settings::Settings {
-            port: 0,
-            system_audio: false,
-            microphone: false,
-            hardware_encoding: false,
-            ..Default::default()
-        });
-        let sink = silent_sink();
-        for attempt in 0..2 {
-            let err = sink
-                .start_stream(missing_film())
-                .await
-                .unwrap_err()
-                .to_string();
-            assert!(
-                !err.contains("already receiving"),
-                "attempt {attempt}: {err}"
-            );
-        }
     }
 }

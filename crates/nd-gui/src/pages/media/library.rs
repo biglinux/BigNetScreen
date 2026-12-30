@@ -7,7 +7,8 @@
 use super::MediaMsg;
 use crate::{tr, tr_n};
 use big_os_kit::settings::{UserDir, home_dir, user_dir};
-use nd_chromecast::file_server::{MediaFile, MediaKind};
+use nd_core::media::MediaKind;
+use nd_service::MediaFile;
 use relm4::gtk::{self, prelude::*};
 use std::path::{Path, PathBuf};
 
@@ -210,7 +211,14 @@ mod tests {
         std::fs::remove_dir_all(&folder).expect("remove fixture");
         assert_eq!(files.len(), 1);
         assert_eq!(refused.len(), 2, "one line for both documents: {refused:?}");
-        assert!(refused[0].contains('2'), "{refused:?}");
+        let documents = tr_n!(
+            "{folder}: {} file that is not a photo, video or music was left out.",
+            "{folder}: {} files that are not photos, videos or music were left out.",
+            2_usize
+        );
+        let folder = folder.display().to_string();
+        let documents = documents.replace("{}", "2").replace("{folder}", &folder);
+        assert_eq!(refused[0], documents);
         assert!(refused[1].contains("rias.jpg"), "{refused:?}");
     }
 }

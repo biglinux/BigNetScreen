@@ -7,7 +7,7 @@ use tokio::sync::watch;
 use nd_capture::Requester;
 use nd_core::NdError;
 use nd_core::capture::SourceType;
-use nd_core::sink::Sink;
+use nd_core::sink::{Sink, SinkKind};
 
 /// How a cast ended.
 pub struct Outcome {
@@ -18,7 +18,7 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    fn ok() -> Self {
+    pub fn ok() -> Self {
         Self {
             error: None,
             ndi_runtime_unavailable: false,
@@ -35,13 +35,12 @@ impl Outcome {
 
 pub async fn run(
     sink: Arc<dyn Sink>,
-    id: String,
     source_type: SourceType,
     screen: Option<String>,
     requester: Requester,
     mut cancel: watch::Receiver<bool>,
 ) -> Outcome {
-    if id == nd_ndi::ID {
+    if sink.info().kind == SinkKind::Ndi {
         match ndi_ready(&mut cancel).await {
             Ok(true) => {}
             Ok(false) => return Outcome::ok(),
@@ -52,13 +51,9 @@ pub async fn run(
         return Outcome::ok();
     }
 
-    // The card is normally already there, put up when the switch was turned
-    // on. This covers the switch having been set in a previous run of the
-    // service, or the sound server having been restarted since.
-    //
-    // Failing here ends the cast rather than falling back. Asking to send
-    // only what was routed to the card and being given the whole computer's
-    // sound instead would send notifications or a private call off the machine.
+    // The card may be gone since the switch was turned on: the sound server
+    // restarted, or the switch dates from an earlier run. Without it the cast
+    // ends, because the whole computer's sound could carry a private call.
     let settings = nd_core::settings::current();
     if settings.system_audio
         && settings.virtual_audio
@@ -112,7 +107,7 @@ async fn ndi_ready(cancel: &mut watch::Receiver<bool>) -> Result<bool, Outcome> 
         // Installing it again would change nothing, so this is a plain failure
         // rather than the offer to install.
         Some(nd_ndi::RuntimeCheck::CpuUnsupported { .. }) => Err(Outcome::failed(
-            crate::wire::refusal::NDI_CPU_UNSUPPORTED.into(),
+            crate::wire::Refusal::NdiCpuUnsupported.into(),
         )),
         Some(nd_ndi::RuntimeCheck::Missing) | None => Err(Outcome {
             error: None,
@@ -136,12 +131,119 @@ async fn stream_until_cancelled(
         result = &mut playing => return result.map_err(|e| e.to_string()),
         _ = cancel.changed() => {}
     }
-    // Not discarded: this is the receiver confirming it let the session go.
-    // When it fails the device is still holding the old session and the next
-    // connection will be refused, which is worth saying at the time rather
-    // than leaving somebody to discover it two attempts later.
+    // Reported: the receiver still holds the old session, so it refuses the
+    // next one.
     if let Err(err) = sink.stop_stream().await {
         tracing::warn!(%err, "the receiver did not confirm the session ended");
     }
     playing.await.map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    use nd_core::capture::CaptureSource;
+    use nd_core::settings::Settings;
+    use nd_core::sink::{SinkInfo, SinkState};
+    use nd_core::test_support::ran_alone;
+
+    use super::*;
+
+    /// A receiver whose session ends only once it is told to stop.
+    #[derive(Default)]
+    struct Receiver {
+        started: AtomicBool,
+        stop: tokio::sync::Notify,
+        ended: AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl Sink for Receiver {
+        fn info(&self) -> SinkInfo {
+            SinkInfo {
+                id: "tv".into(),
+                display_name: "TV".into(),
+                kind: SinkKind::Dummy,
+                address: None,
+            }
+        }
+
+        fn state(&self) -> SinkState {
+            SinkState::Disconnected
+        }
+
+        async fn start_stream(&self, _: CaptureSource) -> nd_core::Result<()> {
+            self.started.store(true, Ordering::SeqCst);
+            self.stop.notified().await;
+            self.ended.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+
+        async fn stop_stream(&self) -> nd_core::Result<()> {
+            self.stop.notify_one();
+            Ok(())
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancelled_cast_stops_the_receiver() {
+        let receiver = Arc::new(Receiver::default());
+        let sink: Arc<dyn Sink> = receiver.clone();
+        let source = CaptureSource {
+            pipewire_fd: None,
+            node_id: 0,
+            pipewire_serial: None,
+            source_type: SourceType::Monitor,
+            size: None,
+            media: None,
+            min_buffers: None,
+        };
+        let (cancel, mut cancelled) = watch::channel(false);
+        let person = async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert!(receiver.started.load(Ordering::SeqCst));
+            cancel.send_replace(true);
+        };
+        let casting = stream_until_cancelled(&sink, source, &mut cancelled);
+        let both = async { tokio::join!(casting, person) };
+        let (ended, ()) = tokio::time::timeout(Duration::from_secs(60), both)
+            .await
+            .expect("the receiver must be told to stop");
+        assert_eq!(ended, Ok(()));
+        assert!(receiver.ended.load(Ordering::SeqCst));
+    }
+
+    /// The computer's whole sound, a private call included, is not what the
+    /// person chose to send. No bus either, so nothing asks for a screen.
+    #[tokio::test]
+    async fn no_virtual_sound_card_no_cast() {
+        let bare = [
+            ("PATH", "/nonexistent"),
+            ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent"),
+        ];
+        if ran_alone("cast::tests::no_virtual_sound_card_no_cast", &bare) {
+            return;
+        }
+        nd_core::settings::set_in_memory(&Settings {
+            system_audio: true,
+            virtual_audio: true,
+            ..Default::default()
+        });
+        let receiver = Arc::new(Receiver::default());
+        let (_cancel, cancelled) = watch::channel(false);
+        let requester = Requester::Other;
+        let outcome = run(
+            receiver.clone(),
+            SourceType::Monitor,
+            None,
+            requester,
+            cancelled,
+        )
+        .await;
+        let error = outcome.error.expect("the cast must fail");
+        assert!(error.starts_with("the virtual sound card"), "{error}");
+        assert!(!receiver.started.load(Ordering::SeqCst));
+    }
 }

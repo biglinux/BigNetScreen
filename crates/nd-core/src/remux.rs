@@ -125,14 +125,12 @@ pub struct RemuxPlan {
 }
 
 impl RemuxPlan {
-    /// The plan for sending `path` with its `audio`-th audio track, or none.
-    /// A track the file lacks sends no sound. Blocking.
-    ///
-    /// `None` when the file is not Matroska with Cues for its picture, when
-    /// its picture starts too late for the first segment to hold any, goes on
-    /// past the file's length or is one not every Chromecast decodes
-    /// (`media::cast_plays_stream`), or when its sound needs encoding this
-    /// machine cannot do.
+    /// The plan for sending `path` with its `audio`-th audio track, or without
+    /// sound when it lacks that track. `None` when the film is not Matroska
+    /// with Cues for a picture every Chromecast decodes
+    /// (`media::cast_plays_stream`), when its picture starts too late or runs
+    /// past the file's length, or when its sound needs an encoder this machine
+    /// lacks. Blocking.
     pub fn new(path: &Path, audio: Option<u32>) -> Option<Self> {
         use gstreamer_pbutils::prelude::DiscovererStreamInfoExt;
         // A file swapped for a FIFO would block the open and every cut.
@@ -202,13 +200,10 @@ impl RemuxPlan {
         playlist
     }
 
-    /// The `index`-th segment of `path`: its picture from the key frame it
-    /// starts at up to the next segment's, its sound for the same time, in
-    /// MPEG-TS on the film's own timeline. Blocking.
-    ///
-    /// Encoded sound goes on from the segment `sound_pass` last served.
-    /// `cancel` stops the cut once it is set, as when the receiver gives up
-    /// the request.
+    /// The `index`-th segment of `path`: its picture from its key frame up to
+    /// the next segment's and the sound of the same time, in MPEG-TS on the
+    /// film's own timeline. Encoded sound goes on from the segment `sound_pass`
+    /// last served, and setting `cancel` stops the cut. Blocking.
     ///
     /// # Errors
     ///

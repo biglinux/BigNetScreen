@@ -7,13 +7,12 @@ use nd_core::Result;
 use nd_core::media::{MediaCommand, PlaybackState, seek_target};
 
 use super::Shared;
-use crate::cast::{CastChannel, LaunchedApp, NS_MEDIA};
+use crate::cast::{ConnectedApp, MediaEntry, NS_MEDIA};
 
 /// The item the receiver is playing: where its commands go, and which status
 /// entries are its own.
 pub(super) struct PlayingItem<'a> {
-    pub(super) channel: &'a CastChannel,
-    pub(super) app: &'a LaunchedApp,
+    pub(super) connected: &'a ConnectedApp,
     pub(super) url: String,
     pub(super) session_id: i64,
     pub(super) photo: bool,
@@ -21,16 +20,15 @@ pub(super) struct PlayingItem<'a> {
 
 impl PlayingItem<'_> {
     /// This item's entry in a `MEDIA_STATUS`, never an earlier item's.
-    pub(super) fn entry<'v>(&self, payload: &'v Value) -> Option<&'v Value> {
-        active_status(payload, self.session_id, &self.url)
+    pub(super) fn entry<'v>(&self, payload: &'v Value) -> Option<MediaEntry<'v>> {
+        MediaEntry::of_session(payload, self.session_id, &self.url)
     }
 
     /// A media request for this item; `mediaSessionId` is filled in.
     pub(super) async fn request(&self, mut payload: Value) -> Result<Value> {
         payload["mediaSessionId"] = json!(self.session_id);
-        self.channel
-            .request(NS_MEDIA, &self.app.transport_id, payload)
-            .await
+        let ConnectedApp { channel, app } = self.connected;
+        channel.request(NS_MEDIA, &app.transport_id, payload).await
     }
 
     /// Carries out a player command, publishing why when it cannot. The
@@ -65,59 +63,31 @@ impl PlayingItem<'_> {
     }
 }
 
-pub(super) fn update_playback(playback: &mut PlaybackState, entry: &Value, photo: bool) {
-    if let Some(seconds) = entry
-        .get("currentTime")
-        .and_then(Value::as_f64)
-        .filter(|v| v.is_finite() && *v >= 0.0)
-    {
+pub(super) fn update_playback(playback: &mut PlaybackState, entry: MediaEntry<'_>, photo: bool) {
+    if let Some(seconds) = entry.current_time().filter(|v| v.is_finite() && *v >= 0.0) {
         playback.seconds = seconds;
     }
-    if let Some(duration) = entry
-        .pointer("/media/duration")
-        .and_then(Value::as_f64)
-        .filter(|v| v.is_finite() && *v > 0.0)
-    {
+    if let Some(duration) = entry.duration().filter(|v| v.is_finite() && *v > 0.0) {
         playback.duration = Some(duration);
     }
-    if let Some(state) = entry.get("playerState").and_then(Value::as_str) {
+    if let Some(state) = entry.player_state() {
         playback.paused = state == "PAUSED";
     }
-    if let Some(flags) = entry.get("supportedMediaCommands").and_then(Value::as_u64) {
-        playback.can_pause = !photo && flags & 1 != 0;
-        playback.can_seek = !photo && flags & 2 != 0;
-        playback.volume = if !photo && flags & 4 != 0 {
-            entry
-                .pointer("/volume/level")
-                .and_then(Value::as_f64)
-                .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
-                .or(playback.volume)
-        } else {
-            None
-        };
-        playback.muted = if !photo && flags & 8 != 0 {
-            entry
-                .pointer("/volume/muted")
-                .and_then(Value::as_bool)
-                .or(playback.muted)
-        } else {
-            None
-        };
-    } else {
-        if playback.volume.is_some() {
-            playback.volume = entry
-                .pointer("/volume/level")
-                .and_then(Value::as_f64)
-                .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
-                .or(playback.volume);
+    let volume = entry
+        .volume_level()
+        .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
+        .or(playback.volume);
+    let muted = entry.muted().or(playback.muted);
+    let (takes_volume, takes_mute) = match entry.supported_commands() {
+        Some(flags) => {
+            playback.can_pause = !photo && flags & 1 != 0;
+            playback.can_seek = !photo && flags & 2 != 0;
+            (!photo && flags & 4 != 0, !photo && flags & 8 != 0)
         }
-        if playback.muted.is_some() {
-            playback.muted = entry
-                .pointer("/volume/muted")
-                .and_then(Value::as_bool)
-                .or(playback.muted);
-        }
-    }
+        None => (playback.volume.is_some(), playback.muted.is_some()),
+    };
+    playback.volume = volume.filter(|_| takes_volume);
+    playback.muted = muted.filter(|_| takes_mute);
 }
 
 fn control_request(
@@ -154,52 +124,26 @@ fn control_request(
     }
 }
 
-pub(crate) fn active_status<'a>(
-    payload: &'a Value,
-    session_id: i64,
-    url: &str,
-) -> Option<&'a Value> {
-    if payload.get("type").and_then(Value::as_str) != Some("MEDIA_STATUS") {
-        return None;
-    }
-    payload.get("status")?.as_array()?.iter().find(|entry| {
-        entry.get("mediaSessionId").and_then(Value::as_i64) == Some(session_id)
-            && !entry
-                .pointer("/media/contentId")
-                .and_then(Value::as_str)
-                .is_some_and(|id| id != url)
-    })
-}
-
-/// Why the item is idle, once it has ended.
-///
-/// The receiver reports the end as `playerState: IDLE` with an `idleReason`.
-/// `IDLE` on its own is also what it reports before the first item starts,
-/// and reading that as the end would skip the file the person asked for.
-pub(crate) fn idle_reason(entry: &Value) -> Option<&str> {
-    if entry.get("playerState").and_then(Value::as_str) != Some("IDLE") {
-        return None;
-    }
-    entry.get("idleReason").and_then(Value::as_str)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn update(playback: &mut PlaybackState, entry: Value) {
+        let payload = json!({"status": [entry]});
+        update_playback(playback, MediaEntry::first(&payload).unwrap(), false);
+    }
+
     #[test]
     fn receiver_updates_keep_duration() {
         let mut playback = PlaybackState::default();
-        update_playback(
+        update(
             &mut playback,
-            &json!({"currentTime": 8.0, "media": {"duration": 50.0}, "playerState": "PLAYING", "supportedMediaCommands": 3}),
-            false,
+            json!({"currentTime": 8.0, "media": {"duration": 50.0}, "playerState": "PLAYING", "supportedMediaCommands": 3}),
         );
         assert!(playback.can_seek && playback.can_pause);
-        update_playback(
+        update(
             &mut playback,
-            &json!({"currentTime": 9.0, "playerState": "PAUSED"}),
-            false,
+            json!({"currentTime": 9.0, "playerState": "PAUSED"}),
         );
         assert_eq!(playback.duration, Some(50.0));
         assert!(playback.paused);
@@ -211,18 +155,17 @@ mod tests {
             request.get("resumeState").is_none(),
             "seeking preserves pause"
         );
-        update_playback(&mut playback, &json!({"supportedMediaCommands": 0}), false);
+        update(&mut playback, json!({"supportedMediaCommands": 0}));
         assert!(control_request(&MediaCommand::TogglePause, 7, &playback).is_none());
     }
 
     #[test]
     fn controls_target_owned_media_only() {
         let mut state = PlaybackState::default();
-        update_playback(
+        update(
             &mut state,
-            &json!({"supportedMediaCommands": 15,
+            json!({"supportedMediaCommands": 15,
             "volume": {"level": 0.5, "muted": false}, "media": {"duration": 60.0}}),
-            false,
         );
         for (command, expected) in [
             (
@@ -251,38 +194,11 @@ mod tests {
         for level in [f64::NAN, f64::INFINITY, -0.1, 1.01] {
             assert!(control_request(&MediaCommand::SetVolume(level), 7, &state).is_none());
         }
-        update_playback(
-            &mut state,
-            &json!({"volume":{"level":0.83, "muted":true}}),
-            false,
-        );
+        update(&mut state, json!({"volume":{"level":0.83, "muted":true}}));
         assert_eq!(state.volume, Some(0.83));
         assert_eq!(state.muted, Some(true));
-        update_playback(&mut state, &json!({"supportedMediaCommands":0}), false);
+        update(&mut state, json!({"supportedMediaCommands":0}));
         assert!(control_request(&MediaCommand::SetVolume(0.5), 7, &state).is_none());
         assert!(control_request(&MediaCommand::SetMute(false), 7, &state).is_none());
-    }
-
-    #[test]
-    fn stale_status_keeps_current_item() {
-        let status = json!({"type": "MEDIA_STATUS", "status": [{"mediaSessionId": 5, "media": {"contentId": "file-one"}, "playerState": "IDLE", "idleReason": "FINISHED"}]});
-        assert!(active_status(&status, 6, "file-two").is_none());
-        assert!(active_status(&status, 5, "file-two").is_none());
-        assert!(active_status(&status, 5, "file-one").is_some());
-        assert!(active_status(&json!({"type": "PING"}), 5, "file-one").is_none());
-    }
-
-    #[test]
-    fn idle_ends_item_only_with_reason() {
-        let ended = json!({"playerState": "IDLE", "idleReason": "FINISHED"});
-        assert_eq!(idle_reason(&ended), Some("FINISHED"));
-        // The receiver is IDLE when the app has just started.
-        assert_eq!(idle_reason(&json!({"playerState": "IDLE"})), None);
-        assert_eq!(idle_reason(&Value::Null), None);
-        for state in ["PLAYING", "BUFFERING", "PAUSED"] {
-            // A receiver may repeat the reason its last item ended.
-            let playing = json!({"playerState": state, "idleReason": "FINISHED"});
-            assert_eq!(idle_reason(&playing), None, "{state}");
-        }
     }
 }

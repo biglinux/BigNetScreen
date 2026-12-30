@@ -96,8 +96,10 @@ pub(super) fn playing_film(
 ) -> nd_core::pipeline::PipelineGuard {
     use gstreamer::{self as gst, prelude::*};
     let film = gst::parse::launch(&format!(
-        "videotestsrc name={} num-buffers=600 ! identity name=file-video-sync sync=true ! fakesink",
-        nd_core::pipeline::FILE_DECODER_NAME
+        "videotestsrc name={} num-buffers=600 ! identity name=file-video-sync sync=true ! fakesink \
+         audiotestsrc ! volume name={} ! fakesink sync=true",
+        nd_core::pipeline::FILE_DECODER_NAME,
+        nd_core::pipeline::FILE_VOLUME_NAME
     ))
     .unwrap()
     .downcast::<gst::Pipeline>()

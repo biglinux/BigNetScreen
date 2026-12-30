@@ -6,6 +6,16 @@
 //! drive the item ([`crate::avtransport`]), `ConnectionManager` to ask which
 //! formats it accepts, and `RenderingControl` for its volume.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 use nd_core::media::{AvcFilm, AvcProfile, FilmAudio};
 use nd_core::sink::{UpnpRenderer, UpnpService};
 use nd_core::{NdError, Result};
@@ -95,9 +105,13 @@ impl Renderer {
     pub async fn set_volume(&self, level: f64) -> Result<()> {
         let control = self.rendering_control()?;
         let maximum = f64::from(self.volume_maximum(control).await);
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "at most `maximum`, which is a `u16`"
+        )]
+        let volume = (level.clamp(0.0, 1.0) * maximum).round() as u16;
         let arguments = format!(
-            "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>{}</DesiredVolume>",
-            (level.clamp(0.0, 1.0) * maximum).round() as u32
+            "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>{volume}</DesiredVolume>"
         );
         upnp::soap(control, "SetVolume", &arguments).await?;
         Ok(())

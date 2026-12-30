@@ -1,4 +1,5 @@
-//! Receiver discovery over mDNS, and streaming to Chromecast.
+//! Receiver discovery over mDNS, streaming to Chromecast, and the file queues
+//! of every receiver.
 //!
 //! [`MdnsProvider`] browses several service types with a single mdns-sd
 //! `ServiceDaemon`: one socket on 5353 and one copy of the multicast traffic,
@@ -18,7 +19,7 @@
 //! - `playout`: the low-latency playout delay following what the link carries.
 //! - `rate`: the mirroring bitrate following what the link carries.
 //! - [`rtcp`]: Cast Streaming RTCP, sender reports out and receiver feedback in.
-//! - [`rtp`]: Cast Streaming RTP packetisation.
+//! - [`rtp`]: Cast Streaming RTP packetization.
 //! - [`session`]: the HTTP path through the Default Media Receiver.
 
 pub mod cast;
@@ -36,15 +37,16 @@ pub mod rtp;
 pub mod session;
 
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures::stream::{BoxStream, StreamExt};
 use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent};
+use tokio::sync::watch;
 
 use nd_core::capture::CaptureSource;
 use nd_core::provider::{DiscoveryEvent, Provider};
-use nd_core::sink::{Sink, SinkInfo, SinkKind, SinkState, SinkStatus, sanitize_name};
+use nd_core::sink::{SessionSlot, Sink, SinkInfo, SinkKind, SinkState, SinkStatus, sanitize_name};
 use nd_core::{NdError, Result};
 
 const CHROMECAST_SERVICE: &str = "_googlecast._tcp.local.";
@@ -170,13 +172,9 @@ impl Provider for MdnsProvider {
     }
 }
 
-/// Picks, among the announced addresses, one that can actually be connected to.
-///
-/// IPv4 first, since most receivers announce nothing else, then routable
-/// IPv6, so a receiver on an IPv6-only network still appears.
-///
-/// The lowest of a family, so a receiver keeps its address between
-/// announcements. Never a link-local one: `IpAddr` has no interface index.
+/// The announced address to connect to: the lowest IPv4, or else the lowest
+/// routable IPv6, so a receiver keeps its address between announcements. Never
+/// a link-local one, since `IpAddr` has no interface index.
 fn best_address(addresses: impl Iterator<Item = IpAddr>) -> Option<IpAddr> {
     // `IpAddr` orders every IPv4 address before IPv6.
     addresses
@@ -213,7 +211,7 @@ fn receiver(service: &ResolvedService, kind: SinkKind) -> Option<(SinkInfo, Sock
 
     // The friendly name from the `fn` TXT record (Chromecast); failing
     // that, the instance part of the fullname (AirPlay and Miracast).
-    // Sanitised: it comes off the network and ends up in UI labels and,
+    // Sanitized: it comes off the network and ends up in UI labels and,
     // further along, in other processes' arguments.
     let raw_name = service
         .get_property_val_str("fn")
@@ -240,36 +238,7 @@ pub struct MdnsSink {
     /// Where the Cast channel is.
     endpoint: SocketAddr,
     status: SinkStatus,
-    /// Handle to the running session, so `stop_stream` can end it.
-    session: Mutex<Option<session::SessionHandle>>,
-}
-
-/// A cancelled session still owns its slot until remote/local teardown completes.
-struct SessionReservation<'a>(&'a Mutex<Option<session::SessionHandle>>);
-
-impl<'a> SessionReservation<'a> {
-    fn acquire(
-        slot: &'a Mutex<Option<session::SessionHandle>>,
-        handle: session::SessionHandle,
-    ) -> Result<Self> {
-        let mut active = slot.lock().unwrap_or_else(PoisonError::into_inner);
-        if active.is_some() {
-            return Err(NdError::Protocol(
-                "a Cast session is still active or disconnecting".into(),
-            ));
-        }
-        *active = Some(handle);
-        Ok(Self(slot))
-    }
-}
-
-impl Drop for SessionReservation<'_> {
-    fn drop(&mut self) {
-        let handle = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
-        if let Some(handle) = handle {
-            handle.stop();
-        }
-    }
+    session: SessionSlot,
 }
 
 impl MdnsSink {
@@ -278,7 +247,7 @@ impl MdnsSink {
             info,
             endpoint,
             status: SinkStatus::new(),
-            session: Mutex::new(None),
+            session: SessionSlot::default(),
         }
     }
 
@@ -305,6 +274,10 @@ impl Sink for MdnsSink {
         self.status.message()
     }
 
+    fn clear_error(&self) {
+        self.status.clear_error();
+    }
+
     fn link(&self) -> Option<nd_core::sink::StreamLink> {
         self.status.link()
     }
@@ -317,107 +290,79 @@ impl Sink for MdnsSink {
             return Err(NdError::Unsupported(msg.into()));
         }
 
-        let (handle, cancel) = session::cancellation();
-        let _reservation = SessionReservation::acquire(&self.session, handle)?;
-        self.status.reset();
-
-        // Mirroring first: direct RTP, no media player in the middle, with a
-        // delay of hundreds of milliseconds rather than seconds. Not every
-        // Cast device ships the mirroring app, so the HTTP path follows when
-        // the negotiation fails, never in the middle of a stream that started.
-        let video = source.video_source();
-        let size = source.size_or((1920, 1080));
-        let (ip, port) = (self.endpoint.ip(), self.endpoint.port());
-
-        let result = match mirror_session::run(
-            ip,
-            port,
-            &self.info.id,
-            video,
-            source.media.as_ref(),
-            size,
-            &self.status,
-            cancel.clone(),
-        )
-        .await
-        {
-            Err(err) if mirror_session::is_unsupported(&err) && *cancel.borrow() => Ok(()),
-            Err(err) if mirror_session::is_unsupported(&err) => {
-                tracing::info!(
-                    %err,
-                    "this receiver does not accept mirroring; using the HTTP path"
-                );
-                self.status.reset();
-                session::run(ip, port, &self.info.id, source, &self.status, cancel).await
-            }
-            other => {
-                drop(source);
-                other
-            }
+        let receiver = cast::CastReceiver {
+            address: self.endpoint,
+            identity: &self.info.id,
         };
-
-        match result {
-            Ok(()) => {
-                self.status.set(SinkState::Disconnected);
-                Ok(())
-            }
-            Err(err) => {
-                self.status.fail(err.to_string());
-                Err(err)
-            }
-        }
+        self.session
+            .run(&self.status, |cancelled| {
+                Box::pin(stream_to_chromecast(
+                    receiver,
+                    source,
+                    &self.status,
+                    cancelled,
+                ))
+            })
+            .await
     }
 
     async fn stop_stream(&self) -> Result<()> {
-        // Signal only. Do not publish an idle slot/status before STOP completes.
-        if let Some(handle) = self
-            .session
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-        {
-            handle.stop();
-        }
+        self.session.stop();
         Ok(())
+    }
+}
+
+/// Mirrors to the receiver and, when it has no mirroring app, streams over
+/// HTTP, whose delay is of seconds instead of hundreds of milliseconds. A
+/// stream that started never changes path.
+async fn stream_to_chromecast(
+    receiver: cast::CastReceiver<'_>,
+    source: CaptureSource,
+    status: &SinkStatus,
+    cancelled: watch::Receiver<bool>,
+) -> Result<()> {
+    let mirrored = mirror_session::run(
+        receiver,
+        source.video_source(),
+        source.media.as_ref(),
+        source.size_or((1920, 1080)),
+        status,
+        cancelled.clone(),
+    )
+    .await;
+    match mirrored {
+        Err(err) if mirror_session::is_unsupported(&err) => {
+            if *cancelled.borrow() {
+                return Ok(());
+            }
+            tracing::info!(%err, "this receiver does not accept mirroring; using the HTTP path");
+            status.reset();
+            session::run(receiver, source, status, cancelled).await
+        }
+        mirrored => mirrored,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn cancellation_keeps_session_reservation() {
-        use super::*;
-        let slot = Mutex::new(None);
-        let (handle, cancelled) = session::cancellation();
-        let reservation = SessionReservation::acquire(&slot, handle).unwrap();
-        slot.lock().unwrap().as_ref().unwrap().stop();
-        assert!(*cancelled.borrow());
-        let (other, _) = session::cancellation();
-        assert!(SessionReservation::acquire(&slot, other).is_err());
-        drop(reservation);
-        let (other, _) = session::cancellation();
-        assert!(SessionReservation::acquire(&slot, other).is_ok());
-    }
+    use super::*;
 
     #[test]
     fn link_local_addresses_are_never_chosen() {
         use std::net::{Ipv4Addr, Ipv6Addr};
 
-        let rota: IpAddr = Ipv4Addr::new(192, 168, 68, 114).into();
+        let routable: IpAddr = Ipv4Addr::new(192, 168, 68, 114).into();
         let ll_v6: IpAddr = "fe80::25af:8855:5a42:286b"
             .parse::<Ipv6Addr>()
             .unwrap()
             .into();
         let ll_v4: IpAddr = Ipv4Addr::new(169, 254, 1, 2).into();
 
-        // With a routable address in the list, link-local must not win.
-        assert_eq!(best_address([ll_v6, rota].into_iter()), Some(rota));
-        assert_eq!(best_address([ll_v4, rota].into_iter()), Some(rota));
+        assert_eq!(best_address([ll_v6, routable].into_iter()), Some(routable));
+        assert_eq!(best_address([ll_v4, routable].into_iter()), Some(routable));
 
-        // And with link-local alone the answer is "none": connecting would
-        // give EINVAL, and an error in the user's face is worse than ignoring
-        // the announcement and waiting for the next one, which carries the
-        // good address.
+        // Connecting to a link-local address alone gives EINVAL; the next
+        // announcement carries the routable one.
         assert_eq!(best_address([ll_v6, ll_v4].into_iter()), None);
     }
 
@@ -475,11 +420,21 @@ mod tests {
         for good in ["Living Room", "S\u{e3}o Jos\u{e9} \u{1f4fa}"] {
             let sink = announced(good, "192.168.1.9", kind).unwrap();
             assert_eq!(sink.info().id, format!("{good}.{CHROMECAST_SERVICE}"));
+            assert_eq!(sink.info().display_name, "TV", "what it calls itself");
         }
         for name in ["a\0b", "a\nb", "a\u{7f}b", "a\u{85}b"] {
             assert!(announced(name, "192.168.1.9", kind).is_none(), "{name:?}");
         }
         assert!(announced("TV", "169.254.1.2", kind).is_none());
+    }
+
+    #[test]
+    fn settled_refusal_leaves_the_receiver() {
+        let sink = announced("TV", "192.168.1.9", SinkKind::Chromecast).unwrap();
+        sink.status.fail("another device answered");
+        sink.clear_error();
+        let left = (sink.state(), sink.error_message());
+        assert_eq!(left, (SinkState::Disconnected, None));
     }
 
     #[tokio::test]
@@ -503,6 +458,4 @@ mod tests {
         );
         assert_eq!(sink.state(), SinkState::Error);
     }
-
-    use super::*;
 }

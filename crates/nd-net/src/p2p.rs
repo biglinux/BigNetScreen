@@ -1,24 +1,17 @@
 //! Wi-Fi Direct (P2P) discovery through NetworkManager, the radio half of
-//! Miracast; `nd-wfd` drives it and speaks RTSP over the group it forms.
+//! Miracast; `nd-wfd` drives it and speaks RTSP over the group it forms. A peer
+//! with non-empty `WfdIEs` is a Miracast sink: a TV or projector in "Screen
+//! Mirroring" mode.
 //!
-//! NetworkManager exposes a `p2p-dev-wlpXsY` device with the
-//! `org.freedesktop.NetworkManager.Device.WifiP2P` interface (`StartFind`,
-//! `StopFind`, the `Peers` property and the `PeerAdded`/`PeerRemoved`
-//! signals). A peer with non-empty `WfdIEs` is a Miracast sink: a TV or
-//! projector in "Screen Mirroring" mode.
-//!
-//! - `StartFind` expires after its timeout and NetworkManager then stops
-//!   scanning without a word, so [`P2pDevice::keep_finding`] renews it for a
-//!   bounded window.
-//! - The peer list follows the signals; re-reading `Peers` would cost one
-//!   proxy, a `GetAll` and a match rule per peer on every read.
-//! - `group` forms the group with a chosen sink; `neighbours` tells
-//!   whether the sink joined it.
-//!
-//! Unavailable under Flatpak, which has no system bus.
+//! - `StartFind` expires and NetworkManager stops scanning without a word, so
+//!   [`P2pDevice::keep_finding`] renews it for a bounded window.
+//! - The peer list follows the signals; re-reading `Peers` would cost a proxy,
+//!   a `GetAll` and a match rule per peer.
+//! - `group` forms the group with a chosen sink; `neighbors` tells whether the
+//!   sink joined it.
 
 mod group;
-mod neighbours;
+mod neighbors;
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -33,7 +26,7 @@ use nd_core::{NdError, Result};
 use crate::networkmanager::{DeviceProxy, NetworkManagerProxy, WifiP2pPeerProxy, WifiP2pProxy};
 pub use crate::networkmanager::{LanAddress, LanAddresses, Reach};
 pub use group::{ActiveState, LinkAddress};
-pub use neighbours::peers_on_link;
+pub use neighbors::peers_on_link;
 
 /// The WFD Information Elements advertising this PC as a Wi-Fi Display
 /// source with its RTSP server on port 7236.
@@ -44,12 +37,9 @@ pub use neighbours::peers_on_link;
 /// (the declared maximum throughput, in Mbps).
 const WFD_SOURCE_IES: &[u8] = &[0x00, 0x00, 0x06, 0x00, 0x90, 0x1c, 0x44, 0x00, 0xc8];
 
-/// The duration of each scan requested from NetworkManager.
-///
-/// NM accepts 1–600 s. A short, renewed window is used (see
-/// [`P2pDevice::keep_finding`]) rather than one long one: that way the radio
-/// returns to the normal network's channel periodically and the main Wi-Fi
-/// connection suffers less.
+/// The duration of each scan requested from NetworkManager, which accepts 1 to
+/// 600 s. [`P2pDevice::keep_finding`] renews a short one, so that the radio
+/// returns to the network's channel in between.
 const FIND_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The scan renewal interval (shorter than [`FIND_TIMEOUT`], so there is no
@@ -80,11 +70,8 @@ const DEVICE_STATE_ACTIVATED: u32 = 100;
 /// the station interface's name.
 const P2P_DEVICE_PREFIX: &str = "p2p-dev-";
 
-/// wpa_supplicant's global interface.
-///
-/// NetworkManager drives discovery, but the WFD Information Elements live one
-/// layer below, on the supplicant itself, and NM exposes no way to set them
-/// for the search, only for a connection.
+/// wpa_supplicant's global interface. NetworkManager sets the WFD Information
+/// Elements of a connection but not those of a search.
 #[zbus::proxy(
     interface = "fi.w1.wpa_supplicant1",
     default_service = "fi.w1.wpa_supplicant1",
@@ -125,10 +112,9 @@ pub const NO_P2P_DEVICE: &str = "no Wi-Fi P2P device in NetworkManager";
 
 /// Why there is no Wi-Fi P2P device, in terms of what the person can do.
 fn missing_p2p_device(has_wifi: bool) -> NdError {
-    // Without any Wi-Fi the usual advice (card, driver, backend) is wrong,
-    // so that case gets its own message. With Wi-Fi but no P2P device the
-    // three causes cannot be told apart from here and call for different
-    // actions, so all three are named.
+    // Without Wi-Fi the advice about card, driver and backend is wrong. With
+    // Wi-Fi and no P2P device the three causes look the same from here, so the
+    // message names all of them.
     if !has_wifi {
         return NdError::Unsupported(format!(
             "{NO_WIFI_ADAPTER}. Wi-Fi Direct is a direct radio link between the two \
@@ -144,11 +130,9 @@ fn missing_p2p_device(has_wifi: bool) -> NdError {
     ))
 }
 
-/// Has the D-Bus object ceased to exist?
-///
-/// Telling "it vanished" from "it failed" is what lets the group-formation
-/// retry survive driver instability: the active connection disappears midway,
-/// and that must not abort the remaining attempts.
+/// Whether the D-Bus object is gone, as opposed to the call having failed. The
+/// active connection can disappear while the group forms, and that must not end
+/// the remaining attempts.
 fn is_gone(e: &zbus::Error) -> bool {
     crate::is_reply_named(
         e,
@@ -218,7 +202,7 @@ impl P2pDevice {
     pub async fn open() -> Result<Self> {
         let conn = Connection::system().await.map_err(|e| {
             NdError::Unsupported(format!(
-                "no access to the system bus ({e}) — Miracast requires the native build"
+                "no access to the system bus ({e}); Miracast needs the native build"
             ))
         })?;
 
@@ -297,28 +281,11 @@ impl P2pDevice {
         Err(missing_p2p_device(has_wifi))
     }
 
-    /// Advertises this machine as a Wi-Fi Display source during discovery.
-    ///
-    /// A sink decides whether to answer with its own WFD Information Elements
-    /// based on what the probe request carries. Several receivers, Amazon Fire
-    /// TV among them, stay silent for a peer that does not identify itself as
-    /// a WFD device, and the search then finds a plain P2P peer with no WFD
-    /// IEs, which discovery filters out. The device is right there and never
-    /// appears in the list.
-    ///
-    /// NetworkManager only applies the `wfd-ies` of a *connection*, which is
-    /// too late: by then the sink already has to have been found. The property
-    /// lives one layer below, on wpa_supplicant itself.
-    ///
-    /// Best effort by design. It fails, harmlessly, when:
-    /// - wpa_supplicant is not on the bus (NetworkManager running with `iwd`);
-    /// - it was built without `CONFIG_WIFI_DISPLAY`, and the property does not
-    ///   exist;
-    /// - D-Bus policy refuses the write to a non-root caller.
-    ///
-    /// In every one of those cases discovery goes on working for the sinks that
-    /// advertise unprompted; only the pickier ones stay hidden, and the log
-    /// says why.
+    /// Advertises this machine as a Wi-Fi Display source during discovery, on
+    /// wpa_supplicant, because NetworkManager applies `wfd-ies` only to a
+    /// connection: some receivers, Amazon Fire TV among them, reveal their own
+    /// only to such a peer. A failure (iwd, no `CONFIG_WIFI_DISPLAY`, a D-Bus
+    /// policy that wants root) is logged and hides only those receivers.
     async fn advertise_as_wfd_source(conn: &Connection) {
         let supplicant = match WpaSupplicantProxy::new(conn).await {
             Ok(proxy) => proxy,
@@ -349,12 +316,9 @@ impl P2pDevice {
     }
 
     /// Whether this P2P device's radio also serves a network as a station,
-    /// connected or connecting.
-    ///
-    /// One radio then serves both links, and on two channels it leaves the
-    /// sink's for up to 200 ms at once. NetworkManager does not say which
-    /// channel a group uses, so a station counts as sharing even in the rare
-    /// case of a common channel.
+    /// connected or connecting: on two channels it leaves the sink's for up to
+    /// 200 ms at once. NetworkManager does not tell a group's channel, so a
+    /// station on the same one counts too.
     ///
     /// # Errors
     ///
@@ -437,12 +401,11 @@ impl P2pDevice {
             .map_err(|e| classify(e, "StopFind"))
     }
 
-    /// Keeps the scan alive for `FIND_WINDOW`, renewing it before it
-    /// expires, so a receiver switched on shortly after still appears.
+    /// Keeps the scan alive for `FIND_WINDOW`, renewing it before it expires,
+    /// so a receiver switched on shortly after still appears.
     ///
-    /// While a stream is running, scanning stops (see [`nd_core::radio`]).
-    /// Searching and streaming compete for the same antenna, and the scan's
-    /// channel hopping turns into choppy audio and delay on the other end.
+    /// It pauses while a stream is running (see [`nd_core::radio`]): the scan's
+    /// channel hopping makes the sound choppy and the picture late.
     pub async fn keep_finding(&self) {
         let deadline = tokio::time::Instant::now() + FIND_WINDOW;
         let mut ticker = tokio::time::interval(FIND_RENEW_INTERVAL);
@@ -456,9 +419,9 @@ impl P2pDevice {
                 nd_core::radio::until_free().await;
                 tracing::info!("P2P scanning resumed");
             } else {
-                // Do not wait for the next tick to pause: a stream may start
-                // right after a renewal, which would leave 20 s of scanning on
-                // top of it.
+                // Pausing only at the next tick would leave up to 20 s of
+                // scanning on top of a stream that starts right after a
+                // renewal.
                 tokio::select! {
                     _ = ticker.tick() => {}
                     _ = nd_core::radio::until_quiet() => continue,
@@ -522,12 +485,10 @@ impl P2pDevice {
         Ok(peers)
     }
 
-    /// A stream of peer-list changes, driven by NetworkManager's signals (no
-    /// polling).
-    ///
-    /// It emits the already known peers first, then the changes. A peer whose
-    /// Wi-Fi Display offer changes, as when its screen mirroring is opened, is
-    /// emitted as added again. The stream lives for as long as it is consumed.
+    /// A stream of peer-list changes, driven by NetworkManager's signals: the
+    /// known peers first, then the changes, for as long as it is consumed. A
+    /// peer whose Wi-Fi Display offer changes, as when its screen mirroring is
+    /// opened, is emitted as added again.
     ///
     /// # Errors
     ///
@@ -597,9 +558,9 @@ mod tests {
         assert_eq!(WFD_SOURCE_IES[0], 0x00);
         let declared = u16::from_be_bytes([WFD_SOURCE_IES[1], WFD_SOURCE_IES[2]]);
         assert_eq!(usize::from(declared), WFD_SOURCE_IES.len() - 3);
-        // Bits 0-1 of the device bitmap: 00 = WFD source.
+        // The device bitmap: a source, free for a session, Wi-Fi Direct.
         let bitmap = u16::from_be_bytes([WFD_SOURCE_IES[3], WFD_SOURCE_IES[4]]);
-        assert_eq!(bitmap & 0b11, 0);
+        assert_eq!(bitmap, 0x0090);
         let port = u16::from_be_bytes([WFD_SOURCE_IES[5], WFD_SOURCE_IES[6]]);
         assert_eq!(port, crate::firewall::RTSP_PORT);
     }
@@ -627,18 +588,17 @@ mod tests {
         assert!(sink.is_wfd);
     }
 
-    struct Devices;
+    struct Devices(&'static [&'static str]);
 
     #[zbus::interface(name = "org.freedesktop.NetworkManager")]
     impl Devices {
         fn get_all_devices(&self) -> Vec<OwnedObjectPath> {
-            ["/d/wifi", "/d/off", "/d/gone", "/d/p2p"]
-                .map(|path| path.try_into().unwrap())
-                .into()
+            let paths = self.0.iter();
+            paths.map(|path| (*path).try_into().unwrap()).collect()
         }
     }
 
-    struct Radio(u32, u32);
+    struct Radio(u32, u32, &'static str);
 
     #[zbus::interface(name = "org.freedesktop.NetworkManager.Device")]
     impl Radio {
@@ -649,6 +609,10 @@ mod tests {
         #[zbus(property)]
         fn state(&self) -> u32 {
             self.1
+        }
+        #[zbus(property)]
+        fn interface(&self) -> &str {
+            self.2
         }
     }
 
@@ -691,14 +655,14 @@ mod tests {
 
     #[tokio::test]
     async fn screen_mirroring_opened_later_is_seen() {
+        let wifi = Radio(DEVICE_TYPE_WIFI, DEVICE_STATE_ACTIVATED, "wlan0");
+        let p2p = |state| Radio(DEVICE_TYPE_WIFI_P2P, state, "p2p-dev-wlan0");
         let (client, service) = crate::tests::stand_in_bus(|bus| {
-            bus.serve_at("/org/freedesktop/NetworkManager", Devices)
-                .serve_at("/d/wifi", Radio(DEVICE_TYPE_WIFI, DEVICE_STATE_ACTIVATED))
-                .serve_at("/d/off", Radio(DEVICE_TYPE_WIFI_P2P, 20))
-                .serve_at(
-                    "/d/p2p",
-                    Radio(DEVICE_TYPE_WIFI_P2P, DEVICE_STATE_DISCONNECTED),
-                )
+            let listed = Devices(&["/d/wifi", "/d/off", "/d/gone", "/d/p2p"]);
+            bus.serve_at("/org/freedesktop/NetworkManager", listed)
+                .serve_at("/d/wifi", wifi)
+                .serve_at("/d/off", p2p(20))
+                .serve_at("/d/p2p", p2p(DEVICE_STATE_DISCONNECTED))
                 .serve_at("/d/p2p", Peers)
                 .serve_at(PEER, Television { offers: false })
                 .serve_at(OTHER_RADIOS_PEER, Television { offers: false })
@@ -731,6 +695,38 @@ mod tests {
         let emitter = peer.signal_emitter();
         peer.get().await.wfd_i_es_changed(emitter).await.unwrap();
         assert!(next(&mut events).await);
+    }
+
+    /// The other Wi-Fi adapter is on a network all along.
+    #[tokio::test]
+    async fn radio_is_shared_while_its_own_wifi_is_up() {
+        const FAILED: u32 = 120;
+        for (state, shared) in [
+            (DEVICE_STATE_ACTIVATED, true),
+            (DEVICE_STATE_PREPARE, true),
+            (DEVICE_STATE_DISCONNECTED, false),
+            (FAILED, false),
+        ] {
+            let (client, _service) = crate::tests::stand_in_bus(|bus| {
+                let wifi = |state, name| Radio(DEVICE_TYPE_WIFI, state, name);
+                let listed = Devices(&["/d/other", "/d/gone", "/d/wifi", "/d/p2p"]);
+                bus.serve_at("/org/freedesktop/NetworkManager", listed)
+                    .serve_at("/d/other", wifi(DEVICE_STATE_ACTIVATED, "wlan1"))
+                    .serve_at("/d/wifi", wifi(state, "wlan0"))
+                    .serve_at(
+                        "/d/p2p",
+                        Radio(
+                            DEVICE_TYPE_WIFI_P2P,
+                            DEVICE_STATE_DISCONNECTED,
+                            "p2p-dev-wlan0",
+                        ),
+                    )
+            })
+            .await;
+            let device = P2pDevice::on(client).await.unwrap();
+            let read = device.radio_shared_with_station().await;
+            assert_eq!(read.unwrap(), shared, "{state}");
+        }
     }
 
     #[test]

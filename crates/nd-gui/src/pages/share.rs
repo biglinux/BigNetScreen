@@ -10,7 +10,7 @@ use relm4::factory::FactoryVecDeque;
 use relm4::gtk;
 use relm4::prelude::*;
 
-use super::device_row::{DeviceRow, DeviceRowOutput, identity_refused, sync_rows};
+use super::device_row::{DeviceRow, DeviceRowOutput, sync_rows};
 use super::{DeviceEntry, Discovery, SessionInfo, latency_hint};
 use crate::{tr, tr_n};
 use nd_core::sink::SinkKind;
@@ -29,10 +29,6 @@ pub struct SharePage {
     /// Some file is chosen to send.
     chosen: bool,
     session: Option<SessionInfo>,
-    /// Receivers whose remembered identity the person forgot. The service
-    /// reports their refusal until the next attempt, which trusts whoever
-    /// answers, so the row offers Share instead.
-    retrusted: Vec<String>,
     /// The address the QR code on screen encodes, so the code is redrawn only
     /// when the address changes.
     qr_for: Option<String>,
@@ -75,10 +71,8 @@ pub enum ShareOutput {
     Cast(String),
     Web,
     Ndi,
-    /// A refused receiver's identity was forgotten.
-    Retrusted,
-    /// It could not be forgotten, and why.
-    ForgetFailed(String),
+    /// Forget the device remembered for this receiver.
+    ForgetIdentity(String),
     Stop,
 }
 
@@ -87,8 +81,7 @@ impl Component for SharePage {
     type Init = ();
     type Input = ShareMsg;
     type Output = ShareOutput;
-    /// The receiver whose identity was forgotten, and the outcome.
-    type CommandOutput = (String, Result<(), String>);
+    type CommandOutput = ();
 
     view! {
         gtk::ScrolledWindow {
@@ -318,8 +311,8 @@ impl Component for SharePage {
                                 set_valign: gtk::Align::Center,
                                 #[watch]
                                 set_sensitive: !model.discovery.awaits_service(),
-                                gtk::Label { set_label: &tr!("Share") },
-                                update_property: &[gtk::accessible::Property::Label(&tr!("Share with a web browser"))],
+                                set_label: &tr!("Share"),
+                                big_gtk_kit::accessible::name: &tr!("Share with a web browser"),
                                 connect_clicked => ShareMsg::Web,
                             },
                         },
@@ -336,8 +329,8 @@ impl Component for SharePage {
                                 set_valign: gtk::Align::Center,
                                 #[watch]
                                 set_sensitive: !model.discovery.awaits_service(),
-                                gtk::Label { set_label: &tr!("Share") },
-                                update_property: &[gtk::accessible::Property::Label(&tr!("Publish with NDI"))],
+                                set_label: &tr!("Share"),
+                                big_gtk_kit::accessible::name: &tr!("Publish with NDI"),
                                 connect_clicked => ShareMsg::Ndi,
                             },
                         },
@@ -371,7 +364,6 @@ impl Component for SharePage {
             files: false,
             chosen: false,
             session: None,
-            retrusted: Vec::new(),
             qr_for: None,
             discovery: Discovery::Connecting,
             copied: Default::default(),
@@ -423,40 +415,7 @@ impl Component for SharePage {
             }
             ShareMsg::TrustAgain(id) => ask_to_trust_again(id, root, sender.input_sender().clone()),
             ShareMsg::TrustConfirmed(id) => {
-                sender.oneshot_command(async move {
-                    let forget = id.clone();
-                    let result =
-                        relm4::spawn_blocking(move || nd_chromecast::identity::forget(&forget))
-                            .await
-                            .map_err(|err| err.to_string())
-                            .and_then(|result| result.map_err(|err| err.to_string()));
-                    (id, result)
-                });
-            }
-        }
-        self.update_view(widgets, sender);
-    }
-
-    fn update_cmd_with_view(
-        &mut self,
-        widgets: &mut Self::Widgets,
-        (id, outcome): Self::CommandOutput,
-        sender: ComponentSender<Self>,
-        root: &Self::Root,
-    ) {
-        match outcome {
-            Ok(()) => {
-                self.retrusted.push(id);
-                self.show_devices(widgets, &sender);
-                let _ = sender.output(ShareOutput::Retrusted);
-                root.announce(
-                    &tr!("The device that answers on the next connection will be trusted"),
-                    gtk::AccessibleAnnouncementPriority::Medium,
-                );
-            }
-            Err(err) => {
-                tracing::warn!(%err, "could not forget the receiver's identity");
-                let _ = sender.output(ShareOutput::ForgetFailed(err));
+                let _ = sender.output(ShareOutput::ForgetIdentity(id));
             }
         }
         self.update_view(widgets, sender);
@@ -522,7 +481,8 @@ impl SharePage {
     fn copy_url(&self, root: &gtk::ScrolledWindow, sender: &ComponentSender<Self>) {
         if let Some(access) = self.access() {
             root.clipboard().set_text(&access.url);
-            root.announce(
+            big_gtk_kit::announce::announce_from_window(
+                root,
                 &tr!("Address copied"),
                 gtk::AccessibleAnnouncementPriority::Medium,
             );
@@ -540,12 +500,12 @@ impl SharePage {
             return;
         }
         let id = self.session.as_ref().map_or("", |session| &session.id);
-        if id == nd_webrtc::ID {
+        if id == nd_service::wire::WEB_ID {
             widgets.web_row.grab_focus();
-        } else if id == nd_ndi::ID {
+        } else if id == nd_service::wire::NDI_ID {
             widgets.ndi_row.grab_focus();
         } else {
-            // Files a Chromecast plays do not name it.
+            // Files a receiver fetches do not name it.
             let index = self.devices.iter().position(|row| row.entry.id == id);
             let row = self
                 .devices
@@ -559,11 +519,6 @@ impl SharePage {
 
     /// The rows for the receivers found, as the current mode offers them.
     fn show_devices(&mut self, widgets: &SharePageWidgets, sender: &ComponentSender<Self>) {
-        // A refusal recorded before the identity was forgotten is shown as a
-        // receiver ready to try again.
-        let all = &self.all;
-        self.retrusted
-            .retain(|id| all.iter().any(|e| &e.id == id && identity_refused(e)));
         let blocked = (self.files && !self.chosen).then(|| tr!("Select files below first"));
         let entries = self
             .all
@@ -572,10 +527,6 @@ impl SharePage {
             .filter(|entry| !self.files || entry.kind.can_receive_files(&entry.address))
             .map(|entry| {
                 let mut entry = entry.clone();
-                if self.retrusted.contains(&entry.id) {
-                    entry.state = nd_core::sink::SinkState::Disconnected;
-                    entry.detail.clear();
-                }
                 entry.blocked = blocked.clone();
                 entry
             })
@@ -585,10 +536,8 @@ impl SharePage {
         self.show_airplay(&widgets.airplay_group);
     }
 
-    /// Lists the AirPlay receivers under their collapsed row.
-    ///
-    /// The rows hold no state and offer no action, so they are rebuilt when
-    /// the set changes rather than kept in a factory.
+    /// Lists the AirPlay receivers under their collapsed row. The rows have no
+    /// state or action, so they are rebuilt when the set changes.
     fn show_airplay(&mut self, group: &adw::ExpanderRow) {
         let airplay: Vec<DeviceEntry> = self
             .all
@@ -634,8 +583,7 @@ impl SharePage {
         self.access().map(f).unwrap_or_default()
     }
 
-    /// Address and protocol, then what is known about the link, measured
-    /// rather than assumed.
+    /// Address and protocol, then what was measured of the link.
     fn connection_line(&self) -> String {
         let Some(session) = &self.session else {
             return String::new();
@@ -654,68 +602,5 @@ impl SharePage {
             parts.push(hint);
         }
         parts.join(" · ")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use nd_core::sink::SinkState;
-
-    #[test]
-    #[ignore = "requires a graphical GTK session and a temporary XDG_DATA_HOME"]
-    fn retrust_forgets_only_identity() {
-        let data_home = std::env::var_os("XDG_DATA_HOME").expect("XDG_DATA_HOME");
-        assert!(
-            std::path::Path::new(&data_home).starts_with(std::env::temp_dir()),
-            "run with a temporary XDG_DATA_HOME; this test forgets identities"
-        );
-        adw::init().expect("GTK session");
-        let flush = || {
-            gtk::glib::MainContext::default().block_on(gtk::glib::timeout_future(
-                std::time::Duration::from_millis(50),
-            ));
-        };
-        let receiver = "Test-TV._googlecast._tcp.local.";
-        nd_chromecast::identity::check_and_remember(receiver, Some(b"old-device")).unwrap();
-        let page = SharePage::builder().launch(()).detach();
-        let mut refused = DeviceEntry {
-            id: receiver.into(),
-            name: "Receiver".into(),
-            protocol: super::super::protocol_label(SinkKind::Chromecast),
-            address: "10.0.0.2".into(),
-            kind: SinkKind::Chromecast,
-            castable: true,
-            state: SinkState::Error,
-            detail: format!(
-                "protocol: changed: {}",
-                nd_chromecast::identity::IDENTITY_CHANGED
-            ),
-            mode: String::new(),
-            blocked: None,
-        };
-        page.emit(ShareMsg::Devices(vec![refused.clone()]));
-        flush();
-        let shown = |page: &relm4::Controller<SharePage>| {
-            identity_refused(&page.model().devices.iter().next().unwrap().entry)
-        };
-        assert!(shown(&page));
-
-        page.emit(ShareMsg::TrustConfirmed(receiver.into()));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while page.model().retrusted.is_empty() && std::time::Instant::now() < deadline {
-            gtk::glib::MainContext::default().iteration(false);
-        }
-        flush();
-        assert!(!shown(&page), "the refusal stays after forgetting");
-        // Forgotten: a different device is a first use, and is remembered.
-        nd_chromecast::identity::check_and_remember(receiver, Some(b"new-device")).unwrap();
-        nd_chromecast::identity::check_and_remember(receiver, Some(b"old-device")).unwrap_err();
-
-        // The next attempt replaces the note.
-        refused.state = SinkState::Connecting;
-        page.emit(ShareMsg::Devices(vec![refused]));
-        flush();
-        assert!(page.model().retrusted.is_empty());
     }
 }

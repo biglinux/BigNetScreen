@@ -8,11 +8,9 @@ pub(super) fn video_frame_interval(fps: u32) -> Duration {
     Duration::from_nanos(1_000_000_000u64.div_ceil(u64::from(fps.max(1))))
 }
 
-/// Watches how regular the output is.
-///
-/// It exists to separate two explanations that sound identical to a listener
-/// ("the sound stutters"): either the hole comes from the pipeline, and the
-/// frames' timestamps jump, or the sender thread was late.
+/// Watches how regular the output is, to tell two causes of a stutter apart: a
+/// jump in the timestamps of the pipeline's frames, or a sender thread that was
+/// late.
 #[derive(Debug, Default)]
 pub(super) struct FlowWatch {
     /// The previous frame's timestamp (ns).

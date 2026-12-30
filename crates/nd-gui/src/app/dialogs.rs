@@ -313,7 +313,7 @@ pub(super) fn ndi_install_offer(
 ) {
     let body = if can_install {
         tr!(
-            "NDI needs a proprietary library that is not included with BigNetScreen. Install ndi-sdk from the AUR and the required build tools? Your system will ask for administrator authentication. Other sharing methods work without it."
+            "NDI needs a proprietary library that is not included with BigNetScreen. Install ndi-sdk from the AUR, its build tools, and Avahi, the service that lets receivers find this computer? Your system will ask for administrator authentication. Other sharing methods work without it."
         )
     } else {
         tr!(
@@ -345,9 +345,9 @@ pub(super) fn about(root: &adw::ApplicationWindow) {
         .application_name("BigNetScreen")
         .application_icon("br.com.biglinux.BigNetScreen")
         .version(crate::APP_VERSION)
-        .developer_name("BigCommunity")
+        .developer_name("BigLinux")
         .license_type(gtk::License::Gpl30)
-        .website("https://github.com/big-comm/BigNetScreen")
+        .website("https://github.com/biglinux/BigNetScreen")
         .comments(tr!(
             "Share your screen with TVs, projectors and web browsers"
         ))

@@ -1,13 +1,10 @@
 //! Radio silence while a stream is running.
 //!
-//! Looking for receivers and streaming to one compete for the same antenna. A
-//! Wi-Fi Direct scan hops the radio across the social channels, and on every
-//! hop the link to the access point goes silent for tens of milliseconds:
-//! video recovers by retransmission, but late audio is a hole in the sound.
-//!
-//! So while a stream is running, Wi-Fi Direct scanning stops. mDNS discovery
-//! keeps going: a handful of multicast packets on the current channel, no
-//! hopping.
+//! A Wi-Fi Direct scan hops the radio across channels, and on every hop the
+//! link to the access point goes silent for tens of milliseconds: video
+//! recovers by retransmission, but late audio is a hole in the sound. So Wi-Fi
+//! Direct scanning stops while a stream is running. mDNS discovery, a handful
+//! of multicast packets on the current channel, goes on.
 
 use std::sync::OnceLock;
 
@@ -19,11 +16,8 @@ fn sessions() -> &'static (watch::Sender<usize>, watch::Receiver<usize>) {
     SESSIONS.get_or_init(|| watch::channel(0))
 }
 
-/// Marks a running stream; releases the radio when dropped.
-///
-/// A guard rather than an on/off pair, on purpose: a session can end through an
-/// error, a cancellation or end of stream, and forgetting the "off" on any one
-/// of those paths would leave discovery disabled until the app is closed.
+/// Marks a running stream; releases the radio when dropped, however the session
+/// ends.
 #[derive(Debug)]
 pub struct QuietGuard {
     _private: (),

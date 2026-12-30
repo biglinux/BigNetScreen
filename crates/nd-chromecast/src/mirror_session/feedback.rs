@@ -7,6 +7,16 @@
 //! requests ask the video thread for a key frame. Accepted Cast feedback and
 //! picture-loss requests are also the receiver's sign of life.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 use std::collections::HashMap;
 use std::net::UdpSocket;
 use std::sync::atomic::Ordering;
@@ -20,7 +30,7 @@ use super::worker::SessionSignals;
 use crate::flow::AckWindow;
 use crate::link::Link;
 use crate::mirror::Negotiated;
-use crate::rtcp::{CastFeedback, Nack, parse_cast_feedbacks, picture_loss_for, report_block_for};
+use crate::rtcp::{CastFeedback, CompoundPacket, Nack};
 
 /// NACK batches a track's inbox holds; the receiver repeats what is dropped.
 const NACK_INBOX: usize = 64;
@@ -91,9 +101,12 @@ impl FeedbackRoutes {
     /// Applies one datagram. Malformed or foreign packets change nothing.
     fn route(&self, packet: &[u8], signals: &SessionSignals) {
         let arrival = Instant::now();
+        let Some(packet) = CompoundPacket::parse(packet) else {
+            return;
+        };
         for (sender_ssrc, track) in &self.tracks {
             if let Some(receiver_ssrc) = self.receiver_ssrcs.get(sender_ssrc)
-                && let Some(block) = report_block_for(packet, *receiver_ssrc, *sender_ssrc)
+                && let Some(block) = packet.report_block_for(*receiver_ssrc, *sender_ssrc)
             {
                 track
                     .link
@@ -104,12 +117,12 @@ impl FeedbackRoutes {
         }
         if let Some(sender_ssrc) = self.video_ssrc
             && let Some(receiver_ssrc) = self.receiver_ssrcs.get(&sender_ssrc)
-            && picture_loss_for(packet, *receiver_ssrc, sender_ssrc)
+            && packet.picture_loss_for(*receiver_ssrc, sender_ssrc)
         {
             signals.key_frame_wanted.store(true, Ordering::Relaxed);
             signals.receiver_alive.fetch_add(1, Ordering::Relaxed);
         }
-        for feedback in parse_cast_feedbacks(packet) {
+        for feedback in packet.into_feedbacks() {
             self.apply(feedback, arrival, signals);
         }
     }
@@ -167,8 +180,10 @@ pub(super) fn spawn_reader(
         .spawn(move || {
             let mut buf = [0u8; 65_536];
             while !signals.stop.load(Ordering::Acquire) {
-                if let Ok(size) = socket.recv(&mut buf) {
-                    routes.route(&buf[..size], &signals);
+                if let Ok(size) = socket.recv(&mut buf)
+                    && let Some(datagram) = buf.get(..size)
+                {
+                    routes.route(datagram, &signals);
                 }
             }
         })
@@ -236,6 +251,35 @@ mod tests {
         assert_eq!(video_window.lock().unwrap().checkpoint(), 0);
         assert!(video_nacks.try_recv().is_err());
         assert_eq!(signals.receiver_alive.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn receiver_reports_reach_the_named_link() {
+        let (mut routes, video, audio) = routes();
+        let (video_link, audio_link) = (Arc::<Mutex<Link>>::default(), Arc::default());
+        let _video = routes.add_track(video, Arc::default(), video_link.clone());
+        let _audio = routes.add_track(audio, Arc::default(), Arc::clone(&audio_link));
+        let ntp = 0x0123_4567_89AB_CDEF;
+        let sent = Instant::now().checked_sub(std::time::Duration::from_millis(40));
+        for link in [&video_link, &audio_link] {
+            link.lock().unwrap().report_sent(ntp, sent.unwrap());
+        }
+        // RFC 3550, 6.4.2: one report block, of a report held for no time.
+        let mut report = vec![0x81, 201, 0, 7];
+        report.extend(VIDEO_RECEIVER.to_be_bytes());
+        report.extend(video.to_be_bytes());
+        report.extend([0; 12]);
+        report.extend(0x4567_89AB_u32.to_be_bytes());
+        report.extend([0; 4]);
+        routes.route(&report, &signals());
+        routes.route(&feedback(VIDEO_RECEIVER, video, 255, None), &signals());
+
+        let (video_link, audio_link) = (video_link.lock().unwrap(), audio_link.lock().unwrap());
+        let round_trip = video_link.round_trip().unwrap();
+        assert!(round_trip.as_millis() >= 40, "{round_trip:?}");
+        assert_eq!(video_link.receiver_delay_ms(), Some(150));
+        assert_eq!(audio_link.round_trip(), None);
+        assert_eq!(audio_link.receiver_delay_ms(), None);
     }
 
     /// Reordered on the way: older than what the window already knows.

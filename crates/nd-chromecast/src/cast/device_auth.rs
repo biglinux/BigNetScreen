@@ -6,6 +6,16 @@
 //! remembers on first use. Together they recognize a receiver seen before;
 //! they do not prove the first one was genuine (see `SECURITY.md`).
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 use std::sync::Arc;
 
 use prost::Message as _;
@@ -90,21 +100,11 @@ pub(super) enum Proof {
     Silent,
 }
 
-/// Asks the receiver to prove which device it is, before anything else is
-/// said on the channel.
-///
-/// The TLS certificate cannot identify a receiver: any device can make one and
-/// a Chromecast rotates its own every two days. What stays is the device
-/// certificate it answers the challenge with, whose key signs our fresh nonce
-/// followed by this session's TLS certificate. Returns that key once the
-/// signature verifies, binding the device to the connection just made.
-///
-/// Whether the key belongs to a device Google issued is not checked: that
-/// takes Cast's own root CA and revocation list (see [`CastCertVerifier`]).
-/// Remembering the key on first use, as VLC remembers a receiver's TLS key,
-/// is what [`crate::identity`] does with it.
-///
-/// An answer that fails verification is an error.
+/// Asks the receiver to prove which device it is, before anything else is said
+/// on the channel, and returns the key of its device certificate, which signs
+/// our fresh nonce and this session's TLS certificate. Whether Google issued
+/// that key is not checked: that takes Cast's own root CA and its signed CRL,
+/// as in Chromium's `cast_auth_util.cc`.
 pub(super) async fn authenticate_device(stream: &mut TlsStream<TcpStream>) -> Result<Proof> {
     let peer = stream
         .get_ref()
@@ -199,24 +199,11 @@ fn verify_auth_response(nonce: &[u8], peer_der: &[u8], response: &AuthResponse) 
     Ok(device.subject_public_key_info().as_ref().to_vec())
 }
 
-/// Certificate verifier for Cast receivers.
-///
-/// A Chromecast presents a certificate no system trust store vouches for, for a
-/// name that is not the IP connected to. The presented chain's root becomes an
-/// ad-hoc anchor and webpki's validation runs on top of it: every signature, the
-/// validity period and the key usage are still checked; only the anchor's
-/// provenance and the host name are waived.
-///
-/// This checks a certificate, not a receiver. [`authenticate_device`] and
-/// [`crate::identity`] hold a receiver to the device key it proved on first
-/// use. Authenticating that first device takes what Chromium's sender does
-/// (`cast/channel/cast_auth_util.cc`, `cast/certificate/`): chaining the
-/// DeviceAuth certificate to the embedded Cast root CA under Cast's own
-/// policy, not `KeyUsage::server_auth()`, and checking revocation against
-/// Cast's signed CRL (`cast_crl.cc`). Until the root CA check exists the nonce
-/// signature proves nothing about a first connection, since any key can sign
-/// it; a mistake in that check refuses every genuine receiver, so it needs
-/// validation against real devices.
+/// Certificate verifier for Cast receivers, whose certificate no system trust
+/// store vouches for. The presented chain's root becomes an ad-hoc anchor, so
+/// signatures, validity and key usage are checked, and the anchor's provenance
+/// and the host name are not: which device this is, [`authenticate_device`]
+/// tells.
 #[derive(Debug)]
 pub(super) struct CastCertVerifier(pub(super) Arc<CryptoProvider>);
 

@@ -12,10 +12,11 @@ mod logging;
 #[path = "terminal/watched_session.rs"]
 mod watched_session;
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
-use nd_chromecast::{mirror_session, session};
+use nd_chromecast::cast::{self, CastReceiver};
+use nd_chromecast::mirror_session;
 use nd_core::pipeline::VideoSource;
 use nd_core::sink::SinkStatus;
 
@@ -33,8 +34,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let secs: u64 = rest.iter().find_map(|a| a.parse().ok()).unwrap_or(60);
 
     let status = Arc::new(SinkStatus::new());
-    let (handle, cancel) = session::cancellation();
-    watched_session::stop_later(handle, secs);
+    let (cancel, cancelled) = tokio::sync::watch::channel(false);
+    watched_session::stop_later(cancel, secs);
     let reporter = watched_session::print_states(status.clone());
 
     let capture = if use_screen {
@@ -67,14 +68,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     eprintln!("mirroring to {ip} for up to {secs}s…");
     let result = mirror_session::run(
-        ip,
-        nd_chromecast::cast::PORT,
-        &ip.to_string(),
+        CastReceiver {
+            address: SocketAddr::new(ip, cast::PORT),
+            identity: &ip.to_string(),
+        },
         video,
         None,
         size,
         &status,
-        cancel,
+        cancelled,
     )
     .await;
     reporter.abort();

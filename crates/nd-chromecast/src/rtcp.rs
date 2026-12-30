@@ -7,7 +7,7 @@
 //! after the whole datagram validates, since the bytes come off the network.
 //!
 //! The sender report is standard RTCP (RFC 3550, §6.4.1), as Open Screen
-//! serialises it in `sender_report_builder.cc`:
+//! serializes it in `sender_report_builder.cc`:
 //!
 //! ```text
 //!  0                   1                   2                   3
@@ -29,6 +29,16 @@
 //! +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 //! ```
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The "Sender Report" RTCP packet type.
@@ -37,6 +47,8 @@ const PT_SENDER_REPORT: u8 = 200;
 const RTCP_FIRST_BYTE: u8 = 0b1000_0000;
 /// Size of a sender report with no report blocks.
 const SENDER_REPORT_SIZE: usize = 28;
+/// What its length field says: its 32-bit words, minus one.
+const SENDER_REPORT_LENGTH: u16 = 6;
 
 /// Seconds between the NTP epoch (1900) and the Unix one (1970).
 const NTP_UNIX_OFFSET_SECS: u64 = 2_208_988_800;
@@ -47,7 +59,7 @@ const NTP_UNIX_OFFSET_SECS: u64 = 2_208_988_800;
 /// second.
 pub fn ntp_timestamp(at: SystemTime) -> u64 {
     let since_epoch = at.duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO);
-    let seconds = since_epoch.as_secs() + NTP_UNIX_OFFSET_SECS;
+    let seconds = since_epoch.as_secs().wrapping_add(NTP_UNIX_OFFSET_SECS);
     // The fraction uses the 2^32-per-second scale.
     let fraction = (u64::from(since_epoch.subsec_nanos()) << 32) / 1_000_000_000;
     (seconds << 32) | fraction
@@ -62,6 +74,10 @@ pub struct SenderStats {
 
 impl SenderStats {
     /// Accounts for one packet sent.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the counter itself wraps at 32 bits"
+    )]
     pub fn record(&mut self, payload_bytes: usize) {
         self.packets = self.packets.wrapping_add(1);
         self.octets = self.octets.wrapping_add(payload_bytes as u32);
@@ -79,9 +95,7 @@ pub(crate) fn build_sender_report(
 
     packet.push(RTCP_FIRST_BYTE);
     packet.push(PT_SENDER_REPORT);
-    // Length in 32-bit words, minus one (RFC 3550 rule).
-    let length_words = (SENDER_REPORT_SIZE / 4 - 1) as u16;
-    packet.extend_from_slice(&length_words.to_be_bytes());
+    packet.extend_from_slice(&SENDER_REPORT_LENGTH.to_be_bytes());
 
     packet.extend_from_slice(&ssrc.to_be_bytes());
     packet.extend_from_slice(&ntp.to_be_bytes());
@@ -96,131 +110,216 @@ pub(crate) fn build_sender_report(
 /// The RTCP packet types that matter on the return path.
 const PT_RECEIVER_REPORT: u8 = 201;
 const PT_APPLICATION_DEFINED: u8 = 204;
+const PT_TRANSPORT_FEEDBACK: u8 = 205;
 const PT_PAYLOAD_SPECIFIC: u8 = 206;
 const PT_EXTENDED_REPORTS: u8 = 207;
 
-/// What one block from the receiver is.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum ReceiverPacket {
-    ReceiverReport,
+/// The extended report that carries the receiver's reference time.
+const REFERENCE_TIME_REPORT: u8 = 4;
+
+/// What one block from the receiver says.
+#[derive(Debug, PartialEq, Eq)]
+enum Block<'a> {
+    ReceiverReport {
+        receiver_ssrc: u32,
+        reports: &'a [[u8; 24]],
+    },
     /// The receiver lost track and wants a key frame.
-    PictureLossIndication,
-    /// Cast feedback (checkpoint, NACKs).
-    CastFeedback,
-    ExtendedReport,
-    ReceiverLog,
-    Other(u8),
+    PictureLoss {
+        receiver_ssrc: u32,
+        sender_ssrc: u32,
+    },
+    Feedback(CastFeedback),
+    ExtendedReport {
+        receiver_ssrc: u32,
+        reference_time: Option<u64>,
+    },
+    /// Well formed, and nothing the sender acts on.
+    Other,
 }
 
-/// Whether a block has the length its kind and its own counts call for.
-fn has_its_length(block: &[u8]) -> bool {
-    let (kind, count) = (block[1], usize::from(block[0] & 0x1f));
-    let minimum = match kind {
-        PT_SENDER_REPORT => 28 + 24 * count,
-        PT_RECEIVER_REPORT => 8 + 24 * count,
-        PT_APPLICATION_DEFINED => 12,
-        PT_PAYLOAD_SPECIFIC | 205 => 12,
-        PT_EXTENDED_REPORTS => 8,
-        _ => 4,
-    };
-    if block.len() < minimum {
-        return false;
-    }
-    match kind {
-        PT_PAYLOAD_SPECIFIC if count == 1 => block.len() == 12,
-        PT_PAYLOAD_SPECIFIC
-            if count == 15 && block.get(12..16) == Some(CAST_IDENTIFIER.as_slice()) =>
-        {
-            block.len() >= 20 && block.len() >= 20 + usize::from(block[17]) * 4
+/// A datagram from the receiver, which carries several blocks at once.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct CompoundPacket<'a>(Vec<Block<'a>>);
+
+impl<'a> CompoundPacket<'a> {
+    /// `None` unless the whole datagram is valid: a valid prefix followed by a
+    /// truncated block must not acknowledge frames or request IDRs.
+    pub(crate) fn parse(mut packet: &'a [u8]) -> Option<Self> {
+        let mut blocks = Vec::new();
+        while !packet.is_empty() {
+            let [first, kind, length @ ..] = *packet.first_chunk::<4>()?;
+            if first >> 6 != 2 {
+                return None;
+            }
+            let (block, rest) = packet.split_at_checked(size_in_bytes(length))?;
+            let mut body = block.get(4..)?;
+            // Padding, legal only on the last block, counts itself in its last byte.
+            if first & 0x20 != 0 {
+                let padding = usize::from(*body.last()?);
+                if padding == 0 || !rest.is_empty() {
+                    return None;
+                }
+                body = body.get(..body.len().checked_sub(padding)?)?;
+            }
+            blocks.push(parse_block(kind, first & 0x1f, body)?);
+            packet = rest;
         }
-        PT_EXTENDED_REPORTS => extended_reports_fit(&block[8..]),
-        _ => true,
+        (!blocks.is_empty()).then_some(Self(blocks))
+    }
+
+    /// Whether it carries a picture-loss request from `receiver_ssrc` about
+    /// `sender_ssrc`: arriving on the session's socket is not enough.
+    pub(crate) fn picture_loss_for(&self, receiver_ssrc: u32, sender_ssrc: u32) -> bool {
+        self.0.contains(&Block::PictureLoss {
+            receiver_ssrc,
+            sender_ssrc,
+        })
+    }
+
+    /// The report block about `sender_ssrc` from `receiver_ssrc`.
+    pub(crate) fn report_block_for(
+        &self,
+        receiver_ssrc: u32,
+        sender_ssrc: u32,
+    ) -> Option<ReportBlock> {
+        let sender_ssrc = sender_ssrc.to_be_bytes();
+        self.0
+            .iter()
+            .filter_map(|block| match block {
+                Block::ReceiverReport {
+                    receiver_ssrc: from,
+                    reports,
+                } if *from == receiver_ssrc => Some(*reports),
+                _ => None,
+            })
+            .flatten()
+            .find_map(|report| match report.as_chunks::<4>().0 {
+                [about, .., last_report, delay] if *about == sender_ssrc => Some(ReportBlock {
+                    last_report: u32::from_be_bytes(*last_report),
+                    delay_since_last_report: u32::from_be_bytes(*delay),
+                }),
+                _ => None,
+            })
+    }
+
+    /// Every Cast feedback block: one per negotiated track. The receiver sends
+    /// these many times a second while something is missing, and waits for the
+    /// resend.
+    pub(crate) fn into_feedbacks(self) -> impl Iterator<Item = CastFeedback> {
+        let reference_times: Vec<_> = self
+            .0
+            .iter()
+            .filter_map(|block| match block {
+                Block::ExtendedReport {
+                    receiver_ssrc,
+                    reference_time: Some(time),
+                } => Some((*receiver_ssrc, *time)),
+                _ => None,
+            })
+            .collect();
+        self.0.into_iter().filter_map(move |block| {
+            let Block::Feedback(mut feedback) = block else {
+                return None;
+            };
+            feedback.reference_time = reference_times
+                .iter()
+                .rfind(|(receiver_ssrc, _)| *receiver_ssrc == feedback.receiver_ssrc)
+                .map(|(_, time)| *time);
+            Some(feedback)
+        })
     }
 }
 
-/// Whether the reports of an extended report block fill it exactly.
-fn extended_reports_fit(mut reports: &[u8]) -> bool {
+/// The size a length field stands for: 32-bit words, not counting the first.
+fn size_in_bytes(length: [u8; 2]) -> usize {
+    usize::from(u16::from_be_bytes(length))
+        .saturating_add(1)
+        .saturating_mul(4)
+}
+
+/// One block from what follows its header, or `None` when it is shorter than
+/// its kind and `count` (reports, or a subtype) call for.
+fn parse_block(kind: u8, count: u8, body: &[u8]) -> Option<Block<'_>> {
+    match (kind, count) {
+        (PT_SENDER_REPORT, _) => {
+            let reports = body.get(24..)?.as_chunks::<24>().0;
+            reports.get(..usize::from(count)).map(|_| Block::Other)
+        }
+        (PT_RECEIVER_REPORT, _) => {
+            let (receiver_ssrc, reports) = body.split_first_chunk()?;
+            Some(Block::ReceiverReport {
+                receiver_ssrc: u32::from_be_bytes(*receiver_ssrc),
+                reports: reports.as_chunks().0.get(..usize::from(count))?,
+            })
+        }
+        (PT_PAYLOAD_SPECIFIC, 1) => {
+            let (receiver_ssrc, body) = body.split_first_chunk()?;
+            Some(Block::PictureLoss {
+                receiver_ssrc: u32::from_be_bytes(*receiver_ssrc),
+                sender_ssrc: u32::from_be_bytes(body.try_into().ok()?),
+            })
+        }
+        (PT_PAYLOAD_SPECIFIC, 15) if body.get(8..12) == Some(CAST_IDENTIFIER) => {
+            cast_feedback(body).map(Block::Feedback)
+        }
+        (PT_EXTENDED_REPORTS, _) => extended_report(body),
+        (PT_APPLICATION_DEFINED | PT_TRANSPORT_FEEDBACK | PT_PAYLOAD_SPECIFIC, _) => {
+            (body.len() >= 8).then_some(Block::Other)
+        }
+        (200..=207, _) => Some(Block::Other),
+        _ => None,
+    }
+}
+
+/// An extended report, whose reports must fill it exactly.
+fn extended_report(body: &[u8]) -> Option<Block<'_>> {
+    let (receiver_ssrc, mut reports) = body.split_first_chunk()?;
+    let mut reference_time = None;
     while !reports.is_empty() {
-        let Some(&[kind, _, high, low]) = reports.first_chunk() else {
-            return false;
-        };
-        let size = (usize::from(u16::from_be_bytes([high, low])) + 1) * 4;
-        // Receiver Reference Time Report
-        if kind == 4 && size != 12 {
-            return false;
+        let [kind, _, length @ ..] = *reports.first_chunk::<4>()?;
+        let (report, rest) = reports.split_at_checked(size_in_bytes(length))?;
+        if kind == REFERENCE_TIME_REPORT {
+            let [_, _, _, _, time @ ..] = *<&[u8; 12]>::try_from(report).ok()?;
+            reference_time = Some(u64::from_be_bytes(time));
         }
-        let Some(rest) = reports.get(size..) else {
-            return false;
-        };
         reports = rest;
     }
-    true
+    Some(Block::ExtendedReport {
+        receiver_ssrc: u32::from_be_bytes(*receiver_ssrc),
+        reference_time,
+    })
 }
 
-/// The blocks of a compound datagram, or `None` unless the whole datagram is
-/// valid: a valid prefix followed by a truncated block must not acknowledge
-/// frames or request IDRs. The slices exclude RTCP padding, legal only on the
-/// last block.
-fn validated_blocks(packet: &[u8]) -> Option<Vec<&[u8]>> {
-    if packet.is_empty() {
-        return None;
-    }
-    let mut blocks = Vec::new();
-    let mut offset = 0;
-    while offset < packet.len() {
-        let header = packet.get(offset..offset + 4)?;
-        if header[0] >> 6 != 2 || !(200..=207).contains(&header[1]) {
-            return None;
-        }
-        let words = usize::from(u16::from_be_bytes([header[2], header[3]]));
-        let end = offset.checked_add((words + 1) * 4)?;
-        let mut block = packet.get(offset..end)?;
-        if header[0] & 0x20 != 0 {
-            if end != packet.len() {
-                return None;
-            }
-            let padding = usize::from(*block.last()?);
-            if padding == 0 || padding > block.len().saturating_sub(4) {
-                return None;
-            }
-            block = &block[..block.len() - padding];
-        }
-        if !has_its_length(block) {
-            return None;
-        }
-        blocks.push(block);
-        offset = end;
-    }
-    Some(blocks)
-}
-
-fn classify_block(block: &[u8]) -> ReceiverPacket {
-    match (block[1], block[0] & 0x1f) {
-        (PT_RECEIVER_REPORT, _) => ReceiverPacket::ReceiverReport,
-        (PT_EXTENDED_REPORTS, _) => ReceiverPacket::ExtendedReport,
-        (PT_APPLICATION_DEFINED, _) => ReceiverPacket::ReceiverLog,
-        (PT_PAYLOAD_SPECIFIC, 1) => ReceiverPacket::PictureLossIndication,
-        (PT_PAYLOAD_SPECIFIC, 15) if block.get(12..16) == Some(CAST_IDENTIFIER.as_slice()) => {
-            ReceiverPacket::CastFeedback
-        }
-        (other, _) => ReceiverPacket::Other(other),
-    }
-}
-
-/// Whether the datagram carries a picture-loss request from `receiver_ssrc`
-/// about `sender_ssrc`: arriving on the session's socket is not enough.
-pub(crate) fn picture_loss_for(packet: &[u8], receiver_ssrc: u32, sender_ssrc: u32) -> bool {
-    validated_blocks(packet).is_some_and(|blocks| {
-        blocks.into_iter().any(|block| {
-            classify_block(block) == ReceiverPacket::PictureLossIndication
-                && block[4..8] == receiver_ssrc.to_be_bytes()
-                && block[8..12] == sender_ssrc.to_be_bytes()
+/// Cast feedback, its reference time left for the datagram's extended report.
+fn cast_feedback(body: &[u8]) -> Option<CastFeedback> {
+    let (receiver_ssrc, body) = body.split_first_chunk()?;
+    let (sender_ssrc, body) = body.split_first_chunk()?;
+    let (fixed, losses) = body.split_first_chunk::<8>()?;
+    let [_, _, _, _, checkpoint_frame_id, loss_count, delay @ ..] = *fixed;
+    let nacks = losses
+        .as_chunks::<4>()
+        .0
+        .get(..usize::from(loss_count))?
+        .iter()
+        .map(|&[frame_id, high, low, bitmask]| Nack {
+            frame_id,
+            packet_id: u16::from_be_bytes([high, low]),
+            bitmask,
         })
+        .collect();
+    Some(CastFeedback {
+        receiver_ssrc: u32::from_be_bytes(*receiver_ssrc),
+        reference_time: None,
+        sender_ssrc: u32::from_be_bytes(*sender_ssrc),
+        checkpoint_frame_id,
+        playout_delay_ms: u16::from_be_bytes(delay),
+        nacks,
     })
 }
 
 /// Identifier word of the Cast feedback block.
-const CAST_IDENTIFIER: &[u8; 4] = b"CAST";
+const CAST_IDENTIFIER: &[u8] = b"CAST";
 
 /// A retransmission request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -241,18 +340,12 @@ impl Nack {
         if self.packet_id == 0xFFFF {
             return None;
         }
-        let mut ids = vec![self.packet_id];
-        for bit in 0..8u16 {
-            if self.bitmask & (1 << bit) != 0
-                && let Some(id) = self
-                    .packet_id
-                    .checked_add(bit + 1)
-                    .filter(|id| *id != 0xFFFF)
-            {
-                ids.push(id);
-            }
-        }
-        Some(ids)
+        // Up to 0xFFFE, the last id a packet can have.
+        let following = (self.packet_id..0xFFFF).skip(1).zip(0..8);
+        let requested = following
+            .filter(|(_, bit)| self.bitmask & (1 << bit) != 0)
+            .map(|(id, _)| id);
+        Some(std::iter::once(self.packet_id).chain(requested).collect())
     }
 }
 
@@ -278,57 +371,6 @@ pub struct CastFeedback {
     pub nacks: Vec<Nack>,
 }
 
-/// Every Cast feedback block in a datagram: a compound packet can carry one
-/// per negotiated track. The receiver sends these many times a second while
-/// something is missing, and waits for the resend.
-pub(crate) fn parse_cast_feedbacks(packet: &[u8]) -> Vec<CastFeedback> {
-    let Some(blocks) = validated_blocks(packet) else {
-        return Vec::new();
-    };
-    let mut feedbacks = Vec::new();
-    for block in &blocks {
-        if classify_block(block) != ReceiverPacket::CastFeedback || block.len() < 20 {
-            continue;
-        }
-        let receiver_ssrc = u32::from_be_bytes([block[4], block[5], block[6], block[7]]);
-        let sender_ssrc = u32::from_be_bytes([block[8], block[9], block[10], block[11]]);
-        let mut reference_time = None;
-        for xr in &blocks {
-            if xr[1] != PT_EXTENDED_REPORTS || xr[4..8] != receiver_ssrc.to_be_bytes() {
-                continue;
-            }
-            let mut pos = 8;
-            while let Some(report) = xr.get(pos..).and_then(<[u8]>::first_chunk::<12>) {
-                if report[0] == 4 {
-                    let [_, _, _, _, time @ ..] = *report;
-                    reference_time = Some(u64::from_be_bytes(time));
-                }
-                pos += (usize::from(u16::from_be_bytes([report[2], report[3]])) + 1) * 4;
-            }
-        }
-        let mut nacks = Vec::with_capacity(usize::from(block[17]));
-        for loss in block[20..20 + usize::from(block[17]) * 4]
-            .as_chunks::<4>()
-            .0
-        {
-            nacks.push(Nack {
-                frame_id: loss[0],
-                packet_id: u16::from_be_bytes([loss[1], loss[2]]),
-                bitmask: loss[3],
-            });
-        }
-        feedbacks.push(CastFeedback {
-            receiver_ssrc,
-            reference_time,
-            sender_ssrc,
-            checkpoint_frame_id: block[16],
-            playout_delay_ms: u16::from_be_bytes([block[18], block[19]]),
-            nacks,
-        });
-    }
-    feedbacks
-}
-
 /// What a receiver report says about one of our streams (RFC 3550, §6.4.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ReportBlock {
@@ -339,58 +381,38 @@ pub(crate) struct ReportBlock {
     pub delay_since_last_report: u32,
 }
 
-/// The report block about `sender_ssrc` in a datagram from `receiver_ssrc`.
-pub(crate) fn report_block_for(
-    packet: &[u8],
-    receiver_ssrc: u32,
-    sender_ssrc: u32,
-) -> Option<ReportBlock> {
-    let blocks = validated_blocks(packet)?;
-    blocks.into_iter().find_map(|block| {
-        if classify_block(block) != ReceiverPacket::ReceiverReport
-            || block[4..8] != receiver_ssrc.to_be_bytes()
-        {
-            return None;
-        }
-        let count = usize::from(block[0] & 0x1f);
-        block[8..8 + 24 * count]
-            .as_chunks::<24>()
-            .0
-            .iter()
-            .find(|report| report[..4] == sender_ssrc.to_be_bytes())
-            .map(|report| ReportBlock {
-                last_report: u32::from_be_bytes([report[16], report[17], report[18], report[19]]),
-                delay_since_last_report: u32::from_be_bytes([
-                    report[20], report[21], report[22], report[23],
-                ]),
-            })
-    })
-}
-
 /// The id a receiver report quotes for a sender report: the middle 32 bits of
 /// its NTP timestamp.
 pub(crate) fn report_id(ntp: u64) -> u32 {
-    (ntp >> 16) as u32
+    let [_, _, id @ .., _, _] = ntp.to_be_bytes();
+    u32::from_be_bytes(id)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Every block of a compound datagram, classified.
-    fn parse_compound(packet: &[u8]) -> Vec<ReceiverPacket> {
-        validated_blocks(packet)
-            .unwrap_or_default()
-            .into_iter()
-            .map(classify_block)
-            .collect()
+    fn parse_blocks(packet: &[u8]) -> Option<Vec<Block<'_>>> {
+        CompoundPacket::parse(packet).map(|compound| compound.0)
     }
 
-    /// The first block of a fully validated datagram.
-    fn classify_receiver_packet(packet: &[u8]) -> Option<ReceiverPacket> {
-        validated_blocks(packet)?
-            .first()
-            .map(|block| classify_block(block))
+    fn picture_loss_for(packet: &[u8], receiver_ssrc: u32, sender_ssrc: u32) -> bool {
+        CompoundPacket::parse(packet)
+            .is_some_and(|compound| compound.picture_loss_for(receiver_ssrc, sender_ssrc))
+    }
+
+    fn report_block_for(
+        packet: &[u8],
+        receiver_ssrc: u32,
+        sender_ssrc: u32,
+    ) -> Option<ReportBlock> {
+        CompoundPacket::parse(packet)?.report_block_for(receiver_ssrc, sender_ssrc)
+    }
+
+    fn parse_cast_feedbacks(packet: &[u8]) -> Vec<CastFeedback> {
+        CompoundPacket::parse(packet)
+            .map(|compound| compound.into_feedbacks().collect())
+            .unwrap_or_default()
     }
 
     fn parse_cast_feedback(packet: &[u8]) -> Option<CastFeedback> {
@@ -475,33 +497,33 @@ mod tests {
     }
 
     #[test]
-    fn recognises_a_receiver_report() {
+    fn recognizes_a_receiver_report() {
         let p = packet(0x81, PT_RECEIVER_REPORT, 7, 28);
-        assert_eq!(
-            classify_receiver_packet(&p),
-            Some(ReceiverPacket::ReceiverReport)
-        );
+        assert!(matches!(
+            parse_blocks(&p).as_deref(),
+            Some([Block::ReceiverReport { .. }])
+        ));
     }
 
     #[test]
-    fn recognises_a_key_frame_request() {
+    fn recognizes_a_key_frame_request() {
         // Payload-specific with subtype 1 = picture loss indication.
         let p = packet(0x81, PT_PAYLOAD_SPECIFIC, 2, 8);
-        assert_eq!(
-            classify_receiver_packet(&p),
-            Some(ReceiverPacket::PictureLossIndication)
-        );
+        assert!(matches!(
+            parse_blocks(&p).as_deref(),
+            Some([Block::PictureLoss { .. }])
+        ));
     }
 
     #[test]
-    fn recognises_cast_feedback() {
+    fn recognizes_cast_feedback() {
         // Subtype 15 = Cast feedback (NACKs, checkpoint).
         let mut p = packet(0x8F, PT_PAYLOAD_SPECIFIC, 4, 16);
         p[12..16].copy_from_slice(CAST_IDENTIFIER);
-        assert_eq!(
-            classify_receiver_packet(&p),
-            Some(ReceiverPacket::CastFeedback)
-        );
+        assert!(matches!(
+            parse_blocks(&p).as_deref(),
+            Some([Block::Feedback(_)])
+        ));
     }
 
     #[test]
@@ -509,21 +531,22 @@ mod tests {
         // Video RTP: payload type 101, outside the RTCP range.
         let mut rtp = vec![0x80, 101];
         rtp.resize(40, 0);
-        assert_eq!(classify_receiver_packet(&rtp), None);
+        assert_eq!(parse_blocks(&rtp), None);
     }
 
     #[test]
     fn ignores_truncated_or_inconsistent_packets() {
-        assert_eq!(classify_receiver_packet(&[0x81, 201]), None, "too short");
+        assert_eq!(parse_blocks(&[0x81, 201]), None, "too short");
         // Declares 100 words but is only 8 bytes long.
         let p = packet(0x81, PT_RECEIVER_REPORT, 100, 4);
-        assert_eq!(classify_receiver_packet(&p), None, "inconsistent length");
+        assert_eq!(parse_blocks(&p), None, "inconsistent length");
     }
 
     /// RFC 3550, 6.4 and 6.6, RFC 3611, 3 and RFC 4585, 6.1: what each block
     /// must hold for its fields to be read.
     #[test]
     fn truncated_blocks_are_refused() {
+        let count = |packet: &[u8]| parse_blocks(packet).map(|blocks| blocks.len());
         let whole = [
             block(0x81, PT_RECEIVER_REPORT, 7),
             block(0x81, PT_PAYLOAD_SPECIFIC, 2),
@@ -531,23 +554,23 @@ mod tests {
             block(0x80, PT_APPLICATION_DEFINED, 2),
         ];
         for block in whole {
-            assert_eq!(parse_compound(&block).len(), 1, "{block:?}");
+            assert_eq!(count(&block), Some(1), "{block:?}");
             let mut other_version = block.clone();
             other_version[0] = 0x40 | block[0] & 0x3F;
-            assert!(parse_compound(&other_version).is_empty(), "{block:?}");
+            assert_eq!(count(&other_version), None, "{block:?}");
             let mut short = block.clone();
             short.truncate(block.len() - 4);
             short[3] -= 1;
-            assert!(parse_compound(&short).is_empty(), "{short:?}");
+            assert_eq!(count(&short), None, "{short:?}");
             assert_eq!(report_block_for(&short, 0, 0), None);
             assert!(!picture_loss_for(&short, 0, 0));
         }
         // A report that says it goes on past its block.
         let mut long_report = block(0x80, PT_EXTENDED_REPORTS, 4);
         long_report[8..12].copy_from_slice(&[5, 0, 0, 3]);
-        assert!(parse_compound(&long_report).is_empty());
+        assert_eq!(count(&long_report), None);
         long_report[11] = 2;
-        assert_eq!(parse_compound(&long_report).len(), 1);
+        assert_eq!(count(&long_report), Some(1));
         // Blocks whose own length does not fit their kind: a picture-loss
         // request with a word more, Cast feedback cut before its loss count,
         // a reference time report one word short.
@@ -557,12 +580,12 @@ mod tests {
         let mut short_time = block(0x80, PT_EXTENDED_REPORTS, 3);
         short_time[8..12].copy_from_slice(&[4, 0, 0, 1]);
         for odd in [long_request, cut_feedback, short_time] {
-            assert!(parse_compound(&odd).is_empty(), "{odd:?}");
+            assert_eq!(count(&odd), None, "{odd:?}");
         }
         // Padding that would eat the header.
         let mut padded = block(0xA0, PT_APPLICATION_DEFINED, 2);
         padded[11] = 9;
-        assert!(parse_compound(&padded).is_empty());
+        assert_eq!(count(&padded), None);
     }
 
     fn block(first: u8, pt: u8, payload_words: u16) -> Vec<u8> {
@@ -584,17 +607,16 @@ mod tests {
         packet.extend(feedback);
         packet.extend(block(0x82, PT_APPLICATION_DEFINED, 6));
 
-        let blocks = parse_compound(&packet);
-        assert_eq!(
-            blocks,
-            vec![
-                ReceiverPacket::ReceiverReport,
-                ReceiverPacket::ExtendedReport,
-                ReceiverPacket::PictureLossIndication,
-                ReceiverPacket::CastFeedback,
-                ReceiverPacket::ReceiverLog,
-            ]
-        );
+        assert!(matches!(
+            parse_blocks(&packet).as_deref(),
+            Some([
+                Block::ReceiverReport { .. },
+                Block::ExtendedReport { .. },
+                Block::PictureLoss { .. },
+                Block::Feedback(_),
+                Block::Other,
+            ])
+        ));
     }
 
     #[test]
@@ -602,15 +624,7 @@ mod tests {
         let mut packet = block(0x80, PT_RECEIVER_REPORT, 1);
         // A block that declares more than exists.
         packet.extend_from_slice(&[0x80, PT_PAYLOAD_SPECIFIC, 0xFF, 0xFF]);
-        let blocks = parse_compound(&packet);
-        assert!(blocks.is_empty());
-    }
-
-    #[test]
-    fn returns_nothing_for_rtp() {
-        let mut rtp = vec![0x80, 101];
-        rtp.resize(60, 0);
-        assert!(classify_receiver_packet(&rtp).is_none());
+        assert_eq!(parse_blocks(&packet), None);
     }
 
     /// Builds a feedback block the way the receiver sends it.
@@ -740,13 +754,6 @@ mod tests {
     }
 
     #[test]
-    fn truncated_loss_list_is_safe() {
-        let mut block = feedback_block(1, &[(2, 0, 0)]);
-        block.truncate(block.len() - 2);
-        // No partial ACK/NACK state may escape a malformed packet.
-        assert!(parse_cast_feedback(&block).is_none());
-    }
-    #[test]
     fn malformed_tails_rejected_atomically() {
         let valid = feedback_block(42, &[(43, 1, 3)]);
         for end in 0..valid.len() {
@@ -790,10 +797,15 @@ mod tests {
     #[test]
     fn feedback_keeps_ssrc_and_tracks() {
         let mut packet = feedback_block(42, &[]);
-        packet.extend(feedback_block(43, &[]));
-        let reports = parse_cast_feedbacks(&packet);
-        assert_eq!(reports.len(), 2);
-        assert_eq!(reports[0].receiver_ssrc, 100_002);
+        let mut audio = feedback_block(43, &[]);
+        audio[4..8].copy_from_slice(&100_004u32.to_be_bytes());
+        audio[8..12].copy_from_slice(&100_003u32.to_be_bytes());
+        packet.extend(audio);
+        let read: Vec<_> = parse_cast_feedbacks(&packet)
+            .iter()
+            .map(|of| (of.receiver_ssrc, of.sender_ssrc, of.checkpoint_frame_id))
+            .collect();
+        assert_eq!(read, [(100_002, 100_001, 42), (100_004, 100_003, 43)]);
     }
 
     #[test]
