@@ -55,8 +55,8 @@ futures = "0.3"
 gstreamer = "0.25"
 gstreamer-app = "0.25"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "io-util", "time", "sync", "macros"] }
-# Below 6.9 a malformed message cuts the program off from D-Bus (RUSTSEC-2026-0724).
-zbus = { version = "6.9", default-features = false, features = ["tokio", "proxy", "tracing"] }
+# Below 6.10 one message can cut the program off from D-Bus or use up its memory (RUSTSEC-2026-0740).
+zbus = { version = "6.10", default-features = false, features = ["tokio", "proxy", "tracing"] }
 
 [workspace.lints.rust]
 deprecated = "deny"
