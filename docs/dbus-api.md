@@ -55,7 +55,7 @@ A share that starts and then fails answers the call first. Its cause, ending wit
 | Method | Effect |
 | --- | --- |
 | `KeepAlive()` | Restarts the three minutes. |
-| `RestartWhenIdle()` | Leaves once nothing is shared, so the next call loads a runtime installed meanwhile (NDI). |
+| `RestartWhenIdle()` | Leaves once nothing is shared, so the next call loads a runtime installed meanwhile (NDI). A service started with `--foreground` ignores it. |
 | `Rescan()` | Looks for receivers again. |
 | `SetAutoDiscovery(b on)` | Changes the person's setting. Do not change it to fill a list of receivers: call `Rescan`. |
 | `ReloadSettings()` | Reads the settings file again. |
@@ -106,7 +106,7 @@ A player owns the session it starts. Only the connection that started it can con
 | `i` subtitle | The place among its subtitle tracks, or -1 for none. |
 | `s` subtitle file | The absolute path of a file up to 16 MiB, which wins over a subtitle track. Empty for none. |
 
-**`subtitle_style`** holds the player's subtitle settings, named as mpv's without `sub-`. A missing key keeps the default, an unknown one is ignored and a bad value refuses the call.
+**`subtitle_style`** holds the player's subtitle settings, named as mpv's without `sub-`. A missing key keeps the default, an unknown one is ignored, whatever its type, and a bad value refuses the call.
 
 | Keys | Type |
 | --- | --- |
