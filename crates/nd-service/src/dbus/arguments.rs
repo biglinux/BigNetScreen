@@ -56,12 +56,7 @@ pub(super) fn subtitle_style(
             zbus::Variant::I64(number) => StyleValue::Integer(*number),
             zbus::Variant::F64(number) => StyleValue::Number(*number),
             zbus::Variant::Bool(flag) => StyleValue::Flag(*flag),
-            other => {
-                return Err(zbus::fdo::Error::InvalidArgs(format!(
-                    "subtitle style {key}: a {} value is not taken",
-                    other.value_signature()
-                )));
-            }
+            _ => StyleValue::Other,
         };
         style
             .set(key, value)
@@ -214,6 +209,16 @@ mod tests {
             check_screen_request(Requester::Other, Some("DP-1")),
             Err(Refusal::ScreenNeedsWindow)
         );
+    }
+
+    #[test]
+    fn subtitle_settings_added_later_are_ignored() {
+        let style = |key: &str| {
+            let value = zbus::OwnedVariant::from(7_u32);
+            subtitle_style(&HashMap::from([(key.to_owned(), value)]))
+        };
+        assert_eq!(style("added-later").unwrap(), SubtitleStyle::default());
+        assert!(style("size").is_err(), "a known setting keeps its type");
     }
 
     /// Bounds from the D-Bus contract: an absolute seek is a finite position
