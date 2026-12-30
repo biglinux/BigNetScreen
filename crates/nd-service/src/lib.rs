@@ -27,7 +27,7 @@ pub mod engine;
 pub mod leaving;
 pub mod wire;
 
-/// What the window shows and sends, and how its playback goes.
+/// For clients, which do not depend on `nd-chromecast`.
 pub use nd_chromecast::{file_server::MediaFile, media::MediaStatus};
 
 /// The release, then in parentheses the build date that names the package.
