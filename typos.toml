@@ -18,6 +18,8 @@ signaller = "signaller"
 
 [default.extend-identifiers]
 LabelledBy = "LabelledBy"
+# The H.264 specification spells it so
+separate_colour_plane_flag = "separate_colour_plane_flag"
 
 [files]
 extend-exclude = ["vendor/", "crates/*/tests/fixtures/", "po/*.po", "po/*.pot", "*.svg", "*.pt-BR.md", "data/*.metainfo.xml", "data/*.desktop"]
