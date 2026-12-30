@@ -1,13 +1,9 @@
-//! The parts of the window, and the little that is shared between them.
+//! The parts of the window, and what they share.
 //!
-//! Each part is a relm4 component of its own. The root component ([`crate::app`])
-//! owns the state that outlives any single part (the receivers found, the
-//! running session, the preferences) and hands each the piece it shows.
-//! Parts never reach back into that state: they emit an output and the root
-//! decides what it means.
-//!
-//! So there is one place where a cast starts and one place that knows whether
-//! a stream is running, and no page holds a stale copy of that answer.
+//! Each part is a relm4 component. The root component ([`crate::app`]) owns the
+//! state that outlives a part (the receivers found, the running session, the
+//! preferences) and hands each the piece it shows. A part never changes that
+//! state: it emits an output, and the root alone starts and ends a share.
 
 mod device_row;
 pub mod media;
@@ -39,23 +35,16 @@ pub struct DeviceEntry {
     pub state: SinkState,
     /// The reason for a failure, when there is one.
     pub detail: String,
-    /// "1920 × 1080 · 60 Hz" while a session is running on this receiver.
-    ///
-    /// What the two ends negotiated, so it is empty for a receiver that is
-    /// merely available.
+    /// "1920 × 1080 · 60 FPS", the mode negotiated by the session running on
+    /// this receiver. Empty for the others.
     pub mode: String,
     /// Why the row's Share button cannot act yet, such as no file chosen.
     pub blocked: Option<String>,
 }
 
 impl DeviceEntry {
-    /// The same row, built from what the service publishes.
-    ///
-    /// An unrecognised protocol keeps its raw name as the label rather than
-    /// being dropped or relabelled: a name this build has no word for still
-    /// belongs to a device somebody can see, and calling it "Test" would be a
-    /// lie. It can only happen when the window and the service are from
-    /// different builds, which is already a broken install.
+    /// The row for a receiver the service publishes. A protocol this build does
+    /// not know, from a service of another version, keeps its raw name.
     pub fn from_wire(receiver: &nd_service::wire::Receiver) -> Self {
         let kind = nd_service::wire::kind_from_name(&receiver.kind);
         Self {
@@ -97,7 +86,7 @@ impl DeviceEntry {
         }
     }
 
-    /// The CSS class that colours that badge.
+    /// The CSS class that colors that badge.
     pub fn badge_class(&self) -> &'static str {
         match self.state {
             SinkState::Streaming => "connected",
@@ -112,17 +101,14 @@ impl DeviceEntry {
     }
 }
 
-/// "1280 × 720 · 60 Hz", with the audience when the protocol can count it.
-///
-/// `receivers` is negative for the protocols that cannot tell, which is every
-/// one but NDI and the web page: on a point-to-point link "streaming" already
-/// means one, while those two publish to whoever asks, so zero means sharing
-/// with nobody.
+/// "1280 × 720 · 60 FPS", with the audience for NDI and the web page, which
+/// publish to whoever asks. `receivers` is negative for the protocols that
+/// serve a single receiver.
 pub fn describe_mode(width: u32, height: u32, fps: u32, receivers: i32) -> String {
     if width == 0 {
         return String::new();
     }
-    let mode = format!("{width} × {height} · {fps} Hz");
+    let mode = format!("{width} × {height} · {fps} FPS");
     match receivers {
         n if n < 0 => mode,
         0 => format!("{mode} · {}", tr!("No receivers yet")),
@@ -154,10 +140,8 @@ pub fn protocol_label(kind: SinkKind) -> String {
 pub fn icon_for(kind: SinkKind) -> &'static str {
     match kind {
         SinkKind::Chromecast | SinkKind::Dlna => "tv-symbolic",
-        // Not `network-transmit-symbolic`: the BigLinux icon theme draws it
-        // through a transform GTK renders as nothing, and an empty tile next
-        // to "NDI" looked like a bug. A camera says "video production" in
-        // every theme.
+        // The BigLinux icon theme draws `network-transmit-symbolic` through a
+        // transform that GTK renders as nothing.
         SinkKind::Ndi => "camera-video-symbolic",
         SinkKind::WebRtc => "web-browser-symbolic",
         SinkKind::AirPlay => "display-projector-symbolic",
@@ -197,19 +181,15 @@ pub struct SessionInfo {
     pub kind: Option<SinkKind>,
     pub protocol: String,
     pub address: String,
-    /// "1920 × 1080 · 60 Hz", empty until the session negotiates it, or the
+    /// "1920 × 1080 · 60 FPS", empty until the session negotiates it, or the
     /// place in the queue of files.
     pub mode: String,
     /// What it is doing, above its name.
     pub activity: String,
     /// Asked to stop, and not ended yet.
     pub stopping: bool,
-    /// Can this protocol's link be measured at all?
-    ///
-    /// Cast receivers hold a control connection open on a known port; a
-    /// Miracast receiver connects to this computer and listens on nothing we may
-    /// count on. Rather than show a measurement that cannot be taken, the
-    /// quality is left out entirely for the protocols where it cannot.
+    /// Whether the link can be timed. A Cast receiver keeps a known port open;
+    /// a Miracast receiver connects to this computer and listens on none.
     pub measurable: bool,
     pub probe_failed: bool,
     /// The measured round trip to the receiver, in milliseconds.
@@ -281,7 +261,7 @@ mod tests {
     }
 
     #[test]
-    fn discovery_only_receiver_is_labelled() {
+    fn discovery_only_receiver_is_labeled() {
         // Claiming "Available" for something that cannot be streamed to sends
         // the person clicking at a row that will never work.
         let entry = DeviceEntry {

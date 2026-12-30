@@ -1,12 +1,10 @@
-//! A QR code as a GTK texture, for the address a phone should open.
-//!
-//! Drawn straight from the module matrix: dark modules black, the rest white,
-//! a quiet zone around it. No image library involved.
+//! A QR code as a GTK texture, for the address a phone should open: dark
+//! modules black, the rest and the quiet zone white.
 
 use relm4::gtk::{gdk, glib};
 
-/// Pixels per module. The picture widget scales it further; this only has to
-/// be large enough that scaling never blurs a module into its neighbour.
+/// Pixels per module, enough for the picture widget to scale the code without
+/// blurring its edges.
 const SCALE: usize = 8;
 /// Modules of white around the code, as ISO/IEC 18004 asks for.
 const QUIET_ZONE: usize = 4;

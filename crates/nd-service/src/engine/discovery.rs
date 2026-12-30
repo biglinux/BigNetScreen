@@ -186,10 +186,8 @@ fn mdns_services(protocol: Protocol) -> Vec<ServiceKind> {
 async fn run_discovery(events: mpsc::Sender<Event>, generation: u64, protocol: Protocol) {
     let mut providers: Vec<Arc<dyn Provider>> = Vec::new();
 
-    // A preference for one protocol is honoured by not starting the other.
-    // Filtering the list afterwards would leave the radio scanning for Wi-Fi
-    // Direct peers during a Cast session, which is the contention the
-    // preference exists to avoid.
+    // Hiding the others from the list would leave the radio scanning for Wi-Fi
+    // Direct peers during a Cast session.
     match MdnsProvider::new(mdns_services(protocol)) {
         Ok(provider) => providers.push(Arc::new(provider)),
         Err(err) => {
@@ -213,7 +211,7 @@ async fn run_discovery(events: mpsc::Sender<Event>, generation: u64, protocol: P
     if matches!(protocol, Protocol::Auto | Protocol::Miracast) {
         providers.push(Arc::new(WfdP2pProvider));
     }
-    if std::env::var_os("NETWORK_DISPLAYS_DUMMY").is_some() {
+    if nd_core::overrides::switch("BIGNETSCREEN_DUMMY") == Some(true) {
         providers.push(Arc::new(nd_core::dummy::DummyProvider));
     }
 
@@ -233,7 +231,8 @@ async fn run_discovery(events: mpsc::Sender<Event>, generation: u64, protocol: P
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::tests::{engine, sink};
+    use crate::cast::Outcome;
+    use crate::engine::tests::{casting, engine, sending, sink};
 
     #[test]
     fn discovery_bounds_receivers_and_diagnostics() {
@@ -259,17 +258,12 @@ mod tests {
         engine.searching = false;
         engine.order.push("a".into());
         engine.registry.insert("a".into(), sink("a"));
-        engine.active_cast = Some("a".into());
-        engine.active_sink = Some(sink("a"));
+        casting(&mut engine, sink("a"));
         engine.discovery_event(DiscoveryEvent::Removed("a".into()));
         engine.publish();
         assert_eq!(engine.snapshots.borrow().receivers.len(), 1);
         // Gone for good, it leaves the list with its session.
-        engine.event(Event::CastFinished {
-            id: "a".into(),
-            error: None,
-            ndi_runtime_unavailable: false,
-        });
+        engine.event(Event::CastFinished(Outcome::ok()));
         engine.publish();
         assert!(engine.snapshots.borrow().receivers.is_empty());
         assert_eq!(engine.status, Status::of(StatusKind::Empty));
@@ -283,7 +277,7 @@ mod tests {
         for id in ["a", "b"] {
             engine.discovery_event(DiscoveryEvent::Added(sink(id)));
         }
-        engine.media_target = Some(sink("a"));
+        sending(&mut engine, sink("a"), None);
         let listed = |engine: &mut Engine| {
             engine.publish();
             let receivers = &engine.snapshots.borrow().receivers;
@@ -293,7 +287,7 @@ mod tests {
         assert_eq!(listed(&mut engine), ["a"]);
         engine.discovery_event(DiscoveryEvent::Removed("a".into()));
         assert_eq!(listed(&mut engine), ["a"]);
-        engine.media_target = None;
+        engine.running = None;
         assert!(listed(&mut engine).is_empty());
     }
 
@@ -332,14 +326,13 @@ mod tests {
         let playing = sink("a");
         engine.order.push("a".into());
         engine.registry.insert("a".into(), playing.clone());
-        engine.active_cast = Some("a".into());
-        engine.active_sink = Some(playing.clone());
+        casting(&mut engine, playing.clone());
         engine.discovery_event(DiscoveryEvent::Added(sink("a")));
         assert!(Arc::ptr_eq(&engine.registry["a"], &playing));
         let moved = sink("a");
         engine.discovery_event(DiscoveryEvent::Updated(moved.clone()));
         assert!(Arc::ptr_eq(&engine.registry["a"], &moved));
-        assert!(Arc::ptr_eq(engine.active_sink.as_ref().unwrap(), &playing));
+        assert!(Arc::ptr_eq(engine.running_sink("a").unwrap(), &playing));
     }
 
     #[test]

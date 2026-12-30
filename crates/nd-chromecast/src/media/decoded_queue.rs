@@ -127,13 +127,10 @@ impl<'a> DecodedQueue<'a> {
         queue.outcome()
     }
 
-    /// Holds an item that starts paused until it is asked to play, keeping
-    /// the volume and mute set meanwhile for when it does. `None` means play
-    /// it now.
-    ///
-    /// DLNA renderers can fetch inside SetAVTransportURI and wait for data
-    /// before accepting Pause, so the handshake waits for Play instead of
-    /// briefly playing a paused item.
+    /// Holds an item that starts paused until it is asked to play, keeping the
+    /// volume and mute set meanwhile; `None` means play it now. DLNA renderers
+    /// can fetch inside `SetAVTransportURI`, so the handshake waits too instead
+    /// of briefly playing a paused item.
     async fn hold_while_paused(&mut self, queue: &mut Queue) -> Option<ItemEnd> {
         if !self.start.is_some_and(|initial| initial.paused) {
             return None;
@@ -724,6 +721,15 @@ mod tests {
         }
     }
 
+    fn item(control: &FilePlaybackControl, photo: bool) -> ItemPlayback {
+        ItemPlayback {
+            control: control.clone(),
+            photo,
+            photo_started: None,
+            polls: 0,
+        }
+    }
+
     /// The first volume read of an item is lost; the set answers after it.
     #[tokio::test]
     async fn lost_volume_answer_keeps_the_level() {
@@ -765,13 +771,29 @@ mod tests {
         let mut queue =
             DecodedQueue::new(sink, Some(&renderer), &shared, cancelled, incoming, None);
         assert!(queue.read_tv_volume().await);
-        assert!(
-            queue
-                .command_tv(&MediaCommand::SetVolume(0.3))
-                .await
-                .is_none()
-        );
+        let control = FilePlaybackControl::default();
+        let _film = playing_film(&control);
+        let item = item(&control, false);
+        queue.command(&MediaCommand::SetVolume(0.25), &item).await;
+        assert_eq!(control.state().volume, Some(0.25));
         assert!(tv.asked("SetVolume").is_empty());
+    }
+
+    #[tokio::test]
+    async fn photo_leaves_after_its_time() {
+        nd_core::pipeline::init().unwrap();
+        let control = FilePlaybackControl::default();
+        let shared = Shared::default();
+        let mut photo = item(&control, true);
+        assert!(!photo.poll(None, &mut None, &shared).await);
+        assert_eq!(photo.photo_started, None, "it does not show yet");
+        let _shown = playing_film(&control);
+        assert!(!photo.poll(None, &mut None, &shared).await);
+        let playback = shared.status.lock().unwrap().playback.clone();
+        assert!(!playback.can_pause && !playback.can_seek);
+        let started = photo.photo_started.unwrap();
+        photo.photo_started = started.checked_sub(Duration::from_secs(PHOTO_SECONDS));
+        assert!(photo.poll(None, &mut None, &shared).await);
     }
 
     /// A television that takes a request and never answers it.
@@ -826,12 +848,7 @@ mod tests {
         nd_core::pipeline::init().unwrap();
         let control = FilePlaybackControl::default();
         let _film = playing_film(&control);
-        let item = ItemPlayback {
-            control: control.clone(),
-            photo: false,
-            photo_started: None,
-            polls: 0,
-        };
+        let item = item(&control, false);
         let shared = Shared::default();
         let (_commands, incoming) = mpsc::channel(1);
         let (_cancel, cancelled) = watch::channel(false);

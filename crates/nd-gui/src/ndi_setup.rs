@@ -7,10 +7,11 @@ use std::process::Stdio;
 use tokio::process::Command;
 
 const INSTALL_SCRIPT: &str = include_str!("install_ndi.sh");
-const TOOLS: [&str; 4] = [
+const TOOLS: [&str; 5] = [
     "/usr/bin/bash",
     "/usr/bin/pkexec",
     "/usr/bin/pacman",
+    "/usr/bin/systemctl",
     "/usr/bin/timeout",
 ];
 pub const AUR_URL: &str = "https://aur.archlinux.org/packages/ndi-sdk";
@@ -56,7 +57,7 @@ pub async fn can_install() -> bool {
             .is_ok_and(|release| {
                 installable(
                     process.uid() == 0,
-                    nd_capture::is_sandboxed(),
+                    nd_core::is_sandboxed(),
                     &release,
                     |path| Path::new(path).is_file(),
                 )
@@ -167,6 +168,14 @@ mod tests {
         let harmless = || Command::new("true");
         assert!(run_installer(false, harmless()).await.is_err());
         assert_eq!(run_installer(true, harmless()).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn failed_installer_says_why() {
+        let mut failing = Command::new("sh");
+        failing.args(["-c", "echo built; echo no network >&2; exit 3"]);
+        let failure = run_installer(true, failing).await;
+        assert_eq!(failure, Err("exit status: 3\nbuilt\n\nno network\n".into()));
     }
 
     #[test]

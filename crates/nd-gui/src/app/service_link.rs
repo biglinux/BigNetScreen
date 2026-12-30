@@ -12,8 +12,8 @@ use std::time::Duration;
 use futures::StreamExt;
 use relm4::prelude::*;
 
-use nd_chromecast::media::MediaStatus;
 use nd_core::media::PlaybackState;
+use nd_service::MediaStatus;
 use nd_service::dbus::ServiceProxy;
 use nd_service::wire::{self, StatusKind};
 
@@ -127,10 +127,9 @@ pub(super) fn follow_the_service(sender: &ComponentSender<AppModel>) {
     });
 }
 
-/// Follows the service over one connection until it is lost, and why. Resets
-/// `retry` once the service has answered.
-///
-/// Subscribes before reading, then applies only the properties that changed.
+/// Follows the service over one connection until it is lost, and tells why;
+/// resets `retry` once the service has answered. Subscribes before reading, so
+/// no change between the two is missed.
 async fn follow_connection(
     out: &relm4::Sender<AppCmd>,
     retry: &mut Duration,
@@ -315,8 +314,7 @@ impl ServiceState {
 }
 
 /// Reads every published property at once. A missing property fails the
-/// connection instead of drawing its default as if the service had said so;
-/// `LinkProbe`, which older services lack, stays pending.
+/// connection instead of drawing its default as if the service had said so.
 async fn read_state(
     properties: &zbus::fdo::PropertiesProxy<'_>,
 ) -> Result<ServiceState, LinkFailure> {
@@ -335,6 +333,7 @@ async fn read_state(
     for required in [
         "Receivers",
         "Session",
+        "LinkProbe",
         "Status",
         "Issues",
         "Media",
@@ -437,7 +436,7 @@ mod tests {
             paused: true,
             can_pause: true,
             can_seek: false,
-            finished: false,
+            finished: true,
             detail: String::new(),
             control_detail: "seek refused".into(),
         };
@@ -446,7 +445,13 @@ mod tests {
             ..ServiceState::default()
         };
         let status = state.media_status();
-        assert_eq!(status.queue.len(), 2);
+        assert_eq!(
+            (status.title.as_str(), status.position, status.total),
+            ("Song", 1, 2)
+        );
+        let queue = ["/music/a.mp3", "/music/b.mp3"].map(PathBuf::from);
+        assert_eq!(status.queue, queue);
+        assert!(status.playback.paused && status.finished);
         assert_eq!(status.playback.seconds, 30.5);
         assert_eq!(status.playback.duration, Some(240.0));
         assert!(status.playback.can_pause && !status.playback.can_seek);

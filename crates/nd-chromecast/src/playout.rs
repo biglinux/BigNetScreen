@@ -1,21 +1,13 @@
-//! The playout delay of a low-latency mirroring session, following the link.
+//! The playout delay of a low-latency mirroring session on a receiver that
+//! mirrors through Chromium, following the link. There it bounds the repair of
+//! a frame and the sender's frames in flight, and
+//! [`crate::rtp::Frame::new_playout_delay_ms`] moves it mid-session.
 //!
-//! The playout delay is how long after capture a receiver may wait for a
-//! frame's missing packets, and, on receivers that schedule by it, when the
-//! frame is shown. Chromium's receiver on Google TV shows frames by their own
-//! timestamps instead (see `LOW_LATENCY_TIMESTAMP_SLIP` in the sender), and
-//! there the delay only bounds repair and the sender's frames in flight. The
-//! OFFER sets the delay; the sender can move it mid-session, in either
-//! direction, with the adaptive-latency extension on a frame's first packet
-//! ([`crate::rtp::Frame::new_playout_delay_ms`]).
-//!
-//! In the low-latency profile on Chromium the session starts at
-//! [`nd_core::latency::LOW_PLAYOUT_DELAY_MS`] and then follows the slowest
-//! acknowledgement of each window, which holds the path, the receiver's turn
-//! and any loss repair: the delay goes up at once when a frame takes longer
-//! than the delay leaves room for, and comes down slowly while none does. A
-//! step down that the link then refuses doubles the wait before the next one,
-//! so a link at its limit does not saw between two delays.
+//! It starts at [`nd_core::latency::LOW_PLAYOUT_DELAY_MS`] and follows the
+//! slowest acknowledgement of each window: up at once when a frame takes longer
+//! than the delay leaves room for, down slowly while none does. A step down
+//! that the link refuses doubles the wait before the next, so a link at its
+//! limit does not saw between two delays.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};

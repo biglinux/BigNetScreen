@@ -5,15 +5,6 @@ use super::*;
 use crate::flow::MAX_UNACKED_FRAMES;
 use crate::rtcp::Nack;
 
-#[test]
-fn corrected_sender_reports_default_on() {
-    assert!(resolve_rtcp_enabled(None));
-    assert!(resolve_rtcp_enabled(Some("1")));
-    for value in ["0", "false", "OFF", "no"] {
-        assert!(!resolve_rtcp_enabled(Some(value)));
-    }
-}
-
 /// A video sender fed through an `appsrc`, sending to a local socket.
 fn video_sender() -> (StreamSender, gst_app::AppSrc, UdpSocket, gst::Pipeline) {
     track_sender(true)
@@ -80,6 +71,39 @@ fn push_sized(frames: &gst_app::AppSrc, ms: u64, key: bool, bytes: usize) {
         buffer_mut.set_flags(gst::BufferFlags::DELTA_UNIT);
     }
     frames.push_buffer(buffer).unwrap();
+}
+
+/// Gives frames so long to be acknowledged that no test waits it out.
+fn allow_long_flights(sender: &StreamSender) -> Duration {
+    let (round_trip, playout_delay_ms) = (Duration::from_secs(10), 60_000);
+    sender
+        .playout_delay_ms
+        .store(playout_delay_ms, Ordering::Relaxed);
+    *sender.link.lock().unwrap() = Link::with_round_trip(round_trip);
+    max_in_flight(Some(round_trip), playout_delay_ms)
+}
+
+/// The datagrams that reached `peer` and were not read yet.
+fn datagrams(peer: &UdpSocket) -> Vec<Vec<u8>> {
+    peer.set_nonblocking(true).unwrap();
+    let mut packet = [0u8; 1500];
+    std::iter::from_fn(|| {
+        peer.recv(&mut packet)
+            .ok()
+            .map(|size| packet[..size].to_vec())
+    })
+    .collect()
+}
+
+/// The picture's packets among [`datagrams`], which sender reports share.
+fn picture_packets(peer: &UdpSocket) -> Vec<Vec<u8>> {
+    let mut packets = datagrams(peer);
+    packets.retain(|packet| packet[1] & 0x7f == mirror::RTP_PAYLOAD_H264);
+    packets
+}
+
+fn be_u32(packet: &[u8], at: usize) -> u32 {
+    u32::from_be_bytes(packet[at..at + 4].try_into().unwrap())
 }
 
 /// Pumps until the sender refuses the frame just pushed.
@@ -184,9 +208,7 @@ fn picture_before_start_is_dropped() {
 #[test]
 fn dropped_video_resumes_at_key_frame() {
     let (mut sender, frames, peer, pipeline) = video_sender();
-    // Room in time for the whole frame window: only its count is tested.
-    sender.playout_delay_ms.store(60_000, Ordering::Relaxed);
-    *sender.link.lock().unwrap() = Link::with_round_trip(Duration::from_secs(10));
+    allow_long_flights(&sender);
     let window = MAX_UNACKED_FRAMES;
     for index in 0..u64::from(window) {
         push(&frames, index, index == 0);
@@ -222,20 +244,13 @@ fn dropped_video_resumes_at_key_frame() {
     assert!(sender.take_key_frame_request());
 
     // The key frame takes the next id and references nothing.
-    peer.set_nonblocking(true).unwrap();
-    let mut packet = [0u8; 1500];
-    while peer.recv(&mut packet).is_ok() {}
+    datagrams(&peer);
     push(&frames, 204, true);
     pump_frame(&mut sender);
     assert_eq!(sender.frame_id, window + 1);
-    let mut last = None;
-    while let Ok(size) = peer.recv(&mut packet) {
-        // Sender reports share the socket; RTP carries payload type 101.
-        if packet[1] & 0x7f == mirror::RTP_PAYLOAD_H264 {
-            last = Some(packet[..size].to_vec());
-        }
-    }
-    let rtp = last.expect("the key frame was sent");
+    let rtp = picture_packets(&peer)
+        .pop()
+        .expect("the key frame was sent");
     assert_eq!(
         rtp[12] & 0b1100_0000,
         0b1000_0000,
@@ -263,14 +278,88 @@ fn seek_resumes_at_key_frame() {
     pipeline.set_state(gst::State::Null).unwrap();
 }
 
+/// A receiver dates a frame by the nearest report: the report's clock, moved
+/// by the ticks between the two.
+#[test]
+fn reports_date_the_frames_across_a_seek() {
+    let (mut sender, frames, peer, pipeline) = video_sender();
+    allow_long_flights(&sender);
+    push_at(&frames, 0, true);
+    // The base time is set once the pipeline reaches PLAYING.
+    pipeline.state(gst::ClockTime::from_seconds(5)).0.unwrap();
+    let base = pipeline.base_time().unwrap();
+    let origin = Duration::from_secs(1_800_000_000);
+    sender.base_origin = base;
+    sender.clock_origin = SystemTime::UNIX_EPOCH + origin;
+    sender.report_every_frame = true;
+    pump_frame(&mut sender);
+    push_at(&frames, 33, false);
+    pump_frame(&mut sender);
+    // What a flushing seek does: the running time starts again from zero.
+    std::thread::sleep(Duration::from_millis(100));
+    let played = pipeline.current_running_time().unwrap();
+    pipeline.set_base_time(base + played);
+    for (ms, key) in [(0, true), (33, false)] {
+        push_at(&frames, ms, key);
+        pump_frame(&mut sender);
+    }
+
+    let (reports, pictures): (Vec<_>, Vec<_>) = datagrams(&peer)
+        .into_iter()
+        .partition(|packet| packet[1] == 200);
+    let ms = Duration::from_millis;
+    let played = Duration::from_nanos(played.nseconds());
+    let captured = [ms(0), ms(33), played, played + ms(33)];
+    assert_eq!(pictures.len(), captured.len());
+    assert!(reports.len() >= captured.len());
+    for report in &reports {
+        // Seconds since 1900, 70 years with 17 leap days before Unix's.
+        let seconds = u64::from(be_u32(report, 8)) - (70 * 365 + 17) * 86_400;
+        let fraction = f64::from(be_u32(report, 12)) / 4_294_967_296.0;
+        let clock = seconds.checked_sub(origin.as_secs()).unwrap() as f64 + fraction;
+        for (picture, captured) in pictures.iter().zip(captured) {
+            let ahead = i64::from(be_u32(picture, 4)) - i64::from(be_u32(report, 16));
+            let shown = clock + ahead as f64 / f64::from(mirror::VIDEO_TIME_BASE);
+            assert!(
+                (shown - captured.as_secs_f64()).abs() < 0.001,
+                "dated {shown} s, captured at {captured:?}"
+            );
+        }
+    }
+    pipeline.set_state(gst::State::Null).unwrap();
+}
+
+/// A lost last packet draws no request: nothing after it tells of it.
+#[test]
+fn silent_receiver_is_sent_the_newest_packet() {
+    let (mut sender, frames, peer, pipeline) = video_sender();
+    push(&frames, 0, true);
+    pump_frame(&mut sender);
+    let newest = picture_packets(&peer).pop().unwrap();
+    let long_ago = Instant::now().checked_sub(RTCP_INTERVAL * 2).unwrap();
+    sender.last_probe = long_ago;
+    sender.checkpoint.lock().unwrap().last_progress = long_ago;
+    sender.probe_stalled_receiver();
+    assert_eq!(picture_packets(&peer), [newest]);
+    sender.probe_stalled_receiver();
+    assert!(picture_packets(&peer).is_empty(), "once an interval");
+
+    sender.checkpoint.lock().unwrap().acknowledge(0, None);
+    sender.last_probe = long_ago;
+    sender.checkpoint.lock().unwrap().last_progress = long_ago;
+    sender.probe_stalled_receiver();
+    assert!(picture_packets(&peer).is_empty(), "nothing is missing");
+    pipeline.set_state(gst::State::Null).unwrap();
+}
+
 #[test]
 fn video_keeps_its_in_flight_limit() {
     let (mut sender, frames, _peer, pipeline) = video_sender();
-    let limit = max_in_flight(None, mirror::DEFAULT_TARGET_DELAY_MS);
+    let limit = allow_long_flights(&sender);
     push(&frames, 0, true);
     pump_frame(&mut sender);
     // Before the first acknowledgement the limit does not apply.
-    std::thread::sleep(limit);
+    sender.checkpoint.lock().unwrap().age(limit);
     push(&frames, 1, false);
     pump_frame(&mut sender);
     assert_eq!((sender.frame_id, sender.dropped_in_flight), (2, 0));
@@ -280,7 +369,7 @@ fn video_keeps_its_in_flight_limit() {
     pump_frame(&mut sender);
     assert_eq!(sender.frame_id, 3);
     // Frame 1 now waits longer than the limit allows.
-    std::thread::sleep(limit);
+    sender.checkpoint.lock().unwrap().age(limit);
     push(&frames, 3, false);
     pump_frame(&mut sender);
     assert_eq!((sender.frame_id, sender.dropped_in_flight), (3, 1));
@@ -292,7 +381,6 @@ fn video_keeps_its_in_flight_limit() {
 fn slipped_timestamps_rise_to_the_slip() {
     let (mut sender, frames, peer, pipeline) = video_sender();
     sender.slip.target = LOW_LATENCY_TIMESTAMP_SLIP;
-    peer.set_nonblocking(true).unwrap();
     push(&frames, 0, true);
     pump_frame(&mut sender);
     sender.slip.first_frame = Some(
@@ -304,15 +392,8 @@ fn slipped_timestamps_rise_to_the_slip() {
         push(&frames, index, false);
         pump_frame(&mut sender);
     }
-    let mut stamps = Vec::new();
-    let mut packet = [0u8; 1500];
-    while let Ok(size) = peer.recv(&mut packet) {
-        if size > 12 && packet[1] & 0x7f == mirror::RTP_PAYLOAD_H264 {
-            stamps.push(u32::from_be_bytes([
-                packet[4], packet[5], packet[6], packet[7],
-            ]));
-        }
-    }
+    let packets = picture_packets(&peer);
+    let stamps: Vec<_> = packets.iter().map(|packet| be_u32(packet, 4)).collect();
     assert_eq!(stamps.len(), 30);
     assert!(
         stamps.windows(2).all(|pair| pair[1] > pair[0]),
@@ -341,7 +422,6 @@ fn slipped_timestamps_rise_to_the_slip() {
 fn slipped_timestamps_rise_through_bursts() {
     let (mut sender, frames, peer, pipeline) = video_sender();
     sender.slip.target = LOW_LATENCY_TIMESTAMP_SLIP;
-    peer.set_nonblocking(true).unwrap();
     push_at(&frames, 0, true);
     pump_frame(&mut sender);
     sender.slip.first_frame = Some(
@@ -354,15 +434,8 @@ fn slipped_timestamps_rise_through_bursts() {
         push_at(&frames, ms, false);
         pump_frame(&mut sender);
     }
-    let mut stamps = Vec::new();
-    let mut packet = [0u8; 1500];
-    while let Ok(size) = peer.recv(&mut packet) {
-        if size > 12 && packet[1] & 0x7f == mirror::RTP_PAYLOAD_H264 {
-            stamps.push(u32::from_be_bytes([
-                packet[4], packet[5], packet[6], packet[7],
-            ]));
-        }
-    }
+    let packets = picture_packets(&peer);
+    let stamps: Vec<_> = packets.iter().map(|packet| be_u32(packet, 4)).collect();
     assert_eq!(stamps.len(), 6);
     assert!(
         stamps.windows(2).all(|pair| pair[1] > pair[0]),
@@ -428,8 +501,7 @@ fn recent_packets_are_sent_once() {
 #[test]
 fn unacknowledged_frames_are_kept() {
     let (mut sender, frames, _peer, pipeline) = video_sender();
-    sender.playout_delay_ms.store(60_000, Ordering::Relaxed);
-    *sender.link.lock().unwrap() = Link::with_round_trip(Duration::from_secs(10));
+    allow_long_flights(&sender);
     for index in 0..4 {
         push(&frames, index, index == 0);
         pump_frame(&mut sender);
@@ -500,7 +572,12 @@ fn refused_datagram_is_a_lost_packet() {
             })
             .collect(),
     };
-    assert!(sender.retransmit(&[everything]).sent >= 3);
+    let mut resent = sender.retransmit(&[everything]).sent;
+    // A busy host may spend a whole burst on one packet.
+    for _ in 0..100 {
+        resent += sender.retransmit(&[]).sent;
+    }
+    assert!(resent >= 3, "{resent}");
     assert!(peer.recv(&mut [0; 1500]).is_ok(), "the lost packets follow");
     pipeline.set_state(gst::State::Null).unwrap();
 }

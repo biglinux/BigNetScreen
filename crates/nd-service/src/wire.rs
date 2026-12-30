@@ -1,23 +1,12 @@
-//! What crosses D-Bus.
+//! The types that cross D-Bus.
 //!
-//! These mirror the types in `nd_core::sink` rather than deriving from them.
-//! Two reasons, and both would bite later:
+//! They mirror those of `nd_core::sink`, which stays free of `zbus`. D-Bus has
+//! no enums, so kinds and states cross as strings that a client can read
+//! without a table.
 //!
-//! - D-Bus has no enums. `SinkKind` and `SinkState` have to become something,
-//!   and a string an applet can read in QML or JavaScript is worth more than a
-//!   number it has to keep a table for.
-//! - Deriving on the originals would push `zbus` into `nd-core`, which
-//!   every crate depends on and none of the others speak D-Bus.
-//!
-//! ## No translated text crosses this boundary
-//!
-//! The service has no locale of its own worth trusting: it may be started by
-//! D-Bus activation with a bare environment, and its clients (the window, the
-//! command line, a panel applet) can each be running under a different one.
-//! So the service reports *what is happening* and every client writes the
-//! sentence itself. That is why [`Status`] is a shape and not a string, and why
-//! the one free-text field left, [`Issue::reason`], carries text that was
-//! already produced outside any interface.
+//! No translated text crosses: the service reports what is happening
+//! ([`Status`]) and each client writes the sentence in its own language.
+//! [`Issue::reason`] is the exception, with text a device or a library wrote.
 
 use serde::{Deserialize, Serialize};
 use zbus::{OwnedVariant, Type, Variant};
@@ -25,6 +14,14 @@ use zbus::{OwnedVariant, Type, Variant};
 use nd_core::capture::SourceType;
 use nd_core::media::MediaCommand;
 use nd_core::sink::{Sink, SinkAccess, SinkKind, SinkState, StreamLink};
+
+/// The ids `Cast` takes for what has no receiver to find: web browsers and NDI.
+pub const WEB_ID: &str = nd_webrtc::ID;
+pub const NDI_ID: &str = nd_ndi::ID;
+
+/// How the reason of a Wi-Fi Direct [`Issue`] begins when the computer lacks
+/// what it needs.
+pub use nd_net::p2p::{NO_P2P_DEVICE, NO_WIFI_ADAPTER};
 
 /// A receiver, as a client sees it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type, Variant, OwnedVariant)]
@@ -120,28 +117,22 @@ impl Session {
     }
 }
 
-/// A protocol that could not start, and why.
-///
-/// `reason` is the one string the service passes through: it is produced by the
-/// provider that failed, not by an interface, and no client can reconstruct it.
+/// A protocol that could not start, with the reason its provider gave.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type, Variant, OwnedVariant)]
 pub struct Issue {
     pub provider: String,
     pub reason: String,
 }
 
-/// What the service is doing, for a client to put into words.
-///
-/// The `kind` is the discriminant; the other fields carry whatever that kind
-/// needs. A struct rather than a D-Bus variant because every client language
-/// can read a struct, and only some can take a variant apart.
+/// What the service is doing, for a client to put into words: `kind` says
+/// which, and the other fields carry what that kind needs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type, Variant, OwnedVariant)]
 pub struct Status {
     /// A [`StatusKind`] name.
     pub kind: String,
     /// How many receivers are known, for `found`.
     pub count: u32,
-    /// The receiver a `connecting`, `streaming` or `sending` refers to.
+    /// The receiver a `connecting` or `streaming` refers to.
     pub display_name: String,
     /// The cause of an `error`, from whichever layer produced it, or what a
     /// `streaming` lacks: [`WITHOUT_SOUND`].
@@ -210,29 +201,113 @@ pub mod link_probe {
     pub const AVAILABLE: &str = "available";
 }
 
-/// Why the service refused or ended a request: the last `: `-separated part
-/// of the error it returns, for clients to put into words.
-pub mod refusal {
-    pub const STREAM_RUNNING: &str = "a stream is already running";
-    pub const UNKNOWN_RECEIVER: &str = "unknown-receiver";
-    pub const NOT_CASTABLE: &str = "not-castable";
-    pub const NDI_UNAVAILABLE: &str = "ndi-unavailable";
-    pub const NDI_CPU_UNSUPPORTED: &str = "ndi-cpu-unsupported";
-    pub const WEBRTC_UNAVAILABLE: &str = "webrtc-unavailable";
+/// Why the service refused or ended a request, for clients to put into words. A
+/// refused call fails with [`Self::error_name`]; [`Self::text`] ends its
+/// message and the `detail` of [`Status`], [`Receiver`] and [`Media`], after
+/// `": "` when something comes before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    StreamRunning,
+    UnknownReceiver,
+    NotCastable,
+    NdiUnavailable,
+    NdiCpuUnsupported,
+    WebRtcUnavailable,
     /// The settings file was never read, so whether to send sound is unknown.
-    pub const SETTINGS_UNREADABLE: &str = "settings-unreadable";
+    SettingsUnreadable,
     /// A Stop came while the files were read: what the person asked for.
-    pub const STOPPED_READING: &str = "stopped before the files were ready";
-    /// For a player, which only these receivers let control the playback.
-    pub const NO_PLAYER_CONTROLS: &str = "player controls require a Chromecast or DLNA receiver";
+    StoppedReading,
+    /// For a player, which only some receivers let control the playback.
+    NoPlayerControls,
+    /// A control for a session another connection started, or a finished one.
+    NotThePlayer,
+    NothingPlaying,
     /// For a cast not started from the window, whose screen the desktop's
     /// dialog chooses.
-    pub const SCREEN_NEEDS_WINDOW: &str = "a cast not started from the BigNetScreen window \
-        asks in the desktop's screen-sharing dialog, which cannot be told a screen: \
-        cast `screen` and choose it there";
-    /// Appears in every error about creating or removing the sound card.
-    pub const SOUND_CARD: &str = "virtual sound card";
+    ScreenNeedsWindow,
+    IdentityChanged,
+    IdentityUnanswered,
 }
+
+impl Refusal {
+    const ALL: [Self; 14] = [
+        Self::StreamRunning,
+        Self::UnknownReceiver,
+        Self::NotCastable,
+        Self::NdiUnavailable,
+        Self::NdiCpuUnsupported,
+        Self::WebRtcUnavailable,
+        Self::SettingsUnreadable,
+        Self::StoppedReading,
+        Self::NoPlayerControls,
+        Self::NotThePlayer,
+        Self::NothingPlaying,
+        Self::ScreenNeedsWindow,
+        Self::IdentityChanged,
+        Self::IdentityUnanswered,
+    ];
+
+    /// Part of the D-Bus contract: released players search the message for it.
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::StreamRunning => "a stream is already running",
+            Self::UnknownReceiver => "unknown-receiver",
+            Self::NotCastable => "not-castable",
+            Self::NdiUnavailable => "ndi-unavailable",
+            Self::NdiCpuUnsupported => "ndi-cpu-unsupported",
+            Self::WebRtcUnavailable => "webrtc-unavailable",
+            Self::SettingsUnreadable => "settings-unreadable",
+            Self::StoppedReading => "stopped before the files were ready",
+            Self::NoPlayerControls => "player controls require a Chromecast or DLNA receiver",
+            Self::NotThePlayer => "this player does not own the media session",
+            Self::NothingPlaying => "nothing is playing",
+            Self::ScreenNeedsWindow => {
+                "a cast not started from the BigNetScreen window asks in the desktop's \
+                 screen-sharing dialog, which cannot be told a screen; leave it out and choose \
+                 it there"
+            }
+            Self::IdentityChanged => nd_chromecast::identity::IDENTITY_CHANGED,
+            Self::IdentityUnanswered => nd_chromecast::identity::IDENTITY_UNANSWERED,
+        }
+    }
+
+    pub fn error_name(self) -> &'static str {
+        match self {
+            Self::StreamRunning => "br.com.biglinux.BigNetScreen1.Error.StreamRunning",
+            Self::UnknownReceiver => "br.com.biglinux.BigNetScreen1.Error.UnknownReceiver",
+            Self::NotCastable => "br.com.biglinux.BigNetScreen1.Error.NotCastable",
+            Self::NdiUnavailable => "br.com.biglinux.BigNetScreen1.Error.NdiUnavailable",
+            Self::NdiCpuUnsupported => "br.com.biglinux.BigNetScreen1.Error.NdiCpuUnsupported",
+            Self::WebRtcUnavailable => "br.com.biglinux.BigNetScreen1.Error.WebRtcUnavailable",
+            Self::SettingsUnreadable => "br.com.biglinux.BigNetScreen1.Error.SettingsUnreadable",
+            Self::StoppedReading => "br.com.biglinux.BigNetScreen1.Error.StoppedReading",
+            Self::NoPlayerControls => "br.com.biglinux.BigNetScreen1.Error.NoPlayerControls",
+            Self::NotThePlayer => "br.com.biglinux.BigNetScreen1.Error.NotThePlayer",
+            Self::NothingPlaying => "br.com.biglinux.BigNetScreen1.Error.NothingPlaying",
+            Self::ScreenNeedsWindow => "br.com.biglinux.BigNetScreen1.Error.ScreenNeedsWindow",
+            Self::IdentityChanged => "br.com.biglinux.BigNetScreen1.Error.IdentityChanged",
+            Self::IdentityUnanswered => "br.com.biglinux.BigNetScreen1.Error.IdentityUnanswered",
+        }
+    }
+
+    /// The refusal `reason` ends with.
+    pub fn of(reason: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|refusal| {
+            reason
+                .strip_suffix(refusal.text())
+                .is_some_and(|before| before.is_empty() || before.ends_with(": "))
+        })
+    }
+}
+
+impl From<Refusal> for String {
+    fn from(refusal: Refusal) -> Self {
+        refusal.text().to_string()
+    }
+}
+
+/// Appears in every error about the virtual sound card, wherever it failed.
+pub const SOUND_CARD: &str = "virtual sound card";
 
 impl Status {
     /// `None` for a kind from a newer service.
@@ -453,7 +528,7 @@ pub fn media_command_from_args(name: &str, argument: f64, path: &str) -> Option<
 
 pub fn source_from_name(name: &str) -> Option<SourceType> {
     match name {
-        "monitor" | "screen" => Some(SourceType::Monitor),
+        "monitor" => Some(SourceType::Monitor),
         "window" => Some(SourceType::Window),
         "virtual" => Some(SourceType::Virtual),
         _ => None,
@@ -464,67 +539,33 @@ pub fn source_from_name(name: &str) -> Option<SourceType> {
 mod tests {
     use super::*;
 
+    /// The names docs/dbus-api.md gives.
     #[test]
-    fn every_kind_and_state_is_named() {
-        // A name added to the enum and forgotten here would reach an applet as
-        // a string it has no branch for, so the mapping is exhaustive by
-        // construction (no `_` arm) and this checks the names stay distinct.
-        let kinds = [
-            SinkKind::Ndi,
-            SinkKind::WebRtc,
-            SinkKind::Chromecast,
-            SinkKind::Dlna,
-            SinkKind::AirPlay,
-            SinkKind::WfdP2p,
-            SinkKind::WfdMice,
-            SinkKind::Dummy,
-        ]
-        .map(SinkKind::as_str);
-        let mut unique = kinds.to_vec();
-        unique.sort_unstable();
-        unique.dedup();
-        assert_eq!(unique.len(), kinds.len());
-
-        let states = [
-            SinkState::Disconnected,
-            SinkState::Connecting,
-            SinkState::EnsuringFirewall,
-            SinkState::WaitSocket,
-            SinkState::WaitStreaming,
-            SinkState::Streaming,
-            SinkState::Error,
-        ]
-        .map(state_name);
-        let mut unique = states.to_vec();
-        unique.sort_unstable();
-        unique.dedup();
-        assert_eq!(unique.len(), states.len());
-    }
-
-    #[test]
-    fn names_round_trip() {
-        for kind in [
-            SinkKind::Ndi,
-            SinkKind::WebRtc,
-            SinkKind::Chromecast,
-            SinkKind::Dlna,
-            SinkKind::AirPlay,
-            SinkKind::WfdP2p,
-            SinkKind::WfdMice,
-            SinkKind::Dummy,
+    fn kinds_and_states_keep_their_names() {
+        for (kind, name) in [
+            (SinkKind::Chromecast, "chromecast"),
+            (SinkKind::Dlna, "dlna"),
+            (SinkKind::AirPlay, "airplay"),
+            (SinkKind::WfdP2p, "wfd-p2p"),
+            (SinkKind::WfdMice, "wfd-mice"),
+            (SinkKind::Ndi, "ndi"),
+            (SinkKind::WebRtc, "webrtc"),
+            (SinkKind::Dummy, "dummy"),
         ] {
-            assert_eq!(kind_from_name(kind.as_str()), Some(kind));
+            assert_eq!(kind.as_str(), name);
+            assert_eq!(kind_from_name(name), Some(kind));
         }
-        for state in [
-            SinkState::Disconnected,
-            SinkState::Connecting,
-            SinkState::EnsuringFirewall,
-            SinkState::WaitSocket,
-            SinkState::WaitStreaming,
-            SinkState::Streaming,
-            SinkState::Error,
+        for (state, name) in [
+            (SinkState::Disconnected, "disconnected"),
+            (SinkState::Connecting, "connecting"),
+            (SinkState::EnsuringFirewall, "ensuring-firewall"),
+            (SinkState::WaitSocket, "wait-socket"),
+            (SinkState::WaitStreaming, "wait-streaming"),
+            (SinkState::Streaming, "streaming"),
+            (SinkState::Error, "error"),
         ] {
-            assert_eq!(state_from_name(state_name(state)), Some(state));
+            assert_eq!(state_name(state), name);
+            assert_eq!(state_from_name(name), Some(state));
         }
         assert_eq!(kind_from_name("nonsense"), None);
         assert_eq!(state_from_name("nonsense"), None);
@@ -552,6 +593,49 @@ mod tests {
         }
     }
 
+    /// Released players search the message for these texts.
+    #[test]
+    fn refusals_keep_their_texts() {
+        let texts = [
+            "a stream is already running",
+            "unknown-receiver",
+            "not-castable",
+            "ndi-unavailable",
+            "ndi-cpu-unsupported",
+            "webrtc-unavailable",
+            "settings-unreadable",
+            "stopped before the files were ready",
+            "player controls require a Chromecast or DLNA receiver",
+            "this player does not own the media session",
+            "nothing is playing",
+            "a cast not started from the BigNetScreen window asks in the desktop's \
+             screen-sharing dialog, which cannot be told a screen; leave it out and choose \
+             it there",
+            "receiver-identity-changed",
+            "the receiver did not answer in time, try again",
+        ];
+        assert_eq!(Refusal::ALL.map(Refusal::text), texts);
+    }
+
+    #[test]
+    fn refusals_read_back_from_a_message() {
+        for refusal in Refusal::ALL {
+            assert_eq!(Refusal::of(refusal.text()), Some(refusal));
+            let wrapped = format!("protocol: {}", refusal.text());
+            assert_eq!(Refusal::of(&wrapped), Some(refusal));
+            let name = format!("{}.Error.{refusal:?}", crate::dbus::INTERFACE);
+            assert_eq!(refusal.error_name(), name);
+        }
+        for other in [
+            "",
+            "stopped",
+            "receiver not-castable",
+            "not-castable: later",
+        ] {
+            assert_eq!(Refusal::of(other), None, "{other}");
+        }
+    }
+
     #[test]
     fn idle_session_has_empty_id() {
         assert!(Session::idle().is_idle());
@@ -572,7 +656,7 @@ mod tests {
             Some((SourceType::Monitor, None))
         );
         assert_eq!(
-            source_from_arg("screen:DP-1"),
+            source_from_arg("monitor:DP-1"),
             Some((SourceType::Monitor, Some("DP-1".into())))
         );
         assert_eq!(

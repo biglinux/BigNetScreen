@@ -8,18 +8,12 @@ use gstreamer as gst;
 
 use nd_core::{NdError, Result};
 
-/// How far video timestamps fall behind capture at first in a low-latency
-/// session without audio, on a receiver that mirrors through Chromium
-/// ([`crate::mirror::Playback::Chromium`]).
-///
-/// Chromium plays frames by their RTP timestamp against a clock it starts
-/// when playback starts, so the time it takes to start stays as delay for the
-/// whole session, and the clock only ever stops: every frame that arrives
-/// late adds its lateness for good. Frames stamped behind that clock are
-/// shown as soon as they are decoded. A receiver that schedules by the sender
-/// report sees no change, since the report's RTP time moves with the frames'.
-/// With audio the clock is the audio's, and slipping the picture alone would
-/// move it ahead of the sound.
+/// How far video timestamps fall behind capture at first, in a low-latency
+/// session without audio on a receiver that mirrors through Chromium
+/// ([`crate::mirror::Playback::Chromium`]): its clock keeps every delay for
+/// good, and frames stamped behind it are shown as soon as they are decoded.
+/// With audio the clock is the audio's, and the picture would move ahead of the
+/// sound.
 pub(super) const LOW_LATENCY_TIMESTAMP_SLIP: Duration = Duration::from_millis(400);
 /// Past the slip, timestamps go on falling behind by this fraction of the
 /// time between frames (0.5 %, 5 ms a second), which wins back within
@@ -27,6 +21,7 @@ pub(super) const LOW_LATENCY_TIMESTAMP_SLIP: Duration = Duration::from_millis(40
 pub(super) const TIMESTAMP_DRIFT_DIVISOR: u32 = 200;
 /// When the slip starts, after the first frame: once the receiver plays.
 pub(super) const TIMESTAMP_SLIP_START: Duration = Duration::from_secs(2);
+
 /// The encoded timestamp in the pipeline's running-time domain.
 ///
 /// x264 and NVENC offset PTS by 1000 hours to allow negative DTS; sending that
@@ -45,9 +40,9 @@ pub(super) fn sample_running_time(sample: &gst::Sample) -> Result<gst::ClockTime
         .ok_or_else(|| NdError::Gst("encoded frame has no valid running-time timestamp".into()))
 }
 
-/// A running time in a stream's RTP time base. The product is computed in
-/// 128 bits: in 64 it overflows after about 57 hours at 90 kHz. The result
-/// wraps at 32 bits as RTP timestamps do.
+/// A running time in a stream's RTP time base, wrapped at 32 bits as RTP
+/// timestamps are. The product is computed in 128 bits: in 64 it overflows
+/// after about 57 hours at 90 kHz.
 pub(super) fn rtp_ticks(running_ns: u64, time_base: u32) -> u32 {
     (u128::from(running_ns) * u128::from(time_base) / 1_000_000_000) as u32
 }

@@ -1,6 +1,16 @@
 //! What a request to the file server asks for. Every path starts with the
 //! session's token and names an index or a part, never a file.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 /// The path, after the token, of the first file's subtitles.
 pub(super) const SUBTITLES_PATH: &str = "subtitles.vtt";
 
@@ -35,11 +45,8 @@ pub(super) fn parse_segment_target(target: &str, token: &str) -> Option<(usize, 
     Some((index.parse().ok()?, part))
 }
 
-/// Extracts the file's index from `/<token>/<index>`.
-///
-/// Returns `None` for anything else, including a correct token with junk after
-/// it. There is no filename in this path by design: the index is looked up in a
-/// list fixed when the session started.
+/// Extracts the file's index from `/<token>/<index>`. `None` for anything else,
+/// a correct token with more after the index included.
 pub(super) fn parse_target(target: &str, token: &str) -> Option<usize> {
     let path = target.split('?').next().unwrap_or(target);
     let rest = path.strip_prefix('/')?;
@@ -77,11 +84,12 @@ pub(super) fn parse_range(
     }
     // Digits past `u64` are past the end of any file.
     let number = |text: &str| text.parse::<u64>().unwrap_or(u64::MAX);
+    let last = size.checked_sub(1);
     if start.is_empty() {
-        return match number(end) {
-            0 => Err(Unsatisfiable),
-            _ if size == 0 => Ok(None),
-            suffix => Ok(Some((size.saturating_sub(suffix), size - 1))),
+        return match (number(end), last) {
+            (0, _) => Err(Unsatisfiable),
+            (_, None) => Ok(None),
+            (suffix, Some(last)) => Ok(Some((size.saturating_sub(suffix), last))),
         };
     }
     let start = number(start);
@@ -93,10 +101,10 @@ pub(super) fn parse_range(
     if start > end {
         return Ok(None);
     }
-    if start >= size {
-        return Err(Unsatisfiable);
+    match last {
+        Some(last) if start <= last => Ok(Some((start, end.min(last)))),
+        _ => Err(Unsatisfiable),
     }
-    Ok(Some((start, end.min(size - 1))))
 }
 
 #[cfg(test)]
@@ -126,8 +134,8 @@ mod tests {
 
     #[test]
     fn only_indexes_are_served() {
-        // The point of indexing: there is no filename to escape from. Each of
-        // these is simply not a number, so it addresses nothing.
+        // The path holds an index and no file name, and none of these is a
+        // number.
         for attack in [
             "/abc123/../../etc/passwd",
             "/abc123/%2e%2e%2fetc%2fpasswd",

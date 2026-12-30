@@ -11,7 +11,7 @@ use tokio::time::Instant;
 
 use nd_core::media::{MediaCommand, MediaSource, PlaybackStart, PlaybackState, seek_target};
 use nd_core::{NdError, Result};
-use nd_dlna::avtransport::{self, TransportState};
+use nd_dlna::avtransport::{self, FileItem, TransportState};
 use nd_dlna::renderer::Renderer;
 
 use super::{MediaItem, Queue, Shared, next_command};
@@ -114,17 +114,17 @@ async fn hand_over(
     let volume = tv.volume().await;
     // A renderer holding something else may refuse a new URI.
     let _ = avtransport::stop(control).await;
-    avtransport::set_file(
-        control,
-        &url,
-        &file.title(),
-        upnp_class(file.kind),
-        file.content_type,
-        file.size,
+    let item = FileItem {
+        url: &url,
+        title: &file.title(),
+        class: upnp_class(file.kind),
+        content_type: file.content_type,
+        size: file.size,
         duration,
-    )
-    .await
-    .map_err(|err| refused(err, file))?;
+    };
+    avtransport::set_file(control, &item)
+        .await
+        .map_err(|err| refused(err, file))?;
 
     let playback = PlaybackState {
         can_pause: true,
@@ -554,7 +554,7 @@ mod tests {
                 if states == 1 {
                     playing(action, "", "")
                 } else {
-                    Answer::Of("<CurrentTransportState>STOPPED</CurrentTransportState>".into())
+                    Answer::Of(STOPPED.into())
                 }
             }
             _ => playing(action, "", "0:02:58"),
@@ -574,6 +574,109 @@ mod tests {
         let (_, items) = songs("tv-refused-file", &["torn", "good"]);
         let error = finished(&started(&tv, items)).await.error.unwrap();
         assert!(error.contains("good"), "the last one's reason: {error}");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    const STOPPED: &str = "<CurrentTransportState>STOPPED</CurrentTransportState>";
+
+    /// Stop on the television's remote: the next song must not take it back.
+    #[tokio::test]
+    async fn stop_on_the_remote_ends_the_queue() {
+        let (folder, items) = songs("tv-remote-stop", &["song", "next"]);
+        let mut states = 0;
+        let tv = Television::start(move |action, _| {
+            states += i32::from(action == "GetTransportInfo");
+            if action == "GetTransportInfo" && states > 1 {
+                return Answer::Of(STOPPED.into());
+            }
+            playing(action, "", "0:00:09")
+        })
+        .await;
+        let ended = finished(&started(&tv, items)).await;
+        assert_eq!((ended.error, ended.title.as_str()), (None, "song"));
+        assert_eq!(tv.asked("SetAVTransportURI").len(), 1);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// The time it played is all that tells its end from a stop.
+    #[tokio::test]
+    async fn television_without_a_position_plays_on() {
+        let (folder, items) = songs("tv-no-position", &["song", "next"]);
+        let mut played = 0;
+        let tv = Television::start(move |action, _| match action {
+            "SetAVTransportURI" => {
+                played = 0;
+                Answer::Of(String::new())
+            }
+            "GetTransportInfo" if played == 4 => Answer::Of(STOPPED.into()),
+            "GetPositionInfo" => {
+                played += 1;
+                Answer::Of(
+                    "<TrackDuration>0:00:07</TrackDuration><RelTime>0:00:00</RelTime>".into(),
+                )
+            }
+            _ => playing(action, "", ""),
+        })
+        .await;
+        let ended = finished(&started(&tv, items)).await;
+        assert_eq!((ended.error, ended.title.as_str()), (None, "next"));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[tokio::test]
+    async fn television_starts_and_obeys_as_the_player_does() {
+        let (folder, items) = songs("tv-commands", &["song"]);
+        let mut paused = false;
+        let tv = Television::start(move |action, _| {
+            match action {
+                "Pause" => paused = true,
+                "Play" => paused = false,
+                "GetTransportInfo" if paused => {
+                    let state = "<CurrentTransportState>PAUSED_PLAYBACK</CurrentTransportState>";
+                    return Answer::Of(state.into());
+                }
+                _ => {}
+            }
+            playing(action, "", "0:00:30")
+        })
+        .await;
+        let start = PlaybackStart {
+            seconds: 30.0,
+            paused: true,
+            volume: 1.0,
+            muted: false,
+            height: 0,
+        };
+        let renderer = tv.renderer.clone();
+        let session =
+            MediaSession::start_upnp(RecordingSink::new(), renderer, items, 0, Some(start));
+        let session = session.unwrap();
+        published(&session, |status| status.playback.paused).await;
+        for (command, action, argument) in [
+            (MediaCommand::SetPaused(false), "Play", "<Speed>1<"),
+            (MediaCommand::SeekTo(75.0), "Seek", "<Target>0:01:15<"),
+            (
+                MediaCommand::SetVolume(0.25),
+                "SetVolume",
+                "<DesiredVolume>25<",
+            ),
+            (MediaCommand::SetMute(true), "SetMute", "<DesiredMute>1<"),
+        ] {
+            let before = tv.asked(action).len();
+            session.command(command).unwrap();
+            published(&session, |_| tv.asked(action).len() > before).await;
+            let asked = tv.asked(action).pop().unwrap();
+            assert!(asked.contains(argument), "{action}: {asked}");
+        }
+        session.stop();
+        assert_eq!(finished(&session).await.error, None);
+        let mut order = tv.actions();
+        order.retain(|action| ["SetAVTransportURI", "Play", "Seek", "Pause"].contains(&&**action));
+        assert_eq!(
+            order,
+            ["SetAVTransportURI", "Play", "Seek", "Pause", "Play", "Seek"]
+        );
+        assert!(tv.asked("Seek")[0].contains("<Target>0:00:30<"));
         std::fs::remove_dir_all(folder).unwrap();
     }
 
@@ -611,7 +714,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn anothers_item_is_left_playing() {
+    async fn another_item_is_left_playing() {
         let (folder, items) = songs("tv-another", &["song", "next"]);
         let mut ours = String::new();
         let mut positions = 0;

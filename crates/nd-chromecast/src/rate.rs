@@ -1,22 +1,12 @@
-//! Moving the mirroring encoder's bitrate with what the link carries.
+//! Moves the mirroring encoder's bitrate with what the link carries: the sender
+//! thread in [`crate::mirror_session`] feeds each window of sending to
+//! [`RateControl`].
 //!
-//! The mode's bitrate comes from a table of resolution and frame rate; a
-//! Wi-Fi link is not constant, so the sender thread in
-//! [`crate::mirror_session`] feeds each window of sending to [`RateControl`].
-//!
-//! Shaped after Chrome's mirroring sender, which updates every 500 ms, keeps a
-//! floor of 300 kbit, raises by a tenth at a time, and lowers the rate only
-//! when the sender is actually dropping frames, not on any dip in an estimate.
-//!
-//! Two differences:
-//!
-//! - It starts at the mode's own bitrate, not Chrome's conservative 5 Mbit.
-//!   Starting low costs seconds of visibly worse picture at the top of every
-//!   session on a link that could carry the mode. Optimistic start, quick
-//!   retreat, slow return.
-//! - The congestion signal is loss and our own dropped frames. There is no
-//!   bandwidth estimate here (Chrome's comes from its streaming library), and
-//!   none is invented: retransmissions and skipped frames are measured.
+//! It follows Chrome's mirroring sender (updates every 500 ms, a floor of 300
+//! kbit/s, raises of a tenth) with two differences: it starts at the mode's own
+//! bitrate, since Chrome's 5 Mbit/s start costs seconds of a worse picture, and
+//! its congestion signal is the loss and the dropped frames measured here, not
+//! an estimate.
 
 use std::time::Duration;
 
@@ -26,11 +16,8 @@ pub(crate) const UPDATE_INTERVAL: Duration = Duration::from_millis(500);
 /// Never below this, whatever the link does. Chrome's `kMinVideoBitrate`.
 const FLOOR_KBPS: u32 = 300;
 
-/// Retransmissions past this share of what was sent count as congestion.
-///
-/// Not zero: a Wi-Fi link loses the odd packet with no trouble at all, and
-/// treating one lost packet in a thousand as congestion would ratchet the
-/// picture down for nothing.
+/// Retransmissions past this share of what was sent count as congestion. A
+/// Wi-Fi link in good order loses the odd packet too.
 const LOSS_LIMIT: f64 = 0.02;
 
 /// Nor do fewer than this many: a still screen sends some fifteen packets a
