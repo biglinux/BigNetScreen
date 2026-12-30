@@ -1,16 +1,13 @@
-//! The session, with nobody watching.
+//! What goes on when no window is open: the receivers found, the running
+//! stream, the files being sent and the preferences the next session obeys.
 //!
-//! Everything that outlives a window: the receivers discovery has found, the
-//! running stream, the files being sent, and the preferences the next session
-//! will obey. Closing the window stops drawing and nothing else.
+//! - `discovery` finds receivers.
+//! - `session` is the cast or the files being shared, from start to cleanup.
+//! - `snapshot` builds what clients see, which [`crate::dbus`] exports.
 //!
-//! `discovery` finds receivers, `session` starts and reaps casts and file
-//! sessions, `snapshot` builds what clients see; `crate::dbus` exports it.
-//!
-//! It runs as one task that owns its state outright. Callers send a
-//! [`Command`]; the state is published as a [`Snapshot`] on a `watch` channel.
-//! No locks are handed out: a client that could hold the state while it renders
-//! could also hold it while a receiver disconnects.
+//! One task owns the state. Callers send it a [`Command`] and read a
+//! [`Snapshot`] from a `watch` channel, so no client can hold a lock while a
+//! receiver disconnects.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -20,20 +17,23 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use nd_capture::Requester;
 use nd_chromecast::file_server::MediaFile;
-use nd_chromecast::media::{MediaItem, MediaSession};
+use nd_chromecast::media::MediaItem;
 use nd_core::capture::SourceType;
 use nd_core::media::MediaCommand;
 use nd_core::provider::DiscoveryEvent;
 use nd_core::settings::{self, Settings};
-use nd_core::sink::{Sink, SinkState};
+use nd_core::sink::Sink;
 
-use crate::wire::{Issue, Status, StatusKind, WITHOUT_SOUND, refusal};
+use crate::cast::Outcome;
+use crate::wire::{Issue, Refusal, Status, StatusKind};
 
 mod discovery;
 mod session;
 mod snapshot;
 
-pub use snapshot::{MediaOwner, Snapshot};
+pub use session::MediaOwner;
+use session::Running;
+pub use snapshot::Snapshot;
 
 /// After this long with no receiver, the service stops saying "searching".
 const EMPTY_HINT_AFTER: Duration = Duration::from_secs(12);
@@ -45,10 +45,8 @@ const SEARCH_ONCE_FOR: Duration = Duration::from_secs(120);
 const SOUND_CARD_FAILED: &str = "could not change the virtual sound card";
 /// How often receiver state is re-read and republished.
 const STATE_POLL: Duration = Duration::from_millis(400);
-/// How long between measurements of the link.
-///
-/// Long enough to be unnoticeable to the receiver, short enough that the
-/// reading reflects a Wi-Fi that has just got worse.
+/// How long between measurements of the link: a Wi-Fi that got worse shows, and
+/// the receiver does not notice.
 const LINK_PROBE_INTERVAL: Duration = Duration::from_secs(3);
 /// How long the service, on its way out, waits for firewalld, which gives up
 /// on its password dialog after 60 seconds.
@@ -82,6 +80,9 @@ pub enum Command {
     /// that loads runtimes installed since this one started.
     RestartWhenIdle,
     SetAutoDiscovery(bool, oneshot::Sender<Result<(), String>>),
+    /// Forgets the device remembered for this receiver, for the next one that
+    /// answers to be remembered.
+    ForgetIdentity(String, oneshot::Sender<Result<(), String>>),
     /// Re-reads the preferences file and applies what changed. Read here, in
     /// turn with the changes the engine itself saves to it.
     ReloadSettings(oneshot::Sender<Result<(), String>>),
@@ -120,11 +121,7 @@ enum Event {
     SearchEnded(u64),
     VirtualSupported(bool),
     LinkMeasured(u64, Option<Duration>),
-    CastFinished {
-        id: String,
-        error: Option<String>,
-        ndi_runtime_unavailable: bool,
-    },
+    CastFinished(Outcome),
 }
 
 /// A handle on the running engine.
@@ -154,6 +151,23 @@ impl Handle {
             .map_err(|_| "the session service is not running".to_string())
     }
 
+    /// Sends the command `ask` makes around a reply channel and waits for the
+    /// engine's answer.
+    ///
+    /// # Errors
+    ///
+    /// The engine has stopped.
+    pub(crate) async fn ask<T>(
+        &self,
+        ask: impl FnOnce(oneshot::Sender<T>) -> Command,
+    ) -> Result<T, String> {
+        let (reply, answer) = oneshot::channel();
+        self.send(ask(reply)).await?;
+        answer
+            .await
+            .map_err(|_| "the session service stopped answering".to_string())
+    }
+
     /// # Errors
     ///
     /// The reason the engine refused the session, or that it has stopped.
@@ -165,8 +179,7 @@ impl Handle {
         requester: Requester,
         page_text: Vec<(String, String)>,
     ) -> Result<(), String> {
-        let (reply, answer) = oneshot::channel();
-        self.send(Command::Cast {
+        self.ask(|reply| Command::Cast {
             id,
             source,
             screen,
@@ -174,10 +187,8 @@ impl Handle {
             page_text,
             reply,
         })
-        .await?;
-        answer
-            .await
-            .map_err(|_| "the session service stopped answering".to_string())?
+        .await
+        .flatten()
     }
 
     /// # Errors
@@ -189,17 +200,14 @@ impl Handle {
         files: Vec<MediaFile>,
         stops: watch::Receiver<()>,
     ) -> Result<(), String> {
-        let (reply, answer) = oneshot::channel();
-        self.send(Command::SendMedia {
+        self.ask(|reply| Command::SendMedia {
             target,
             files,
             stops,
             reply,
         })
-        .await?;
-        answer
-            .await
-            .map_err(|_| "the session service stopped answering".to_string())?
+        .await
+        .flatten()
     }
 }
 
@@ -212,19 +220,20 @@ pub fn start() -> Handle {
         commands,
         snapshots,
     };
-    tokio::spawn(Engine::new(snapshots_tx, settings).run(command_rx));
+    let (events, event_rx) = mpsc::channel(256);
+    tokio::spawn(Engine::new(snapshots_tx, settings, events).run(command_rx, event_rx));
     handle
 }
 
 /// The preferences as the file holds them, which the window writes.
 fn read_settings() -> Result<Settings, String> {
-    settings::reload().map_err(|err| format!("{err}: {}", refusal::SETTINGS_UNREADABLE))
+    settings::reload().map_err(|err| format!("{err}: {}", Refusal::SettingsUnreadable.text()))
 }
 
 /// Refuses files that were still being read when a Stop came.
 fn still_wanted(stops: Option<&watch::Receiver<()>>) -> Result<(), String> {
     if stops.is_some_and(|stops| stops.has_changed().unwrap_or(true)) {
-        return Err(refusal::STOPPED_READING.into());
+        return Err(Refusal::StoppedReading.into());
     }
     Ok(())
 }
@@ -234,10 +243,9 @@ struct Engine {
     order: Vec<String>,
     issues: Vec<Issue>,
     searching: bool,
-    active_cast: Option<String>,
-    active_sink: Option<Arc<dyn Sink>>,
-    cast_cancel: Option<watch::Sender<bool>>,
-    cast_source: SourceType,
+    running: Option<Running>,
+    /// How many sessions have started, which numbers each.
+    sessions: u64,
     discovery: Option<futures::future::AbortHandle>,
     virtual_available: bool,
     generation: u64,
@@ -245,54 +253,38 @@ struct Engine {
     audio_pending: bool,
     last_client_activity: Option<tokio::time::Instant>,
     restart_requested: bool,
-    media_session: Option<MediaSession>,
-    media_owner: Option<MediaOwner>,
-    /// The receiver files are being sent to.
-    media_target: Option<Arc<dyn Sink>>,
     reading: u32,
     /// Told of each Stop a client asks for.
     stops: watch::Sender<()>,
     /// A receiver refused for proving another identity while files were sent
     /// to it, and why. Its row says so, like a refused screen does, until the
-    /// next attempt to it: that is where the person can trust it again.
+    /// person trusts it again there or tries it once more.
     refused: Option<(String, String)>,
-    /// The last link measurement. The outer `None` means *not measured yet*,
-    /// the inner one means *the receiver did not answer*.
-    measured: Option<Option<Duration>>,
-    probing: bool,
-    operation_generation: u64,
     status: Status,
     events: mpsc::Sender<Event>,
     snapshots: watch::Sender<Snapshot>,
 }
 
 impl Engine {
-    fn new(snapshots: watch::Sender<Snapshot>, settings: Settings) -> Self {
-        // Placeholder: `run` replaces it with the live sender before anything
-        // can emit. Kept non-optional so no call site has to unwrap it.
-        let (events, _) = mpsc::channel(1);
+    fn new(
+        snapshots: watch::Sender<Snapshot>,
+        settings: Settings,
+        events: mpsc::Sender<Event>,
+    ) -> Self {
         let audio_pending = settings.virtual_audio && settings.system_audio;
         Self {
             registry: HashMap::new(),
             order: Vec::new(),
             issues: Vec::new(),
             searching: settings.auto_discovery,
-            active_cast: None,
-            active_sink: None,
-            cast_cancel: None,
-            cast_source: SourceType::Monitor,
+            running: None,
+            sessions: 0,
             discovery: None,
             virtual_available: false,
             generation: 0,
-            media_session: None,
-            media_target: None,
             reading: 0,
             stops: watch::Sender::new(()),
             refused: None,
-            media_owner: None,
-            measured: None,
-            probing: false,
-            operation_generation: 0,
             status: if settings.auto_discovery {
                 Status::of(StatusKind::Searching)
             } else {
@@ -307,13 +299,14 @@ impl Engine {
         }
     }
 
-    async fn run(mut self, mut commands: mpsc::Receiver<Command>) {
-        let (events, mut event_rx) = mpsc::channel(256);
-        self.events = events;
-
+    async fn run(
+        mut self,
+        mut commands: mpsc::Receiver<Command>,
+        mut events: mpsc::Receiver<Event>,
+    ) {
         // Ports a crashed run left open in firewalld are closed before
         // anything else. Under Flatpak the system bus is out of reach anyway.
-        if !nd_capture::is_sandboxed() {
+        if !nd_core::is_sandboxed() {
             tokio::spawn(nd_net::firewall::release_stale());
         }
         self.probe_virtual_support();
@@ -332,14 +325,12 @@ impl Engine {
                     Some(Command::PlayerGone(sender)) if !self.owns_player(&sender) => continue,
                     Some(command) => self.command(command).await,
                 },
-                Some(event) = event_rx.recv() => self.event(event),
-                _ = poll.tick(), if self.active_cast.is_some() || self.media_session.is_some() || self.audio_pending => {
+                Some(event) = events.recv() => self.event(event),
+                _ = poll.tick(), if self.running.is_some() || self.audio_pending => {
                     self.reap_finished_media();
                     self.measure_link();
-                    // A session's progress raises no event of its own. Without
-                    // this the status would only catch up when discovery
-                    // chatters, and SSDP speaks only when something changed,
-                    // so a DLNA session could read "connecting" for minutes.
+                    // A session's progress raises no event, and discovery can
+                    // be silent for minutes.
                     self.refresh_status();
                 }
             }
@@ -352,13 +343,10 @@ impl Engine {
         // until the cleanup ends.
         commands.close();
         while commands.try_recv().is_ok() {}
-        self.finish_shutdown(&mut event_rx).await;
-        // The card goes with the service: left behind, a sink that discards
-        // everything stays on the output list, and whoever picked it, or a
-        // session manager that fell back to it, has a computer with no sound.
-        // The next start puts it back (`reconcile_audio`, and every cast that
-        // needs it), and the session manager remembers by name what was routed
-        // to it, so the routing survives the gap.
+        self.finish_shutdown(&mut events).await;
+        // Left behind, the card discards the sound of whoever picked it as
+        // output. The next start puts it back (`reconcile_audio`), and the
+        // session manager restores by name what was routed to it.
         if let Err(err) = nd_core::virtual_sink::remove().await {
             tracing::warn!(%err, "could not remove the virtual sound card on the way out");
         }
@@ -373,7 +361,7 @@ impl Engine {
         self.abort_discovery();
         let mut poll = tokio::time::interval(STATE_POLL);
         let cleanup = async {
-            while self.media_session.is_some() || self.active_cast.is_some() {
+            while self.running.is_some() {
                 tokio::select! {
                     Some(event) = events.recv() => self.event(event),
                     _ = poll.tick() => self.reap_finished_media(),
@@ -415,6 +403,9 @@ impl Engine {
             Command::SetAutoDiscovery(on, reply) => {
                 let _ = reply.send(self.set_auto_discovery(on).await);
             }
+            Command::ForgetIdentity(id, reply) => {
+                let _ = reply.send(self.forget_identity(id).await);
+            }
             Command::ReloadSettings(reply) => {
                 let reloaded = match read_settings() {
                     Ok(new) => {
@@ -433,15 +424,11 @@ impl Engine {
             } => {
                 let files = files.into_iter().map(MediaItem::File).collect();
                 let sent =
-                    still_wanted(Some(&stops)).and_then(|()| self.send_media(target, files, None));
+                    still_wanted(Some(&stops)).and_then(|()| self.send_media(&target, files, None));
                 let _ = reply.send(sent);
             }
             Command::ControlMedia(command, reply) => {
-                let result = match &self.media_session {
-                    Some(session) => session.command(command).map_err(|err| err.to_string()),
-                    None => Ok(()),
-                };
-                let _ = reply.send(result);
+                let _ = reply.send(self.control_media(command));
             }
             Command::StartPlayer {
                 sender,
@@ -476,22 +463,6 @@ impl Engine {
             Command::EndReading => self.reading -= 1,
             Command::KeepAlive | Command::Shutdown => {}
         }
-    }
-
-    /// The receiver `id` as the running session holds it, if it is in one.
-    fn running_sink(&self, id: &str) -> Option<&Arc<dyn Sink>> {
-        if self.active_cast.as_deref() == Some(id) {
-            return self.active_sink.as_ref();
-        }
-        self.media_target
-            .as_ref()
-            .filter(|sink| sink.info().id == id)
-    }
-
-    fn owns_player(&self, sender: &str) -> bool {
-        self.media_owner
-            .as_ref()
-            .is_some_and(|owner| owner.sender == sender)
     }
 
     async fn set_auto_discovery(&mut self, on: bool) -> Result<(), String> {
@@ -541,27 +512,8 @@ impl Engine {
         self.status.is(StatusKind::Error) && self.status.detail.starts_with(SOUND_CARD_FAILED)
     }
 
-    /// Starts files for an external player and makes `sender` their owner.
-    /// The returned id is what [`Command::ControlPlayer`] must quote.
-    fn start_player(
-        &mut self,
-        sender: String,
-        target: String,
-        files: Vec<MediaItem>,
-        start: nd_core::media::PlaybackStart,
-    ) -> Result<String, String> {
-        let id = nd_core::secret::random_token().map_err(|err| err.to_string())?;
-        self.send_media(target.clone(), files, Some(start))?;
-        self.media_owner = Some(MediaOwner {
-            id: id.clone(),
-            sender,
-            receiver: target,
-        });
-        Ok(id)
-    }
-
     async fn reconcile_audio(&mut self) -> Result<(), String> {
-        if !self.audio_pending || self.active_cast.is_some() || self.media_session.is_some() {
+        if !self.audio_pending || self.running.is_some() {
             return Ok(());
         }
         self.audio_pending = false;
@@ -604,52 +556,8 @@ impl Engine {
                 tracing::info!(available, "virtual monitor support");
                 self.virtual_available = available;
             }
-            Event::LinkMeasured(generation, round_trip) => {
-                if generation != self.operation_generation {
-                    // A newer session owns `probing` now; leave it alone.
-                    return;
-                }
-                self.probing = false;
-                // The session may have ended while the probe was in flight, and
-                // a reading for a link that has gone is not published.
-                if self.active_sink.is_some() {
-                    self.measured = Some(round_trip);
-                }
-            }
-            Event::CastFinished {
-                id,
-                error,
-                ndi_runtime_unavailable,
-            } => self.cast_finished(&id, error, ndi_runtime_unavailable),
-        }
-    }
-
-    /// The only thing that clears a cast, so a client sees a session end only
-    /// once the cast task has finished its teardown.
-    fn cast_finished(&mut self, id: &str, error: Option<String>, ndi_runtime_unavailable: bool) {
-        tracing::info!(%id, failed = error.is_some(), "the cast task returned");
-        if self.active_cast.as_deref() != Some(id) {
-            tracing::warn!(%id, active = ?self.active_cast, "for a session that is not the current one");
-            return;
-        }
-        self.active_cast = None;
-        self.active_sink = None;
-        self.cast_cancel = None;
-        self.measured = None;
-        self.probing = false;
-        match error {
-            Some(err) => {
-                tracing::warn!(%id, %err, "cast session ended with an error");
-                self.status = Status::error(err);
-            }
-            None if ndi_runtime_unavailable => {
-                self.status = Status::of(StatusKind::NdiRuntimeMissing);
-            }
-            None => {
-                tracing::info!(%id, "cast session ended");
-                self.status = Status::of(StatusKind::Idle);
-                self.refresh_status();
-            }
+            Event::LinkMeasured(session, round_trip) => self.link_measured(session, round_trip),
+            Event::CastFinished(outcome) => self.cast_finished(outcome),
         }
     }
 
@@ -660,34 +568,8 @@ impl Engine {
         ) {
             return;
         }
-        // A running session outranks the receiver count: "3 receivers found"
-        // while one of them is on the wall is true and useless.
-        //
-        // Which of the two it is comes from the sink, not from the mere
-        // existence of one. Reporting "streaming" the moment a cast is
-        // requested says the screen is on the wall before any receiver has
-        // fetched a byte of it.
-        if self
-            .media_session
-            .as_ref()
-            .is_some_and(MediaSession::receiver_fetches)
-        {
-            self.status = Status::of(StatusKind::Sending);
-            return;
-        }
-        if let Some(sink) = &self.active_sink {
-            let kind = match sink.state() {
-                SinkState::Streaming => StatusKind::Streaming,
-                _ => StatusKind::Connecting,
-            };
-            self.status = Status::about(kind, sink.info().display_name);
-            if kind == StatusKind::Streaming && sink.link().is_some_and(|link| link.without_sound) {
-                self.status.detail = WITHOUT_SOUND.into();
-            }
-            return;
-        }
-        if self.media_session.is_some() {
-            self.status = Status::of(StatusKind::Sending);
+        if let Some(running) = &self.running {
+            self.status = running.status();
             return;
         }
         if !self.settings.auto_discovery
@@ -704,58 +586,6 @@ impl Engine {
             (0, false) => Status::of(StatusKind::Empty),
             (count, _) => Status::found(count),
         };
-    }
-
-    /// Ends whatever is running: the stream, the file sending, or both.
-    fn stop_everything(&mut self) {
-        if let Some(session) = &self.media_session {
-            session.stop();
-        }
-        if let Some(cancel) = &self.cast_cancel {
-            cancel.send_replace(true);
-        }
-        if self.active_sink.is_none() && self.media_session.is_none() {
-            self.status = Status::of(StatusKind::Idle);
-            self.refresh_status();
-            return;
-        }
-        // Cancelling is enough. The cast task owns the orderly teardown (STOP
-        // for the session, CLOSE for both virtual connections, then the
-        // socket) and it reports back with `CastFinished`, which is
-        // what clears the session here.
-        //
-        // Calling `stop_stream` here as well would race the task: whichever
-        // closed the writer first could leave the other's STOP unsent, and a
-        // receiver that never got a STOP keeps the session and refuses the
-        // next connection.
-        tracing::info!(id = ?self.active_cast, "stopping: cancelling the capture");
-        self.status = Status::of(StatusKind::Stopping);
-    }
-
-    fn control_player(
-        &mut self,
-        sender: &str,
-        id: &str,
-        command: Option<MediaCommand>,
-    ) -> Result<(), String> {
-        if !self
-            .media_owner
-            .as_ref()
-            .is_some_and(|owner| owner.sender == sender && owner.id == id)
-        {
-            return Err("this player does not own the media session".into());
-        }
-        let session = self
-            .media_session
-            .as_ref()
-            .ok_or("the media session has ended")?;
-        match command {
-            Some(command) => session.command(command).map_err(|err| err.to_string()),
-            None => {
-                self.stop_everything();
-                Ok(())
-            }
-        }
     }
 }
 

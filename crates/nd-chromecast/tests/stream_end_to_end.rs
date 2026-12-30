@@ -80,6 +80,7 @@ impl TestStream {
             media_stack_available(),
             "DEPENDENCY: GStreamer Cast media plugins are required"
         );
+        nd_core::test_support::use_plain_settings();
         let loopback = IpAddr::V4(Ipv4Addr::LOCALHOST);
         let server = StreamServer::bind(loopback, CAST_MEDIA)
             .await
@@ -189,7 +190,7 @@ async fn serves_mpegts_to_the_receiver() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_wrong_token_gets_nothing() {
     let stream = TestStream::start().await;
-    let (headers, body) = stream.get("/wrong-token", 0).await;
+    let (headers, body) = stream.get("/wrong-token", 1).await;
     // 404 rather than 403: a portscan should not even confirm a server is here.
     assert!(headers.starts_with("HTTP/1.1 404"), "{headers}");
     assert!(body.is_empty(), "leaked {} bytes of media", body.len());

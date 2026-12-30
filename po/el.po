@@ -2,7 +2,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: bignetscreen 0.1.0\n"
-"Report-Msgid-Bugs-To: https://github.com/big-comm/BigNetScreen/issues\n"
+"Report-Msgid-Bugs-To: https://github.com/biglinux/BigNetScreen/issues\n"
 "POT-Creation-Date: 2026-09-19 16:52-0300\n"
 "PO-Revision-Date: 2026-09-17 00:44-0300\n"
 "Last-Translator: Translation Automator <auto@translator.ai>\n"
@@ -461,6 +461,10 @@ msgstr "Ένταση μικροφώνου"
 msgid "Miracast"
 msgstr "Miracast"
 
+#: crates/nd-gui/src/pages/mod.rs
+msgid "Miracast (LAN)"
+msgstr "Miracast (LAN)"
+
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Miracast (Wi-Fi Direct) does not work in the Flatpak build (it needs the "
@@ -486,10 +490,6 @@ msgstr ""
 "υπολογιστής δεν έχει κανέναν. Η μετάδοση μέσω δικτύου εξακολουθεί να "
 "λειτουργεί."
 
-#: crates/nd-gui/src/pages/settings.rs
-msgid "Miracast only"
-msgstr "Μόνο Miracast"
-
 #: crates/nd-gui/src/app/wording.rs
 msgid ""
 "Miracast (Wi-Fi Direct) unavailable: this Wi-Fi card does not support Wi-Fi "
@@ -497,6 +497,10 @@ msgid ""
 msgstr ""
 "Το Miracast (Wi-Fi Direct) δεν είναι διαθέσιμο: αυτή η κάρτα Wi-Fi δεν "
 "υποστηρίζει το Wi-Fi Direct"
+
+#: crates/nd-gui/src/pages/settings.rs
+msgid "Miracast only"
+msgstr "Μόνο Miracast"
 
 #: crates/nd-gui/src/pages/options.rs
 msgid "Mix your voice into what is sent"
@@ -528,12 +532,14 @@ msgstr "Το NDI εγκαταστάθηκε"
 #: crates/nd-gui/src/app/dialogs.rs
 msgid ""
 "NDI needs a proprietary library that is not included with BigNetScreen. "
-"Install ndi-sdk from the AUR and the required build tools? Your system will "
-"ask for administrator authentication. Other sharing methods work without it."
+"Install ndi-sdk from the AUR, its build tools, and Avahi, the service that "
+"lets receivers find this computer? Your system will ask for administrator "
+"authentication. Other sharing methods work without it."
 msgstr ""
 "Το NDI χρειάζεται μια ιδιόκτητη βιβλιοθήκη που δεν περιλαμβάνεται στο "
-"BigNetScreen. Θέλετε να εγκαταστήσετε το ndi-sdk από το AUR και τα "
-"απαραίτητα εργαλεία δημιουργίας; Το σύστημά σας θα ζητήσει έλεγχο ταυτότητας "
+"BigNetScreen. Θέλετε να εγκαταστήσετε το ndi-sdk από το AUR, τα εργαλεία για "
+"τη δημιουργία του και το Avahi, την υπηρεσία με την οποία οι δέκτες βρίσκουν "
+"αυτόν τον υπολογιστή; Το σύστημά σας θα ζητήσει έλεγχο ταυτότητας "
 "διαχειριστή. Οι άλλοι τρόποι κοινής χρήσης λειτουργούν και χωρίς αυτή τη "
 "βιβλιοθήκη."
 
@@ -722,7 +728,7 @@ msgstr "Αναζήτηση"
 msgid "Search for devices again (F5)"
 msgstr "Νέα αναζήτηση συσκευών (F5)"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/wording.rs
+#: crates/nd-gui/src/app/session.rs crates/nd-gui/src/app/wording.rs
 msgid "Searching…"
 msgstr "Αναζήτηση…"
 
@@ -844,7 +850,7 @@ msgstr "Διακόψτε την κοινή χρήση για να το αλλά�
 msgid "Stop the current sharing?"
 msgstr "Διακοπή της τρέχουσας κοινής χρήσης;"
 
-#: crates/nd-gui/src/app/mod.rs crates/nd-gui/src/app/service_link.rs
+#: crates/nd-gui/src/app/service_link.rs crates/nd-gui/src/app/session.rs
 #: crates/nd-gui/src/app/wording.rs crates/nd-gui/src/pages/mod.rs
 msgid "Stopping…"
 msgstr "Διακοπή…"
@@ -900,7 +906,7 @@ msgstr "Η προεπιλογή"
 msgid "The details below say what went wrong."
 msgstr "Οι παρακάτω λεπτομέρειες εξηγούν τι πήγε στραβά."
 
-#: crates/nd-gui/src/pages/share.rs
+#: crates/nd-gui/src/app/mod.rs
 msgid "The device that answers on the next connection will be trusted"
 msgstr "Η συσκευή που θα απαντήσει στην επόμενη σύνδεση θα θεωρηθεί αξιόπιστη"
 
@@ -1131,325 +1137,3 @@ msgstr ""
 msgid "{}: this is not a photo, video or music file that can be sent."
 msgstr ""
 "{}: δεν είναι φωτογραφία, βίντεο ή αρχείο μουσικής που μπορεί να σταλεί."
-
-#: crates/nd-gui/src/pages/mod.rs
-msgid "Miracast (LAN)"
-msgstr "Miracast (LAN)"
-
-#~ msgid "Local network only (Chromecast, DLNA, AirPlay)"
-#~ msgstr "Μόνο τοπικό δίκτυο (Chromecast, DLNA, AirPlay)"
-
-#~ msgid "Preferred protocol"
-#~ msgstr "Προτιμώμενο πρωτόκολλο"
-
-#~ msgid "Got it"
-#~ msgstr "Κατάλαβα"
-
-#~ msgid "Restart BigNetScreen to use NDI."
-#~ msgstr "Επανεκκινήστε το BigNetScreen για να χρησιμοποιήσετε το NDI."
-
-#, fuzzy
-#~ msgid "Before sharing"
-#~ msgstr "Διακοπή αποστολής"
-
-#~ msgid "Choose a device…"
-#~ msgstr "Επιλέξτε μια συσκευή…"
-
-#~ msgid "Choose which device to send to."
-#~ msgstr "Επιλέξτε σε ποια συσκευή θέλετε να στείλετε."
-
-#~ msgid "Nothing selected"
-#~ msgstr "Δεν επιλέχθηκε τίποτα"
-
-#~ msgid "Send to"
-#~ msgstr "Αποστολή σε"
-
-#~ msgid "Send to device"
-#~ msgstr "Αποστολή στη συσκευή"
-
-#~ msgid "24 FPS"
-#~ msgstr "24 FPS"
-
-#~ msgid "25 FPS"
-#~ msgstr "25 FPS"
-
-#~ msgid "30 FPS"
-#~ msgstr "30 FPS"
-
-#~ msgid "50 FPS"
-#~ msgstr "50 FPS"
-
-#~ msgid "60 FPS"
-#~ msgstr "60 FPS"
-
-#, fuzzy
-#~ msgid ""
-#~ "60 is smoother and costs about half as much again in bandwidth. Many "
-#~ "Chromecast models mirror at 30 and will hold it there."
-#~ msgstr "Το 60 είναι πιο ομαλό και κοστίζει περίπου το μισό σε εύρος ζώνης"
-
-#, fuzzy
-#~ msgid ""
-#~ "A ceiling: a smaller screen is sent as it is. Above 1080p is sent only if "
-#~ "the receiver accepts it — many Chromecast models mirror at 1080p and will "
-#~ "hold it there."
-#~ msgstr ""
-#~ "Όριο: μια μικρότερη οθόνη αποστέλλεται ως έχει. Πάνω από 1080p δεν θα την "
-#~ "αποδεχτεί κάθε δέκτης."
-
-#~ msgid "All protocols"
-#~ msgstr "Όλα τα πρωτόκολλα"
-
-#, fuzzy
-#~ msgid "All system audio"
-#~ msgstr "Συμπερίληψη ήχου συστήματος"
-
-#~ msgid "An extra desktop, just for this"
-#~ msgstr "Μια επιπλέον επιφάνεια εργασίας, μόνο για αυτό"
-
-#~ msgid ""
-#~ "Aspect ratio is preserved. Miracast uses a supported mode within these "
-#~ "limits."
-#~ msgstr ""
-#~ "Η αναλογία διαστάσεων διατηρείται. Το Miracast χρησιμοποιεί μια "
-#~ "υποστηριζόμενη λειτουργία εντός αυτών των ορίων."
-
-#~ msgid "Back"
-#~ msgstr "Πίσω"
-
-#~ msgid "Choose the device to send to."
-#~ msgstr "Επιλέξτε τη συσκευή στην οποία θα σταλεί."
-
-#, fuzzy
-#~ msgid "Choose the sound to share"
-#~ msgstr "Επιλέξτε τη συσκευή στην οποία θα σταλεί."
-
-#~ msgid ""
-#~ "Choose this computer in OBS or another NDI receiver. Uses the name and "
-#~ "audio options in Settings."
-#~ msgstr ""
-#~ "Επιλέξτε αυτόν τον υπολογιστή στο OBS ή σε έναν άλλο δέκτη NDI. "
-#~ "Χρησιμοποιούνται το όνομα και οι επιλογές ήχου από τις Ρυθμίσεις."
-
-#~ msgid "Connection"
-#~ msgstr "Σύνδεση"
-
-#~ msgid "Find and connect to nearby wireless receivers."
-#~ msgstr "Βρείτε και συνδεθείτε με κοντινούς ασύρματους δέκτες."
-
-#, fuzzy
-#~ msgid ""
-#~ "For Miracast, open screen mirroring on the TV or projector, then refresh "
-#~ "the device list."
-#~ msgstr ""
-#~ "Ενεργοποιήστε τον κατοπτρισμό οθόνης στην τηλεόραση ή τον προβολέα σας "
-#~ "πριν από τη σύνδεση."
-
-#~ msgid "Frame rate"
-#~ msgstr "Ρυθμός καρέ"
-
-#~ msgid "Home"
-#~ msgstr "Αρχική"
-
-#~ msgid "Include system audio"
-#~ msgstr "Συμπερίληψη ήχου συστήματος"
-
-#~ msgid "Include the microphone"
-#~ msgstr "Συμπερίληψη μικροφώνου"
-
-#~ msgid "Media"
-#~ msgstr "Πολυμέσα"
-
-#, fuzzy
-#~ msgid "Microphone off"
-#~ msgstr "Ένταση μικροφώνου"
-
-#~ msgid "Mirror screen"
-#~ msgstr "Κατοπτρισμός οθόνης"
-
-#, fuzzy
-#~ msgid "Network response"
-#~ msgstr "γρήγορη απόκριση"
-
-#, fuzzy
-#~ msgid "No receivers match this filter"
-#~ msgstr "Δεν βρέθηκαν δέκτες"
-
-#~ msgid "One window only"
-#~ msgstr "Μόνο ένα παράθυρο"
-
-#~ msgid "Pick files and choose where to play them."
-#~ msgstr "Επιλέξτε αρχεία και αποφασίστε πού θα αναπαραχθούν."
-
-#~ msgid "Protocol"
-#~ msgstr "Πρωτόκολλο"
-
-#~ msgid "Ready"
-#~ msgstr "Έτοιμο"
-
-#~ msgid "Receivers found"
-#~ msgstr "Βρέθηκαν δέκτες"
-
-#~ msgid "Resolution limit"
-#~ msgstr "Όριο ανάλυσης"
-
-#~ msgid "Screen"
-#~ msgstr "Οθόνη"
-
-#~ msgid "Send media"
-#~ msgstr "Αποστολή πολυμέσων"
-
-#~ msgid "Share your screen wirelessly"
-#~ msgstr "Μοιραστείτε την οθόνη σας ασύρματα"
-
-#~ msgid ""
-#~ "Sharing a window opens your desktop’s own picker. Only visible windows "
-#~ "can be shared."
-#~ msgstr ""
-#~ "Η κοινή χρήση ενός παραθύρου ανοίγει τον δικό σας επιλογέα της επιφάνειας "
-#~ "εργασίας. Μόνο ορατά παράθυρα μπορούν να μοιραστούν."
-
-#~ msgid "Status"
-#~ msgstr "Κατάσταση"
-
-#~ msgid "Streaming at"
-#~ msgstr "Μετάδοση σε"
-
-#, fuzzy
-#~ msgid "System audio off"
-#~ msgstr "Συμπερίληψη ήχου συστήματος"
-
-#~ msgid "These apply to your next session."
-#~ msgstr "Αυτά ισχύουν για την επόμενη συνεδρία σας."
-
-#~ msgid "What do you want to share?"
-#~ msgstr "Τι θέλετε να μοιραστείτε;"
-
-#, fuzzy
-#~ msgid "Where do you want to share?"
-#~ msgstr "Τι θέλετε να μοιραστείτε;"
-
-#~ msgid "Window"
-#~ msgstr "Παράθυρο"
-
-#~ msgid "not published yet"
-#~ msgstr "δεν έχει δημοσιευτεί ακόμη"
-
-#~ msgid "{} device found"
-#~ msgid_plural "{} devices found"
-#~ msgstr[0] "Βρέθηκε {} συσκευή"
-#~ msgstr[1] "{} συσκευές βρέθηκαν"
-
-#, fuzzy
-#~ msgid "The receiver of your files"
-#~ msgstr "Βρέθηκε {} δέκτης"
-
-#~ msgid "A new screen"
-#~ msgstr "Μια νέα οθόνη"
-
-#~ msgid "Connected to"
-#~ msgstr "Συνδεδεμένο με"
-
-#~ msgid "Disconnect"
-#~ msgstr "Αποσύνδεση"
-
-#~ msgid "Find compatible devices"
-#~ msgstr "Εύρεση συμβατών συσκευών"
-
-#~ msgid "NDI unavailable. See the NDI setup guide."
-#~ msgstr "Το NDI δεν είναι διαθέσιμο. Δείτε τον οδηγό ρύθμισης του NDI."
-
-#~ msgid "No device found yet. Turn your TV, projector or Chromecast on."
-#~ msgstr ""
-#~ "Δεν βρέθηκε ακόμη συσκευή. Ενεργοποιήστε την τηλεόραση, τον προβολέα ή το "
-#~ "Chromecast."
-
-#~ msgid "Refresh"
-#~ msgstr "Ανανέωση"
-
-#~ msgid "Scan again"
-#~ msgstr "Νέα σάρωση"
-
-#, fuzzy
-#~ msgid "Sound routed to BigNetScreen"
-#~ msgstr "Σχετικά με το BigNetScreen"
-
-#~ msgid "Stop"
-#~ msgstr "Διακοπή"
-
-#~ msgid "item"
-#~ msgstr "στοιχείο"
-
-#~ msgid "shows up in discovery only"
-#~ msgstr "εμφανίζεται μόνο στην ανακάλυψη"
-
-#~ msgid "Can't find your device?"
-#~ msgstr "Δεν βρίσκετε τη συσκευή σας;"
-
-#~ msgid "Chromecast / AirPlay"
-#~ msgstr "Chromecast / AirPlay"
-
-#~ msgid "Chromecast / AirPlay only"
-#~ msgstr "Μόνο Chromecast / AirPlay"
-
-#~ msgid ""
-#~ "Chromecasts show up on their own. A TV or projector only appears while it "
-#~ "is in screen mirroring mode — on Fire TV, under Settings › Display and "
-#~ "Sounds › Display Mirroring."
-#~ msgstr ""
-#~ "Τα Chromecast εμφανίζονται από μόνα τους. Μια τηλεόραση ή ένας προβολέας "
-#~ "εμφανίζεται μόνο όσο βρίσκεται σε λειτουργία καθρεφτίσματος οθόνης — στο "
-#~ "Fire TV, στη διαδρομή Ρυθμίσεις › Οθόνη και ήχοι › Καθρεφτισμός οθόνης."
-
-#~ msgid "Excellent"
-#~ msgstr "Εξαιρετικό"
-
-#~ msgid "Good"
-#~ msgstr "Καλή"
-
-#~ msgid "Keep every device on the same Wi-Fi network for the best results."
-#~ msgstr ""
-#~ "Διατηρήστε όλες τις συσκευές στο ίδιο δίκτυο Wi-Fi για καλύτερα "
-#~ "αποτελέσματα."
-
-#~ msgid "Keep the receiver ready"
-#~ msgstr "Έχετε τον δέκτη έτοιμο"
-
-#~ msgid "Miracast unavailable"
-#~ msgstr "Το Miracast δεν είναι διαθέσιμο"
-
-#~ msgid "Refresh the device list and check that your receiver is turned on."
-#~ msgstr ""
-#~ "Ανανεώστε τη λίστα συσκευών και ελέγξτε ότι ο δέκτης είναι "
-#~ "ενεργοποιημένος."
-
-#~ msgid "Saved as you change them"
-#~ msgstr "Αποθηκεύονται καθώς τις αλλάζετε"
-
-#~ msgid "Send whatever this computer is playing"
-#~ msgstr "Αποστολή ό,τι παίζει αυτός ο υπολογιστής"
-
-#~ msgid "Settings cannot be saved on this system."
-#~ msgstr "Οι ρυθμίσεις δεν μπορούν να αποθηκευτούν σε αυτό το σύστημα."
-
-#~ msgid ""
-#~ "Sound goes to the receiver and to this computer. Mute this computer if "
-#~ "you hear an echo."
-#~ msgstr ""
-#~ "Ο ήχος πηγαίνει στον δέκτη και σε αυτόν τον υπολογιστή. Κάντε σίγαση "
-#~ "αυτού του υπολογιστή αν ακούτε ηχώ."
-
-#~ msgid "Tips"
-#~ msgstr "Συμβουλές"
-
-#~ msgid "Weak signal"
-#~ msgstr "Ασθενές σήμα"
-
-#~ msgid "instant response"
-#~ msgstr "άμεση απόκριση"
-
-#~ msgid "ms round trip"
-#~ msgstr "ms μετ' επιστροφής"
-
-#~ msgid "Stop sharing your screen before sending files"
-#~ msgstr "Σταματήστε να μοιράζεστε την οθόνη πριν στείλετε αρχεία"

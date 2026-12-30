@@ -14,9 +14,9 @@ use tokio::time::Instant;
 use nd_core::media::{MediaCommand, PlaybackStart, PlaybackState};
 use nd_core::{NdError, Result};
 
-use super::playing_item::{PlayingItem, idle_reason, update_playback};
+use super::playing_item::{PlayingItem, update_playback};
 use super::{MediaItem, PHOTO_SECONDS, Queue, Shared, next_command};
-use crate::cast::{CastChannel, Held, LaunchedApp, NS_MEDIA, TextTrack};
+use crate::cast::{ConnectedApp, Held, MediaEntry, NS_MEDIA, TextTrack};
 use crate::file_server::{FileServer, MediaKind};
 
 /// How long the receiver may go without reporting on an item it plays. A
@@ -40,8 +40,7 @@ enum ItemEnd {
 
 /// The queue's state across items.
 pub(super) struct CastQueue<'a> {
-    pub(super) channel: &'a CastChannel,
-    pub(super) app: &'a LaunchedApp,
+    pub(super) connected: &'a ConnectedApp,
     /// Serves the local files, when there are any.
     pub(super) server: Option<&'a FileServer>,
     pub(super) shared: &'a Shared,
@@ -103,7 +102,7 @@ impl<'a> CastQueue<'a> {
                 continue;
             };
             playing.last_status = Instant::now();
-            match idle_reason(entry) {
+            match entry.idle_reason() {
                 // A photo has its own time to end.
                 Some("FINISHED" | "CANCELLED") if playing.item.photo => {}
                 Some("FINISHED") => {
@@ -123,7 +122,7 @@ impl<'a> CastQueue<'a> {
                 }
                 _ => {
                     if let Some((_, resume)) = &mut playing.refused_reload
-                        && entry["playerState"] != "IDLE"
+                        && entry.player_state() != Some("IDLE")
                     {
                         *resume = resume_point(self.shared, self.start);
                     }
@@ -172,9 +171,9 @@ impl<'a> CastQueue<'a> {
     ) -> Result<Option<(PlayingItem<'a>, Value)>> {
         let subtitles_url = self.server.map(FileServer::subtitles_url);
         let track = subtitles.and_then(|pending| pending.track(subtitles_url.as_deref()));
-        let Some(loaded) = self
-            .channel
-            .load_item(self.app, url, file, self.sender_name, start, track.as_ref())
+        let ConnectedApp { channel, app } = self.connected;
+        let Some(loaded) = channel
+            .load_item(app, url, file, self.sender_name, start, track.as_ref())
             .await
             .map_err(|err| match err {
                 NdError::Unsupported(reason) => {
@@ -186,11 +185,9 @@ impl<'a> CastQueue<'a> {
             return Ok(None);
         };
         let item = PlayingItem {
-            channel: self.channel,
-            app: self.app,
-            session_id: loaded
-                .pointer("/status/0/mediaSessionId")
-                .and_then(Value::as_i64)
+            connected: self.connected,
+            session_id: MediaEntry::first(&loaded)
+                .and_then(MediaEntry::session_id)
                 .ok_or_else(|| NdError::Protocol("LOAD returned no media session".into()))?,
             url: url.to_owned(),
             photo: file.kind() == MediaKind::Photo,
@@ -228,12 +225,12 @@ impl<'a> CastQueue<'a> {
             _ = playing.second.tick(), if !playing.item.photo && !playing.position.paused => {
                 playing.count_second(self.shared).await
             }
-            event = self.channel.next_event() => {
+            event = self.connected.channel.next_event() => {
                 let event =
                     event.ok_or_else(|| NdError::Protocol("media channel closed".into()))?;
                 // Another sender took the receiver over: the queue ends here,
                 // as the mirroring and HTTP sessions do.
-                if event.closes(self.app) {
+                if event.closes(&self.connected.app) {
                     return Ok(ControlFlow::Break(ItemEnd::Over(Held::Ours)));
                 }
                 (event.namespace == NS_MEDIA).then_some(event.payload)
@@ -339,7 +336,7 @@ impl<'a> ItemPlayback<'a> {
     }
 
     /// Publishes what a `MEDIA_STATUS` says of this item, and returns it.
-    fn report<'v>(&mut self, payload: &'v Value, shared: &Shared) -> Option<&'v Value> {
+    fn report<'v>(&mut self, payload: &'v Value, shared: &Shared) -> Option<MediaEntry<'v>> {
         let entry = self.item.entry(payload)?;
         self.position.report(entry);
         shared.update(|status| update_playback(&mut status.playback, entry, self.item.photo));
@@ -375,8 +372,8 @@ struct Position {
 }
 
 impl Position {
-    fn report(&mut self, entry: &Value) {
-        let state = entry.get("playerState").and_then(Value::as_str);
+    fn report(&mut self, entry: MediaEntry<'_>) {
+        let state = entry.player_state();
         self.paused = match state {
             Some(state) => state == "PAUSED",
             None => self.paused,
@@ -386,8 +383,7 @@ impl Position {
             None => self.playing.is_some(),
         };
         self.playing = entry
-            .get("currentTime")
-            .and_then(Value::as_f64)
+            .current_time()
             .filter(|seconds| playing && seconds.is_finite())
             .map(|seconds| (Instant::now(), seconds));
     }
@@ -595,6 +591,31 @@ mod tests {
         finished(&session).await;
     }
 
+    #[tokio::test]
+    async fn photos_change_by_themselves() {
+        let receiver = TestReceiver::start("photos", |_| Some(status(1, "PAUSED", None))).await;
+        let folder = crate::identity::test_store("photos-folder");
+        std::fs::create_dir_all(&folder).unwrap();
+        let photos = ["a.jpg", "b.jpg"].map(|name| {
+            let photo = folder.join(name);
+            std::fs::write(&photo, b"photo").unwrap();
+            MediaItem::File(MediaFile::inspect(&photo).unwrap())
+        });
+        let session = start(&receiver, "photos", photos.into());
+        published(&session, |status| status.playback.duration.is_some()).await;
+        for shown in [1, 2] {
+            receiver.asked("LOAD", shown).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert_eq!(asked_loads(&receiver).len(), shown);
+            assert!(!session.is_finished());
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(PHOTO_SECONDS)).await;
+            tokio::time::resume();
+        }
+        assert_eq!(finished(&session).await.error, None);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     /// Refused at LOAD, failed once loaded, and one that plays.
     #[tokio::test]
     async fn unplayable_items_are_skipped() {
@@ -738,6 +759,55 @@ mod tests {
         heard
     }
 
+    /// A queue whose first film has subtitles that take `reading` to read.
+    fn subtitled_queue<'a>(
+        connected: &'a ConnectedApp,
+        server: &'a FileServer,
+        shared: &'a Shared,
+        commands: mpsc::Receiver<MediaCommand>,
+        reading: Duration,
+    ) -> CastQueue<'a> {
+        CastQueue {
+            connected,
+            server: Some(server),
+            shared,
+            sender_name: "test",
+            commands,
+            start: None,
+            subtitles: Some(PendingSubtitles {
+                style: nd_core::subtitles::SubtitleStyle::default(),
+                reading: tokio::spawn(async move {
+                    tokio::time::sleep(reading).await;
+                    Ok("WEBVTT".to_string())
+                }),
+                cancel: Arc::default(),
+            }),
+        }
+    }
+
+    #[tokio::test]
+    async fn receiver_is_given_the_subtitles() {
+        let receiver =
+            TestReceiver::start("subtitles-taken", |_| Some(status(1, "PLAYING", None))).await;
+        let (folder, film, server) = served_film("subtitles-taken-film").await;
+        let connected = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
+        let shared = Shared::default();
+        let (_commands, commands) = mpsc::channel(1);
+        let queue = subtitled_queue(&connected, &server, &shared, commands, Duration::ZERO)
+            .play(vec![MediaItem::File(film)]);
+        tokio::select! {
+            _ = queue => panic!("the film still plays"),
+            () = receiver.asked("LOAD", 1) => {}
+        }
+        let load = &asked_loads(&receiver)[0];
+        let track = &load["media"]["tracks"][0];
+        assert_eq!(load["activeTrackIds"], json!([track["trackId"]]));
+        let address = track["trackContentId"].as_str().unwrap();
+        let served = crate::file_server::tests::get(address).await;
+        assert!(served.ends_with(b"\r\n\r\nWEBVTT"), "{served:?}");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     /// Drops the film `later` than its second LOAD, and ends the one played
     /// after that.
     async fn drop_then_finish(receiver: &TestReceiver, later: Duration) {
@@ -771,27 +841,11 @@ mod tests {
         })
         .await;
         let (folder, film, server) = served_film(&format!("{identity}-film")).await;
-        let (channel, app) = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
+        let connected = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
         let shared = Shared::default();
         let (_commands, commands) = mpsc::channel(1);
-        let queue = CastQueue {
-            channel: &channel,
-            app: &app,
-            server: Some(&server),
-            shared: &shared,
-            sender_name: "test",
-            commands,
-            start: None,
-            subtitles: Some(PendingSubtitles {
-                style: nd_core::subtitles::SubtitleStyle::default(),
-                reading: tokio::spawn(async move {
-                    tokio::time::sleep(reading).await;
-                    Ok("WEBVTT".to_string())
-                }),
-                cancel: Arc::default(),
-            }),
-        }
-        .play(vec![MediaItem::File(film)]);
+        let queue = subtitled_queue(&connected, &server, &shared, commands, reading)
+            .play(vec![MediaItem::File(film)]);
         let viewer = drop_then_finish(&receiver, later);
         tokio::pin!(queue, viewer);
         let held = tokio::select! {
@@ -804,7 +858,7 @@ mod tests {
     }
 
     /// Later than the first LOAD waits for them.
-    const LATE: Duration = Duration::from_millis(1200);
+    const LATE: Duration = SUBTITLES_GRACE.saturating_add(Duration::from_millis(500));
 
     #[tokio::test]
     async fn refused_subtitles_leave_the_film() {

@@ -1,31 +1,24 @@
-# Packaging and rolling-release resilience
+# Packaging
 
-The installed application is a native Rust executable, not a Python package. A Python minor-version change does not justify adding a launcher that scans site-packages. Development helpers use `python3`; they are not installed as the product's runtime. Native ABI and GStreamer plugin availability remain real rolling-release concerns and should be checked by the distribution's packaging/build tests.
+## Version
 
-`pkgbuild/PKGBUILD` derives `pkgver`/`pkgrel` from the build clock, because the distribution publishes rolling builds of the branch. The UI About dialog and `--version` report the same `yy.mm.dd`: `crates/nd-service/build.rs` runs the same `date` with the same format, honouring `SOURCE_DATE_EPOCH` when a reproducible build sets one. The Cargo workspace version is crate metadata and differs from that number. The date names a build, so anything announced as stable must name the commit it came from.
+BigNetScreen has a release version (`version` in the workspace `Cargo.toml`) and a build date. `bignetscreen --version` and the About dialog show both: `1.0.0 (26.12.29)`.
 
-`make install` supports PREFIX, DESTDIR and CARGO_TARGET_DIR. Build as an unprivileged user; stage installation into an empty DESTDIR, inspect its files and run the distribution's package validator before publishing. Keep the GPL license and optional plugin's license/provenance. Do not ship the proprietary NDI runtime as if it were GPL code.
+- `pkgbuild/PKGBUILD` takes `pkgver` and `pkgrel` from the build clock, because BigLinux publishes rolling builds of the branch. `crates/nd-service/build.rs` stamps the same date into the programs; both follow `SOURCE_DATE_EPOCH`.
+- The newest `<release>` of the AppStream file names the release version and holds its notes; `scripts/check-project.py` compares the two.
 
-`pkgbuild/pkgbuild.install` enables and starts `avahi-daemon.service` on installation, because NDI discovery does not work without it and the distribution ships images that are never configured by hand. Upgrades leave the service as the administrator set it. That is the only service a hook touches; NDI and P2P failures are reported as application guidance. Global firewall disabling and permanent permissive rules are not packaging fixes, and a temporary application lease never owns a port that was already open.
+## Install
 
-The Flatpak manifest uses a portal-provided PipeWire FD rather than exposing the entire PipeWire socket. Portal D-Bus access is granted by Flatpak by default. Retain only actual network, display, audio, graphics and optional Avahi permissions. Test the assembled sandbox: syntax validation alone does not prove runtime/plugin completeness.
+`make` builds and `make install` copies what it built. `make install` takes `PREFIX` and `DESTDIR`, and both take `CARGO_TARGET_DIR`. Install into an empty `DESTDIR` and inspect it before packaging. The programs find their translations relative to their own directory, so any prefix works.
 
-The release checklist requires a clean distribution build and an installation, upgrade and removal test. Preserve source hashes and exact build parameters; a deterministic source archive still builds different binaries on different systems.
+Install `vendor/gst-plugin-ndi/LICENSE-MPL-2.0` beside `COPYING`: the plugin is linked into the service. Never ship the NDI runtime, which is proprietary.
 
-## Archive the revision a release was built from
+The package has no install script. NDI needs `avahi-daemon.service`, and the window enables it when it installs NDI; a package that ships its own `libndi` leaves that to the administrator.
 
-`makepkg` builds the checkout that holds `pkgbuild/PKGBUILD` in place, so the
-package itself needs nothing generated. What
-a published release does need is a record of *which* commit it came from:
+## Flatpak
 
-```sh
-python3 scripts/dist.py --output ../bignetscreen-release-source
-cd ../bignetscreen-release-source
-sha256sum -c SHA256SUMS
-# Commit and SOURCE_DATE_EPOCH are in source-build.json.
-```
+`build-aux/flatpak` holds a manifest for experiments. It is not published, and Miracast over Wi-Fi Direct cannot work in it, because it needs NetworkManager on the system bus. Capture goes through the portal: give the sandbox no access to the PipeWire socket.
 
-The helper produces the exact Git source archive (including the tracked NDI
-plugin), its SHA-256 and that provenance file. It refuses a dirty worktree and
-refuses to overwrite an existing output directory. It does not install anything,
-create a tag, build a package, or certify the resulting binary.
+## Before publishing
+
+Build in a clean environment, then install, upgrade from the previous package and remove it on the target distribution. Settings, saved screen permissions and remembered receivers must survive the upgrade.

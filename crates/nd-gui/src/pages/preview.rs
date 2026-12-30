@@ -281,25 +281,27 @@ fn video_frame(pipeline: &gst::Pipeline, duration: Option<f64>) -> Option<Thumbn
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use nd_core::test_support;
 
-    pub(crate) fn fixture(path: &Path, video: bool, cover: bool) {
-        gst::init().unwrap();
-        let description = if video {
-            "videotestsrc num-buffers=60 pattern=ball ! video/x-raw,width=320,height=180,framerate=30/1 ! vp8enc deadline=1 ! webmmux ! filesink name=out"
-        } else {
-            "audiotestsrc num-buffers=100 ! audioconvert ! vorbisenc name=encoder ! oggmux ! filesink name=out"
-        };
-        let pipeline = gst::parse::launch(description)
-            .unwrap()
-            .downcast::<gst::Pipeline>()
-            .unwrap();
-        let _guard = nd_core::pipeline::PipelineGuard::new(pipeline.clone());
-        pipeline
-            .by_name("out")
-            .unwrap()
-            .set_property("location", path.to_str().unwrap());
-        if !video {
+    pub(crate) fn video_fixture(path: &Path) {
+        test_support::write(&format!(
+            "videotestsrc num-buffers=60 pattern=ball \
+             ! video/x-raw,width=320,height=180,framerate=30/1 \
+             ! vp8enc deadline=1 ! webmmux ! filesink location=\"{}\"",
+            path.display()
+        ));
+    }
+
+    pub(crate) fn sound_fixture(path: &Path, cover: bool) {
+        let description = format!(
+            "audiotestsrc num-buffers=100 ! audioconvert ! vorbisenc name=encoder \
+             ! oggmux ! filesink location=\"{}\"",
+            path.display()
+        );
+        test_support::write_with(&description, |pipeline| {
             let mut tags = gst::TagList::new();
+            let known = tags.make_mut();
+            known.add::<gst::tags::Artist>(&"Preview test artist", gst::TagMergeMode::Replace);
             if cover {
                 let pixbuf =
                     Pixbuf::new(relm4::gtk::gdk_pixbuf::Colorspace::Rgb, false, 8, 80, 80).unwrap();
@@ -309,37 +311,22 @@ pub(super) mod tests {
                     .buffer(&gst::Buffer::from_mut_slice(png))
                     .caps(&gst::Caps::builder("image/png").build())
                     .build();
-                tags.get_mut()
-                    .unwrap()
-                    .add::<gst::tags::Image>(&sample, gst::TagMergeMode::Replace);
+                known.add::<gst::tags::Image>(&sample, gst::TagMergeMode::Replace);
             }
-            tags.get_mut()
-                .unwrap()
-                .add::<gst::tags::Artist>(&"Preview test artist", gst::TagMergeMode::Replace);
             pipeline
                 .by_name("encoder")
                 .unwrap()
                 .downcast::<gst::TagSetter>()
                 .unwrap()
                 .merge_tags(&tags, gst::TagMergeMode::Replace);
-        }
-        pipeline.set_state(gst::State::Playing).unwrap();
-        let message = pipeline
-            .bus()
-            .unwrap()
-            .timed_pop_filtered(
-                gst::ClockTime::from_seconds(10),
-                &[gst::MessageType::Eos, gst::MessageType::Error],
-            )
-            .unwrap();
-        assert_eq!(message.type_(), gst::MessageType::Eos, "{message:?}");
+        });
     }
 
     #[test]
     fn video_preview_keeps_pixels_and_aspect() {
         let path =
             std::env::temp_dir().join(format!("bns-video-preview-{}.webm", std::process::id()));
-        fixture(&path, true, false);
+        video_fixture(&path);
         let preview = decode(&path, MediaKind::Video).unwrap();
         let image = preview.image.expect("decoded video frame");
         assert_eq!((image.width, image.height), (360, 203));
@@ -354,7 +341,7 @@ pub(super) mod tests {
         let dir = std::env::temp_dir().join(format!("bns-audio-metadata-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let path = dir.join("track.ogg");
-        fixture(&path, false, false);
+        sound_fixture(&path, false);
         let preview = decode(&path, MediaKind::Music).unwrap();
         assert!(preview.image.is_none());
         assert_eq!(preview.artist.as_deref(), Some("Preview test artist"));
@@ -384,7 +371,7 @@ pub(super) mod tests {
     fn music_preview_uses_embedded_tags() {
         let path =
             std::env::temp_dir().join(format!("bns-audio-preview-{}.ogg", std::process::id()));
-        fixture(&path, false, true);
+        sound_fixture(&path, true);
         let preview = decode(&path, MediaKind::Music).unwrap();
         let image = preview.image.expect("embedded album cover");
         assert_eq!(image.width, image.height);

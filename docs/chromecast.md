@@ -1,30 +1,48 @@
 # Chromecast / Google Cast
 
-## Two transports
+## Two ways to send
 
-Mirroring uses the receiver's Cast Streaming application, OFFER/ANSWER over the control channel, encrypted H.264/Opus access units in Cast RTP and RTCP feedback. There is no container on this path. The HTTP fallback launches the Default Media Receiver and serves H.264/AAC MPEG-TS (`video/mp2t`). MP2T is listed by Google's media documentation; receiver buffering still makes HTTP a different latency/compatibility choice.
+- **Mirroring** starts the receiver's Cast Streaming application, agrees on the streams with OFFER and ANSWER over the control channel, then sends encrypted H.264 and Opus frames over Cast RTP. There is no container and no media player: the delay is the one negotiated.
+- **HTTP** starts the Default Media Receiver and serves H.264 and AAC in MPEG-TS (`video/mp2t`). The receiver buffers a few seconds. It is the fallback when a receiver cannot mirror, and the way files are sent.
 
-## Clock, flow and decoder contracts
+## Clocks and frames
 
-Convert encoded timestamps through the sample's SEGMENT before building RTP timestamps. Encoder PTS offsets are not elapsed session time. Audio/video Sender Reports must describe coherent reference-time/RTP pairs. Do not infer that a simple sender report is invalid just because another implementation also supports compound RTCP.
+- Take a frame's time through its sample's SEGMENT before building the RTP timestamp. An encoder's PTS is not the time since the session started.
+- A sender report pairs one reference time with one RTP time, and the reports of sound and picture share the reference clock.
+- Frame IDs are counted in full here and sent as eight bits. Only a frame that is sent gets an ID.
+- After a dropped frame, resume the picture at the next keyframe.
+- The span of frames not yet acknowledged is limited, before the first acknowledgment too. Late or reordered feedback never moves it back.
+- Sound and picture have a pacer each, so a sound packet never waits behind a video frame.
+- SSRCs follow Open Screen's ranges for the priority of sound and picture.
 
-Frame IDs are expanded locally; the wire truncates them to eight bits. Bound the unacknowledged span and pending media duration, including startup before the first ACK. Reordered/stale feedback must not advance state incorrectly. Never advance an ID for a discarded encoded frame, and resume dependent video only at a keyframe after a drop. Repair history and queues are bounded. Pacing is cancellation-aware, and each track has its own pacer so an audio packet never waits behind a video frame; these bounds are not a complete adaptive bandwidth estimator.
+The receiver announces the largest size, frame rate, pixels per second and bitrate it accepts; the session stays inside them and refuses an answer it cannot parse. The low-delay profile changes the playout delay during a session with the adaptive-latency packet extension. The OFFER does not announce the extension, so a receiver that ignores it keeps its delay.
 
-Honor receiver-advertised dimensions/FPS/pixels-per-second/bitrate and reject malformed negotiation data. H.264 High interoperability and fallback policy need receiver validation; a generic h264 offer is not a negotiated guarantee of every profile/level. The low-latency profile moves the playout delay with the adaptive-latency packet extension; the OFFER does not advertise it, and a receiver that shows it ignores the extension keeps its delay. Session SSRCs follow Open Screen's audio/video priority ranges instead of being reused constants.
+The bitrate follows what the link carries, within fixed limits. It is not a full congestion control.
 
-## Receiver players
+## Two players
 
-Before the OFFER the sender reads `cast_build_revision` from the receiver's setup API (`http://<receiver>:8008/setup/eureka_info`). Google Cast 3.74 moved mirroring on Google TV from the device's own player into Chromium's media pipeline, and the two time frames differently:
+Before the OFFER, the session reads `cast_build_revision` from `http://<receiver>:8008/setup/eureka_info`. Google Cast 3.74 moved mirroring on Google TV from the device's own player to Chromium's, and the two time frames differently.
 
-- **Own player** (before 3.74, older Chromecasts): a frame shows at the sender's reference time plus the playout delay, so the delay asked for is delay on screen. The session keeps a fixed low delay, a silent audio track when there is no sound and a sender report every 500 ms, the setup that measured lowest there.
-- **Chromium** (3.74 and later, and any receiver whose build cannot be read): frames show by their timestamps against a clock that starts with the first frame and only ever stops, so every late frame adds its lateness for good. Zero playout delay ends the session. With sound the clock is the sound's and the picture follows it, so a silent session sends no audio track; in the low-latency profile a video-only session stamps video 400 ms behind capture after two seconds and then 0.5 % further, so frames show as soon as they are decoded. Cutting the sound to shorten its queue moves the sound and not the picture on 3.74, which breaks lip sync.
+**Own player** (before 3.74, and older Chromecasts): a frame appears at the sender's reference time plus the playout delay, so the delay asked for is the delay seen. The session keeps a low fixed delay, sends a silent sound track when there is no sound, and a sender report every 500 ms. This gave the lowest delay measured.
+
+**Chromium** (3.74 and later, and any receiver whose build cannot be read): frames appear by their timestamps, against a clock that starts at the first frame and can only stop. Every late frame therefore adds its lateness for good.
+
+- A playout delay of zero ends the session.
+- With sound, the clock is the sound's and the picture follows it, so a session without sound sends no sound track.
+- Without sound, the low-delay profile stamps the picture 400 ms behind the capture after two seconds, then moves it 0.5 % further, so frames appear as soon as they are decoded.
+- Shortening the sound's queue moves the sound and not the picture, which breaks lip sync.
 
 ## Ending a session
 
-Keep the channel and heartbeat alive while targeted STOP is confirmed. Verify that the launched session ID is absent, then close its application connection and finally the platform connection. Do not reboot the receiver, stop another sender's session or start fallback over an unconfirmed old session. Preserve a teardown error even when the user requested cancellation. Window closure must retain the async runtime long enough for the same cleanup.
+1. Send STOP for the session that was started, with the heartbeat still running.
+2. Wait until the receiver's status no longer lists it.
+3. Close the application's connection, then the platform's.
 
-## Evidence and limits
+Never stop another sender's session, restart the receiver, or start the HTTP fallback before the mirroring session is confirmed over. An error while closing is reported even when the person cancelled. The window can close before this ends, because the service does it.
 
-Primary references are Google's [Cast media docs](https://developers.google.com/cast/docs/media) and the [Open Screen](https://chromium.googlesource.com/openscreen/) source. The Android SDK describes session management for its own API; do not equate sender disconnection with stopping every receiver application. Community repositories/issues can supply traces and hardware hypotheses, but test those hypotheses against the protocol and target firmware.
+## References
 
-Receiver identity is trust on first use: DeviceAuth proves the same device key on every later connection, but the certificate is not chained to Google's root (see [security](../SECURITY.md)). Adaptive congestion control is incomplete. Sender-side limits do not promise increased receiver FPS. No unit test substitutes for the [physical reconnection/soak matrix](testing.md). Record the exact tree and mode with every measurement.
+- [Cast media documentation](https://developers.google.com/cast/docs/media)
+- [Open Screen source](https://chromium.googlesource.com/openscreen/), the reference for Cast Streaming
+- [Security](../SECURITY.md#chromecast-identity) for how a receiver's identity is checked
+- [Testing](testing.md#hardware-matrix) for what to check on a real device

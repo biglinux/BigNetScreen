@@ -5,8 +5,8 @@
 //! window is the `bignetscreen` executable in the directory the service runs
 //! from. A caller that cannot be identified is not the window. [`crate::dbus`]
 //! asks this for each Cast, and `nd_capture::select_backend_for` makes the
-//! desktop portal ask the person for any other caller. It is consent against
-//! scripts and bus clients, not containment of same-user code: see SECURITY.md.
+//! desktop portal ask the person for any other caller. It also refuses
+//! `ForgetIdentity` to them. SECURITY.md says what this does not protect from.
 
 use std::ffi::OsStr;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
@@ -208,6 +208,39 @@ mod tests {
             window()
         });
         assert!(reused.is_err(), "{reused:?}");
+    }
+
+    /// Runs this test's own program under each name, waiting to be let go.
+    #[test]
+    fn only_the_window_beside_the_service_is_the_window() {
+        const NAME: &str = "caller::tests::only_the_window_beside_the_service_is_the_window";
+        const WAITING: &str = "BNS_TEST_WAITING_CALLER";
+        if std::env::var_os(WAITING).is_some() {
+            std::io::stdin().read_line(&mut String::new()).unwrap();
+            return;
+        }
+        let tests = std::env::current_exe().unwrap();
+        let directory = tests.with_file_name(format!("callers-{}", std::process::id()));
+        std::fs::create_dir(&directory).unwrap();
+        let service = directory.join("bignetscreend");
+        let asked = [WINDOW_EXECUTABLE, "bignetscreenctl"].map(|name| {
+            let program = directory.join(name);
+            std::fs::hard_link(&tests, &program).unwrap();
+            let mut caller = std::process::Command::new(&program)
+                .args(["--exact", NAME])
+                .env(WAITING, "1")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let credentials = ConnectionCredentials::default().set_process_id(caller.id());
+            let requester = requester_from(Ok(credentials), Ok(service.clone()));
+            drop(caller.stdin.take());
+            caller.wait().unwrap();
+            requester
+        });
+        std::fs::remove_dir_all(&directory).unwrap();
+        assert_eq!(asked, [Requester::Window, Requester::Other]);
     }
 
     #[tokio::test]

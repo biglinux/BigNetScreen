@@ -40,45 +40,45 @@
     <p>
       BigNetScreen sends your Linux screen, a single window or a virtual screen
       to displays on your network: Chromecast devices, Miracast (Wi-Fi Display)
-      receivers over Wi-Fi Direct, DLNA televisions, NDI receivers and web
-      browsers. Video and music files can be sent to Chromecast and DLNA
-      receivers too.
+      receivers over Wi-Fi Direct or the local network, DLNA televisions, NDI
+      receivers and web browsers. Video and music files can be sent to
+      Chromecast, Miracast and DLNA receivers too.
     </p>
     <p xml:lang="pt_BR">
       O BigNetScreen envia sua tela do Linux, uma única janela ou uma tela
       virtual para telas da sua rede: dispositivos Chromecast, receptores
-      Miracast (Wi-Fi Display) via Wi-Fi Direct, televisões DLNA, receptores
-      NDI e navegadores. Arquivos de vídeo e música também podem ser enviados a
-      receptores Chromecast e DLNA.
+      Miracast (Wi-Fi Display) via Wi-Fi Direct ou pela rede local, televisões
+      DLNA, receptores NDI e navegadores. Arquivos de vídeo e música também podem
+      ser enviados a receptores Chromecast, Miracast e DLNA.
     </p>
-    <p xml:lang="bg">BigNetScreen изпраща екрана на вашия Linux, отделен прозорец или виртуален екран към дисплеи във вашата мрежа: устройства Chromecast, приемници Miracast (Wi-Fi Display) чрез Wi-Fi Direct, телевизори с DLNA, приемници NDI и уеб браузъри. Към приемници Chromecast и DLNA могат да се изпращат и видео и музикални файлове.</p>
-    <p xml:lang="cs">BigNetScreen odesílá obrazovku vašeho Linuxu, jediné okno nebo virtuální obrazovku na displeje ve vaší síti: zařízení Chromecast, přijímače Miracast (Wi-Fi Display) přes Wi-Fi Direct, televizory DLNA, přijímače NDI a webové prohlížeče. Do přijímačů Chromecast a DLNA lze odesílat také video a hudební soubory.</p>
-    <p xml:lang="da">BigNetScreen sender din Linux-skærm, et enkelt vindue eller en virtuel skærm til skærme på dit netværk: Chromecast-enheder, Miracast-modtagere (Wi-Fi Display) via Wi-Fi Direct, DLNA-tv'er, NDI-modtagere og webbrowsere. Video- og musikfiler kan også sendes til Chromecast- og DLNA-modtagere.</p>
-    <p xml:lang="de">BigNetScreen sendet Ihren Linux-Bildschirm, ein einzelnes Fenster oder einen virtuellen Bildschirm an Anzeigegeräte in Ihrem Netzwerk: Chromecast-Geräte, Miracast-Empfänger (Wi-Fi Display) über Wi-Fi Direct, DLNA-Fernseher, NDI-Empfänger und Webbrowser. Video- und Musikdateien lassen sich außerdem an Chromecast- und DLNA-Empfänger senden.</p>
-    <p xml:lang="el">Το BigNetScreen στέλνει την οθόνη του Linux σας, ένα μεμονωμένο παράθυρο ή μια εικονική οθόνη σε οθόνες του δικτύου σας: συσκευές Chromecast, δέκτες Miracast (Wi-Fi Display) μέσω Wi-Fi Direct, τηλεοράσεις DLNA, δέκτες NDI και προγράμματα περιήγησης. Μπορείτε επίσης να στείλετε αρχεία βίντεο και μουσικής σε δέκτες Chromecast και DLNA.</p>
-    <p xml:lang="es">BigNetScreen envía tu pantalla de Linux, una sola ventana o una pantalla virtual a las pantallas de tu red: dispositivos Chromecast, receptores Miracast (Wi-Fi Display) mediante Wi-Fi Direct, televisores DLNA, receptores NDI y navegadores web. También se pueden enviar archivos de vídeo y música a receptores Chromecast y DLNA.</p>
-    <p xml:lang="et">BigNetScreen saadab sinu Linuxi ekraani, üksiku akna või virtuaalse ekraani sinu võrgus olevatele kuvaritele: Chromecasti seadmetele, Wi-Fi Directi kaudu Miracasti (Wi-Fi Display) vastuvõtjatele, DLNA-teleritele, NDI vastuvõtjatele ja veebibrauseritele. Video- ja muusikafaile saab saata ka Chromecasti ja DLNA vastuvõtjatele.</p>
-    <p xml:lang="fi">BigNetScreen lähettää Linux-näyttösi, yksittäisen ikkunan tai virtuaalisen näytön verkkosi näyttölaitteisiin: Chromecast-laitteisiin, Miracast-vastaanottimiin (Wi-Fi Display) Wi-Fi Directin kautta, DLNA-televisioihin, NDI-vastaanottimiin ja verkkoselaimiin. Video- ja musiikkitiedostoja voi lähettää myös Chromecast- ja DLNA-vastaanottimiin.</p>
-    <p xml:lang="fr">BigNetScreen envoie votre écran Linux, une seule fenêtre ou un écran virtuel vers les affichages de votre réseau : appareils Chromecast, récepteurs Miracast (Wi-Fi Display) via Wi-Fi Direct, téléviseurs DLNA, récepteurs NDI et navigateurs web. Les fichiers vidéo et audio peuvent aussi être envoyés aux récepteurs Chromecast et DLNA.</p>
-    <p xml:lang="he">BigNetScreen שולח את מסך ה-Linux שלך, חלון בודד או מסך וירטואלי לתצוגות ברשת שלך: מכשירי Chromecast, מקלטי Miracast (Wi-Fi Display) דרך Wi-Fi Direct, טלוויזיות DLNA, מקלטי NDI ודפדפנים. אפשר גם לשלוח קובצי וידאו ומוזיקה למקלטי Chromecast ו-DLNA.</p>
-    <p xml:lang="hr">BigNetScreen šalje zaslon vašeg Linux sustava, jedan prozor ili virtualni zaslon na prikazne uređaje u vašoj mreži: Chromecast uređaje, Miracast (Wi-Fi Display) prijamnike putem Wi-Fi Directa, DLNA televizore, NDI prijamnike i web preglednike. Video i glazbene datoteke također se mogu slati na Chromecast i DLNA prijamnike.</p>
-    <p xml:lang="hu">A BigNetScreen elküldi a linuxos képernyőt, egyetlen ablakot vagy egy virtuális képernyőt a hálózaton lévő kijelzőkre: Chromecast-eszközökre, Wi-Fi Directen keresztül Miracast- (Wi-Fi Display) fogadókra, DLNA-tévékre, NDI-fogadókra és webböngészőkbe. Videó- és zenefájlokat is küldhet Chromecast- és DLNA-fogadókra.</p>
-    <p xml:lang="is">BigNetScreen sendir Linux-skjáinn þinn, stakan glugga eða sýndarskjá á skjái á netinu þínu: Chromecast-tæki, Miracast-móttakara (Wi-Fi Display) yfir Wi-Fi Direct, DLNA-sjónvörp, NDI-móttakara og vafra. Einnig er hægt að senda myndbands- og tónlistarskrár á Chromecast- og DLNA-móttakara.</p>
-    <p xml:lang="it">BigNetScreen invia lo schermo di Linux, una singola finestra o uno schermo virtuale ai display della tua rete: dispositivi Chromecast, ricevitori Miracast (Wi-Fi Display) tramite Wi-Fi Direct, televisori DLNA, ricevitori NDI e browser web. È possibile inviare anche file video e musicali ai ricevitori Chromecast e DLNA.</p>
-    <p xml:lang="ja">BigNetScreenは、Linuxの画面、単一のウィンドウ、または仮想画面を、ネットワーク上のディスプレイに送信します。送信先はChromecastデバイス、Wi-Fi Direct経由のMiracast（Wi-Fi Display）レシーバー、DLNAテレビ、NDIレシーバー、ウェブブラウザーです。ビデオや音楽のファイルをChromecastやDLNAのレシーバーに送ることもできます。</p>
-    <p xml:lang="ko">BigNetScreen은 Linux 화면, 단일 창 또는 가상 화면을 네트워크의 디스플레이로 보냅니다. Chromecast 기기, Wi-Fi Direct를 통한 Miracast(Wi-Fi Display) 수신기, DLNA TV, NDI 수신기, 웹 브라우저를 지원합니다. 비디오 및 음악 파일도 Chromecast 및 DLNA 수신기로 보낼 수 있습니다.</p>
-    <p xml:lang="nb">BigNetScreen sender Linux-skjermen din, ett enkelt vindu eller en virtuell skjerm til skjermer på nettverket ditt: Chromecast-enheter, Miracast-mottakere (Wi-Fi Display) over Wi-Fi Direct, DLNA-TV-er, NDI-mottakere og nettlesere. Video- og musikkfiler kan også sendes til Chromecast- og DLNA-mottakere.</p>
-    <p xml:lang="nl">BigNetScreen stuurt je Linux-scherm, één venster of een virtueel scherm naar beeldschermen in je netwerk: Chromecast-apparaten, Miracast-ontvangers (Wi-Fi Display) via Wi-Fi Direct, DLNA-televisies, NDI-ontvangers en webbrowsers. Video- en muziekbestanden kunnen ook naar Chromecast- en DLNA-ontvangers worden gestuurd.</p>
-    <p xml:lang="pl">BigNetScreen wysyła obraz ekranu systemu Linux, pojedynczego okna lub ekranu wirtualnego na wyświetlacze w sieci: urządzenia Chromecast, odbiorniki Miracast (Wi-Fi Display) przez Wi-Fi Direct, telewizory DLNA, odbiorniki NDI i przeglądarki internetowe. Pliki wideo i muzyczne można też wysyłać na odbiorniki Chromecast i DLNA.</p>
-    <p xml:lang="pt">O BigNetScreen envia o seu ecrã Linux, uma única janela ou um ecrã virtual para monitores na sua rede: dispositivos Chromecast, recetores Miracast (Wi-Fi Display) através de Wi-Fi Direct, televisores DLNA, recetores NDI e navegadores web. Também é possível enviar ficheiros de vídeo e de música para recetores Chromecast e DLNA.</p>
-    <p xml:lang="ro">BigNetScreen trimite ecranul Linux, o singură fereastră sau un ecran virtual către afișajele din rețeaua dvs.: dispozitive Chromecast, receptoare Miracast (Wi-Fi Display) prin Wi-Fi Direct, televizoare DLNA, receptoare NDI și browsere web. Fișierele video și audio pot fi trimise și către receptoarele Chromecast și DLNA.</p>
-    <p xml:lang="ru">BigNetScreen передаёт экран вашей системы Linux, отдельное окно или виртуальный экран на дисплеи в вашей сети: устройства Chromecast, приёмники Miracast (Wi-Fi Display) через Wi-Fi Direct, телевизоры DLNA, приёмники NDI и веб-браузеры. На приёмники Chromecast и DLNA также можно отправлять видео- и музыкальные файлы.</p>
-    <p xml:lang="sk">BigNetScreen odosiela obrazovku vášho Linuxu, jedno okno alebo virtuálnu obrazovku na displeje vo vašej sieti: zariadenia Chromecast, prijímače Miracast (Wi-Fi Display) cez Wi-Fi Direct, televízory DLNA, prijímače NDI a webové prehliadače. Do prijímačov Chromecast a DLNA môžete odosielať aj video a hudobné súbory.</p>
-    <p xml:lang="sv">BigNetScreen skickar din Linux-skärm, ett enskilt fönster eller en virtuell skärm till bildskärmar i ditt nätverk: Chromecast-enheter, Miracast-mottagare (Wi-Fi Display) via Wi-Fi Direct, DLNA-tv-apparater, NDI-mottagare och webbläsare. Video- och musikfiler kan också skickas till Chromecast- och DLNA-mottagare.</p>
-    <p xml:lang="tr">BigNetScreen; Linux ekranınızı, tek bir pencereyi veya sanal bir ekranı ağınızdaki ekranlara gönderir: Chromecast cihazları, Wi-Fi Direct üzerinden Miracast (Wi-Fi Display) alıcıları, DLNA televizyonları, NDI alıcıları ve web tarayıcıları. Video ve müzik dosyaları da Chromecast ve DLNA alıcılarına gönderilebilir.</p>
-    <p xml:lang="uk">BigNetScreen передає екран вашої системи Linux, окреме вікно або віртуальний екран на дисплеї у вашій мережі: пристрої Chromecast, приймачі Miracast (Wi-Fi Display) через Wi-Fi Direct, телевізори DLNA, приймачі NDI і браузери. На приймачі Chromecast і DLNA також можна надсилати відео- та музичні файли.</p>
-    <p xml:lang="zh_CN">BigNetScreen 可将您的 Linux 屏幕、单个窗口或虚拟屏幕发送到网络中的显示设备：Chromecast 设备、通过 Wi-Fi Direct 连接的 Miracast（Wi-Fi Display）接收设备、DLNA 电视、NDI 接收设备和网页浏览器。还可以将视频和音乐文件发送到 Chromecast 和 DLNA 接收设备。</p>
-    <p xml:lang="zh_TW">BigNetScreen 可將您的 Linux 螢幕、單一視窗或虛擬螢幕傳送到網路上的顯示裝置：Chromecast 裝置、透過 Wi-Fi Direct 連線的 Miracast（Wi-Fi Display）接收器、DLNA 電視、NDI 接收器與網頁瀏覽器。也能將影片和音樂檔案傳送到 Chromecast 與 DLNA 接收器。</p>
+    <p xml:lang="bg">BigNetScreen изпраща екрана на вашия Linux, отделен прозорец или виртуален екран към дисплеи във вашата мрежа: устройства Chromecast, приемници Miracast (Wi-Fi Display) чрез Wi-Fi Direct или локалната мрежа, телевизори с DLNA, приемници NDI и уеб браузъри. Към приемници Chromecast, Miracast и DLNA могат да се изпращат и видео и музикални файлове.</p>
+    <p xml:lang="cs">BigNetScreen odesílá obrazovku vašeho Linuxu, jediné okno nebo virtuální obrazovku na displeje ve vaší síti: zařízení Chromecast, přijímače Miracast (Wi-Fi Display) přes Wi-Fi Direct nebo místní síť, televizory DLNA, přijímače NDI a webové prohlížeče. Do přijímačů Chromecast, Miracast a DLNA lze odesílat také video a hudební soubory.</p>
+    <p xml:lang="da">BigNetScreen sender din Linux-skærm, et enkelt vindue eller en virtuel skærm til skærme på dit netværk: Chromecast-enheder, Miracast-modtagere (Wi-Fi Display) via Wi-Fi Direct eller det lokale netværk, DLNA-tv'er, NDI-modtagere og webbrowsere. Video- og musikfiler kan også sendes til Chromecast-, Miracast- og DLNA-modtagere.</p>
+    <p xml:lang="de">BigNetScreen sendet Ihren Linux-Bildschirm, ein einzelnes Fenster oder einen virtuellen Bildschirm an Anzeigegeräte in Ihrem Netzwerk: Chromecast-Geräte, Miracast-Empfänger (Wi-Fi Display) über Wi-Fi Direct oder das lokale Netzwerk, DLNA-Fernseher, NDI-Empfänger und Webbrowser. Video- und Musikdateien lassen sich außerdem an Chromecast-, Miracast- und DLNA-Empfänger senden.</p>
+    <p xml:lang="el">Το BigNetScreen στέλνει την οθόνη του Linux σας, ένα μεμονωμένο παράθυρο ή μια εικονική οθόνη σε οθόνες του δικτύου σας: συσκευές Chromecast, δέκτες Miracast (Wi-Fi Display) μέσω Wi-Fi Direct ή του τοπικού δικτύου, τηλεοράσεις DLNA, δέκτες NDI και προγράμματα περιήγησης. Μπορείτε επίσης να στείλετε αρχεία βίντεο και μουσικής σε δέκτες Chromecast, Miracast και DLNA.</p>
+    <p xml:lang="es">BigNetScreen envía tu pantalla de Linux, una sola ventana o una pantalla virtual a las pantallas de tu red: dispositivos Chromecast, receptores Miracast (Wi-Fi Display) mediante Wi-Fi Direct o la red local, televisores DLNA, receptores NDI y navegadores web. También se pueden enviar archivos de vídeo y música a receptores Chromecast, Miracast y DLNA.</p>
+    <p xml:lang="et">BigNetScreen saadab sinu Linuxi ekraani, üksiku akna või virtuaalse ekraani sinu võrgus olevatele kuvaritele: Chromecasti seadmetele, Wi-Fi Directi või kohtvõrgu kaudu Miracasti (Wi-Fi Display) vastuvõtjatele, DLNA-teleritele, NDI vastuvõtjatele ja veebibrauseritele. Video- ja muusikafaile saab saata ka Chromecasti, Miracasti ja DLNA vastuvõtjatele.</p>
+    <p xml:lang="fi">BigNetScreen lähettää Linux-näyttösi, yksittäisen ikkunan tai virtuaalisen näytön verkkosi näyttölaitteisiin: Chromecast-laitteisiin, Miracast-vastaanottimiin (Wi-Fi Display) Wi-Fi Directin tai lähiverkon kautta, DLNA-televisioihin, NDI-vastaanottimiin ja verkkoselaimiin. Video- ja musiikkitiedostoja voi lähettää myös Chromecast-, Miracast- ja DLNA-vastaanottimiin.</p>
+    <p xml:lang="fr">BigNetScreen envoie votre écran Linux, une seule fenêtre ou un écran virtuel vers les affichages de votre réseau : appareils Chromecast, récepteurs Miracast (Wi-Fi Display) via Wi-Fi Direct ou le réseau local, téléviseurs DLNA, récepteurs NDI et navigateurs web. Les fichiers vidéo et audio peuvent aussi être envoyés aux récepteurs Chromecast, Miracast et DLNA.</p>
+    <p xml:lang="he">BigNetScreen שולח את מסך ה-Linux שלך, חלון בודד או מסך וירטואלי לתצוגות ברשת שלך: מכשירי Chromecast, מקלטי Miracast (Wi-Fi Display) דרך Wi-Fi Direct או הרשת המקומית, טלוויזיות DLNA, מקלטי NDI ודפדפנים. אפשר גם לשלוח קובצי וידאו ומוזיקה למקלטי Chromecast, Miracast ו-DLNA.</p>
+    <p xml:lang="hr">BigNetScreen šalje zaslon vašeg Linux sustava, jedan prozor ili virtualni zaslon na prikazne uređaje u vašoj mreži: Chromecast uređaje, Miracast (Wi-Fi Display) prijamnike putem Wi-Fi Directa ili lokalne mreže, DLNA televizore, NDI prijamnike i web preglednike. Video i glazbene datoteke također se mogu slati na Chromecast, Miracast i DLNA prijamnike.</p>
+    <p xml:lang="hu">A BigNetScreen elküldi a linuxos képernyőt, egyetlen ablakot vagy egy virtuális képernyőt a hálózaton lévő kijelzőkre: Chromecast-eszközökre, Wi-Fi Directen vagy a helyi hálózaton keresztül Miracast- (Wi-Fi Display) fogadókra, DLNA-tévékre, NDI-fogadókra és webböngészőkbe. Videó- és zenefájlokat is küldhet Chromecast-, Miracast- és DLNA-fogadókra.</p>
+    <p xml:lang="is">BigNetScreen sendir Linux-skjáinn þinn, stakan glugga eða sýndarskjá á skjái á netinu þínu: Chromecast-tæki, Miracast-móttakara (Wi-Fi Display) yfir Wi-Fi Direct eða staðarnetið, DLNA-sjónvörp, NDI-móttakara og vafra. Einnig er hægt að senda myndbands- og tónlistarskrár á Chromecast-, Miracast- og DLNA-móttakara.</p>
+    <p xml:lang="it">BigNetScreen invia lo schermo di Linux, una singola finestra o uno schermo virtuale ai display della tua rete: dispositivi Chromecast, ricevitori Miracast (Wi-Fi Display) tramite Wi-Fi Direct o la rete locale, televisori DLNA, ricevitori NDI e browser web. È possibile inviare anche file video e musicali ai ricevitori Chromecast, Miracast e DLNA.</p>
+    <p xml:lang="ja">BigNetScreenは、Linuxの画面、単一のウィンドウ、または仮想画面を、ネットワーク上のディスプレイに送信します。送信先はChromecastデバイス、Wi-Fi Directまたはローカルネットワーク経由のMiracast（Wi-Fi Display）レシーバー、DLNAテレビ、NDIレシーバー、ウェブブラウザーです。ビデオや音楽のファイルをChromecastやMiracast、DLNAのレシーバーに送ることもできます。</p>
+    <p xml:lang="ko">BigNetScreen은 Linux 화면, 단일 창 또는 가상 화면을 네트워크의 디스플레이로 보냅니다. Chromecast 기기, Wi-Fi Direct 또는 로컬 네트워크를 통한 Miracast(Wi-Fi Display) 수신기, DLNA TV, NDI 수신기, 웹 브라우저를 지원합니다. 비디오 및 음악 파일도 Chromecast, Miracast 및 DLNA 수신기로 보낼 수 있습니다.</p>
+    <p xml:lang="nb">BigNetScreen sender Linux-skjermen din, ett enkelt vindu eller en virtuell skjerm til skjermer på nettverket ditt: Chromecast-enheter, Miracast-mottakere (Wi-Fi Display) over Wi-Fi Direct eller det lokale nettverket, DLNA-TV-er, NDI-mottakere og nettlesere. Video- og musikkfiler kan også sendes til Chromecast-, Miracast- og DLNA-mottakere.</p>
+    <p xml:lang="nl">BigNetScreen stuurt je Linux-scherm, één venster of een virtueel scherm naar beeldschermen in je netwerk: Chromecast-apparaten, Miracast-ontvangers (Wi-Fi Display) via Wi-Fi Direct of het lokale netwerk, DLNA-televisies, NDI-ontvangers en webbrowsers. Video- en muziekbestanden kunnen ook naar Chromecast-, Miracast- en DLNA-ontvangers worden gestuurd.</p>
+    <p xml:lang="pl">BigNetScreen wysyła obraz ekranu systemu Linux, pojedynczego okna lub ekranu wirtualnego na wyświetlacze w sieci: urządzenia Chromecast, odbiorniki Miracast (Wi-Fi Display) przez Wi-Fi Direct lub sieć lokalną, telewizory DLNA, odbiorniki NDI i przeglądarki internetowe. Pliki wideo i muzyczne można też wysyłać na odbiorniki Chromecast, Miracast i DLNA.</p>
+    <p xml:lang="pt">O BigNetScreen envia o seu ecrã Linux, uma única janela ou um ecrã virtual para monitores na sua rede: dispositivos Chromecast, recetores Miracast (Wi-Fi Display) através de Wi-Fi Direct ou da rede local, televisores DLNA, recetores NDI e navegadores web. Também é possível enviar ficheiros de vídeo e de música para recetores Chromecast, Miracast e DLNA.</p>
+    <p xml:lang="ro">BigNetScreen trimite ecranul Linux, o singură fereastră sau un ecran virtual către afișajele din rețeaua dvs.: dispozitive Chromecast, receptoare Miracast (Wi-Fi Display) prin Wi-Fi Direct sau rețeaua locală, televizoare DLNA, receptoare NDI și browsere web. Fișierele video și audio pot fi trimise și către receptoarele Chromecast, Miracast și DLNA.</p>
+    <p xml:lang="ru">BigNetScreen передаёт экран вашей системы Linux, отдельное окно или виртуальный экран на дисплеи в вашей сети: устройства Chromecast, приёмники Miracast (Wi-Fi Display) через Wi-Fi Direct или локальную сеть, телевизоры DLNA, приёмники NDI и веб-браузеры. На приёмники Chromecast, Miracast и DLNA также можно отправлять видео- и музыкальные файлы.</p>
+    <p xml:lang="sk">BigNetScreen odosiela obrazovku vášho Linuxu, jedno okno alebo virtuálnu obrazovku na displeje vo vašej sieti: zariadenia Chromecast, prijímače Miracast (Wi-Fi Display) cez Wi-Fi Direct alebo lokálnu sieť, televízory DLNA, prijímače NDI a webové prehliadače. Do prijímačov Chromecast, Miracast a DLNA môžete odosielať aj video a hudobné súbory.</p>
+    <p xml:lang="sv">BigNetScreen skickar din Linux-skärm, ett enskilt fönster eller en virtuell skärm till bildskärmar i ditt nätverk: Chromecast-enheter, Miracast-mottagare (Wi-Fi Display) via Wi-Fi Direct eller det lokala nätverket, DLNA-tv-apparater, NDI-mottagare och webbläsare. Video- och musikfiler kan också skickas till Chromecast-, Miracast- och DLNA-mottagare.</p>
+    <p xml:lang="tr">BigNetScreen; Linux ekranınızı, tek bir pencereyi veya sanal bir ekranı ağınızdaki ekranlara gönderir: Chromecast cihazları, Wi-Fi Direct veya yerel ağ üzerinden Miracast (Wi-Fi Display) alıcıları, DLNA televizyonları, NDI alıcıları ve web tarayıcıları. Video ve müzik dosyaları da Chromecast, Miracast ve DLNA alıcılarına gönderilebilir.</p>
+    <p xml:lang="uk">BigNetScreen передає екран вашої системи Linux, окреме вікно або віртуальний екран на дисплеї у вашій мережі: пристрої Chromecast, приймачі Miracast (Wi-Fi Display) через Wi-Fi Direct або локальну мережу, телевізори DLNA, приймачі NDI і браузери. На приймачі Chromecast, Miracast і DLNA також можна надсилати відео- та музичні файли.</p>
+    <p xml:lang="zh_CN">BigNetScreen 可将您的 Linux 屏幕、单个窗口或虚拟屏幕发送到网络中的显示设备：Chromecast 设备、通过 Wi-Fi Direct 或本地网络连接的 Miracast（Wi-Fi Display）接收设备、DLNA 电视、NDI 接收设备和网页浏览器。还可以将视频和音乐文件发送到 Chromecast、Miracast 和 DLNA 接收设备。</p>
+    <p xml:lang="zh_TW">BigNetScreen 可將您的 Linux 螢幕、單一視窗或虛擬螢幕傳送到網路上的顯示裝置：Chromecast 裝置、透過 Wi-Fi Direct 或區域網路連線的 Miracast（Wi-Fi Display）接收器、DLNA 電視、NDI 接收器與網頁瀏覽器。也能將影片和音樂檔案傳送到 Chromecast、Miracast 與 DLNA 接收器。</p>
     <p>Highlights:</p>
     <p xml:lang="pt_BR">Destaques:</p>
     <p xml:lang="bg">Основни възможности:</p>
@@ -170,47 +170,55 @@
       <li xml:lang="uk">Трансляція триває у фоновій службі й після закриття вікна</li>
       <li xml:lang="zh_CN">关闭窗口后，共享仍在后台服务中继续运行</li>
       <li xml:lang="zh_TW">關閉視窗後，分享仍會在背景服務中持續執行</li>
-      <li>Screen capture through the desktop portal, so it works on GNOME, KDE and under Flatpak</li>
-      <li xml:lang="pt_BR">Captura de tela pelo portal da área de trabalho, no GNOME, no KDE e no Flatpak</li>
-      <li xml:lang="bg">Заснемане на екрана чрез портала на работната среда, затова работи в GNOME, KDE и във Flatpak</li>
-      <li xml:lang="cs">Zachytávání obrazovky přes portál pracovního prostředí, takže funguje v GNOME, KDE i ve Flatpaku</li>
-      <li xml:lang="da">Skærmoptagelse via skrivebordsportalen, så det virker i GNOME, KDE og under Flatpak</li>
-      <li xml:lang="de">Bildschirmaufnahme über das Desktop-Portal, daher funktioniert sie unter GNOME, KDE und in Flatpak</li>
-      <li xml:lang="el">Καταγραφή οθόνης μέσω της πύλης της επιφάνειας εργασίας, ώστε να λειτουργεί σε GNOME, KDE και σε Flatpak</li>
-      <li xml:lang="es">Captura de pantalla a través del portal del escritorio, para que funcione en GNOME, KDE y con Flatpak</li>
-      <li xml:lang="et">Ekraanipildi hõive töölauaportaali kaudu, nii et see töötab GNOME-s, KDE-s ja Flatpakis</li>
-      <li xml:lang="fi">Näytön kaappaus työpöytäportaalin kautta, joten se toimii GNOMEssa, KDE:ssä ja Flatpakissa</li>
-      <li xml:lang="fr">Capture d’écran via le portail du bureau, pour fonctionner sous GNOME, KDE et Flatpak</li>
-      <li xml:lang="he">לכידת המסך דרך שער שולחן העבודה (portal), כך שהיא פועלת ב-GNOME, ב-KDE ותחת Flatpak</li>
-      <li xml:lang="hr">Snimanje zaslona putem portala radnog okruženja, pa radi u GNOME-u, KDE-u i unutar Flatpaka</li>
-      <li xml:lang="hu">Képernyőrögzítés az asztali portálon keresztül, így GNOME, KDE és Flatpak alatt is működik</li>
-      <li xml:lang="is">Skjáupptaka í gegnum skjáborðsgáttina, svo hún virkar í GNOME, KDE og undir Flatpak</li>
-      <li xml:lang="it">Cattura dello schermo tramite il portale del desktop, così funziona su GNOME, KDE e in Flatpak</li>
-      <li xml:lang="ja">デスクトップポータル経由で画面をキャプチャするため、GNOME、KDE、Flatpak環境で動作します</li>
-      <li xml:lang="ko">데스크톱 포털을 통해 화면을 캡처하므로 GNOME, KDE 및 Flatpak에서 작동합니다</li>
-      <li xml:lang="nb">Skjermopptak gjennom skrivebordsportalen, slik at det fungerer i GNOME, KDE og under Flatpak</li>
-      <li xml:lang="nl">Schermopname via het desktopportaal, zodat het werkt op GNOME, KDE en onder Flatpak</li>
-      <li xml:lang="pl">Przechwytywanie ekranu przez portal pulpitu, dzięki czemu działa w GNOME, KDE i w pakietach Flatpak</li>
-      <li xml:lang="pt">Captura de ecrã através do portal do ambiente de trabalho, para funcionar no GNOME, no KDE e em Flatpak</li>
-      <li xml:lang="ro">Captură de ecran prin portalul desktopului, astfel încât funcționează în GNOME, KDE și Flatpak</li>
-      <li xml:lang="ru">Захват экрана через портал рабочего окружения, поэтому работает в GNOME, KDE и во Flatpak</li>
-      <li xml:lang="sk">Zachytávanie obrazovky cez portál pracovného prostredia, takže funguje v GNOME, KDE aj vo Flatpaku</li>
-      <li xml:lang="sv">Skärminspelning via skrivbordsportalen, så att det fungerar i GNOME, KDE och under Flatpak</li>
-      <li xml:lang="tr">Ekran yakalama masaüstü portalı üzerinden yapılır; böylece GNOME'da, KDE'de ve Flatpak altında çalışır</li>
-      <li xml:lang="uk">Захоплення екрана через портал робочого середовища, тому працює в GNOME, KDE і у Flatpak</li>
-      <li xml:lang="zh_CN">通过桌面门户捕获屏幕，因此可在 GNOME、KDE 和 Flatpak 下运行</li>
-      <li xml:lang="zh_TW">透過桌面入口（portal）擷取螢幕，因此可在 GNOME、KDE 及 Flatpak 環境中運作</li>
+      <li>Works on GNOME, KDE Plasma and other desktops that can share the screen</li>
+      <li xml:lang="pt_BR">Funciona no GNOME, no KDE Plasma e em outros ambientes que permitem compartilhar a tela</li>
+      <li xml:lang="bg">Работи на GNOME, KDE Plasma и други работни среди, които поддържат споделяне на екрана</li>
+      <li xml:lang="cs">Funguje v GNOME, KDE Plasma a dalších prostředích, která umí sdílet obrazovku</li>
+      <li xml:lang="da">Fungerer i GNOME, KDE Plasma og andre skrivebordsmiljøer med skærmdeling</li>
+      <li xml:lang="de">Funktioniert unter GNOME, KDE Plasma und anderen Arbeitsumgebungen mit Bildschirmfreigabe</li>
+      <li xml:lang="el">Λειτουργεί σε GNOME, KDE Plasma και άλλα περιβάλλοντα εργασίας με κοινή χρήση οθόνης</li>
+      <li xml:lang="es">Funciona en GNOME, KDE Plasma y otros escritorios que permiten compartir la pantalla</li>
+      <li xml:lang="et">Töötab GNOME-s, KDE Plasmas ja teistes ekraanijagamist toetavates töölaudades</li>
+      <li xml:lang="fi">Toimii GNOMEssa, KDE Plasmassa ja muissa näytön jakamista tukevissa työpöydissä</li>
+      <li xml:lang="fr">Fonctionne sous GNOME, KDE Plasma et les autres bureaux qui permettent de partager l’écran</li>
+      <li xml:lang="he">פועל ב-GNOME, ב-KDE Plasma ובשולחנות עבודה אחרים שתומכים בשיתוף מסך</li>
+      <li xml:lang="hr">Radi u GNOME-u, KDE Plasmi i drugim radnim okruženjima koja podržavaju dijeljenje zaslona</li>
+      <li xml:lang="hu">Működik GNOME, KDE Plasma és más, képernyőmegosztást támogató asztali környezetben</li>
+      <li xml:lang="is">Virkar í GNOME, KDE Plasma og öðrum skjáborðsumhverfum sem styðja skjádeilingu</li>
+      <li xml:lang="it">Funziona su GNOME, KDE Plasma e altri ambienti desktop che permettono di condividere lo schermo</li>
+      <li xml:lang="ja">GNOME、KDE Plasma、および画面共有に対応するその他のデスクトップで動作します</li>
+      <li xml:lang="ko">GNOME, KDE Plasma 및 화면 공유를 지원하는 다른 데스크톱에서 작동합니다</li>
+      <li xml:lang="nb">Fungerer i GNOME, KDE Plasma og andre skrivebordsmiljøer med skjermdeling</li>
+      <li xml:lang="nl">Werkt op GNOME, KDE Plasma en andere bureaubladomgevingen met schermdeling</li>
+      <li xml:lang="pl">Działa w GNOME, KDE Plasma i innych środowiskach obsługujących udostępnianie ekranu</li>
+      <li xml:lang="pt">Funciona no GNOME, no KDE Plasma e noutros ambientes de trabalho que permitem partilhar o ecrã</li>
+      <li xml:lang="ro">Funcționează în GNOME, KDE Plasma și alte medii desktop care permit partajarea ecranului</li>
+      <li xml:lang="ru">Работает в GNOME, KDE Plasma и других окружениях с поддержкой демонстрации экрана</li>
+      <li xml:lang="sk">Funguje v GNOME, KDE Plasma a ďalších prostrediach, ktoré umožňujú zdieľať obrazovku</li>
+      <li xml:lang="sv">Fungerar i GNOME, KDE Plasma och andra skrivbordsmiljöer med skärmdelning</li>
+      <li xml:lang="tr">GNOME, KDE Plasma ve ekran paylaşımını destekleyen diğer masaüstlerinde çalışır</li>
+      <li xml:lang="uk">Працює в GNOME, KDE Plasma та інших середовищах, які підтримують показ екрана</li>
+      <li xml:lang="zh_CN">适用于 GNOME、KDE Plasma 以及其他支持屏幕共享的桌面</li>
+      <li xml:lang="zh_TW">適用於 GNOME、KDE Plasma 以及其他支援螢幕分享的桌面</li>
     </ul>
   </description>
 
   <launchable type="desktop-id">br.com.biglinux.BigNetScreen.desktop</launchable>
 
-  <url type="homepage">https://github.com/big-comm/BigNetScreen</url>
-  <url type="bugtracker">https://github.com/big-comm/BigNetScreen/issues</url>
-  <url type="vcs-browser">https://github.com/big-comm/BigNetScreen</url>
+  <url type="homepage">https://github.com/biglinux/BigNetScreen</url>
+  <url type="bugtracker">https://github.com/biglinux/BigNetScreen/issues</url>
+  <url type="vcs-browser">https://github.com/biglinux/BigNetScreen</url>
 
-  <developer id="com.biglinux">
-    <name>BigCommunity</name>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Receivers found on the network, each with a Share button</caption>
+      <caption xml:lang="pt_BR">Receptores encontrados na rede, cada um com o botão Compartilhar</caption>
+      <image type="source" width="1180" height="720">https://raw.githubusercontent.com/biglinux/BigNetScreen/main/docs/screenshots/main-window.png</image>
+    </screenshot>
+  </screenshots>
+
+  <developer id="br.com.biglinux">
+    <name>BigLinux</name>
   </developer>
 
   <supports>
@@ -221,35 +229,29 @@
 
   <requires>
     <display_length compare="ge" side="shortest">480</display_length>
-    <display_length compare="ge" side="longest">760</display_length>
   </requires>
 
   <content_rating type="oars-1.1" />
 
   <releases>
-    <release version="0.1.4" date="2026-09-28">
+    <release version="1.0.0" date="2026-12-29">
       <description>
-        <p>Release candidate for the first stable version.</p>
-        <p xml:lang="pt_BR">Versão candidata à primeira versão estável.</p>
+        <p>First stable version.</p>
+        <p xml:lang="pt_BR">Primeira versão estável.</p>
         <ul>
-          <li>Share the screen with DLNA televisions, and send them files and music; files and music also go to Chromecast</li>
-          <li xml:lang="pt_BR">Compartilhe a tela com televisões DLNA e envie arquivos e músicas a elas; arquivos e músicas também vão para o Chromecast</li>
-          <li>Sharing runs in a background service that keeps going when the window closes</li>
-          <li xml:lang="pt_BR">O compartilhamento roda em um serviço em segundo plano, que continua quando a janela é fechada</li>
-          <li>Each Chromecast is remembered the first time it is used; a device that then proves a different identity is refused, and can be trusted again from Devices</li>
-          <li xml:lang="pt_BR">Cada Chromecast é lembrado na primeira vez em que é usado; um aparelho que depois prove outra identidade é recusado e pode receber confiança de novo em Dispositivos</li>
-          <li>A file paused from the television's remote stays paused instead of ending the transmission</li>
-          <li xml:lang="pt_BR">Um arquivo pausado pelo controle remoto da televisão continua pausado em vez de encerrar a transmissão</li>
-          <li>Chromecast mirroring encodes the size the capture really delivers and follows what the link can carry</li>
-          <li xml:lang="pt_BR">O espelhamento no Chromecast codifica no tamanho que a captura realmente entrega e acompanha o que a conexão consegue transportar</li>
+          <li>Share the screen with Chromecast, Miracast and DLNA televisions, web browsers and NDI receivers</li>
+          <li xml:lang="pt_BR">Compartilhe a tela com Chromecast, televisões Miracast e DLNA, navegadores e receptores NDI</li>
+          <li>Miracast also works over the local network, without Wi-Fi Direct, on receivers that offer it</li>
+          <li xml:lang="pt_BR">O Miracast também funciona pela rede local, sem Wi-Fi Direct, nos receptores que oferecem esse modo</li>
+          <li>Send videos, music and photos to Chromecast, Miracast and DLNA televisions, and control playback from the window</li>
+          <li xml:lang="pt_BR">Envie vídeos, músicas e fotos para Chromecast e televisões Miracast e DLNA e controle a reprodução pela janela</li>
+          <li>Sharing goes on in the background after the window closes, until you stop it</li>
+          <li xml:lang="pt_BR">O compartilhamento continua em segundo plano depois que a janela é fechada, até você parar</li>
+          <li>A Chromecast that proves a different identity from the one remembered is refused; Trust again accepts a replaced device</li>
+          <li xml:lang="pt_BR">Um Chromecast que prove identidade diferente da lembrada é recusado; Confiar de novo aceita um aparelho trocado</li>
         </ul>
       </description>
     </release>
-    <release version="0.1.0" date="2026-08-07">
-      <description>
-        <p>First development release: receiver discovery (Chromecast, AirPlay,
-        Miracast), WFD negotiation and the low-latency encoding pipeline.</p>
-      </description>
-    </release>
+    <release version="0.1.0" date="2026-08-07" type="development" />
   </releases>
 </component>

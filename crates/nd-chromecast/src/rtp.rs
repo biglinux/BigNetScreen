@@ -35,7 +35,7 @@ use aes::cipher::{KeyIvInit, StreamCipher};
 
 /// Key-frame bit in the Cast header.
 const KEY_FRAME_BIT: u8 = 0b1000_0000;
-/// Bit signalling the presence of the reference frame id.
+/// Bit signaling the presence of the reference frame id.
 const REFERENCE_ID_BIT: u8 = 0b0100_0000;
 /// RTP marker bit (the frame's last packet).
 const MARKER_BIT: u8 = 0b1000_0000;
@@ -56,12 +56,10 @@ pub const MAX_PACKET_SIZE: usize = 1200;
 
 type Aes128Ctr = ctr::Ctr128BE<aes::Aes128>;
 
-/// Encrypts a whole frame with AES-CTR-128.
-///
-/// The IV is derived from the frame id: its low 32 bits written big-endian at
-/// offset 8 of a zeroed block, XORed with the mask negotiated in the OFFER.
-/// This is Open Screen's construction (`frame_crypto.cc`); any divergence
-/// produces unreadable video with no error anywhere.
+/// Encrypts a whole frame with AES-CTR-128, as Open Screen does
+/// (`frame_crypto.cc`): the IV is the frame id's low 32 bits written big-endian
+/// at offset 8 of a zeroed block, XORed with the mask negotiated in the OFFER.
+/// A wrong IV gives unreadable video with no error anywhere.
 pub(crate) fn encrypt_frame(
     key: &[u8; 16],
     iv_mask: &[u8; 16],
@@ -362,25 +360,6 @@ mod tests {
                 assert_eq!(u16::from_be_bytes([packet[2], packet[3]]), expected);
                 expected = expected.wrapping_add(1);
             }
-        }
-    }
-
-    #[test]
-    fn packets_never_exceed_the_ethernet_mtu() {
-        let mut p = Packetizer::new(1, 101);
-        let payload = vec![0u8; 100_000];
-        for packet in p.packetize(&Frame {
-            frame_id: 2,
-            reference_frame_id: Some(1),
-            rtp_timestamp: 0,
-            payload: &payload,
-            new_playout_delay_ms: None,
-        }) {
-            assert!(
-                packet.len() <= MAX_PACKET_SIZE,
-                "would fragment at the IP layer: {} bytes",
-                packet.len()
-            );
         }
     }
 

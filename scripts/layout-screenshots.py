@@ -34,6 +34,9 @@ with sync_playwright() as playwright:
         target = args.directory / f"{name}.png"
         if target.exists():
             continue
+        # GTK's Broadway client stops drawing after an error of its own; a new
+        # page receives the whole window again.
+        page.reload()
         page.wait_for_timeout(500)
         page.screenshot(path=str(target))
         if name == "settings-compact":

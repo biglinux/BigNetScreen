@@ -94,6 +94,12 @@ impl Television {
         }
     }
 
+    /// The names of the requests it got, in order.
+    pub(super) fn actions(&self) -> Vec<String> {
+        let heard = self.heard.lock().unwrap();
+        heard.iter().map(|(name, _)| name.clone()).collect()
+    }
+
     /// The bodies of the requests for `action`, in order.
     pub(super) fn asked(&self, action: &str) -> Vec<String> {
         let heard = self.heard.lock().unwrap();

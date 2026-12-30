@@ -10,11 +10,11 @@
 *~
 .DS_Store
 
-# Some translation tools scaffold a `locale/` of their own. The catalogues
+# Some translation tools scaffold a `locale/` of their own. The catalogs
 # live in `po/`; anything written to `locale/` never reaches the package.
 /locale/
 
-# `make` output: compiled catalogues
+# `make` output: compiled catalogs
 /build/
 
 # makepkg working directories and packages
@@ -26,8 +26,6 @@
 /repo/
 /build-aux/flatpak/*-sources.json
 
-# Verification and source-package output
-.gate-state/
-/dist/
+# Python
 __pycache__/
 *.pyc

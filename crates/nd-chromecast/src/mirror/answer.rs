@@ -2,6 +2,16 @@
 //! accepted with its own SSRCs, and the decoder limits that bound the mode
 //! [`super::negotiate`] then streams.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::indexing_slicing,
+        clippy::string_slice
+    )
+)]
+
 use serde_json::Value;
 
 use nd_core::{NdError, Result};
@@ -198,13 +208,12 @@ impl Answer {
                 (cfg.width, cfg.height),
                 (limits.max_width, limits.max_height),
             );
-            cfg.fps = cfg.fps.min(limits.max_fps.floor() as u32);
+            cfg.fps = cfg.fps.min(whole_fps(limits.max_fps));
             if let Some(rate) = limits.max_pixels_per_second {
                 let pixels = f64::from(cfg.width) * f64::from(cfg.height);
-                cfg.fps = cfg.fps.min((rate / pixels).floor() as u32);
+                cfg.fps = cfg.fps.min(whole_fps(rate / pixels));
             }
-            // The receiver's own declaration is the only external ceiling: it
-            // is the one number the device actually measured about itself.
+            // The bitrate the receiver declares is the only outside ceiling.
             let ceiling = limits.max_bitrate / 1000;
             let floor = limits.min_bitrate.div_ceil(1000);
             if ceiling == 0
@@ -232,6 +241,15 @@ impl Answer {
         }
         Ok(())
     }
+}
+
+/// The frame rate that keeps within `limit`, which the receiver chose.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a float cast saturates, and drops the fraction"
+)]
+fn whole_fps(limit: f64) -> u32 {
+    limit as u32
 }
 
 /// The `answer` of a message that accepts the offer sent as `seq_num`.
@@ -281,16 +299,12 @@ pub(crate) fn parse_answer(payload: &Value, seq_num: i64) -> Result<Answer> {
         ));
     }
     let ssrcs = parse_u32_array(answer, "ssrcs")?;
+    let repeated = |ids: &[u32]| matches!(ids, [first, second] if first == second);
     if send_indexes.len() != ssrcs.len()
         || send_indexes.len() > 2
-        || send_indexes
-            .iter()
-            .enumerate()
-            .any(|(i, id)| send_indexes[..i].contains(id))
-        || ssrcs
-            .iter()
-            .enumerate()
-            .any(|(i, id)| *id == 0 || ssrcs[..i].contains(id))
+        || repeated(&send_indexes)
+        || repeated(&ssrcs)
+        || ssrcs.contains(&0)
     {
         return Err(NdError::Protocol(
             "ANSWER has invalid stream/SSRC correspondence".into(),
