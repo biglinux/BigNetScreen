@@ -9,8 +9,9 @@ trap 'rm -rf -- "$bns_install_dir"' EXIT
 if ! /usr/bin/pacman -T base-devel git avahi >/dev/null; then
 	/usr/bin/pkexec /usr/bin/pacman -S --needed --noconfirm base-devel git avahi
 fi
-# NDI receivers find this computer through Avahi. A masked service stops here:
-# whoever masked it decides.
+# NDI receivers find this computer through Avahi. Before the runtime, because the
+# window offers this script only while that is missing. A masked service stops
+# here: whoever masked it decides.
 if ! /usr/bin/systemctl --quiet is-enabled avahi-daemon.service ||
 	! /usr/bin/systemctl --quiet is-active avahi-daemon.service; then
 	/usr/bin/pkexec /usr/bin/systemctl enable --now avahi-daemon.service

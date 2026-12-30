@@ -13,7 +13,7 @@ On Arch Linux and its derivatives (x86_64), press **Share** in the NDI row. With
 
 The desktop asks for the administrator password at each step that needs it. The dialog shows the output when a step fails.
 
-Everywhere else, install an NDI 5 or 6 runtime and Avahi yourself, then:
+Everywhere else, or when the runtime is already there, install what is missing yourself, an NDI 5 or 6 runtime and Avahi, then:
 
 ```sh
 sudo systemctl enable --now avahi-daemon.service
@@ -48,7 +48,7 @@ Current OBS Flatpak releases also need the Avahi permission described in the [Di
 cargo test --locked -p nd-ndi ndi_loopback_receives_video_and_audio -- --ignored --nocapture
 ```
 
-Receiving on the same computer does not test the network; [testing](testing.md#hardware-matrix) lists what a release checks.
+Receiving on the same computer does not test the network; [testing](https://github.com/biglinux/BigNetScreen/blob/main/docs/testing.md#hardware-matrix) lists what a release checks.
 
 ## Licenses
 

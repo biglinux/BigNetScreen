@@ -7,6 +7,7 @@
 //! the capsfilter takes a range and the true size is known only once caps are
 //! negotiated ([`negotiated_video_size`]).
 
+use std::mem::DropGuard;
 use std::sync::Arc;
 
 use gst::prelude::*;
@@ -72,10 +73,12 @@ pub fn negotiated_video_size(pipeline: &gst::Pipeline) -> Option<(u32, u32)> {
 /// its first picture.
 pub async fn measured_video_size(pipeline: &gst::Pipeline) -> (u32, u32) {
     let changed = Arc::new(Notify::new());
-    if let Some(pad) = scaled_pad(pipeline) {
+    // Callers drop this future and start it again at every turn of a loop.
+    let _listening = scaled_pad(pipeline).map(|pad| {
         let changed = changed.clone();
-        pad.connect_caps_notify(move |_| changed.notify_one());
-    }
+        let handler = pad.connect_caps_notify(move |_| changed.notify_one());
+        DropGuard::new((pad, handler), |(pad, handler)| pad.disconnect(handler))
+    });
     loop {
         if let Some(size) = negotiated_video_size(pipeline) {
             return size;
@@ -251,6 +254,33 @@ mod tests {
             .await
             .expect("the size arrives");
         assert_eq!(size, (64, 48));
+    }
+
+    #[tokio::test]
+    async fn abandoned_size_wait_leaves_no_listener() {
+        init().unwrap();
+        let (pipeline, _) = build_pipeline(
+            &format!("videotestsrc ! capsfilter name={SCALE_CAPS} ! fakesink"),
+            0,
+        )
+        .unwrap();
+        let guard = PipelineGuard::new(pipeline);
+        let pad = scaled_pad(guard.pipeline()).unwrap();
+        let listeners = || {
+            let notify = gst::glib::subclass::SignalId::lookup("notify", pad.type_()).unwrap();
+            gst::glib::signal::signal_has_handler_pending(
+                &pad,
+                notify,
+                Some(gst::glib::Quark::from_str("caps")),
+                true,
+            )
+        };
+
+        let mut wait = Box::pin(measured_video_size(guard.pipeline()));
+        assert!(futures::poll!(&mut wait).is_pending());
+        assert!(listeners());
+        drop(wait);
+        assert!(!listeners());
     }
 
     /// A window's shape may change after its size was pinned: it gets bars.
