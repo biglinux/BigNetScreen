@@ -58,7 +58,7 @@ log. A switch takes `1`, `true`, `yes` or `on`, and `0`, `false`, `no` or `off`.
 | `BIGNETSCREEN_FPS_LOG=1` | Log each second the frame rate arriving from the compositor and leaving the encoder. |
 | `BIGNETSCREEN_LATENCY=1` | Log every five seconds how old frames are at each pipeline stage, on this computer only. |
 | `BIGNETSCREEN_ENCODER` | Use this H.264 encoder element (for example `vah264enc`, `x264enc`) when installed, overriding the driver rules and the hardware setting. |
-| `BIGNETSCREEN_CAPTURE` | `portal` or `mutter`: force the capture backend of the window's casts. Casts from other programs always use the portal. |
+| `BIGNETSCREEN_CAPTURE` | `portal` or `mutter`: force the capture backend of the window's casts. Any other value counts as `portal`, with a warning. Casts from other programs always use the portal. |
 | `BIGNETSCREEN_CAPTURE_KEEPALIVE_MS` | Milliseconds between repeated frames when the compositor sends no damage (1 to 5000, default 33). |
 | `BIGNETSCREEN_AUDIO_BUFFER_MS` | The audio capture buffer in milliseconds (5 to 500, default 40). |
 | `BIGNETSCREEN_PIPELINE_LATENCY_MS` | The pipeline latency in milliseconds, replacing the profile's. |
