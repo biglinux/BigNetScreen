@@ -9,6 +9,10 @@ repository.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# `test_support`, for the tests of this crate's `tests/` and of the other crates.
+test-support = []
+
 [dependencies]
 # `persistence`: atomic private writes and the XDG base directories.
 big-os-kit.workspace = true
@@ -26,7 +30,8 @@ tokio = { workspace = true, features = ["process", "time"] }
 gio = { version = "0.22", features = ["v2_66"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
+nd-core = { path = ".", features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber.workspace = true
 
 [lints]

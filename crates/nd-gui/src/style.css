@@ -43,7 +43,7 @@
 /* Every icon tile in the window is the same tile: the receiver list, the
    sidebar options and the settings rows. One size, one radius, one tint, so
    they read as one family wherever they sit. The image itself is 22 px and
-   centred (set in the widgets), never stretched to the row's height. */
+   centered (set in the widgets), never stretched to the row's height. */
 .device-icon, .settings-icon, .option-badge {
   min-width: 44px; min-height: 44px;
   border-radius: 12px;

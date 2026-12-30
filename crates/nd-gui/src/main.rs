@@ -65,7 +65,7 @@ fn main() -> ExitCode {
 
     tracing::info!(
         version = APP_VERSION,
-        sandboxed = nd_capture::is_sandboxed(),
+        sandboxed = nd_core::is_sandboxed(),
         "BigNetScreen starting"
     );
 
@@ -76,9 +76,8 @@ fn main() -> ExitCode {
         Err(err) => tracing::error!(?driver, %err, "no H.264 encoder available"),
     }
 
-    // Read once at start-up so that the first session already obeys them, and
-    // so a broken settings file is reported here rather than at the moment
-    // someone hits cast.
+    // Read at startup, so that a broken settings file is reported before the
+    // first session.
     let settings = nd_core::settings::current();
     tracing::info!(?settings, "preferences");
 

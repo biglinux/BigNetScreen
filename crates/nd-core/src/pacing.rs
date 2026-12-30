@@ -11,17 +11,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-/// The rate a burst of packets may reach, in bits per second.
-///
-/// Open Screen's `kDefaultMaxBurstBitrate`, and its header gives the point of
-/// pacing: sending in measured bursts lets the operating system "collect many
-/// small packets into a short-term buffer", which "can be critical for good
-/// performance over shared-medium networks (such as 802.11 WiFi)". It is a
-/// ceiling on how fast, never on how much.
-///
-/// Handing a whole frame to the socket at once overruns the queue the access
-/// point keeps for the receiver, and the loss comes back in clusters, in step
-/// with the key frames, the largest bursts.
+/// The rate a burst of packets may reach, in bits per second: Open Screen's
+/// `kDefaultMaxBurstBitrate`. A whole frame handed to the socket at once
+/// overruns the queue the access point keeps for the receiver, and the loss
+/// falls on key frames.
 pub const MAX_BURST_BITRATE: usize = 24 * 1024 * 1024;
 /// The window the burst ceiling is measured over (Open Screen's
 /// `kDefaultBurstInterval`).

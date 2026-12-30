@@ -57,6 +57,13 @@ jobs:
       - name: Tests
         run: cargo test --workspace --locked
 
+      - name: Service tests on a private session bus
+        run: |
+          home=$(mktemp -d)
+          XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data" XDG_STATE_HOME="$home/state" \
+          BNS_TEST_PRIVATE_BUS=1 dbus-run-session -- \
+          cargo test --locked -p nd-service -- --ignored --test-threads=1
+
       - name: Release build
         run: cargo build --release --locked
 
@@ -97,6 +104,12 @@ jobs:
             msgfmt --check --output-file=/dev/null "$po"
           done
 
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
+        with:
+          tool: typos@1.45.1
+      - name: Spelling (typos.toml)
+        run: typos
+
       - name: Project documentation and packaging contracts
         run: python3 scripts/check-project.py
 
@@ -118,10 +131,10 @@ jobs:
           persist-credentials: false
       # rustsec/audit-check@v2 runs on Node.js 20, which GitHub deprecated;
       # the same RustSec check, run directly, needs no Node.
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
         with:
           tool: cargo-audit,cargo-deny
       - name: RustSec advisories
         run: cargo audit
-      - name: Licence, duplicate and source policy (deny.toml)
+      - name: License, duplicate and source policy (deny.toml)
         run: cargo deny check licenses bans sources

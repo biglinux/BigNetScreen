@@ -13,6 +13,7 @@ disallowed-methods = [
     { path = "gtk4::CssProvider::new", reason = "answers `prefers-color-scheme`, `prefers-contrast` and `prefers-reduced-motion` as light and no preference whatever the system says; use `big_gtk_kit::css::provider`" },
     { path = "gtk4::style_context_add_provider_for_display", reason = "the display keeps every provider it is given; add a fixed sheet once with `big_gtk_kit::css::install`, one that changes with `big_gtk_kit::css::DisplaySheet`, or one tied to a widget with `big_gtk_kit::css::add_provider_for_widget_lifetime`" },
     # >>> big-gtk-kit bans, written from the kit revision Cargo.lock pins
+    { path = "gtk4::prelude::AccessibleExt::announce", reason = "crashes the process where the accessibility bus is missing (GTK 4.22 to 4.24); use `big_gtk_kit::announce::announce`" },
     { path = "glib::find_program_in_path", reason = "also searches relative PATH entries, the working directory included; ask `big_os_kit::subprocess::program_on_path` or `find_program`" },
     { path = "libadwaita::AlertDialog::new", reason = "every dialog leaves three breakpoints behind when it goes (libadwaita 1.9, about 1.8 KB an opening); use `big_gtk_kit::alert::Alert::new`, which asks again with one already made" },
     { path = "libadwaita::AlertDialog::builder", reason = "every dialog leaves three breakpoints behind when it goes (libadwaita 1.9, about 1.8 KB an opening); use `big_gtk_kit::alert::Alert::builder`" },
@@ -27,6 +28,9 @@ disallowed-methods = [
     { path = "gtk4::builders::WindowHandleBuilder::build", reason = "a double-click on an insensitive button inside it maximizes the window; pass the builder to `big_gtk_kit::window_handle::build`" },
     { path = "libadwaita::HeaderBar::new", reason = "its own handle maximizes the window on a double-click on an insensitive button in the bar; pass `adw::HeaderBar::builder()` to `big_gtk_kit::window_handle::header_bar`" },
     { path = "libadwaita::builders::HeaderBarBuilder::build", reason = "its own handle maximizes the window on a double-click on an insensitive button in the bar; pass the builder to `big_gtk_kit::window_handle::header_bar`" },
+    { path = "libadwaita::NavigationSplitView::set_show_content", reason = "ends in an idle that holds no reference, which writes into freed memory when the window closes first (libadwaita up to 1.10); use `big_gtk_kit::split_view::set_show_content`" },
+    { path = "libadwaita::Toggle::set_child", reason = "the toggle never releases its child (libadwaita up to 1.10); use `big_gtk_kit::toggle::set_child`" },
+    { path = "libadwaita::builders::ToggleBuilder::child", reason = "the toggle never releases its child (libadwaita up to 1.10); use `big_gtk_kit::toggle::set_child`" },
     # <<< big-gtk-kit bans
     { path = "gtk4::prelude::AccessibleExtManual::update_relation", reason = "leaks the list of targets on every call (gtk-rs 0.11); use `big_gtk_kit::accessible::relate`" },
     { path = "libadwaita::PasswordEntryRow::new", reason = "leaks its buffer and the password in it (libadwaita 1.9); use `big_gtk_kit::password::password_row(adw::PasswordEntryRow::builder())`" },

@@ -121,7 +121,7 @@ impl SubtitleStyle {
     ///
     /// A known key's value has the wrong type or is out of range.
     pub fn set(&mut self, key: &str, value: StyleValue<'_>) -> Result<(), StyleError> {
-        let invalid = || StyleError(format!("subtitle style {key}: {value:?} is out of range"));
+        let invalid = || StyleError(format!("subtitle style {key}: {value:?} is not taken"));
         let color = |text: &str| Argb::parse(text).ok_or_else(invalid);
         let scaled = |number: i64| {
             u32::try_from(number)
@@ -218,15 +218,16 @@ pub enum StyleValue<'a> {
     Integer(i64),
     Number(f64),
     Flag(bool),
+    /// Of a type no setting has.
+    Other,
 }
 
 /// The largest subtitle file read; a film's subtitles are a few hundred
 /// kilobytes.
 pub const MAX_SUBTITLE_BYTES: u64 = 16 * 1024 * 1024;
 
-/// A subtitle file in WebVTT, the text form a Chromecast draws over a film
-/// it plays itself. `subparse` reads it, so every format the decoding path
-/// draws converts. Blocking.
+/// A subtitle file in WebVTT, the text form a Chromecast draws over a film it
+/// plays itself, from every format `subparse` reads. Blocking.
 ///
 /// # Errors
 ///
@@ -329,10 +330,9 @@ impl Container {
     }
 }
 
-/// The `place`-th subtitle track of a Matroska or MP4 file in WebVTT. The
-/// file's index leads to the track's lines where it lists them; otherwise the
-/// whole file is read, which takes as long as copying it, until `cancel` is
-/// set. Blocking.
+/// The `place`-th subtitle track of a Matroska or MP4 file in WebVTT. Without
+/// an index of the track's lines the whole file is read, which takes as long as
+/// copying it, until `cancel` is set. Blocking.
 ///
 /// # Errors
 ///
@@ -432,7 +432,7 @@ mod tests {
             "1\n00:00:01,000 --> 00:00:02,500\nFirst <i>line</i>\n\n2\n00:00:04,000 --> 00:00:05,000\nSecond & last\n",
         )
         .unwrap();
-        crate::pipeline::write_test_media(&format!(
+        crate::test_support::write(&format!(
             "matroskamux name=mux ! filesink location=\"{}\" \
              videotestsrc num-buffers=12 ! video/x-raw,width=16,height=16,framerate=2/1 \
              ! vp8enc deadline=1 ! mux. filesrc location=\"{}\" ! subparse ! mux.",

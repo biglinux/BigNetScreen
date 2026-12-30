@@ -40,7 +40,8 @@ pot:
 run: locale
 	BIGNETSCREEN_LOCALEDIR="$(CURDIR)/build/locale" $(CARGO) run --locked -p nd-gui
 
-install: all
+# Copies what `make` built, so that root compiles nothing.
+install:
 	install -Dm755 "$(BINARY)" "$(BINDIR)/bignetscreen"
 	install -Dm755 "$(DAEMON)" "$(BINDIR)/bignetscreend"
 	install -Dm755 "$(CTL)" "$(BINDIR)/bignetscreenctl"
@@ -57,7 +58,7 @@ install: all
 		"$(DATADIR)/icons/hicolor/scalable/apps/$(APPID).svg"
 	@for lang in $(LANGS); do \
 		install -Dm644 build/locale/$$lang/LC_MESSAGES/bignetscreen.mo \
-			"$(LOCALEDIR)/$$lang/LC_MESSAGES/bignetscreen.mo"; \
+			"$(LOCALEDIR)/$$lang/LC_MESSAGES/bignetscreen.mo" || exit 1; \
 	done
 
 uninstall:

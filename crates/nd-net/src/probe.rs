@@ -1,36 +1,28 @@
 //! Measuring the link to a receiver: the time to open a TCP connection to the
 //! port it already listens on (the Cast control port, the WFD RTSP port).
 //!
-//! A handshake rather than an ICMP echo: raw sockets need a capability this
-//! application does not ask for, and the handshake crosses the same radio and
-//! is answered by the same firmware that carries the video, so a saturated
-//! receiver shows up as slow. It is a round trip, not a bandwidth figure.
+//! An ICMP echo needs raw sockets, a capability this program does not ask for.
+//! The handshake crosses the same radio as the video and the same firmware
+//! answers it, so a saturated receiver shows up as slow.
 
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use tokio::net::TcpStream;
 
-/// How long to wait before calling the receiver unreachable.
-///
-/// Generous: a busy receiver on a congested channel can take a while, and
-/// reporting "no answer" for a link that is merely slow would be wrong.
+/// How long to wait before calling the receiver unreachable. One that is only
+/// busy, on a congested channel, still answers within it.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Times one TCP handshake to `endpoint`.
-///
-/// `None` means no answer within `PROBE_TIMEOUT`, or a refused connection.
-/// Both are reported the same way on purpose: from the point of view of someone
-/// watching a screen, "the receiver is not answering" is one situation.
+/// Times one TCP handshake to `endpoint`. `None` means no answer within
+/// `PROBE_TIMEOUT` or a refused connection.
 pub async fn round_trip(endpoint: SocketAddr) -> Option<Duration> {
     let started = Instant::now();
     let connected = tokio::time::timeout(PROBE_TIMEOUT, TcpStream::connect(endpoint)).await;
     match connected {
         Ok(Ok(stream)) => {
             let elapsed = started.elapsed();
-            // Closed at once. Holding it open would keep a socket on the
-            // receiver for no reason, and some firmware limits how many it
-            // will accept.
+            // Some firmware limits how many connections it accepts.
             drop(stream);
             Some(elapsed)
         }
@@ -51,9 +43,7 @@ mod tests {
 
     #[tokio::test]
     async fn closed_port_fails_fast() {
-        // Port 1 on the loopback: nothing listens, and the refusal is
-        // immediate. This is the "refused" branch, which must not be reported
-        // as a fast round trip.
+        // Nothing listens on port 1, so the refusal is immediate.
         let endpoint: SocketAddr = "127.0.0.1:1".parse().unwrap();
         assert_eq!(round_trip(endpoint).await, None);
     }

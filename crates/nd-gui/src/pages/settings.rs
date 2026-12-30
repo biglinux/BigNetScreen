@@ -2,13 +2,11 @@
 //! every setting: the sidebar's choices ([`super::options`]) arrive here as
 //! [`SettingsMsg::Replace`] and are saved with the rest.
 //!
-//! Every control here is wired to [`nd_core::settings`], and every field of
-//! that struct is read by the code that builds a session. Encryption is not a
-//! choice: Cast mirroring fixes its own cipher and Miracast offers none.
+//! Encryption is not a choice: Cast mirroring fixes its own cipher and Miracast
+//! offers none.
 //!
-//! Changes take effect on the next session. The resolution and the audio
-//! branch are fixed when the pipeline is built, and rebuilding it under a live
-//! cast would drop the picture on the wall.
+//! Changes take effect on the next session, since the resolution and the audio
+//! branch are fixed when the pipeline is built.
 
 use relm4::adw::{self, prelude::*};
 use relm4::gtk;
@@ -18,10 +16,8 @@ use nd_core::settings::{self, Protocol, Settings};
 
 use crate::tr;
 
-/// How long the controls have to settle before the file is written.
-///
-/// A slider emits dozens of values per second, and a file write for each is
-/// wasted work. In memory the change is immediate, only the disk waits.
+/// How long the controls have to settle before the file is written: a slider
+/// emits dozens of values per second. The change in memory is immediate.
 const SAVE_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
 
 pub struct SettingsPage {

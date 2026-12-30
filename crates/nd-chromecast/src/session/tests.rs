@@ -1,39 +1,14 @@
 use super::*;
 use crate::cast::test_receiver::TestReceiver;
 use serde_json::json;
+use tokio::sync::watch;
 
-/// Writes a film in a folder of the test's own, its picture `seconds` long
-/// and its sound `sound_seconds`, or without a sound track for zero.
+/// Writes a film in a folder of the test's own.
 pub(crate) fn test_film(test: &str, seconds: u32, sound_seconds: u32) -> std::path::PathBuf {
-    pipeline::init().unwrap();
     let folder = crate::identity::test_store(test);
     std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join("film.mkv");
-    let sound = match sound_seconds {
-        0 => String::new(),
-        _ => format!(
-            "audiotestsrc num-buffers={} ! audio/x-raw,rate=48000 ! vorbisenc ! mux.",
-            sound_seconds * 48_000 / 1024
-        ),
-    };
-    let writer = gst::parse::launch(&format!(
-        "matroskamux name=mux ! filesink location=\"{}\" \
-         videotestsrc num-buffers={} ! video/x-raw,width=320,height=240,framerate=30/1 \
-         ! vp8enc deadline=1 ! mux. {sound}",
-        path.display(),
-        seconds * 30,
-    ))
-    .unwrap()
-    .downcast::<gst::Pipeline>()
-    .unwrap();
-    let guard = PipelineGuard::new(writer.clone());
-    writer.set_state(gst::State::Playing).unwrap();
-    writer
-        .bus()
-        .unwrap()
-        .timed_pop_filtered(gst::ClockTime::from_seconds(20), &[gst::MessageType::Eos])
-        .expect("the film is written");
-    drop(guard);
+    nd_core::test_support::film(&path, seconds, sound_seconds);
     path
 }
 
@@ -66,7 +41,7 @@ async fn stop_interrupts_a_silent_receiver() {
         (asked["type"] == "LOAD").then(|| json!({"type": "MEDIA_STATUS", "status": []}))
     })
     .await;
-    let (channel, app) = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
+    let connected = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
     let server = StreamServer::bind(receiver.address.ip(), CAST_MEDIA)
         .await
         .unwrap();
@@ -76,10 +51,9 @@ async fn stop_interrupts_a_silent_receiver() {
     let mut stream = TsPipeline::build(&cfg, &pipeline::VideoSource::Test).unwrap();
     let mut drain = BufferDrain::new();
     let status = SinkStatus::new();
-    let (handle, cancelled) = cancellation();
+    let (cancel, cancelled) = watch::channel(false);
     let session = serve_receiver(
-        &channel,
-        &app,
+        &connected,
         &server,
         &mut stream,
         Some(&mut drain),
@@ -88,13 +62,18 @@ async fn stop_interrupts_a_silent_receiver() {
     );
     let viewer = async {
         let mut watching = open_stream(&receiver).await;
+        // As a film, the receiver would buffer it; as another container, it
+        // would refuse it.
+        let load = &receiver.heard()[0]["media"];
+        assert_eq!(load["streamType"], "LIVE");
+        assert_eq!(load["contentType"], "video/mp2t");
         let mut chunk = vec![0; 64 * 1024];
         let reading = async { while watching.read(&mut chunk).await.unwrap() > 0 {} };
         tokio::select! {
             () = reading => panic!("the stream ended"),
             () = receiver.asked("GET_STATUS", 1) => {}
         }
-        handle.stop();
+        cancel.send_replace(true);
     };
     let ended = tokio::time::timeout(Duration::from_secs(8), async {
         tokio::join!(session, viewer).0
@@ -109,7 +88,7 @@ async fn unfetched_stream_ends_the_session() {
     let identity = "http-unfetched";
     let receiver = TestReceiver::start(identity, |_| Some(json!({"type": "MEDIA_STATUS"}))).await;
     let ip = receiver.address.ip();
-    let (channel, app) = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
+    let connected = receiver.open(DEFAULT_MEDIA_RECEIVER).await;
     let server = StreamServer::bind(ip, CAST_MEDIA).await.unwrap();
     let cfg = StreamConfig {
         encoder: pipeline::H264Encoder::X264,
@@ -117,16 +96,8 @@ async fn unfetched_stream_ends_the_session() {
     };
     let mut stream = TsPipeline::build(&cfg, &pipeline::VideoSource::Test).unwrap();
     let status = SinkStatus::new();
-    let (_handle, cancelled) = cancellation();
-    let session = serve_receiver(
-        &channel,
-        &app,
-        &server,
-        &mut stream,
-        None,
-        &status,
-        cancelled,
-    );
+    let (_cancel, cancelled) = watch::channel(false);
+    let session = serve_receiver(&connected, &server, &mut stream, None, &status, cancelled);
     let waiting = async {
         receiver.asked("LOAD", 1).await;
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -171,7 +142,7 @@ async fn watch_film(
     (controls, stopped_early)
 }
 
-fn film_source(
+pub(crate) fn film_source(
     film: &std::path::Path,
     control: &FilePlaybackControl,
     start: Option<nd_core::media::PlaybackStart>,
@@ -224,9 +195,8 @@ async fn pause_before_the_fetch(identity: &'static str, says_so_first: bool) {
     let control = FilePlaybackControl::default();
     let source = film_source(&film, &control, Some(from_its_first_second()));
     let status = SinkStatus::new();
-    let (handle, cancelled) = cancellation();
-    let (ip, port) = (receiver.address.ip(), receiver.address.port());
-    let session = run(ip, port, identity, source, &status, cancelled);
+    let (cancel, cancelled) = watch::channel(false);
+    let session = run(receiver.announced(), source, &status, cancelled);
     let person = async {
         receiver.asked("LOAD", 1).await;
         // Playing it now would play its opening to nobody.
@@ -253,7 +223,7 @@ async fn pause_before_the_fetch(identity: &'static str, says_so_first: bool) {
             let held = control.state();
             tokio::time::sleep(Duration::from_millis(500)).await;
             let later = control.state();
-            handle.stop();
+            cancel.send_replace(true);
             (held, later)
         };
         tokio::join!(watching, holding).1
@@ -291,15 +261,8 @@ async fn film_over_http(
     let control = FilePlaybackControl::default();
     let source = film_source(&film, &control, None);
     let status = SinkStatus::new();
-    let (_handle, cancelled) = cancellation();
-    let session = run(
-        receiver.address.ip(),
-        receiver.address.port(),
-        identity,
-        source,
-        &status,
-        cancelled,
-    );
+    let (_cancel, cancelled) = watch::channel(false);
+    let session = run(receiver.announced(), source, &status, cancelled);
     let (outcome, (controls, stopped_early)) =
         tokio::time::timeout(Duration::from_secs(40), async {
             tokio::join!(session, watch_film(&receiver, &control, reason))
@@ -336,31 +299,26 @@ async fn replaced_film_ends_there() {
 async fn stop_ends_a_connection_attempt() {
     // It takes the connection and never speaks.
     let mute = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = mute.local_addr().unwrap();
-    let (ip, port) = (address.ip(), address.port());
+    let receiver = CastReceiver {
+        address: mute.local_addr().unwrap(),
+        identity: "mute",
+    };
     let video = pipeline::VideoSource::Test;
     let status = SinkStatus::new();
-    // A computer without a sound server runs this too. The settings stay: tests
-    // of one process share them.
-    nd_core::settings::set_in_memory(&nd_core::settings::Settings {
-        system_audio: false,
-        microphone: false,
-        ..nd_core::settings::current()
-    });
+    nd_core::test_support::use_plain_settings();
     for mirroring in [true, false] {
-        let (handle, cancelled) = cancellation();
+        let (cancel, cancelled) = watch::channel(false);
         let session = async {
             let (video, size) = (video.clone(), (320, 240));
             if mirroring {
-                crate::mirror_session::run(ip, port, "mute", video, None, size, &status, cancelled)
-                    .await
+                crate::mirror_session::run(receiver, video, None, size, &status, cancelled).await
             } else {
-                run_with_video(ip, port, "mute", video, None, size, &status, cancelled).await
+                run_with_video(receiver, video, None, size, &status, cancelled).await
             }
         };
         let person = async {
             let _held = mute.accept().await.unwrap();
-            handle.stop();
+            cancel.send_replace(true);
             // Less than the connection's own limit.
             tokio::time::sleep(Duration::from_secs(3)).await;
         };
@@ -498,27 +456,4 @@ fn ordinary_media_messages_pass() {
         };
         assert!(media_error(&event).is_none(), "{:?}", event.payload);
     }
-}
-
-#[test]
-fn cancellation_signals_the_session() {
-    let (handle, mut rx) = cancellation();
-    assert!(!*rx.borrow());
-    handle.stop();
-    assert!(*rx.borrow_and_update());
-}
-
-#[test]
-fn content_type_matches_the_muxer() {
-    // The pipeline uses mpegtsmux; LOAD must announce the same container,
-    // or the Default Media Receiver refuses the media.
-    let cfg = StreamConfig::default();
-    let desc = pipeline::ts_http_pipeline_description(
-        &cfg,
-        &pipeline::VideoSource::Test,
-        nd_core::pipeline::VideoTarget::Exact((cfg.width, cfg.height)),
-        None,
-    );
-    assert!(desc.contains("mpegtsmux"), "{desc}");
-    assert_eq!(CAST_MEDIA.content_type, "video/mp2t");
 }

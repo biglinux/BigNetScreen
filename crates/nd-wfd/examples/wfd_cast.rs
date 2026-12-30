@@ -85,7 +85,7 @@ async fn cast(
     status: &SinkStatus,
 ) -> Outcome {
     let listener = TcpListener::bind((our_ip, RTSP_PORT)).await?;
-    eprintln!("RTSP/WFD on {our_ip}:{RTSP_PORT} — waiting for the sink (up to 40s)…");
+    eprintln!("RTSP/WFD on {our_ip}:{RTSP_PORT}, waiting for the sink (up to 40s)…");
     let (stream, addr) = tokio::time::timeout(Duration::from_secs(40), listener.accept()).await??;
     eprintln!("the sink connected from {addr}! negotiating + streaming…");
 

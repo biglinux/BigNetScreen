@@ -1,20 +1,10 @@
-//! The preferences the person sets once and expects to hold.
+//! The preferences: `~/.config/bignetscreen/settings.conf`, `key = value`, one
+//! per line.
 //!
-//! A setting that changes nothing is worse than no setting, so two rules
-//! shape this module:
-//!
-//! 1. Everything here has a consumer. Each field is read somewhere that
-//!    changes what leaves the machine: the encoder's resolution and frame rate,
-//!    the audio branch, which receivers are listed, the port the receiver
-//!    connects back to. Nothing is stored just because a mock-up drew a switch.
-//! 2. It is global, like [`crate::latency`]. A preference describes what
-//!    the person wants of the application, not a property of one stream, and
-//!    the sessions that read it are started deep inside the protocol crates.
-//!
-//! The file is `~/.config/bignetscreen/settings.conf`, `key = value`, one per
-//! line. Hand-written rather than serde: it is a dozen scalars, the format has
-//! to survive being edited by hand, and an unknown key must never stop the
-//! application from starting.
+//! The file is meant to be edited by hand too, so an unknown key or a bad value
+//! never stops the program from starting. The sessions that read these values
+//! start deep inside the protocol crates, so the settings in force are global
+//! to the process.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError, RwLock};
@@ -57,11 +47,8 @@ impl Protocol {
 /// size, and the receiver's own limit still applies on top of this one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Quality {
-    /// 3840x2160.
-    ///
-    /// Above what a Cast receiver is *known* to take: the protocol never
-    /// declares a maximum, so this is the person saying "send what my screen
-    /// has and let the receiver refuse if it must".
+    /// 3840x2160, above what a Cast receiver is known to take. The protocol
+    /// declares no maximum, so the receiver refuses if it must.
     Max,
     /// 2560x1440.
     Ultra,
@@ -143,13 +130,9 @@ pub struct Settings {
     pub fps: u32,
     /// Send what the computer is playing.
     pub system_audio: bool,
-    /// Offer a virtual sound card and send only what is routed to it.
-    ///
-    /// Narrows [`Self::system_audio`] rather than replacing it: with this on,
-    /// "the computer's sound" means the card's monitor instead of the default
-    /// output's, so a notification or a private call stays on the computer.
-    /// The microphone switch is unaffected: that is the person's own voice,
-    /// not something an application routes anywhere.
+    /// Offer a virtual sound card and send only what is routed to it, so a
+    /// notification or a private call stays on the computer. The microphone is
+    /// unaffected.
     pub virtual_audio: bool,
     /// Mix the microphone into the audio that is sent.
     pub microphone: bool,
@@ -157,25 +140,16 @@ pub struct Settings {
     pub mic_volume: u8,
     /// Search for receivers as soon as the application starts.
     pub auto_discovery: bool,
-    /// What to favour when delay and smoothness pull apart.
-    ///
-    /// One choice on one scale, not two switches: a person cannot want the
-    /// lowest delay and the smoothest playback at once, and offering both as
-    /// independent toggles would make a state the product has to resolve behind
-    /// their back.
+    /// What to favor when delay and smoothness pull apart.
     pub latency: crate::latency::Profile,
     /// How this computer names itself to a receiver. Empty = the host name.
     pub device_name: String,
     /// A fixed port for the receiver to connect back to, for a firewall that
     /// is managed by hand. `0` = let the system pick one.
     pub port: u16,
-    /// Encode on the graphics card when one can.
-    ///
-    /// On by default and worth turning off in exactly one situation: a driver
-    /// that accepts the encoder, reports no error and produces a picture that
-    /// is wrong or absent. The startup probe catches an encoder that emits
-    /// nothing; it cannot catch one that emits rubbish, and that is a person's
-    /// judgement to make rather than ours.
+    /// Encode on the graphics card when one can. Turning it off is for a driver
+    /// that produces a wrong picture without an error, which the startup probe
+    /// cannot catch.
     pub hardware_encoding: bool,
 }
 
@@ -504,26 +478,23 @@ fn save(path: &Path, loaded: &Loaded) -> std::io::Result<()> {
     crate::persistence::write_private(path, text.as_bytes())
 }
 
-fn current_loaded() -> Loaded {
+fn load_current() -> Loaded {
+    path().map_or_else(Loaded::default, |path| load(&path))
+}
+
+/// What `read` takes of the settings in force, reading the file on first use.
+pub(crate) fn in_force<T>(read: impl FnOnce(&Settings) -> T) -> T {
     if let Some(loaded) = CURRENT
         .read()
         .unwrap_or_else(PoisonError::into_inner)
         .as_ref()
     {
-        return loaded.clone();
+        return read(&loaded.settings);
     }
     // Read under the lock, so a change made meanwhile is not replaced by what
     // the file held before it.
     let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
-    current.get_or_insert_with(load_current).clone()
-}
-
-/// The file as it is, with the latency profile, which the pipeline reads from
-/// a module of its own, brought in step.
-fn load_current() -> Loaded {
-    let loaded = path().map_or_else(Loaded::default, |path| load(&path));
-    crate::latency::set(loaded.settings.latency);
-    loaded
+    read(&current.get_or_insert_with(load_current).settings)
 }
 
 /// The settings in force, reading the file on first use.
@@ -531,16 +502,13 @@ fn load_current() -> Loaded {
 /// A file that exists but cannot be read gives the defaults for this run, and
 /// [`persist`] refuses to write over it until a [`reload`] reads it.
 pub fn current() -> Settings {
-    current_loaded().settings
+    in_force(Settings::clone)
 }
 
-/// Re-reads the file, discarding whatever this process had cached.
-///
-/// [`current`] answers from the cache and never looks at the disk again, which
-/// suits a process that owns its preferences. The session service is told
-/// when the window changed them, and reloads with this, latency profile
-/// included. A file that cannot be read leaves the settings in force as they
-/// are: the defaults send sound the person may have turned off.
+/// Re-reads the file, for the service to see what the window changed:
+/// [`current`] answers from the cache. A file that cannot be read leaves the
+/// settings in force, since the defaults send sound the person may have turned
+/// off.
 ///
 /// # Errors
 ///
@@ -552,23 +520,19 @@ pub fn reload() -> std::io::Result<Settings> {
         (Some(in_force), Some(path)) => unless_unreadable(load(&path), in_force),
         _ => load_current(),
     };
-    crate::latency::set(loaded.settings.latency);
     current.insert(loaded).chosen()
 }
 
 /// [`reload`], keeping a change made here that is still to be saved: for a
-/// process that shows the settings while another may edit the file.
-///
-/// A file that cannot be read leaves the settings in force as they are. One
-/// that could not be read before and can be now, or that changed since a save
-/// failed, wins over the changes made here, which [`persist`] did not save.
+/// process that shows the settings while another may edit the file. A file that
+/// became readable, or that changed since a save failed, wins over the changes
+/// made here.
 pub fn refresh() -> Settings {
     let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
     let loaded = match (current.take(), path()) {
         (Some(in_force), Some(path)) => refreshed(in_force, &path),
         _ => load_current(),
     };
-    crate::latency::set(loaded.settings.latency);
     current.insert(loaded).settings.clone()
 }
 
@@ -592,34 +556,24 @@ fn unless_unreadable(file: Loaded, in_force: Loaded) -> Loaded {
     }
 }
 
-/// Applies new settings to the running process without touching the disk.
-///
-/// For callers that write on their own schedule: the preferences page
-/// coalesces a slider's stream of values into one [`persist`] instead of a
-/// write per pixel of movement.
-///
-/// Settings equal to those in force are to be saved too: the file may hold
-/// others.
+/// Applies new settings without touching the disk, so that a slider's stream of
+/// values becomes one [`persist`]. Settings equal to those in force are to be
+/// saved too: the file may hold others.
 pub fn set_in_memory(settings: &Settings) {
     let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
-    let loaded = current.get_or_insert_with(load_current);
-    loaded.choose(settings);
-    crate::latency::set(settings.latency);
+    current.get_or_insert_with(load_current).choose(settings);
 }
 
 /// [`set_in_memory`] with the defaults, which also replace a value of these
 /// settings that was not understood.
 pub fn restore_defaults() {
     let mut current = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
-    let loaded = current.get_or_insert_with(load_current);
-    loaded.restore();
-    crate::latency::set(loaded.settings.latency);
+    current.get_or_insert_with(load_current).restore();
 }
 
-/// Saves the latest in-memory settings, writing only when some are unsaved,
-/// and returns those now saved, as far as this process knows.
-/// Blocking: call off the GUI thread.
-/// Serializing before reading prevents a delayed writer restoring old values.
+/// Saves the latest in-memory settings, if any are unsaved, and returns those
+/// now saved, as far as this process knows. Writers take their turn before they
+/// read, so a delayed one cannot restore old values. Blocking.
 ///
 /// # Errors
 ///
@@ -649,4 +603,4 @@ pub fn persist() -> std::io::Result<Settings> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

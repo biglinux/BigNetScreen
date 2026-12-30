@@ -13,8 +13,8 @@ fn layout_pages_and_breakpoints() {
         std::env::var("BIGNETSCREEN_LAYOUT_DIR").expect("snapshot directory"),
     );
     std::fs::create_dir_all(&dir).unwrap();
-    super::preview::tests::fixture(&dir.join("sample.webm"), true, false);
-    super::preview::tests::fixture(&dir.join("sample.ogg"), false, true);
+    super::preview::tests::video_fixture(&dir.join("sample.webm"));
+    super::preview::tests::sound_fixture(&dir.join("sample.ogg"), true);
     adw::init().unwrap();
     let errors = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let observed = errors.clone();

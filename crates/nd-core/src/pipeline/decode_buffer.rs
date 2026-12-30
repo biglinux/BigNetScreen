@@ -1,18 +1,13 @@
-//! Declares how many decoded pictures a receiver must hold.
+//! Declares how many decoded pictures a receiver must hold, in the
+//! `bitstream_restriction` of an H.264 SPS. Without it a decoder assumes the
+//! most its level allows (12 pictures, about 66 MB, at 2560x1440 level 5.1),
+//! and NVENC leaves it out: a television that cannot reserve that much starts
+//! the stream only some of the time.
 //!
-//! An H.264 SPS may carry `bitstream_restriction` in its VUI, with
-//! `max_dec_frame_buffering` and `max_num_reorder_frames`. Without them a
-//! decoder has to assume the most its level allows: at 2560x1440 level 5.1
-//! that is 12 pictures, about 66 MB. NVENC leaves the restriction out, and a
-//! television that cannot reserve that much starts the stream only some of
-//! the time; told the real need, it starts it as reliably as x264's streams,
-//! which always declare it.
-//!
-//! Every encoder here runs without B-frames, so pictures leave in decoding
-//! order and `max_num_reorder_frames` is 0, and the buffer is the reference
-//! count the SPS already names. An SPS that declares the restriction itself is
-//! left alone, as is one this parser does not cover (scaling matrices), rather
-//! than guessed at.
+//! Every encoder here runs without B-frames, so nothing is reordered and the
+//! buffer is the reference count the SPS already names. An SPS that declares
+//! the restriction, or that this parser does not cover (scaling matrices), is
+//! left alone.
 
 use std::sync::Mutex;
 
@@ -243,7 +238,7 @@ fn skip_vui(bits: &mut BitReader) -> Option<()> {
     if bits.flag()? {
         bits.skip(4)?; // video_format, video_full_range_flag
         if bits.flag()? {
-            bits.skip(24)?; // colour primaries, transfer, matrix
+            bits.skip(24)?; // color primaries, transfer, matrix
         }
     }
     if bits.flag()? {

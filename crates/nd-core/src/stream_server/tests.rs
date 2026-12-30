@@ -83,6 +83,11 @@ fn local_ip_is_routable() {
 
 #[tokio::test]
 async fn url_carries_host_port_and_token() {
+    // The port would be the one this computer's settings name.
+    let name = "stream_server::tests::url_carries_host_port_and_token";
+    if crate::test_support::ran_alone(name, &[]) {
+        return;
+    }
     let server = StreamServer::bind(IpAddr::V4(Ipv4Addr::LOCALHOST), CAST_MEDIA)
         .await
         .unwrap();
@@ -154,6 +159,32 @@ async fn idle_connection_holds_nobody_back() {
         .expect("answered while the first says nothing")
         .unwrap();
     assert!(answer.starts_with("HTTP/1.1 404"), "{answer}");
+    serving.abort();
+}
+
+/// A television asks for the headers before it plays.
+#[tokio::test]
+async fn probe_is_answered_and_let_go() {
+    pipeline::init().unwrap();
+    let server = loopback_server(CAST_MEDIA).await;
+    let address = server.listener.local_addr().unwrap();
+    let sink = gst::ElementFactory::make("multisocketsink")
+        .build()
+        .unwrap();
+    let (_cancel, cancelled) = tokio::sync::watch::channel(false);
+    let serving = tokio::spawn(async move { server.serve(sink, || Ok(()), cancelled).await });
+    let mut probe = TcpStream::connect(address).await.unwrap();
+    probe
+        .write_all(b"HEAD /test HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .await
+        .unwrap();
+    let mut answer = String::new();
+    tokio::time::timeout(Duration::from_secs(5), probe.read_to_string(&mut answer))
+        .await
+        .expect("closed once answered")
+        .unwrap();
+    assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer}");
+    assert!(answer.ends_with("\r\n\r\n"), "{answer}");
     serving.abort();
 }
 

@@ -1,15 +1,14 @@
 //! The window: the choices made before sharing on the left, where to share on
-//! the right, and the state that outlives either.
+//! the right, and the state both use.
 //!
-//! The window is a client of the session service ([`service_link`]): it asks for
-//! actions over D-Bus and draws what the service publishes. Closing it stops
-//! the drawing, never a running session.
+//! It is a client of the session service ([`service_link`]): it asks for
+//! actions over D-Bus and draws what the service publishes, so closing it does
+//! not end a session.
 //!
-//! - The pages are told, they do not ask: each change pushes the current list
-//!   to every page that shows one, so two parts of the window cannot disagree
-//!   about what is connected.
-//! - Failures are visible: a protocol that will not start becomes a banner
-//!   saying why, and a refused action replaces the status line.
+//! - Each change pushes the current list to every page that shows one; a page
+//!   never asks for it.
+//! - A protocol that does not start becomes a banner with the reason, and a
+//!   refused action replaces the status line.
 
 mod dialogs;
 mod service_link;
@@ -27,12 +26,11 @@ use relm4::adw::{self, prelude::*};
 use relm4::gtk;
 use relm4::prelude::*;
 
-use nd_chromecast::file_server::MediaFile;
-use nd_chromecast::identity::refused_for_identity;
 use nd_core::capture::SourceType;
 use nd_core::settings::{self, Settings};
+use nd_service::MediaFile;
 use nd_service::dbus::ServiceProxy;
-use nd_service::wire::{self, StatusKind};
+use nd_service::wire::{self, Refusal, StatusKind};
 
 use crate::pages::Discovery;
 use crate::pages::media::{MediaMsg, MediaOutput, MediaPage};
@@ -64,8 +62,6 @@ pub struct AppModel {
     /// The sentence under the window title, in the person's language.
     status: String,
     failure: Option<String>,
-    /// The person dealt with the error the service still publishes.
-    error_settled: bool,
     /// What was asked for while something else ran, until the person says
     /// whether to switch.
     switch_to: Option<Request>,
@@ -120,10 +116,8 @@ pub enum AppMsg {
     Cast(String),
     /// Stream the screen with this connector to this receiver.
     CastOnScreen(String, String),
-    /// A refused receiver's identity was forgotten, so its refusal is dealt with.
-    Retrusted,
-    /// A refused receiver's identity could not be forgotten, and why.
-    ForgetFailed(String),
+    /// Forget the device remembered for this receiver.
+    ForgetIdentity(String),
     Stop,
     /// Stop the running session, then start the one asked for meanwhile.
     SwitchStream,
@@ -140,9 +134,53 @@ pub enum AppMsg {
     SendMedia(Vec<MediaFile>, String),
     /// Whether any file is chosen to send.
     FilesChosen(bool),
-    CancelMedia,
     ControlMedia(nd_core::media::MediaCommand),
     About,
+}
+
+impl From<OptionsOutput> for AppMsg {
+    fn from(output: OptionsOutput) -> Self {
+        match output {
+            OptionsOutput::Share(share) => AppMsg::Share(share),
+            OptionsOutput::Settings(settings) => AppMsg::OptionsChanged(settings),
+        }
+    }
+}
+
+impl From<ShareOutput> for AppMsg {
+    fn from(output: ShareOutput) -> Self {
+        match output {
+            ShareOutput::Listed(listed) => AppMsg::Listed(listed),
+            ShareOutput::Cast(id) => AppMsg::Cast(id),
+            ShareOutput::Web => AppMsg::PublishWeb,
+            ShareOutput::Ndi => AppMsg::PublishNdi,
+            ShareOutput::ForgetIdentity(id) => AppMsg::ForgetIdentity(id),
+            ShareOutput::Stop => AppMsg::Stop,
+        }
+    }
+}
+
+impl From<MediaOutput> for AppMsg {
+    fn from(output: MediaOutput) -> Self {
+        match output {
+            MediaOutput::Send(files, target) => AppMsg::SendMedia(files, target),
+            MediaOutput::Chosen(chosen) => AppMsg::FilesChosen(chosen),
+            MediaOutput::Cancel => AppMsg::Stop,
+            MediaOutput::Control(command) => AppMsg::ControlMedia(command),
+        }
+    }
+}
+
+impl From<SettingsOutput> for AppMsg {
+    fn from(output: SettingsOutput) -> Self {
+        match output {
+            SettingsOutput::Changed(settings) => AppMsg::SettingsChanged(settings),
+            SettingsOutput::Refreshed(settings, saved) => {
+                AppMsg::SettingsRefreshed(settings, saved)
+            }
+            SettingsOutput::Saved(result) => AppMsg::SettingsSaved(result),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -167,6 +205,8 @@ pub enum AppCmd {
     /// The share asked for has begun.
     Started,
     Done,
+    IdentityForgotten,
+    ForgetFailed(String),
     PreferencesFlushed(Result<(), String>),
 }
 
@@ -306,42 +346,15 @@ impl Component for AppModel {
         sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
         let layer = gtk::Overlay::new();
-        let options = OptionsPanel::builder().launch(layer.clone()).forward(
-            sender.input_sender(),
-            |output| match output {
-                OptionsOutput::Share(share) => AppMsg::Share(share),
-                OptionsOutput::Settings(settings) => AppMsg::OptionsChanged(settings),
-            },
-        );
-        let share_page = SharePage::builder()
+        let input = sender.input_sender();
+        let options = OptionsPanel::builder()
+            .launch(layer.clone())
+            .forward(input, AppMsg::from);
+        let share_page = SharePage::builder().launch(()).forward(input, AppMsg::from);
+        let media = MediaPage::builder().launch(()).forward(input, AppMsg::from);
+        let settings_page = SettingsPage::builder()
             .launch(())
-            .forward(sender.input_sender(), |output| match output {
-                ShareOutput::Listed(listed) => AppMsg::Listed(listed),
-                ShareOutput::Cast(id) => AppMsg::Cast(id),
-                ShareOutput::Web => AppMsg::PublishWeb,
-                ShareOutput::Ndi => AppMsg::PublishNdi,
-                ShareOutput::Retrusted => AppMsg::Retrusted,
-                ShareOutput::ForgetFailed(reason) => AppMsg::ForgetFailed(reason),
-                ShareOutput::Stop => AppMsg::Stop,
-            });
-        let media = MediaPage::builder()
-            .launch(())
-            .forward(sender.input_sender(), |output| match output {
-                MediaOutput::Send(files, target) => AppMsg::SendMedia(files, target),
-                MediaOutput::Chosen(chosen) => AppMsg::FilesChosen(chosen),
-                MediaOutput::Cancel => AppMsg::CancelMedia,
-                MediaOutput::Control(command) => AppMsg::ControlMedia(command),
-            });
-        let settings_page = SettingsPage::builder().launch(()).forward(
-            sender.input_sender(),
-            |output| match output {
-                SettingsOutput::Changed(settings) => AppMsg::SettingsChanged(settings),
-                SettingsOutput::Refreshed(settings, saved) => {
-                    AppMsg::SettingsRefreshed(settings, saved)
-                }
-                SettingsOutput::Saved(result) => AppMsg::SettingsSaved(result),
-            },
-        );
+            .forward(input, AppMsg::from);
         let settings_view = adw::ToolbarView::new();
         // Built by the kit, so a double-click on a button in the bar never maximizes.
         settings_view.add_top_bar(&big_gtk_kit::window_handle::header_bar(
@@ -351,7 +364,6 @@ impl Component for AppModel {
 
         let model = AppModel {
             failure: None,
-            error_settled: false,
             switch_to: None,
             pending: None,
             starting: false,
@@ -433,20 +445,11 @@ impl Component for AppModel {
             // status line explains.
             AppMsg::PublishNdi => {
                 if !self.ndi_installing.get() {
-                    self.begin(Request::Cast(nd_ndi::ID.into()), &sender);
+                    self.begin(Request::Cast(wire::NDI_ID.into()), &sender);
                 }
             }
-            AppMsg::PublishWeb => self.begin(Request::Cast(nd_webrtc::ID.into()), &sender),
-            AppMsg::InstallNdi => {
-                if self.ndi_installing.get() {
-                    return;
-                }
-                self.ndi_installing.set(true);
-                self.ndi_install_dialog = Some(dialogs::ndi_installing(root));
-                sender.oneshot_command(async {
-                    AppCmd::NdiInstalled(crate::ndi_setup::install().await)
-                });
-            }
+            AppMsg::PublishWeb => self.begin(Request::Cast(wire::WEB_ID.into()), &sender),
+            AppMsg::InstallNdi => self.install_ndi(root, &sender),
             // The service keeps a failed load of the runtime until it exits; the
             // next one finds what was installed meanwhile.
             AppMsg::NdiGuideClosed => {
@@ -470,32 +473,12 @@ impl Component for AppModel {
                 let monitor = SourceType::Monitor.as_str();
                 self.cast(id, format!("{monitor}:{screen}"), &sender);
             }
-            AppMsg::SwitchStream => {
-                self.pending = self.switch_to.take();
-                if self.is_busy() {
-                    sender.input(AppMsg::Stop);
-                } else {
-                    // The other share ended while the question was on screen.
-                    self.begin_pending(&sender);
-                }
-            }
-            AppMsg::Retrusted => {
-                self.error_settled = refused_for_identity(&self.state.status.detail);
-            }
-            AppMsg::ForgetFailed(reason) => dialogs::forget_failure(root, &reason),
-            AppMsg::Stop | AppMsg::CancelMedia => {
-                self.failure = None;
-                self.status = tr!("Stopping…");
-                self.call(&sender, |service| async move { service.stop().await });
-            }
+            AppMsg::SwitchStream => self.switch_stream(&sender),
+            AppMsg::ForgetIdentity(id) => self.forget_identity(id, &sender),
+            AppMsg::Stop => self.stop(&sender),
             // F5 reaches here with the Search button insensitive.
             AppMsg::Rescan if self.service.is_none() => {}
-            AppMsg::Rescan => {
-                self.failure = None;
-                self.dismissed.clear();
-                self.status = tr!("Searching…");
-                self.call(&sender, |service| async move { service.rescan().await });
-            }
+            AppMsg::Rescan => self.rescan(&sender),
             AppMsg::Listed(listed) => self.receivers_listed = listed,
             AppMsg::DismissIssues => self.dismissed = self.state.issues.clone(),
             AppMsg::ShowIssues => {
@@ -524,15 +507,7 @@ impl Component for AppModel {
             AppMsg::SendMedia(files, target) => {
                 self.begin(Request::Files(files, target), &sender);
             }
-            AppMsg::ControlMedia(command) => {
-                if let nd_core::media::MediaCommand::Remove(path) = &command {
-                    self.leave_out_of_pending(path);
-                }
-                let (name, value, path) = wire::media_command_args(&command);
-                self.call(&sender, move |service| async move {
-                    service.control_media(name, value, &path).await
-                });
-            }
+            AppMsg::ControlMedia(command) => self.control_media(&command, &sender),
             AppMsg::About => dialogs::about(root),
         }
 
@@ -556,6 +531,12 @@ impl Component for AppModel {
         match message {
             AppCmd::Done => return,
             AppCmd::Started => self.starting = false,
+            AppCmd::IdentityForgotten => big_gtk_kit::announce::announce_from_window(
+                root,
+                &tr!("The device that answers on the next connection will be trusted"),
+                gtk::AccessibleAnnouncementPriority::Medium,
+            ),
+            AppCmd::ForgetFailed(reason) => dialogs::forget_failure(root, &reason),
             AppCmd::PreferencesFlushed(result) => match result {
                 Ok(()) => {
                     self.allow_close.set(true);
@@ -609,6 +590,8 @@ impl AppCmd {
             AppCmd::Refused(_) | AppCmd::ShareRefused(_) => "refused",
             AppCmd::Started => "started",
             AppCmd::Done => "done",
+            AppCmd::IdentityForgotten => "identity-forgotten",
+            AppCmd::ForgetFailed(_) => "forget-failed",
             AppCmd::PreferencesFlushed(_) => "preferences-flushed",
         }
     }
@@ -626,6 +609,23 @@ fn main_menu() -> gtk::gio::Menu {
 mod tests {
     use super::*;
     use big_gtk_kit::hover_card::CardEvent;
+
+    /// Set on a widget, it adds one when GTK finalizes the widget, which is
+    /// after it disposed of it.
+    struct Finalized(std::rc::Rc<std::cell::Cell<usize>>);
+
+    impl Drop for Finalized {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+
+    impl Finalized {
+        fn watch(count: &std::rc::Rc<std::cell::Cell<usize>>, widget: &impl IsA<gtk::Widget>) {
+            // SAFETY: no other code sets or reads this key.
+            unsafe { widget.set_data("bns-test-finalized", Self(count.clone())) };
+        }
+    }
 
     /// Runs on a session bus where nothing provides the sharing service, as
     /// the hidden session's own bus is.
@@ -664,22 +664,11 @@ mod tests {
             "/proc/bns-leak-test"
         );
         adw::init().unwrap();
-        struct Finalized(std::rc::Rc<std::cell::Cell<bool>>);
-        impl Drop for Finalized {
-            fn drop(&mut self) {
-                self.0.set(true);
-            }
-        }
         let context = gtk::glib::MainContext::default();
         for force in [false, true].into_iter().cycle().take(10) {
-            let finalized = std::rc::Rc::new(std::cell::Cell::new(false));
+            let finalized = std::rc::Rc::default();
             let controller = AppModel::builder().launch(());
-            // SAFETY: this test exclusively owns the key and observes its destructor.
-            unsafe {
-                controller
-                    .widget()
-                    .set_data("bns-save-finalization", Finalized(finalized.clone()));
-            }
+            Finalized::watch(&finalized, controller.widget());
             controller.widget().present();
             let mut changed = settings::current();
             changed.system_audio = !changed.system_audio;
@@ -707,8 +696,9 @@ mod tests {
             drop(dialog);
             drop(controller);
             context.block_on(gtk::glib::timeout_future(Duration::from_millis(500)));
-            assert!(
+            assert_eq!(
                 finalized.get(),
+                1,
                 "save-error window did not finalize (force={force})"
             );
         }
@@ -719,27 +709,14 @@ mod tests {
     #[ignore = "requires an isolated GTK session"]
     fn window_tree_finalizes_after_close() {
         adw::init().unwrap();
-        let finalized = std::rc::Rc::new(std::cell::Cell::new(0));
-        struct Finalized(std::rc::Rc<std::cell::Cell<usize>>);
-        impl Drop for Finalized {
-            fn drop(&mut self) {
-                self.0.set(self.0.get() + 1);
-            }
-        }
+        let finalized = std::rc::Rc::default();
         let context = gtk::glib::MainContext::default();
         let cycles = std::env::var("BIGNETSCREEN_LEAK_CYCLES")
             .map(|value| value.parse::<usize>().unwrap())
             .unwrap_or(5);
         for cycle in 1..=cycles {
             let controller = AppModel::builder().launch(());
-            // SAFETY: this test owns this qdata key and never reads its value.
-            // Its destructor observes finalization, rather than disposal.
-            unsafe {
-                controller
-                    .widgets()
-                    .split
-                    .set_data("bns-test-finalization", Finalized(finalized.clone()));
-            }
+            Finalized::watch(&finalized, &controller.widgets().split);
             controller.widget().present();
             context.block_on(gtk::glib::timeout_future(Duration::from_millis(100)));
             controller.widgets().split.set_show_sidebar(false);

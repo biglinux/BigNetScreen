@@ -24,7 +24,7 @@ process. With `--foreground` it ignores that request.
 | --- | --- |
 | `--foreground` | Stay running when idle instead of exiting. |
 | `-h`, `--help` | Print the usage and exit. |
-| `-V`, `--version` | Print the build date the package is named by, and exit. |
+| `-V`, `--version` | Print the version and exit. |
 
 | Exit status | Meaning |
 | --- | --- |
@@ -34,7 +34,7 @@ process. With `--foreground` it ignores that request.
 
 ## bignetscreenctl
 
-A client of the same D-Bus interface the window uses. Any command starts the
+A client of the same [D-Bus interface](dbus-api.md) the window uses. Any command starts the
 service when it is not running. `-h` or `--help` anywhere, `help` or no command
 print the usage; `-V` or `--version` prints the version.
 

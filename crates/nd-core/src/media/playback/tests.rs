@@ -381,17 +381,9 @@ fn seeking_clamps_and_rejects_invalid_positions() {
     assert_eq!(seek_target(0.0, f64::INFINITY, None), None);
 }
 
-/// A WebM film with a tone of `frames` pictures at 30 a second, a key
-/// frame each second.
-fn film(name: &str, frames: u32) -> (PathBuf, VideoSource) {
-    pipeline::init().expect("GStreamer starts");
+fn film(name: &str, seconds: u32) -> (PathBuf, VideoSource) {
     let path = std::env::temp_dir().join(format!("bns-{name}-{}.mkv", std::process::id()));
-    pipeline::write_test_media(&format!(
-        "matroskamux name=mux ! filesink location=\"{}\" videotestsrc num-buffers={frames} ! video/x-raw,width=160,height=90,framerate=30/1 ! vp8enc deadline=1 keyframe-max-dist=30 ! mux. audiotestsrc num-buffers={} ! audio/x-raw,rate=48000 ! vorbisenc ! mux.",
-        path.display(),
-        // 48000 samples a second, 1024 a buffer.
-        frames * 1600 / 1024
-    ));
+    crate::test_support::film(&path, seconds, seconds);
     let source = video_of(&path);
     (path, source)
 }
@@ -439,8 +431,8 @@ fn settled(pipeline: &gst::Pipeline) {
 #[test]
 fn mirrored_transport_survives_pause_and_seek() {
     // The sender's latency follows the global profile.
-    let _lock = crate::latency::exclusive();
-    let (path, source) = film("transport-playback", 600);
+    let _lock = crate::settings::tests::exclusive();
+    let (path, source) = film("transport-playback", 20);
     let receiver = ts_receiver();
     let _receiver_guard = PipelineGuard::new(receiver.clone());
     let counts = count_handoffs(&receiver);
@@ -480,7 +472,7 @@ fn mirrored_transport_survives_pause_and_seek() {
 
 #[test]
 fn local_file_survives_pause_and_seek() {
-    let (path, source) = film("playback", 360);
+    let (path, source) = film("playback", 12);
     let (guard, control) = play_locally(&source);
     let pipeline = guard.pipeline();
     let counts = count_handoffs(pipeline);
@@ -522,7 +514,7 @@ fn local_file_survives_pause_and_seek() {
 /// sink paused for good.
 #[test]
 fn playing_file_pauses_to_seek() {
-    let (path, source) = film("seek-pause", 360);
+    let (path, source) = film("seek-pause", 12);
     let (guard, control) = play_locally(&source);
     let pipeline = guard.pipeline();
     let sought_in = Arc::new(Mutex::new(Vec::new()));

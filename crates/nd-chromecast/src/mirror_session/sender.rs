@@ -42,11 +42,9 @@ pub(super) const PLAYOUT_CHANGE_FRAMES: u32 = 30;
 /// The least time between requests for a key frame: the receiver keeps asking
 /// while unhappy, and every key frame costs the encoder its budget.
 pub(super) const KEY_FRAME_REQUEST_INTERVAL: Duration = Duration::from_millis(500);
-/// The receiver silence that ends the session.
-///
-/// It talks constantly (reports and retransmission requests); when it stops,
-/// the session ended on that end, and streaming on would send to a closed
-/// port while the interface showed a working session.
+/// The receiver silence that ends the session. A receiver sends reports and
+/// retransmission requests all the time, so one that stops has ended the
+/// session.
 pub(super) const RECEIVER_SILENCE_TIMEOUT: Duration = Duration::from_secs(8);
 /// The interval between sender reports.
 const RTCP_INTERVAL: Duration = Duration::from_millis(500);
@@ -69,16 +67,7 @@ fn max_in_flight(round_trip: Option<Duration>, playout_delay_ms: u32) -> Duratio
 /// Sender reports are on unless `BIGNETSCREEN_CAST_RTCP` turns them off for
 /// diagnosis: a long-lived stream needs its A/V clock mapping.
 fn rtcp_enabled() -> bool {
-    resolve_rtcp_enabled(std::env::var("BIGNETSCREEN_CAST_RTCP").ok().as_deref())
-}
-
-fn resolve_rtcp_enabled(value: Option<&str>) -> bool {
-    !value.is_some_and(|v| {
-        matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "0" | "false" | "no" | "off"
-        )
-    })
+    nd_core::overrides::switch("BIGNETSCREEN_CAST_RTCP") != Some(false)
 }
 
 /// Whether a send that failed lost its datagram as the network does, leaving
@@ -121,12 +110,8 @@ pub(super) struct StreamSender {
     sink: gst_app::AppSink,
     packetizer: Packetizer,
     keys: StreamKeys,
-    /// The socket shared by every stream in the session.
-    ///
-    /// The receiver learns the sender's address from the first packet and ties
-    /// the session to that IP:port pair. One socket per stream would make
-    /// video and audio arrive from different source ports, and the receiver
-    /// would treat half the traffic as belonging to another session.
+    /// The socket shared by every stream in the session (see
+    /// [`super::streaming`]).
     socket: Arc<UdpSocket>,
     /// Keeps this stream's packets inside the burst ceiling.
     pacer: BurstPacer,
@@ -264,7 +249,7 @@ impl StreamSender {
                 if self.sink.is_eos() {
                     return Ok(false);
                 }
-                return Ok(true); // there simply was no frame ready yet
+                return Ok(true); // no frame ready yet
             }
         };
 
@@ -289,11 +274,10 @@ impl StreamSender {
         // one. That is how the receiver knows where it can start decoding.
         let is_key = !buffer.flags().contains(gst::BufferFlags::DELTA_UNIT);
 
-        // Before encrypting and packetising: a frame the receiver has no room
-        // for costs the same CPU and network as one it can use. For audio "no
-        // room" is the eight-bit frame window alone: a media-time budget drops
-        // audio whenever an ACK is slow to cross a wireless network. Video
-        // also keeps to [`max_in_flight`].
+        // Before encrypting: a frame the receiver has no room for costs the
+        // same as one it can use. For audio "no room" is the eight-bit frame
+        // window alone, since a media-time budget drops audio whenever an ACK
+        // is slow; video also keeps to [`max_in_flight`].
         if self.skip_while_receiver_catches_up(is_key, has_room) {
             return Ok(true);
         }
@@ -440,13 +424,10 @@ impl StreamSender {
         Ok(Some(packet_sent))
     }
 
-    /// Whether to drop this frame without allocating it an id.
-    ///
-    /// Both tracks keep inside the eight-bit wire window, startup included:
-    /// a low audio bitrate does not exempt it. After video drops a frame only
-    /// an IDR restarts the dependency chain, so it is requested once there is
-    /// room to send it, again while none comes, and every frame until it
-    /// arrives is dropped too.
+    /// Whether to drop this frame without allocating it an id, to keep its
+    /// track inside the eight-bit wire window. After a dropped video frame only
+    /// an IDR restarts the chain: it is requested once there is room to send
+    /// it, and every frame until it arrives is dropped too.
     fn skip_while_receiver_catches_up(&mut self, is_key: bool, has_room: bool) -> bool {
         if !has_room {
             if self.is_video() {

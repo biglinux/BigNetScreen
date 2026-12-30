@@ -4,19 +4,10 @@
 
 use nd_core::pacing::MAX_BURST_BITRATE;
 
-/// The most video the sender can actually push, in kbit/s.
-///
-/// The burst budget resets at each window and unspent room does not carry, so
-/// [`MAX_BURST_BITRATE`] caps the average rate too. Asking the encoder for
-/// more than the pacer drains buys no detail: the surplus piles up in front of
-/// the socket and the picture falls further behind for as long as the session
-/// runs.
-///
-/// An eighth is left free: a stream that fills the pacer exactly has no room
-/// to resend a lost packet without adding backlog it can never drain, and the
-/// RTP and Cast headers and the sender reports come out of the same budget.
-/// Audio has a pacer of its own and takes none of it. Not more than an eighth,
-/// so the cap still clears 1440p60's table bitrate and holds only 2160p60.
+/// The most video the sender can push, in kbit/s: [`MAX_BURST_BITRATE`], whose
+/// unspent room does not carry over, less an eighth for repairs, headers and
+/// sender reports. What the encoder makes beyond it piles up in front of the
+/// socket, and the picture falls further behind for the whole session.
 pub(crate) const MAX_VIDEO_BITRATE_KBPS: u32 = MAX_BURST_BITRATE as u32 / 1000 / 8 * 7;
 
 #[cfg(test)]

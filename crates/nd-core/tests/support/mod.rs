@@ -4,45 +4,6 @@ use gst::prelude::*;
 use gstreamer as gst;
 use nd_core::pipeline::PipelineGuard;
 
-/// Writes a test media file with a `gst-launch` description, until it ends.
-pub fn write_fixture(description: &str) {
-    write_fixture_with(description, |_| {});
-}
-
-/// As [`write_fixture`], after `prepare` had the pipeline.
-pub fn write_fixture_with(description: &str, prepare: impl FnOnce(&gst::Pipeline)) {
-    let guard = launch(description);
-    prepare(guard.pipeline());
-    play(&guard);
-    let message = guard
-        .pipeline()
-        .bus()
-        .expect("a pipeline has a bus")
-        .timed_pop_filtered(
-            gst::ClockTime::from_seconds(20),
-            &[gst::MessageType::Eos, gst::MessageType::Error],
-        )
-        .expect("the fixture pipeline must finish");
-    assert_eq!(message.type_(), gst::MessageType::Eos, "{message:?}");
-}
-
-/// The pipeline of a `gst-launch` description with several elements.
-pub fn launch(description: &str) -> PipelineGuard {
-    PipelineGuard::new(
-        gst::parse::launch(description)
-            .expect("the test description must parse")
-            .downcast::<gst::Pipeline>()
-            .expect("a launch line with several elements is a pipeline"),
-    )
-}
-
-pub fn play(guard: &PipelineGuard) {
-    guard
-        .pipeline()
-        .set_state(gst::State::Playing)
-        .expect("the test pipeline must start");
-}
-
 /// The next sample of the `appsink` called `name`, or `None` when it ends or
 /// gives nothing for `seconds`.
 pub fn pull(guard: &PipelineGuard, name: &str, seconds: u64) -> Option<gst::Sample> {

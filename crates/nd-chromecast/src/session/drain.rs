@@ -7,9 +7,11 @@
 
 use std::time::Duration;
 
+use nd_core::latency::{self, Profile};
+use nd_core::overrides;
 use serde_json::{Value, json};
 
-use crate::cast::{CastChannel, LaunchedApp, NS_MEDIA};
+use crate::cast::{ConnectedApp, MediaEntry, NS_MEDIA, is_media_status, message_type};
 
 /// How often we ask the receiver where it is playing.
 pub(super) const LAG_PROBE_INTERVAL: Duration = Duration::from_secs(2);
@@ -17,13 +19,11 @@ pub(super) const LAG_PROBE_INTERVAL: Duration = Duration::from_secs(2);
 /// its own, so the count follows its messages and needs a bound.
 const MAX_LAG_SAMPLES: usize = 512;
 
-/// The initial delay target, in seconds.
-///
-/// It starts from a safe value and tightens from there. Starting aggressive
-/// and loosening on stalls is worse: every stall throws the delay back past
-/// the receiver's own buffer and stutters the picture.
+/// The initial delay target, in seconds. It is a safe one that tightens from
+/// there, because every stall throws the delay back past the receiver's own
+/// buffer and stutters the picture.
 const LAG_TARGET_START: f64 = 0.9;
-/// The target's ceiling: above it there is nothing left worth doing.
+/// The target's ceiling.
 const LAG_TARGET_MAX: f64 = 2.5;
 /// The floor: below it the buffer cannot absorb even normal network variation.
 const LAG_TARGET_MIN: f64 = 0.35;
@@ -31,38 +31,24 @@ const LAG_TARGET_MIN: f64 = 0.35;
 const LAG_TARGET_STEP: f64 = 0.25;
 /// How much the target tightens after a stable stretch.
 const LAG_TIGHTEN_STEP: f64 = 0.1;
-/// Consecutive stall-free samples before tightening further.
-///
-/// At ~2 s per sample, that is ~20 s of stability before each tightening:
-/// enough time for a network variation to show up.
+/// Consecutive stall-free samples before tightening further: about 20 s, enough
+/// for a network variation to show up.
 const LAG_TIGHTEN_AFTER: u32 = 10;
-/// The safety margin above a target that demonstrably stalled.
-///
-/// Generous on purpose: scraping the same point again only produces more
-/// stalls, and every stall is a visible stutter.
+/// The safety margin above a target that stalled: the same point again would
+/// only stall again.
 const LAG_STALL_MARGIN: f64 = 0.4;
-/// How many stalls are tolerated before the target is frozen.
-///
-/// After that, this device's floor with this content and this network is
-/// known well enough; pushing further only costs smoothness, and stutter
-/// grates more than delay.
+/// How many stalls are tolerated before the target is frozen. By then the floor
+/// of this device, content and network is known.
 const MAX_STALL_PROBES: u32 = 2;
-/// Hysteresis: how far above the target the delay must be before draining
-/// starts.
+/// How far above the target the delay must be before draining starts.
 const LAG_TARGET_MARGIN: f64 = 0.15;
 /// The playback rate while draining; faster than this, the speed-up shows.
 const DRAIN_RATE: f64 = 1.2;
 
-/// Keeps the receiver as close to real time as it can go without stalling.
-///
-/// The Default Media Receiver is a file player: it
-/// pre-buffers a few seconds before starting and, since it receives at the
-/// same rate it plays, keeps that slack forever. Playing back slightly faster
-/// consumes the slack and brings the picture closer to real time.
-///
-/// Draining too hard empties the buffer, the receiver stalls to refill and the
-/// whole delay comes back. Where that happens depends on the device and the
-/// network, so the target starts low and rises with each stall.
+/// Keeps the receiver as close to real time as it can go without stalling: the
+/// Default Media Receiver keeps the seconds it pre-buffers, so it plays
+/// slightly faster until they are gone. Where draining makes it stall depends
+/// on the device and the network, so the target rises with each stall.
 struct DrainController {
     target: f64,
     rate: f64,
@@ -78,22 +64,17 @@ struct DrainController {
 }
 
 impl DrainController {
-    fn new() -> Self {
-        let get = |k: &str, d: f64| {
-            std::env::var(k)
-                .ok()
-                .and_then(|v| v.parse::<f64>().ok())
-                .filter(|v| v.is_finite() && *v > 0.0)
-                .unwrap_or(d)
-        };
+    fn new(profile: Profile) -> Self {
         Self {
-            target: get("BIGNETSCREEN_CC_LAG_TARGET", LAG_TARGET_START),
-            rate: get("BIGNETSCREEN_CC_DRAIN_RATE", DRAIN_RATE),
-            // The film profile answers "quick response or smooth playback"
-            // for every protocol; on this path smooth means leaving the
-            // receiver's own buffer alone.
-            enabled: std::env::var("BIGNETSCREEN_CC_NO_DRAIN").is_err()
-                && !nd_core::latency::is_film(),
+            target: overrides::number(
+                "BIGNETSCREEN_CC_LAG_TARGET",
+                LAG_TARGET_MIN..=LAG_TARGET_MAX,
+            )
+            .unwrap_or(LAG_TARGET_START),
+            rate: overrides::number("BIGNETSCREEN_CC_DRAIN_RATE", 1.0..=2.0).unwrap_or(DRAIN_RATE),
+            // In the film profile the receiver keeps its own buffer.
+            enabled: overrides::switch("BIGNETSCREEN_CC_NO_DRAIN") != Some(true)
+                && profile != Profile::Film,
             stable: 0,
             floor: LAG_TARGET_MIN,
             stalls: 0,
@@ -108,16 +89,12 @@ impl DrainController {
         }
         self.stable = 0;
         self.stalls += 1;
-        // This target demonstrably does not hold. The floor gets a wide
-        // margin: scraping the same point again would only cause more
-        // stutter.
+        // A target close to one that stalled would stall too.
         self.floor = (self.target + LAG_STALL_MARGIN).min(LAG_TARGET_MAX);
         self.target = (self.target + LAG_TARGET_STEP).min(LAG_TARGET_MAX);
 
-        // Stalling even after freezing means not even the final target holds
-        // on this device with this content. Pushing on would only produce more
-        // stutter: better to give up draining and leave the receiver with its
-        // natural buffer, which is smooth.
+        // Not even the frozen target holds on this device with this content, so
+        // the receiver keeps its natural buffer, which is smooth.
         if self.frozen {
             self.enabled = false;
             tracing::info!(
@@ -128,14 +105,12 @@ impl DrainController {
         }
 
         if self.stalls >= MAX_STALL_PROBES {
-            // Enough is known about this device/content/network. Probing on
-            // would trade smoothness for tenths of a second, and stutter
-            // grates far more than delay.
+            // Probing on would trade smoothness for tenths of a second.
             self.frozen = true;
             tracing::info!(
                 final_target_s = format!("{:.2}", self.target),
                 stalls = self.stalls,
-                "delay target frozen: prioritising smoothness"
+                "delay target frozen: prioritizing smoothness"
             );
         } else {
             tracing::info!(
@@ -145,11 +120,7 @@ impl DrainController {
         }
     }
 
-    /// A stall-free sample: after enough stability, it tightens.
-    ///
-    /// This is how the target converges downwards without stuttering the
-    /// picture: instead of finding the floor by falling into it, it comes
-    /// close from above and stops.
+    /// A stall-free sample: after enough of them the target tightens.
     fn on_stable(&mut self) {
         if !self.enabled {
             return;
@@ -200,14 +171,14 @@ impl BufferDrain {
     pub(super) fn new() -> Self {
         Self {
             lag: LagMeter::new(),
-            controller: DrainController::new(),
+            controller: DrainController::new(latency::current()),
             rate: Some(1.0),
         }
     }
 
     /// A message the receiver sent on its own.
     pub(super) fn observe(&mut self, payload: &Value) {
-        if payload.get("type").and_then(Value::as_str) == Some("MEDIA_STATUS") {
+        if is_media_status(payload) {
             self.lag.observe(payload);
         }
     }
@@ -215,13 +186,9 @@ impl BufferDrain {
     /// Asks where the receiver is playing, moves the target on a stall or a
     /// stable stretch, and changes the rate when the delay left the target.
     /// `started` is when the receiver opened the stream.
-    pub(super) async fn probe(
-        &mut self,
-        channel: &CastChannel,
-        app: &LaunchedApp,
-        started: std::time::Instant,
-    ) {
+    pub(super) async fn probe(&mut self, connected: &ConnectedApp, started: std::time::Instant) {
         self.lag.start(started);
+        let ConnectedApp { channel, app } = connected;
         let status = match channel
             .request(NS_MEDIA, &app.transport_id, json!({"type": "GET_STATUS"}))
             .await
@@ -232,16 +199,17 @@ impl BufferDrain {
                 return;
             }
         };
-        self.lag.observe(&status);
-        if paused(&status) {
+        let Some(stalled) = self.lag.observe(&status) else {
             return;
-        }
-        if self.lag.stalled {
+        };
+        let entry = MediaEntry::first(&status);
+        if stalled {
             self.controller.on_stall();
         } else {
             self.controller.on_stable();
         }
-        let (Some(current), Some(session_id)) = (self.lag.last(), media_session_id(&status)) else {
+        let session_id = entry.and_then(MediaEntry::session_id);
+        let (Some(current), Some(session_id)) = (self.lag.last(), session_id) else {
             return;
         };
         let wanted = if self.controller.enabled {
@@ -252,17 +220,12 @@ impl BufferDrain {
         let Some(rate) = wanted.filter(|rate| self.rate != Some(*rate)) else {
             return;
         };
-        self.set_rate(channel, app, session_id, rate).await;
+        self.set_rate(connected, session_id, rate).await;
     }
 
     /// Asks for `rate`. A refusal ends draining for the session.
-    async fn set_rate(
-        &mut self,
-        channel: &CastChannel,
-        app: &LaunchedApp,
-        session_id: i64,
-        rate: f64,
-    ) {
+    async fn set_rate(&mut self, connected: &ConnectedApp, session_id: i64, rate: f64) {
+        let ConnectedApp { channel, app } = connected;
         let reply = channel
             .request(
                 NS_MEDIA,
@@ -274,7 +237,7 @@ impl BufferDrain {
                 }),
             )
             .await;
-        if reply.as_ref().is_ok_and(rate_change_confirmed) {
+        if reply.as_ref().is_ok_and(is_media_status) {
             self.rate = Some(rate);
             tracing::info!(
                 rate,
@@ -284,11 +247,7 @@ impl BufferDrain {
         } else {
             // Only the reply's type: a media status carries the stream URL.
             let refusal = match &reply {
-                Ok(reply) => reply
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
+                Ok(reply) => message_type(reply).unwrap_or("").to_string(),
                 Err(err) => {
                     self.rate = None;
                     err.to_string()
@@ -314,22 +273,16 @@ impl BufferDrain {
     }
 }
 
-/// Measures the receiver's real delay from its `MEDIA_STATUS` messages.
-///
-/// The receiver reports `currentTime`: the position it is playing at within
-/// the stream. Since the stream starts the moment it opens the connection,
-/// `elapsed − currentTime` is how far behind the receiver is: the depth of its
-/// buffer.
+/// Measures the receiver's delay from its `MEDIA_STATUS` messages: the stream
+/// starts when the receiver opens the connection, so `elapsed − currentTime`,
+/// its position in the stream, is the depth of its buffer.
 struct LagMeter {
-    /// The instant the receiver opened the connection: the stream's zero from
-    /// its point of view. It only exists once that has happened.
+    /// The instant the receiver opened the connection, once it has.
     started: Option<std::time::Instant>,
     /// The most recent [`MAX_LAG_SAMPLES`] delays, oldest first.
     samples: std::collections::VecDeque<f64>,
     /// The last sample (instant, position), for detecting stalls.
     previous: Option<(std::time::Instant, f64)>,
-    /// Did the last observation indicate the receiver stopped advancing?
-    stalled: bool,
 }
 
 impl LagMeter {
@@ -338,7 +291,6 @@ impl LagMeter {
             started: None,
             samples: std::collections::VecDeque::new(),
             previous: None,
-            stalled: false,
         }
     }
 
@@ -349,39 +301,26 @@ impl LagMeter {
         }
     }
 
-    /// Records a sample from a `MEDIA_STATUS`, if it carries a playback
-    /// position.
-    fn observe(&mut self, payload: &Value) {
-        let Some(current) = payload
-            .get("status")
-            .and_then(Value::as_array)
-            .and_then(|list| list.first())
-            .and_then(|st| st.get("currentTime"))
-            .and_then(Value::as_f64)
-        else {
-            return;
-        };
+    /// Records the playback position of a `MEDIA_STATUS` and tells whether the
+    /// receiver had stopped advancing since the last one. `None` when there is
+    /// no position to judge.
+    fn observe(&mut self, payload: &Value) -> Option<bool> {
+        let entry = MediaEntry::first(payload)?;
         // Paused on the television's remote: standing still is no stall.
-        if paused(payload) {
+        if entry.player_state() == Some("PAUSED") {
             self.previous = None;
-            self.stalled = false;
-            return;
+            return None;
         }
-        // While it is buffering, `currentTime` stands still and the arithmetic
-        // means nothing yet.
-        if current <= 0.0 {
-            return;
-        }
-        let Some(started) = self.started else {
-            return;
-        };
+        // Zero until the receiver has buffered enough to start.
+        let current = entry.current_time().filter(|position| *position > 0.0)?;
+        let started = self.started?;
         let elapsed = started.elapsed().as_secs_f64();
         let lag = elapsed - current;
 
         // A stall = the position advanced far less than the clock. That is the
         // sign the buffer emptied and the receiver paused to refill.
         let now = std::time::Instant::now();
-        self.stalled = match self.previous {
+        let stalled = match self.previous {
             Some((then, before)) => {
                 let wall = now.duration_since(then).as_secs_f64();
                 let played = current - before;
@@ -395,6 +334,7 @@ impl LagMeter {
         }
         self.samples.push_back(lag);
         tracing::debug!(delay_s = lag, position_s = current, "receiver delay");
+        Some(stalled)
     }
 
     /// The most recent measured sample.
@@ -411,29 +351,6 @@ impl LagMeter {
         sorted.sort_by(f64::total_cmp);
         Some(sorted[sorted.len() / 2])
     }
-}
-
-fn paused(payload: &Value) -> bool {
-    payload
-        .pointer("/status/0/playerState")
-        .and_then(Value::as_str)
-        == Some("PAUSED")
-}
-
-/// Extracts the `mediaSessionId` from a `MEDIA_STATUS` (required to command media).
-fn media_session_id(payload: &Value) -> Option<i64> {
-    payload
-        .get("status")
-        .and_then(Value::as_array)
-        .and_then(|list| list.first())
-        .and_then(|st| st.get("mediaSessionId"))
-        .and_then(Value::as_i64)
-}
-
-/// A media command is applied only when the receiver answers with its media
-/// status; a refusal (`INVALID_REQUEST`, `INVALID_PLAYER_STATE`) is a reply too.
-fn rate_change_confirmed(reply: &Value) -> bool {
-    reply.get("type").and_then(Value::as_str) == Some("MEDIA_STATUS")
 }
 
 #[cfg(test)]
@@ -576,12 +493,8 @@ mod tests {
 
     #[test]
     fn the_film_profile_disables_draining() {
-        let restore = nd_core::latency::current();
-        nd_core::latency::set(nd_core::latency::Profile::Film);
-        assert!(!DrainController::new().enabled);
-        nd_core::latency::set(nd_core::latency::Profile::Responsive);
-        assert!(DrainController::new().enabled);
-        nd_core::latency::set(restore);
+        assert!(!DrainController::new(Profile::Film).enabled);
+        assert!(DrainController::new(Profile::Responsive).enabled);
     }
 
     #[test]
@@ -603,22 +516,26 @@ mod tests {
     }
 
     #[test]
-    fn lag_meter_detects_a_stall() {
-        let mut meter = LagMeter::new();
-        meter.start(
+    fn standing_still_is_a_stall() {
+        let ago = |seconds| {
             std::time::Instant::now()
-                .checked_sub(Duration::from_secs(10))
-                .unwrap(),
-        );
-        // First sample: with no earlier reference, there is no stall.
-        meter.observe(&json!({"status": [{"currentTime": 8.0}]}));
-        assert!(!meter.stalled);
-
-        // A second sample right after, with the position essentially still:
-        // the buffer ran dry.
-        std::thread::sleep(Duration::from_millis(600));
-        meter.observe(&json!({"status": [{"currentTime": 8.05}]}));
-        assert!(meter.stalled, "a stalled position should register a stall");
+                .checked_sub(Duration::from_secs(seconds))
+                .unwrap()
+        };
+        let mut meter = LagMeter::new();
+        meter.start(ago(10));
+        // With no earlier sample there is nothing to compare.
+        let first = meter.observe(&json!({"status": [{"currentTime": 8.0}]}));
+        assert_eq!(first, Some(false));
+        for (position, stalled) in [(9.9, false), (8.05, true)] {
+            meter.previous = Some((ago(2), 8.0));
+            let next = meter.observe(&json!({"status": [{"currentTime": position}]}));
+            assert_eq!(
+                next,
+                Some(stalled),
+                "from 8 s to {position} s in two seconds"
+            );
+        }
     }
 
     #[test]
@@ -635,9 +552,9 @@ mod tests {
         assert_eq!(meter.samples.len(), MAX_LAG_SAMPLES);
     }
 
-    /// Probes a receiver whose position stands at 8 s, two seconds after it
-    /// was last seen there, `probes` times. `answer` is given each rate asked
-    /// for. The rates, and the drain.
+    /// The rates asked of a receiver whose position has stood at 8 s for two
+    /// seconds, over `probes` probes, and the drain. `answer` is given each
+    /// rate.
     async fn probed(
         identity: &'static str,
         player: &str,
@@ -656,7 +573,7 @@ mod tests {
             }
         })
         .await;
-        let (channel, app) = receiver.open(crate::cast::DEFAULT_MEDIA_RECEIVER).await;
+        let connected = receiver.open(crate::cast::DEFAULT_MEDIA_RECEIVER).await;
         let ago = |seconds| {
             std::time::Instant::now()
                 .checked_sub(Duration::from_secs(seconds))
@@ -669,7 +586,7 @@ mod tests {
         };
         for _ in 0..probes {
             drain.lag.previous = Some((ago(2), 8.0));
-            drain.probe(&channel, &app, ago(20)).await;
+            drain.probe(&connected, ago(20)).await;
         }
         let rates = receiver
             .heard()
@@ -718,6 +635,28 @@ mod tests {
         assert_eq!((drain.controller.target, drain.controller.stalls), (0.9, 0));
     }
 
+    #[tokio::test]
+    async fn reply_without_a_position_repeats_no_stall() {
+        let receiver = TestReceiver::start("drain-no-position", |_| {
+            Some(json!({"type": "MEDIA_STATUS", "status": []}))
+        })
+        .await;
+        let connected = receiver.open(crate::cast::DEFAULT_MEDIA_RECEIVER).await;
+        let ago = |seconds| {
+            std::time::Instant::now()
+                .checked_sub(Duration::from_secs(seconds))
+                .unwrap()
+        };
+        let mut drain = BufferDrain::new();
+        drain.lag.start(ago(20));
+        drain.lag.previous = Some((ago(2), 8.0));
+        drain.observe(&json!({"type": "MEDIA_STATUS", "status": [{
+            "mediaSessionId": 7, "currentTime": 8.0, "playerState": "PLAYING",
+        }]}));
+        drain.probe(&connected, ago(20)).await;
+        assert_eq!(drain.controller.stalls, 0);
+    }
+
     /// The receiver may have applied the rate it did not confirm.
     #[tokio::test]
     async fn unconfirmed_rate_is_taken_back() {
@@ -731,20 +670,5 @@ mod tests {
         )
         .await;
         assert_eq!(rates, [1.2, 1.0]);
-    }
-
-    #[test]
-    fn refused_rate_change_is_unapplied() {
-        let refused = json!({"type": "INVALID_REQUEST", "reason": "INVALID_COMMAND"});
-        assert!(!rate_change_confirmed(&refused));
-        let applied = json!({"type": "MEDIA_STATUS", "status": [{"playbackRate": 1.2}]});
-        assert!(rate_change_confirmed(&applied));
-    }
-
-    #[test]
-    fn media_session_id_is_extracted() {
-        let payload = json!({"status": [{"mediaSessionId": 7, "currentTime": 1.0}]});
-        assert_eq!(media_session_id(&payload), Some(7));
-        assert_eq!(media_session_id(&json!({"status": []})), None);
     }
 }

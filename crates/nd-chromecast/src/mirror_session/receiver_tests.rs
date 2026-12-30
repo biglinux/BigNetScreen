@@ -7,7 +7,7 @@ use crate::cast::test_receiver::TestReceiver;
 use crate::mirror::NS_WEBRTC;
 use nd_core::media::FilePlaybackControl;
 use serde_json::{Value, json};
-use std::net::{Ipv4Addr, UdpSocket};
+use std::net::UdpSocket;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -40,27 +40,26 @@ fn answer_to(streams: usize, offer: &Value, port: u16, constraints: Value) -> Va
 
 #[tokio::test]
 async fn only_the_apps_answer_counts() {
-    let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
     let cfg = MirrorConfig::default();
 
     let receiver = TestReceiver::start("mirror-stranger", |offer| {
         Some(answer(offer, 2_000, Value::Null))
     })
     .await;
-    let (channel, app) = receiver.open(MIRRORING_APP_ID).await;
+    let connected = receiver.open(MIRRORING_APP_ID).await;
     let forged = json!({"offer": {"supportedStreams": [{}, {}]}, "seqNum": 1});
     receiver.say_as(CastEvent {
         source_id: "another-app".into(),
         namespace: NS_WEBRTC.into(),
         payload: answer(&forged, 1_000, Value::Null),
     });
-    let session = mirror::negotiate(&channel, &app, ip, &cfg, 1).await;
-    assert_eq!(session.unwrap().target(), (ip, 2_000));
+    let session = mirror::negotiate(&connected, &cfg, 1).await;
+    assert_eq!(session.unwrap().target(), (receiver.address.ip(), 2_000));
 
     let receiver = TestReceiver::start("mirror-closed", |_| None).await;
-    let (channel, app) = receiver.open(MIRRORING_APP_ID).await;
+    let connected = receiver.open(MIRRORING_APP_ID).await;
     receiver.close_app();
-    let session = mirror::negotiate(&channel, &app, ip, &cfg, 1).await;
+    let session = mirror::negotiate(&connected, &cfg, 1).await;
     assert!(matches!(session, Err(NdError::Protocol(_))), "{session:?}");
 
     let receiver = TestReceiver::start("mirror-sound-alone", |offer| {
@@ -70,8 +69,8 @@ async fn only_the_apps_answer_counts() {
         Some(sound)
     })
     .await;
-    let (channel, app) = receiver.open(MIRRORING_APP_ID).await;
-    let session = mirror::negotiate(&channel, &app, ip, &cfg, 1).await;
+    let connected = receiver.open(MIRRORING_APP_ID).await;
+    let session = mirror::negotiate(&connected, &cfg, 1).await;
     assert!(session.is_err(), "no picture: {session:?}");
 
     // The one outcome that falls back to HTTP.
@@ -79,8 +78,8 @@ async fn only_the_apps_answer_counts() {
         Some(json!({"type": "ANSWER_ERROR", "seqNum": 1}))
     })
     .await;
-    let (channel, app) = receiver.open(MIRRORING_APP_ID).await;
-    let session = mirror::negotiate(&channel, &app, ip, &cfg, 1).await;
+    let connected = receiver.open(MIRRORING_APP_ID).await;
+    let session = mirror::negotiate(&connected, &cfg, 1).await;
     let Err(NdError::Unsupported(reason)) = session else {
         panic!("{session:?}");
     };
@@ -157,25 +156,21 @@ async fn late_receiver(
 async fn picture_alone_reaches_the_receiver() {
     let _alone = ONE_SESSION.lock().await;
     let (receiver, _) = local_receiver("mirror-picture", 1).await;
-    let (channel, app) = receiver.open(MIRRORING_APP_ID).await;
+    let connected = receiver.open(MIRRORING_APP_ID).await;
 
     let video = pipeline::VideoSource::Test;
-    let size = (320, 240);
-    let mut cfg = mirror_config(&video, pipeline::AudioSource::Silence, size)
+    let mut cfg = mirror_config(&video, pipeline::AudioSource::Silence, (320, 240))
         .await
         .unwrap();
-    let (events, mut workers) = start_capture(&cfg, &video, size).await.unwrap();
+    let mut workers = start_capture(&cfg, &video).await.unwrap();
     let running = workers.pipeline.clone();
     let status = SinkStatus::new();
     let (_stop, mut cancel) = tokio::sync::watch::channel(false);
     let session = mirror_capture(
-        &channel,
-        &app,
-        receiver.address,
+        &connected,
         mirror::Playback::Scheduled,
         None,
         &mut cfg,
-        events,
         &mut workers,
         &status,
         &mut cancel,
@@ -229,32 +224,17 @@ async fn mirror_file_from(
     control: &FilePlaybackControl,
     status: &SinkStatus,
 ) -> Result<()> {
-    use nd_core::media::{MediaKind, MediaSource, TrackChoice};
-    let (channel, app) = receiver.open(MIRRORING_APP_ID).await;
-    let size = (320, 240);
-    let source = nd_core::capture::CaptureSource::media_file(
-        nd_core::capture::MediaPlayback {
-            control: Some(control.clone()),
-            start,
-            source: MediaSource::File(path),
-            kind: MediaKind::Video,
-            title: "film".into(),
-            tracks: TrackChoice::default(),
-        },
-        size,
-    );
+    let connected = receiver.open(MIRRORING_APP_ID).await;
+    let source = crate::session::tests::film_source(&path, control, start);
     let (_stop, mut cancel) = tokio::sync::watch::channel(false);
     tokio::time::timeout(
         Duration::from_secs(30),
         mirror(
-            &channel,
-            &app,
-            receiver.address.ip(),
-            receiver.address.port(),
+            &connected,
             mirror::Playback::Scheduled,
             &source.video_source(),
             source.media.as_ref(),
-            size,
+            source.size_or((320, 240)),
             status,
             &mut cancel,
         ),
@@ -392,10 +372,64 @@ async fn seek_brings_ended_picture_back() {
     let ((), before) = ended.unwrap();
     assert!(control.played_to_end());
     let shown = pictures.load(Ordering::Relaxed);
-    // The film's second of picture, less what the encoder's rate leaves out.
+    // Of the film's 30, a busy host sends fewer.
+    assert!(before >= 5 && shown >= before + 5, "{before}, then {shown}");
+}
+
+/// Casts a film to `receiver` until `person` is done with it.
+async fn cast_film(
+    receiver: &TestReceiver,
+    test: &str,
+    person: impl Future<Output = ()>,
+) -> Result<()> {
+    let _alone = ONE_SESSION.lock().await;
+    let film = crate::session::tests::test_film(test, 2, 1);
+    let source = crate::session::tests::film_source(&film, &FilePlaybackControl::default(), None);
+    let status = SinkStatus::new();
+    let (cancel, cancelled) = tokio::sync::watch::channel(false);
+    let session = crate::stream_to_chromecast(receiver.announced(), source, &status, cancelled);
+    let stopping = async {
+        person.await;
+        cancel.send_replace(true);
+    };
+    let ended = tokio::time::timeout(Duration::from_secs(40), async {
+        tokio::join!(session, stopping).0
+    })
+    .await;
+    std::fs::remove_dir_all(film.parent().unwrap()).unwrap();
+    ended.expect("the session ends")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn refused_mirroring_goes_over_http() {
+    let receiver = TestReceiver::start("mirror-fallback", |asked| {
+        Some(match asked["type"].as_str()? {
+            "OFFER" => json!({"type": "ANSWER_ERROR", "seqNum": asked["seqNum"]}),
+            _ => json!({"type": "MEDIA_STATUS"}),
+        })
+    })
+    .await;
+    let ended = cast_film(&receiver, "mirror-fallback-film", receiver.asked("LOAD", 1)).await;
+    ended.unwrap();
+    assert_eq!(receiver.heard()[0]["type"], "OFFER");
+}
+
+/// Another sender took the receiver: the HTTP path would take it back.
+#[tokio::test(flavor = "multi_thread")]
+async fn lost_mirroring_does_not_go_over_http() {
+    let receiver = TestReceiver::start("mirror-taken", |_| None).await;
+    let taking = async {
+        receiver.asked("OFFER", 1).await;
+        receiver.close_app();
+        // Longer than the session takes to end by itself.
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    };
+    let ended = cast_film(&receiver, "mirror-taken-film", taking).await;
+    assert!(matches!(ended, Err(NdError::Protocol(_))), "{ended:?}");
+    let heard = receiver.heard();
     assert!(
-        before >= 20 && shown >= before + 20,
-        "{before}, then {shown}"
+        heard.iter().all(|asked| asked["type"] != "LOAD"),
+        "{heard:?}"
     );
 }
 

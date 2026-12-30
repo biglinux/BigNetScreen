@@ -1,34 +1,12 @@
 //! Screens and virtual screens over `zkde_screencast_unstable_v1`, KWin's
-//! protocol, which big-compositor serves too.
+//! protocol, which big-compositor serves too. An existing screen is streamed by
+//! its connector name with no portal dialog; any program outside a sandbox can
+//! ask for one, so it is [`crate::Requester`] that keeps other programs' casts
+//! on the portal.
 //!
-//! An existing screen is streamed by its `wl_output`, chosen by connector
-//! name, with no portal dialog. KWin offers the protocol to every program
-//! outside a sandbox, so it is [`crate::Requester`] that keeps other programs'
-//! casts on the portal.
-//!
-//! The ScreenCast portal has no way to say how big a virtual screen should be,
-//! so `xdg-desktop-portal-kde` picks for everyone with a literal:
-//!
-//! ```c++
-//! // src/screencast.cpp, v6.7.4:234
-//! stream = WaylandIntegration::startStreamingVirtual(
-//!     OutputsModel::virtualScreenIdForApp(session->appId()), outputName,
-//!     {1920, 1080}, cursorMode);
-//! ```
-//!
-//! KWin's own `zkde_screencast_unstable_v1` does take a size, and it is what
-//! the portal calls underneath, so on KWin this crate asks the compositor
-//! directly, as it asks Mutter on GNOME.
-//!
-//! The screen KWin creates runs at 60 Hz (`OutputModeline(size, 60000)` in
-//! `drm_virtual_output.cpp`) and the protocol has no refresh-rate argument, so
-//! a higher fps setting cannot be honoured here. KWin's capture is driven by
-//! damage, not by a clock (`OutputScreenCastSource` follows
-//! `OutputLayer::repaintScheduled`): the frame rate is the rate the screen is
-//! painted at, so a 24 fps video streams at 24. A virtual screen's vblank is a
-//! `QTimer` (`SoftwareVsyncMonitor`, truncating to whole milliseconds) feeding
-//! a second `QTimer` in the screencast's pacing, which keeps it below 60 even
-//! when the screen repaints constantly; closing that gap means patching KWin.
+//! A virtual screen gets its size here because the ScreenCast portal has no
+//! argument for one. KWin runs it at 60 Hz and captures on damage, so a higher
+//! frame rate setting has no effect.
 
 use std::time::{Duration, Instant};
 
@@ -68,22 +46,17 @@ use protocol::zkde_screencast_stream_unstable_v1::{
 };
 use protocol::zkde_screencast_unstable_v1::ZkdeScreencastUnstableV1 as Manager;
 
-/// `stream_virtual_output_with_description` arrived in version 4. Version 2
-/// has the request without a description, but a screen the user cannot name in
-/// their display settings is not worth a second code path.
+/// `stream_virtual_output_with_description` arrived in version 4. Version 2 has
+/// the request without a description, which would leave the screen unnamed in
+/// the display settings.
 const MIN_VERSION: u32 = 4;
 /// The highest version this code knows how to read. Version 6 adds `serial`,
 /// which is what [`CaptureSource::pipewire_serial`] wants.
 const MAX_VERSION: u32 = 6;
 
-/// The buffer pool to insist on, at the top of what KWin offers.
-///
-/// `screencaststream.cpp` advertises `SPA_POD_CHOICE_RANGE_Int(3, 2, 4)`. Left
-/// to settle on its own the count varies per stream and stays for its life,
-/// and a stream that lands low stutters while the compositor sits idle.
-///
-/// Four and not more: asking beyond what the producer offers fails the
-/// allocation outright rather than being clamped.
+/// The buffer pool to ask for, the most KWin offers
+/// (`SPA_POD_CHOICE_RANGE_Int(3, 2, 4)` in `screencaststream.cpp`): with fewer
+/// the stream stutters, and a request above the offer fails the allocation.
 const KWIN_BUFFER_POOL: u32 = 4;
 
 /// Draw the cursor into the frames (`pointer.embedded`).
@@ -212,8 +185,10 @@ struct ActiveStream {
 /// Backend based on `zkde_screencast_unstable_v1`: existing and virtual
 /// screens.
 pub struct KWinBackend {
-    size: Mutex<(u32, u32)>,
-    screen: Mutex<Option<String>>,
+    /// The size of a virtual screen.
+    pub virtual_size: (u32, u32),
+    /// The connector of the screen to stream, or the only one there is.
+    pub screen: Option<String>,
     active: Mutex<Option<ActiveStream>>,
 }
 
@@ -226,21 +201,10 @@ impl Default for KWinBackend {
 impl KWinBackend {
     pub fn new() -> Self {
         Self {
-            size: Mutex::new((1920, 1080)),
-            screen: Mutex::new(None),
+            virtual_size: (1920, 1080),
+            screen: None,
             active: Mutex::new(None),
         }
-    }
-
-    /// Sets the virtual screen's size before [`CaptureBackend::start`].
-    pub async fn set_virtual_size(&self, width: u32, height: u32) {
-        *self.size.lock().await = (width, height);
-    }
-
-    /// Chooses the screen a [`SourceType::Monitor`] capture streams, by
-    /// connector name; `None` takes the only one there is.
-    pub async fn set_screen(&self, name: Option<String>) {
-        *self.screen.lock().await = name;
     }
 }
 
@@ -389,7 +353,7 @@ impl CaptureBackend for KWinBackend {
     }
 
     async fn is_available(&self) -> bool {
-        if crate::is_sandboxed() {
+        if nd_core::is_sandboxed() {
             return false;
         }
         tokio::task::spawn_blocking(|| {
@@ -436,7 +400,7 @@ impl CaptureBackend for KWinBackend {
 
 impl KWinBackend {
     async fn start_screen(&self) -> Result<CaptureSource> {
-        let name = self.screen.lock().await.clone();
+        let name = self.screen.clone();
         let (active, node_id, pipewire_serial) =
             tokio::task::spawn_blocking(move || open_screen(name.as_deref()))
                 .await
@@ -455,7 +419,7 @@ impl KWinBackend {
     }
 
     async fn start_virtual(&self) -> Result<CaptureSource> {
-        let (width, height) = *self.size.lock().await;
+        let (width, height) = self.virtual_size;
         let (active, node_id, pipewire_serial) =
             tokio::task::spawn_blocking(move || open_virtual_screen(width, height))
                 .await
@@ -475,10 +439,8 @@ impl KWinBackend {
             pipewire_serial,
             source_type: SourceType::Virtual,
             size: Some((width, height)),
-            // KWin offers two to four buffers and prefers three, and where the
-            // negotiation lands is fixed for the life of the stream. Pin it to
-            // the top: the compositor can only paint into a buffer we have
-            // given back, and this pipeline holds one by design.
+            // KWin paints only into a buffer that was given back, and this
+            // pipeline holds one.
             min_buffers: Some(KWIN_BUFFER_POOL),
             media: None,
         })
@@ -496,8 +458,9 @@ mod tests {
 
     #[tokio::test]
     async fn windows_are_refused() {
-        let backend = KWinBackend::new();
-        assert!(backend.start(SourceType::Window).await.is_err());
+        let refused = KWinBackend::new().start(SourceType::Window).await;
+        let refused = refused.unwrap_err().to_string();
+        assert!(refused.contains("does not stream windows"), "{refused}");
     }
 
     #[test]

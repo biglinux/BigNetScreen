@@ -286,47 +286,13 @@ impl Component for OptionsPanel {
             OptionsMsg::Delay,
         );
 
-        let rows = [
-            row(
-                "video-display-symbolic",
-                &tr!("Share"),
-                &tr!("What the receiver shows. Choose before picking where to share."),
-                &share_card.content,
-            ),
-            row(
-                "audio-volume-high-symbolic",
-                &tr!("Sound"),
-                &tr!("The sound that goes with the picture."),
-                &sound_card.content,
-            ),
-            row(
-                "audio-input-microphone-symbolic",
-                &tr!("Microphone"),
-                &tr!("Your voice, mixed into the sound that is sent."),
-                &microphone_card.content,
-            ),
-            row(
-                // Not `view-fullscreen-symbolic`: the BigLinux icon theme ships
-                // it as a 16 px drawing in a 22 px file without a viewBox, so
-                // GTK leaves it in the tile's top-left corner.
-                "image-x-generic-symbolic",
-                &tr!("Quality"),
-                &tr!(
-                    "The largest picture sent; a smaller screen is sent as it is. Many \
-                     Chromecast models stay at 1080p and 30 frames per second."
-                ),
-                &quality_card.content,
-            ),
-            row(
-                "preferences-system-time-symbolic",
-                &tr!("Delay"),
-                &tr!(
-                    "Buffering smooths uneven playback and delays everything, the pointer \
-                     included. Chromecast may ignore it."
-                ),
-                &delay_tiles.column(),
-            ),
-        ];
+        let rows = rows(
+            &share_card,
+            &sound_card,
+            &microphone_card,
+            &quality_card,
+            &delay_tiles,
+        );
         // The picture's settings, then the sound's, as the sidebar groups
         // them; a row is found by its name, its place in `rows`.
         for (index, row) in rows.iter().enumerate() {
@@ -381,8 +347,8 @@ impl Component for OptionsPanel {
             }
             OptionsMsg::VirtualAvailable(available) => {
                 self.virtual_available = available;
-                // A choice the desktop cannot honour falls back to the one
-                // that always works, rather than failing at the receiver.
+                // A choice the desktop does not offer falls back to the one
+                // that always works.
                 if !available && self.share == Share::Extra {
                     self.share = Share::Screen;
                     let _ = sender.output(OptionsOutput::Share(self.share));
@@ -476,9 +442,9 @@ impl OptionsPanel {
             Profile::Film => tr!("Film"),
         });
 
-        // Files bring their own sound. Their picture is sent as it is, unless
-        // the receiver cannot play it and this computer converts it. A running
-        // share keeps the sound it started with.
+        // Files bring their own sound, and their picture is converted only when
+        // the receiver cannot play it. A running share keeps the sound it
+        // started with.
         let files = self.share == Share::Files;
         let fixed_sound = tr!("Stop sharing to change it");
         let not_for_files = tr!("Not used for files");
@@ -748,6 +714,57 @@ fn open_card(row: &gtk::ListBoxRow, sender: &ComponentSender<OptionsPanel>) {
     if let Ok(index) = row.widget_name().parse() {
         sender.input(OptionsMsg::Card(CardEvent::Activated(index)));
     }
+}
+
+/// The sidebar's rows, each with the card it opens.
+fn rows(
+    share: &ShareCard,
+    sound: &SoundCard,
+    microphone: &MicrophoneCard,
+    quality: &QualityCard,
+    delay: &Tiles<Profile>,
+) -> [Row; 5] {
+    [
+        row(
+            "video-display-symbolic",
+            &tr!("Share"),
+            &tr!("What the receiver shows. Choose before picking where to share."),
+            &share.content,
+        ),
+        row(
+            "audio-volume-high-symbolic",
+            &tr!("Sound"),
+            &tr!("The sound that goes with the picture."),
+            &sound.content,
+        ),
+        row(
+            "audio-input-microphone-symbolic",
+            &tr!("Microphone"),
+            &tr!("Your voice, mixed into the sound that is sent."),
+            &microphone.content,
+        ),
+        row(
+            // Not `view-fullscreen-symbolic`: the BigLinux icon theme ships
+            // it as a 16 px drawing in a 22 px file without a viewBox, so
+            // GTK leaves it in the tile's top-left corner.
+            "image-x-generic-symbolic",
+            &tr!("Quality"),
+            &tr!(
+                "The largest picture sent; a smaller screen is sent as it is. Many \
+                 Chromecast models stay at 1080p and 30 frames per second."
+            ),
+            &quality.content,
+        ),
+        row(
+            "preferences-system-time-symbolic",
+            &tr!("Delay"),
+            &tr!(
+                "Buffering smooths uneven playback and delays everything, the pointer \
+                 included. Chromecast may ignore it."
+            ),
+            &delay.column(),
+        ),
+    ]
 }
 
 /// A row of the sidebar: an icon tile, the setting's name and its value,

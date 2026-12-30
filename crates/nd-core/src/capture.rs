@@ -1,18 +1,6 @@
-//! Screen capture abstraction.
-//!
-//! Three concrete implementations (in the `nd-capture` crate) behind the same
-//! trait, picked at runtime according to the environment:
-//!
-//! - Portal (`ashpd` / xdg-desktop-portal `ScreenCast`): mandatory under
-//!   Flatpak, and works on any desktop (KDE, GNOME, …).
-//! - Mutter directly (`org.gnome.Mutter.ScreenCast` over D-Bus): the
-//!   lowest-latency path on native GNOME, and the one that can capture a
-//!   virtual monitor.
-//! - KWin directly (`zkde_screencast_unstable_v1`): the window's casts on
-//!   Plasma, with extra screens at the chosen size.
-//!
-//! This split is what makes the "native + Flatpak" goal possible without
-//! `#ifdef`s scattered through the code.
+//! Screen capture, as the pipelines see it: a PipeWire stream
+//! ([`CaptureSource`]) opened by a [`CaptureBackend`]. The backends are in
+//! `nd-capture`, which picks one at runtime for the desktop.
 
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 
@@ -44,13 +32,10 @@ impl SourceType {
     }
 }
 
-/// A PipeWire stream ready to feed the encoding pipeline.
-///
-/// Prefer `pipewire_serial` when there is one: the node ID alone serves older
-/// portals and older PipeWire daemons.
-/// `pipewire_fd` is the remote descriptor handed over by the portal; under
-/// Flatpak there is no other way. Mutter directly hands over no descriptor: the
-/// node lives in the session's own PipeWire daemon, and the field is `None`.
+/// A PipeWire stream ready to feed the encoding pipeline. The node ID alone
+/// serves only portals and PipeWire daemons too old to give `pipewire_serial`;
+/// `pipewire_fd` is the portal's remote, absent when Mutter hands over a node
+/// of the session's own daemon.
 #[derive(Debug)]
 pub struct CaptureSource {
     /// The PipeWire socket descriptor, when the backend provides one.
@@ -67,13 +52,9 @@ pub struct CaptureSource {
     pub source_type: SourceType,
     /// Known dimensions, when the backend reports them (None = negotiate).
     pub size: Option<(u32, u32)>,
-    /// When set, this is not a capture at all: it is a file being played to the
-    /// receiver in place of the screen.
-    ///
-    /// Modelled here rather than as a separate kind of session because every
-    /// protocol already knows how to send "a source": making a file one of
-    /// those means Miracast, Cast mirroring, the resolution caps and the stop
-    /// button all keep working with no changes of their own.
+    /// When set, a file is played to the receiver in place of the screen. It
+    /// travels as a source so that Miracast, Cast mirroring, the resolution
+    /// caps and the stop button treat it as they treat a capture.
     pub media: Option<MediaPlayback>,
     /// The smallest PipeWire buffer pool to accept, where the producer's range
     /// is known. See [`crate::pipeline::VideoSource::PipeWire::min_buffers`].
@@ -123,11 +104,9 @@ impl CaptureSource {
         }
     }
 
-    /// The sound that goes with this source.
-    ///
-    /// A file brings its own; a screen capture takes whatever the preferences
-    /// say. Deciding it here keeps the two from disagreeing: a film never
-    /// goes out with the computer's system audio over it.
+    /// The sound that goes with this source: a file's own, or for a screen what
+    /// the preferences say. A film never goes out with the computer's sound
+    /// over it.
     pub fn audio_source(&self) -> crate::pipeline::AudioSource {
         match &self.media {
             Some(playback) => playback.audio_source(),
@@ -154,15 +133,10 @@ impl CaptureSource {
         }
     }
 
-    /// The size the portal announced, or the given guess.
-    ///
-    /// Wrong under fractional scaling: the portal announces a size in the
-    /// compositor's coordinate space, which the specification warns "may not
-    /// be equivalent to a size in a pixel coordinate space". Only the
-    /// negotiated caps carry the delivered size, and a second PipeWire
-    /// connection cannot look up the portal's node to ask early, so a link
-    /// that promised no size scales to [`Self::target_within`] and reads the
-    /// size from the running pipeline (`crate::pipeline::negotiated_video_size`).
+    /// The size the portal announced, or the given guess. Wrong under
+    /// fractional scaling, where the portal announces a size in the
+    /// compositor's coordinate space: only the negotiated caps carry the
+    /// delivered one (`crate::pipeline::negotiated_video_size`).
     pub fn size_or(&self, default: (u32, u32)) -> (u32, u32) {
         self.size.unwrap_or(default)
     }
@@ -186,11 +160,8 @@ pub trait CaptureBackend: Send + Sync {
     /// Checks whether this backend can operate in the current environment.
     async fn is_available(&self) -> bool;
 
-    /// The source types this backend can capture in this environment.
-    ///
-    /// Not every portal exposes `Virtual` or `Window`; asking first avoids
-    /// requesting something that makes the portal close the session without
-    /// explanation.
+    /// The source types this backend can capture in this environment. A portal
+    /// asked for one it does not have closes the session without explanation.
     async fn supported_sources(&self) -> Vec<SourceType> {
         vec![SourceType::Monitor]
     }
@@ -208,8 +179,10 @@ mod tests {
 
     #[test]
     fn serial_reaches_pipeline_without_node() {
+        let authorized = std::fs::File::open("/dev/null").unwrap();
+        let fd = format!("fd={} ", authorized.as_raw_fd());
         let source = CaptureSource {
-            pipewire_fd: None,
+            pipewire_fd: Some(authorized.into()),
             node_id: 42,
             pipewire_serial: Some(u64::from(u32::MAX) + 123),
             source_type: SourceType::Monitor,
@@ -222,6 +195,7 @@ mod tests {
             description.contains("target-object=4294967418"),
             "{description}"
         );
+        assert!(description.contains(&fd), "{description}");
         assert!(!description.contains("path="), "{description}");
     }
 

@@ -18,17 +18,17 @@ Run targeted tests first, then the [required gates](docs/testing.md). Include th
 - Cast teardown is targeted STOP, confirmation, application CLOSE, platform CLOSE. The heartbeat stays live during STOP, cleanup errors are kept, another sender's session is never stopped, and the runtime stays alive until cleanup ends.
 - WFD PIDs, H.264 constraints and keepalives stay on the WFD path; Cast profile and bitrate choices do not apply there.
 - GStreamer bitrate units and mutable properties vary by encoder. Check the official docs and test negotiated caps, not pipeline-string substrings. Static receiver limits are not congestion control.
-- Network input, queued work, retained logs and allocations have explicit bounds. HTTP tokens, PINs and stream URLs are secrets and stay out of logs. Current Cast identity/TLS limitations are documented in [SECURITY.md](SECURITY.md).
+- Network input, queued work, retained logs and allocations have explicit bounds. HTTP tokens, PINs and stream URLs are secrets and stay out of logs. [SECURITY.md](SECURITY.md) has the limits of the Cast identity check.
 
 ## Code
 
-Keep the core GUI-free and put shared policy in the owning crate rather than in UI or backend constants. Propagate useful errors and update tests with behavior. New `unsafe` needs a `SAFETY` comment and a test; a new dependency must solve a demonstrated problem that the standard library does not. Comments explain why a workaround exists, its source and when it can go.
+Keep the core GUI-free and put shared policy in the owning crate rather than in UI or backend constants. Propagate useful errors and update tests with behavior. A module that parses bytes from the network or from a media file denies indexing, unchecked arithmetic, truncating casts and string slices in its header, as `crates/nd-chromecast/src/rtcp.rs` does. New `unsafe` needs a `SAFETY` comment and a test; a new dependency must solve a demonstrated problem that the standard library does not. Comments explain why a workaround exists, its source and when it can go.
 
 `vendor/gst-plugin-ndi` and `vendor/relm4` are tracked source with local patches; keep their licenses and patch notes with them.
 
 ## Translations and documentation
 
-UI text uses English message IDs through `tr!`/`tr_n!`. A new source file that calls them must be listed in `po/POTFILES.in`. Run `./po/update-pot.sh` to refresh the template and merge it into the catalogues, then validate each changed catalogue with `msgfmt --check`. See [po/README.md](po/README.md). Preserve placeholders and plurals, review PT-BR as Brazilian Portuguese, and never replace a correct translation with English or a machine placeholder.
+UI text uses English message IDs through `tr!`/`tr_n!`. A new source file that calls them must be listed in `po/POTFILES.in`. Run `./po/update-pot.sh` to refresh the template and merge it into the catalogs, then validate each changed catalog with `msgfmt --check`. See [po/README.md](po/README.md). Preserve placeholders and plurals, review PT-BR as Brazilian Portuguese, and never replace a correct translation with English or a machine placeholder.
 
 Update the closest maintained guide when behavior changes: user documentation in the READMEs and SUPPORT.md, contributor procedures here and in `docs/`. Reproducible tools go under `scripts/`. Never check in personal paths, tokens, screenshots of private content, caches or built binaries; runtime state belongs in XDG directories and build output in ignored directories.
 
@@ -38,4 +38,11 @@ Describe the problem, the fix, risks and rollback, tests run, and any remaining 
 
 ## Releasing
 
-Only maintainers tag a release or call a build stable. Before that, every [gate](docs/testing.md) passes in a complete environment, with skipped hardware, display and advisory checks listed; the receiver and compositor matrix in the same guide is run, including sustained sessions and repeated Cast reconnection; and the native package, and the Flatpak if it is advertised, is installed, upgraded and removed on the target distribution. `bignetscreen --version` prints the build date, the newest AppStream release names the workspace version, and the source archive holds every tracked file, `vendor/` included, and no build output. Release notes separate fixes from measurements, list the hardware actually tested and state the remaining limitations.
+Only maintainers tag a release. Before the tag:
+
+1. Every [gate](docs/testing.md#gates) passes, with each skipped check listed.
+2. The [hardware matrix](docs/testing.md#hardware-matrix) is run on the commit to be tagged.
+3. The package is installed, upgraded and removed on the target distribution ([packaging](docs/packaging.md)).
+4. The workspace version and the newest AppStream release are the version being tagged, dated the day of the tag.
+
+The AppStream entry holds the release notes, and the GitHub release repeats them with the hardware tested and the known limits.
