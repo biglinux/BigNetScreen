@@ -121,7 +121,7 @@ impl SubtitleStyle {
     ///
     /// A known key's value has the wrong type or is out of range.
     pub fn set(&mut self, key: &str, value: StyleValue<'_>) -> Result<(), StyleError> {
-        let invalid = || StyleError(format!("subtitle style {key}: {value:?} is out of range"));
+        let invalid = || StyleError(format!("subtitle style {key}: {value:?} is not taken"));
         let color = |text: &str| Argb::parse(text).ok_or_else(invalid);
         let scaled = |number: i64| {
             u32::try_from(number)
@@ -218,6 +218,8 @@ pub enum StyleValue<'a> {
     Integer(i64),
     Number(f64),
     Flag(bool),
+    /// Of a type no setting has.
+    Other,
 }
 
 /// The largest subtitle file read; a film's subtitles are a few hundred

@@ -52,7 +52,7 @@ A Flatpak application cannot reach the service unless it was granted `--talk-nam
 
 ## Limits kept in the code
 
-- Every message, header and body read from the network has a maximum size, and every wait on a receiver has a deadline.
+- Every message, header and body read from the network has a maximum size, and every wait on a receiver has a deadline. The one exception is sending a file to a player that paused: it lasts until the player reads on, the session ends or another request needs its place.
 - A firewall rule BigNetScreen adds is temporary and removed after the share; a rule that existed before is never removed.
 - The permission tokens the desktop gives for screen capture are stored in files only you can read.
 - The NDI runtime is proprietary and not included. **Install** in the window builds a third-party recipe from the AUR; review it first if you do not trust its author.
